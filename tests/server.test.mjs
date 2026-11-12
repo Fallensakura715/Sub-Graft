@@ -1,11 +1,118 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import {mkdtemp,rm} from 'node:fs/promises';
 import {createServer} from '../server.mjs';
-import {newProject,applyTemplate} from '../public/model.js';
+import {newRule,CLIENTS} from '../public/model.js';
+import {createPreset} from '../presets.mjs';
 import {normalizeList,inlineList} from '../rule-adapter.mjs';
-const listen=s=>new Promise(resolve=>s.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+s.address().port)));
-test('normalizes domain-only and CIDR lists with explicit unsupported-pattern errors',()=>{assert.equal(normalizeList('+.example.com\nexact.example.org\n192.0.2.0/24'),'DOMAIN-SUFFIX,example.com\nDOMAIN,exact.example.org\nIP-CIDR,192.0.2.0/24,no-resolve');assert.deepEqual(inlineList('+.example.com','PROXY'),['DOMAIN-SUFFIX,example.com,PROXY']);assert.throws(()=>normalizeList('prefix*.example.com'));});
-test('repository browser descends into indexed folders without retrieving rule contents',async()=>{const {listRepository}=await import('../repositories.mjs');const original=globalThis.fetch,seen=[];globalThis.fetch=async input=>{const u=new URL(input);seen.push(u.toString());let tree;if(u.pathname.endsWith('/git/trees/meta'))tree=[{path:'geo',type:'tree',sha:'geo'},{path:'asn',type:'tree',sha:'asn'}];else if(u.pathname.endsWith('/git/trees/geo'))tree=[{path:'geosite',type:'tree',sha:'geosite'},{path:'geoip',type:'tree',sha:'geoip'}];else if(u.pathname.endsWith('/git/trees/geosite'))tree=[{path:'google.mrs',type:'blob',size:12},{path:'youtube.list',type:'blob',size:18}];else throw Error('Unexpected API request '+u.pathname);return new Response(JSON.stringify({truncated:false,tree}),{status:200,headers:{'Content-Type':'application/json'}});};try{const result=await listRepository('meta','geo/geosite');assert.equal(result.files.length,2);assert.equal(result.files[0].ext,'mrs');assert.ok(result.files[0].url.includes('geo/geosite/google.mrs'));assert.ok(seen.every(u=>u.includes('/git/trees/')));}finally{globalThis.fetch=original;}});
-test('rule source fetching rejects external URLs before making a request',async()=>{const app=createServer(),url=await listen(app);try{const p=await import('../public/model.js');const example=p.newProject();example.client='surge';p.applyTemplate(example,'daily');example.clients.surge.rules.push({id:'test',name:'remote',type:'ruleset',enabled:true,policy:'PROXY',values:'',sources:[{ext:'list',path:'example.list',name:'example.list',url:'https://example.com/rules.list'}]});const response=await fetch(url+'/api/compile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client:'surge',config:example.clients.surge})});const data=await response.json();assert.ok(data.error.includes('仅允许已配置 GitHub 仓库'));assert.equal(response.status,400);}finally{app.closeAllConnections();await new Promise(r=>app.close(r));}});
-test('same-origin API and live SubConverter contract with unsupported singbox fallback',async()=>{const requests=[];const backend=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');requests.push(u);if(u.searchParams.get('target')==='singbox'){res.writeHead(400);res.end('unsupported target');return;}res.end('proxies:\n  - {name: fixture, type: ss, server: 192.0.2.1, port: 443, cipher: aes-128-gcm, password: sample-only}');});const app=createServer();const backendURL=await listen(backend),appURL=await listen(app);try{const res=await fetch(appURL+'/api/convert',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client:'singbox',backend:backendURL,urls:['https://example.invalid/subscription']})});const data=await res.json();assert.equal(data.nodes[0].type,'shadowsocks');assert.equal(requests[0].searchParams.get('list'),'true');assert.equal(requests[1].searchParams.get('target'),'clash');assert.ok(data.warnings.length);const p=newProject();p.client='singbox';applyTemplate(p,'daily');p.clients.singbox.nodes=data.nodes;const compiled=await fetch(appURL+'/api/compile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client:'singbox',config:p.clients.singbox,mode:'full'})});const output=await compiled.json();assert.deepEqual(output.errors,[]);assert.ok(JSON.parse(output.text).outbounds.some(n=>n.tag==='fixture'));const denied=await fetch(appURL+'/api/compile',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://unrelated.example'},body:'{}'});assert.equal(denied.status,400);}finally{app.closeAllConnections();backend.closeAllConnections();await Promise.all([new Promise(r=>app.close(r)),new Promise(r=>backend.close(r))]);}});
+
+const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
+const close=async(...servers)=>{for(const server of servers){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
+const post=(url,data,headers={})=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+
+test('normalizes domain-only and CIDR lists with explicit unsupported-pattern errors',()=>{
+  assert.equal(normalizeList('+.example.com\nexact.example.org\n192.0.2.0/24'),'DOMAIN-SUFFIX,example.com\nDOMAIN,exact.example.org\nIP-CIDR,192.0.2.0/24,no-resolve');
+  assert.deepEqual(inlineList('+.example.com','PROXY'),['DOMAIN-SUFFIX,example.com,PROXY']);
+  assert.throws(()=>normalizeList('prefix*.example.com'));
+});
+
+test('repository browser descends into indexed folders without retrieving rule contents',async()=>{
+  const {listRepository}=await import('../repositories.mjs');
+  const original=globalThis.fetch,seen=[];
+  globalThis.fetch=async input=>{
+    const url=new URL(input);seen.push(url.toString());let tree;
+    if(url.pathname.endsWith('/git/trees/meta'))tree=[{path:'geo',type:'tree',sha:'geo'},{path:'asn',type:'tree',sha:'asn'}];
+    else if(url.pathname.endsWith('/git/trees/geo'))tree=[{path:'geosite',type:'tree',sha:'geosite'},{path:'geoip',type:'tree',sha:'geoip'}];
+    else if(url.pathname.endsWith('/git/trees/geosite'))tree=[{path:'google.mrs',type:'blob',size:12},{path:'youtube.list',type:'blob',size:18}];
+    else throw Error('Unexpected API request '+url.pathname);
+    return new Response(JSON.stringify({truncated:false,tree}),{status:200,headers:{'Content-Type':'application/json'}});
+  };
+  try{
+    const result=await listRepository('meta','geo/geosite');
+    assert.equal(result.files.length,2);
+    assert.equal(result.files[0].ext,'mrs');
+    assert.ok(result.files[0].url.includes('geo/geosite/google.mrs'));
+    assert.ok(seen.every(url=>url.includes('/git/trees/')));
+  }finally{globalThis.fetch=original;}
+});
+
+test('default-template API serves FakeIP and RealIP presets for every supported client',async()=>{
+  const app=createServer(),url=await listen(app);
+  try{
+    assert.ok(!('surge' in CLIENTS));
+    for(const client of Object.keys(CLIENTS))for(const mode of ['fakeip','realip']){
+      const response=await fetch(url+'/api/default-template?client='+client+'&mode='+mode);
+      const data=await response.json();
+      assert.equal(response.status,200);
+      assert.equal(data.config.templateId,mode);
+      assert.ok(data.summary.singbox.routes>0);
+    }
+  }finally{await close(app);}
+});
+
+test('rule source fetching rejects unconfigured external repositories',async()=>{
+  const app=createServer(),url=await listen(app),config=createPreset('quantumultx','realip');
+  config.rules.push({...newRule(),type:'ruleset',name:'outside',policy:config.final,sources:[{tag:'outside',name:'outside',path:'outside.list',ext:'list',url:'https://example.com/outside.list'}]});
+  try{
+    const response=await post(url+'/api/compile',{client:'quantumultx',config});
+    const data=await response.json();
+    assert.equal(response.status,400);
+    assert.ok(data.error.includes('仅允许已配置 GitHub 仓库'));
+  }finally{await close(app);}
+});
+
+test('SubConverter nodes fall back from unsupported sing-box targets and compile',async()=>{
+  const requests=[];
+  const backend=http.createServer((req,res)=>{
+    const url=new URL(req.url,'http://localhost');requests.push(url);
+    if(url.searchParams.get('target')==='singbox'){res.writeHead(400);res.end('unsupported target');return;}
+    res.end('proxies:\n  - {name: fixture, type: ss, server: 192.0.2.1, port: 443, cipher: aes-128-gcm, password: sample-only}');
+  });
+  const app=createServer(),backendURL=await listen(backend),appURL=await listen(app);
+  try{
+    const response=await post(appURL+'/api/convert',{client:'singbox',backend:backendURL,urls:['https://example.invalid/subscription']});
+    const data=await response.json();
+    assert.equal(data.nodes[0].type,'shadowsocks');
+    assert.equal(requests[0].searchParams.get('list'),'true');
+    assert.equal(requests[1].searchParams.get('target'),'clash');
+    assert.ok(data.warnings.length);
+
+    const config=createPreset('singbox','realip');config.nodes=data.nodes;
+    const compiled=await post(appURL+'/api/compile',{client:'singbox',config,mode:'full'});
+    const output=await compiled.json();
+    assert.deepEqual(output.errors,[]);
+    assert.ok(JSON.parse(output.text).outbounds.some(node=>node.tag==='fixture'));
+    const denied=await post(appURL+'/api/compile',{client:'singbox',config},{Origin:'https://unrelated.example'});
+    assert.equal(denied.status,400);
+  }finally{await close(app,backend);}
+});
+
+test('published client links read, update at the same URL, and revoke',async()=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'subscription-studio-'));
+  const app=createServer({publishedPath:path.join(dir,'published.json')}),url=await listen(app),token='A'.repeat(32);
+  const config=createPreset('singbox','realip');
+  config.nodes=[{type:'shadowsocks',tag:'fixture-node',server:'192.0.2.2',server_port:443,method:'aes-128-gcm',password:'fixture'}];
+  const data={client:'singbox',config,token,baseUrl:url};
+  try{
+    const first=await (await post(url+'/api/publish',data)).json();
+    assert.equal(first.url,url+'/s/'+token);
+    let pulled=await fetch(first.url);
+    let text=await pulled.text();
+    assert.equal(pulled.status,200);
+    assert.match(pulled.headers.get('content-type'),/application\/json/);
+    assert.ok(JSON.parse(text).outbounds.some(node=>node.tag==='fixture-node'));
+
+    config.logLevel='debug';
+    const second=await (await post(url+'/api/publish',data)).json();
+    assert.equal(second.url,first.url);
+    pulled=await fetch(second.url);text=await pulled.text();
+    assert.equal(JSON.parse(text).log.level,'debug');
+
+    const revoke=await post(url+'/api/publish/revoke',{token});
+    assert.deepEqual(await revoke.json(),{revoked:true});
+    assert.equal((await fetch(second.url)).status,404);
+  }finally{await close(app);await rm(dir,{recursive:true,force:true});}
+});
