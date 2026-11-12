@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createPreset} from '../presets.mjs';
 import {compile,deepMerge,sources} from '../compiler.mjs';
-import {CLIENTS} from '../public/model.js';
+import {CLIENTS,defaultClient,newRule,ruleTypesFor} from '../public/model.js';
+import {normalizeList} from '../rule-adapter.mjs';
 
 const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
 const resolveRules=config=>Object.fromEntries(sources(config).map(file=>[file.url,'DOMAIN-SUFFIX,example.org']));
@@ -86,4 +87,68 @@ test('native JSON/YAML extensions merge into the relevant client output',()=>{
 
 test('deep merge rejects prototype-pollution keys',()=>{
   assert.throws(()=>deepMerge({},JSON.parse('{"constructor":{"prototype":{"polluted":true}}}')),/无效字段/);
+});
+
+test('Quantumult X remote HOST aliases compile to native Loon and Shadowrocket rules',()=>{
+  const remote='HOST,exact.example.org,old-policy\nhost-suffix,example.com,old-policy\nHOST-KEYWORD,video,old-policy\nIP6-CIDR,2001:db8::/32,old-policy,no-resolve\nDEST-PORT,443,old-policy';
+  for(const client of ['loon','shadowrocket']){
+    const config=createPreset(client,'realip');
+    const resolvedRules=Object.fromEntries(sources(config).map(file=>[file.url,remote]));
+    const result=compile(config,client,{resolvedRules});
+    assert.deepEqual(result.errors,[],client);
+    for(const prefix of ['DOMAIN,exact.example.org,','DOMAIN-SUFFIX,example.com,','DOMAIN-KEYWORD,video,','IP-CIDR6,2001:db8::/32,','DST-PORT,443,']) assert.ok(result.text.includes(prefix),client+' '+prefix);
+    assert.ok(!result.text.includes('old-policy'));
+  }
+  assert.throws(()=>normalizeList('HOST-WILDCARD,*.example.com'),/无法无损转换/);
+});
+
+test('custom rules retain their position, native syntax, and disabled state for every client',()=>{
+  for(const client of clients){
+    const config=defaultClient(client);config.templateId='custom';
+    const json=client==='singbox';
+    const first={...newRule(),type:'domain',values:'before.example',policy:'DIRECT'};
+    const last={...newRule(),type:'domain',values:'after.example',policy:'DIRECT'};
+    const values=json?'[{"domain":["custom.example"],"action":"reject"},{"domain":["second.example"],"action":"route","outbound":"DIRECT"}]':client==='mihomo'?'- DOMAIN,custom.example,REJECT\n- DOMAIN,second.example,DIRECT':(client==='quantumultx'?'host':'DOMAIN')+',custom.example,REJECT\n'+(client==='quantumultx'?'host':'DOMAIN')+',second.example,DIRECT';
+    config.rules=[first,{...newRule(),type:'custom',name:'手写规则',values},last,{...newRule(),type:'custom',enabled:false,values:'invalid'}];
+    const result=compile(config,client);
+    assert.deepEqual(result.errors,[],client);
+    assert.ok(result.text.indexOf('before.example')<result.text.indexOf('custom.example'));
+    assert.ok(result.text.indexOf('custom.example')<result.text.indexOf('second.example'));
+    assert.ok(result.text.indexOf('second.example')<result.text.indexOf('after.example'));
+    assert.ok(!result.text.includes('invalid'));
+    if(json)assert.equal(JSON.parse(result.text).route.rules.find(r=>r.domain?.includes('custom.example')).action,'reject');
+  }
+});
+
+test('Mihomo custom rules accept unprefixed multiline native rules',()=>{
+  const config=defaultClient('mihomo');config.templateId='custom';
+  config.rules=[{...newRule(),type:'custom',values:'DOMAIN,one.example,DIRECT\nDOMAIN,two.example,REJECT'}];
+  const result=compile(config,'mihomo');
+  assert.deepEqual(result.errors,[]);
+  assert.deepEqual(result.config.rules.slice(0,2),['DOMAIN,one.example,DIRECT','DOMAIN,two.example,REJECT']);
+});
+
+test('custom DNS JSON inserts objects in order and reports malformed fragments',()=>{
+  const config=defaultClient('singbox');config.templateId='custom';
+  config.dns.rules=[{id:'one',type:'custom',name:'手写 DNS',values:'[{"domain_suffix":["example.com"],"action":"route","server":"dns-local"},{"query_type":["AAAA"],"action":"reject"}]'}];
+  const result=compile(config,'singbox');
+  assert.deepEqual(result.errors,[]);
+  assert.equal(JSON.parse(result.text).dns.rules.length,2);
+  assert.equal(JSON.parse(result.text).dns.rules[1].action,'reject');
+  config.dns.rules[0].values='{invalid';
+  assert.ok(compile(config,'singbox').errors.some(e=>e.includes('手写 DNS')));
+  config.dns.rules=[];
+  config.rules=[{...newRule(),type:'custom',name:'手写分流',values:'{"route":{"rules":[]}}'}];
+  config.rules[0].values='[]';
+  assert.ok(compile(config,'singbox').errors.length);
+});
+
+test('rule choices show client field names with Chinese descriptions and custom last',()=>{
+  for(const client of clients){
+    const types=ruleTypesFor(client);
+    assert.equal(types.at(-1)[0],'custom');
+    const domain=types.find(([type])=>type==='domain')[1];
+    assert.equal(domain,(client==='singbox'?'domain':client==='quantumultx'?'host':'DOMAIN')+'（完整域名）');
+    if(!['mihomo','singbox'].includes(client))assert.ok(!types.some(([type])=>type==='process_name'));
+  }
 });

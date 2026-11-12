@@ -44,6 +44,28 @@ export function deepMerge(a, b) {
   }
   return out;
 }
+export function customRules(rule, client) {
+  try {
+    const text = String(rule.values || "").trim();
+    if (!text) throw Error("请填写配置内容");
+    if (client === "singbox") {
+      const parsed = JSON.parse(text), items = Array.isArray(parsed) ? parsed : [parsed];
+      if (!items.length || items.some(item => !item || typeof item !== "object" || Array.isArray(item)))
+        throw Error("JSON 规则须为规则对象或对象数组");
+      return items;
+    }
+    const parsed = client === "mihomo" ? YAML.parse(text) : text;
+    const items = Array.isArray(parsed) ? parsed : typeof parsed === "string" ? (text.includes("\n") ? text.split(/\r?\n/) : [parsed]) : [];
+    if (!items.length || items.some(item => typeof item !== "string"))
+      throw Error("规则须为原生规则行或 YAML 字符串列表");
+    const rules = items.map(item => item.trim()).filter(item => item && !/^[#;]/.test(item));
+    if (!rules.length || rules.some(item => !item.includes(",") || /[\r\n]/.test(item) || item.startsWith("[")))
+      throw Error("请填写包含匹配类型、匹配值和策略的规则行；完整配置段请使用页面底部的自定义配置");
+    return rules;
+  } catch (error) {
+    throw Error("自定义规则「" + (rule.name || "未命名") + "」：" + error.message);
+  }
+}
 export function validate(c, client, mode) {
   const errors = [],
     warnings = [];
@@ -83,6 +105,10 @@ export function validate(c, client, mode) {
   }
   groups.forEach(visit);
   for (const r of c.rules.filter((r) => r.enabled)) {
+    if (r.type === "custom") {
+      try { customRules(r, client); } catch (error) { errors.push(error.message); }
+      continue;
+    }
     if (!names.includes(r.policy))
       errors.push("规则「" + r.name + "」的策略不存在");
     if (r.type === "ruleset" && !r.sources.length)
@@ -146,6 +172,10 @@ export function validate(c, client, mode) {
         errors.push("DNS detour 策略不存在：" + s.detour);
     }
     for (const r of c.dns.rules) {
+      if (r.type === "custom") {
+        try { customRules(r, client); } catch (error) { errors.push(error.message); }
+        continue;
+      }
       if (r.action !== "reject" && !tags.includes(r.server))
         errors.push("DNS 规则的目标服务器不存在");
       if (!lines(r.values).length) errors.push("DNS 规则缺少匹配内容");
@@ -275,6 +305,7 @@ function mihomo(c) {
   );
   const rules = [];
   for (const r of c.rules.filter((r) => r.enabled)) {
+    if (r.type === "custom") continue;
     if (r.type === "ruleset")
       for (const f of r.sources)
         rules.push("RULE-SET," + fileTag(f) + "," + r.policy);
@@ -485,6 +516,10 @@ function mihomoConfig(c) {
   const out = mihomo(c),
     rules = [];
   for (const r of c.rules.filter((r) => r.enabled)) {
+    if (r.type === "custom") {
+      rules.push(...customRules(r, "mihomo"));
+      continue;
+    }
     if (r.type === "ruleset") {
       for (const f of r.sources)
         rules.push("RULE-SET," + fileTag(f) + "," + r.policy);
@@ -608,7 +643,8 @@ function singboxConfig(c) {
     else delete o.domain_resolver;
     return o;
   });
-  const dnsRules = d.rules.map((r) => {
+  const dnsRules = d.rules.flatMap((r) => {
+    if (r.type === "custom") return customRules(r, "singbox");
     const o = structuredClone(r.nativeRule || {}),
       matchKeys = [
         "domain",
@@ -661,6 +697,10 @@ function singboxConfig(c) {
     );
     if (index === enabledRouteRules.length) break;
     const r = enabledRouteRules[index];
+    if (r.type === "custom") {
+      routeRules.push(...customRules(r, "singbox"));
+      continue;
+    }
     const o = structuredClone(r.nativeRule || {}),
       keys = [
         "domain",
@@ -953,6 +993,10 @@ function iniConfig(c, client, resolved) {
   const inline = [],
     remote = [];
   for (const r of c.rules.filter((r) => r.enabled)) {
+    if (r.type === "custom") {
+      inline.push(...customRules(r, client));
+      continue;
+    }
     const target = policy(r.policy);
     if (r.type === "ruleset")
       for (const f of r.sources) {
