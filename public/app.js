@@ -308,7 +308,7 @@ function render() {
   const navigation = availableNavItems();
   if (!navigation.some(([id]) => id === page)) page = "templates";
   $("#app").innerHTML =
-    '<header class="header"><div class="brand"><span class="brand-mark">' +
+    '<div class="app-frame"><header class="header"><div class="brand"><span class="brand-mark">' +
     icon("route") +
     '</span>订阅工坊</div><div class="breadcrumb">' +
     esc(project.name) +
@@ -344,7 +344,7 @@ function render() {
       .join("") +
     '<div class="side-bottom">SubConverter 驱动<br>配置在本地编辑，按客户端编译。</div></aside><main class="main">' +
     pageContent() +
-    "</main></div>";
+    "</main></div></div>";
   collapseEntryEditors();
   bindDrag();
   renderInspector();
@@ -516,7 +516,7 @@ function pageContent() {
     case "mitm":
       return mitmView() + nativeExtensionPanel("mitm", "MITM 与重写");
     case "groups":
-      return groupsView() + nativeExtensionPanel("groups", "策略组与出站");
+      return groupsView();
     case "subscriptions":
       return subscriptionsView();
     case "preview":
@@ -691,7 +691,7 @@ function rulesView() {
               "rules." + i + ".values",
               r.values,
               { area: true, rows: r.type === "custom" ? 5 : 2,
-                help: r.type === "custom" ? (project.client === "singbox" ? '填写规则对象或对象数组，例如 {"domain_suffix":["example.com"],"action":"route","outbound":"DIRECT"}' : "填写原生规则行，包含策略；按当前条目的位置插入。完整配置对象或段落请使用下方自定义配置。") : "" },
+                help: r.type === "custom" ? (project.client === "singbox" ? '填写规则对象或对象数组，例如 {"domain_suffix":["example.com"],"action":"route","outbound":"DIRECT"}；按当前条目位置匹配。' : "填写包含策略的原生规则行或 YAML 字符串列表；按当前条目位置匹配。") : "" },
             ) +
             "</div>") +
         "</div></article>",
@@ -712,6 +712,11 @@ function rulesView() {
         button("浏览在线仓库", "browse-rules", "tab") +
         '</div><div id="rules-list">' +
         cards +
+        (c.nativeExtensions?.rules?.trim()
+          ? '<div class="rule-extension-entry">' +
+            nativeExtensionPanel("rules", "分流规则") +
+            "</div>"
+          : "") +
         slot(c.rules.length) +
         "</div>" +
         (c.rules.length
@@ -732,7 +737,6 @@ function rulesView() {
               ),
             )
           : "") +
-        nativeExtensionPanel("rules", "分流规则") +
         repoView(),
     )
   );
@@ -1430,7 +1434,10 @@ function groupsView() {
       "让节点有条理。",
       "策略组顺序会传入输出配置，拖动或用上下按钮调整。",
       button(icon("plus") + "添加策略组", "add-group", "primary"),
-    ) + withInspector('<div id="groups-list">' + cards.join("") + "</div>")
+    ) + withInspector(
+      '<div id="groups-list">' + cards.join("") + "</div>" +
+        nativeExtensionPanel("groups", "策略组与出站"),
+    )
   );
 }
 function subscriptionsView(embedded = false) {
@@ -1829,14 +1836,30 @@ function sortableItems(kind) {
   return null;
 }
 function bindDrag() {
-  document.querySelectorAll("[data-drag-rule]").forEach((handle) =>
-    handle.addEventListener("dragstart", (event) => {
+  const ruleList = $("#rules-list");
+  ruleList?.querySelectorAll(".rule-card[data-rule-id]").forEach((card) => {
+    const startRuleDrag = (event) => {
       event.dataTransfer.setData("application/x-studio-action", "rule");
-      event.dataTransfer.setData("text/plain", handle.dataset.dragRule);
+      event.dataTransfer.setData("text/plain", card.dataset.ruleId);
       event.dataTransfer.effectAllowed = "move";
-      handle.closest(".rule-card").classList.add("dragging");
-    }),
-  );
+      card.classList.add("dragging");
+      const rect = card.getBoundingClientRect();
+      event.dataTransfer.setDragImage(
+        card,
+        Math.max(0, Math.min(rect.width, event.clientX - rect.left)),
+        Math.max(0, Math.min(rect.height, event.clientY - rect.top)),
+      );
+    };
+    const summary = card.querySelector("summary");
+    if (summary) {
+      summary.draggable = true;
+      summary.addEventListener("dragstart", startRuleDrag);
+    }
+    card
+      .querySelector("[data-drag-rule]")
+      ?.addEventListener("dragstart", startRuleDrag);
+    card.addEventListener("dragend", () => card.classList.remove("dragging"));
+  });
   document.querySelectorAll("[data-insert-rule-button]").forEach((handle) =>
     handle.addEventListener("dragstart", (event) => {
       event.dataTransfer.setData("application/x-studio-action", "insert");
@@ -1853,40 +1876,61 @@ function bindDrag() {
       event.dataTransfer.effectAllowed = "move";
     }),
   );
-  document.querySelectorAll("[data-rule-add-slot]").forEach((slot) => {
-    slot.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      slot.classList.add("drop-active");
-    });
-    slot.addEventListener("dragleave", () =>
+  ruleList?.addEventListener("dragover", (event) => {
+    if (!event.dataTransfer.types.includes("application/x-studio-action"))
+      return;
+    event.preventDefault();
+    ruleList.querySelectorAll(".drop-active").forEach((slot) =>
       slot.classList.remove("drop-active"),
     );
-    slot.addEventListener("drop", (event) => {
-      event.preventDefault();
-      slot.classList.remove("drop-active");
-      const action = event.dataTransfer.getData("application/x-studio-action"),
-        index = Number(slot.dataset.ruleAddSlot);
-      if (action === "insert") {
-        addRuleAt(index);
-        return;
+    event.target.closest("[data-rule-add-slot]")?.classList.add("drop-active");
+  });
+  ruleList?.addEventListener("dragleave", (event) => {
+    if (!ruleList.contains(event.relatedTarget))
+      ruleList.querySelectorAll(".drop-active").forEach((slot) =>
+        slot.classList.remove("drop-active"),
+      );
+  });
+  ruleList?.addEventListener("drop", (event) => {
+    const action = event.dataTransfer.getData("application/x-studio-action");
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    ruleList.querySelectorAll(".drop-active").forEach((slot) =>
+      slot.classList.remove("drop-active"),
+    );
+    const slot = event.target.closest("[data-rule-add-slot]");
+    let index = slot ? Number(slot.dataset.ruleAddSlot) : cfg().rules.length;
+    if (!slot && action === "rule") {
+      for (const [i, card] of [
+        ...ruleList.querySelectorAll(".rule-card[data-rule-id]"),
+      ].entries()) {
+        const rect = card.getBoundingClientRect();
+        if (event.clientY < rect.top + rect.height / 2) {
+          index = i;
+          break;
+        }
       }
-      if (action === "rule") {
-        const from = cfg().rules.findIndex(
-          (r) => r.id === event.dataTransfer.getData("text/plain"),
-        );
-        if (from < 0) return;
-        const [row] = cfg().rules.splice(from, 1);
-        const target = from < index ? index - 1 : index;
-        cfg().rules.splice(
-          Math.max(0, Math.min(target, cfg().rules.length)),
-          0,
-          row,
-        );
-        save();
-        render();
-        toast("规则顺序已更新。");
-      }
-    });
+    }
+    if (action === "insert") {
+      addRuleAt(index);
+      return;
+    }
+    if (action !== "rule") return;
+    const from = cfg().rules.findIndex(
+      (r) => r.id === event.dataTransfer.getData("text/plain"),
+    );
+    if (from < 0) return;
+    const [row] = cfg().rules.splice(from, 1);
+    const target = from < index ? index - 1 : index;
+    cfg().rules.splice(
+      Math.max(0, Math.min(target, cfg().rules.length)),
+      0,
+      row,
+    );
+    save();
+    render();
+    toast("规则顺序已更新。");
   });
   document.querySelectorAll("[data-sort-zone]").forEach((zone) => {
     zone.addEventListener("dragover", (event) => {
