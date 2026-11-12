@@ -1,17 +1,89 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import YAML from 'yaml';
-import {newProject,applyTemplate,CLIENTS,newRule,stripSecrets,reorder,compatible} from '../public/model.js';
-import {compile,convertListToQX,clashToSingbox,parseNodes,mergeIni} from '../compiler.mjs';
-function config(client,template='daily'){const p=newProject();p.client=client;applyTemplate(p,template);return p.clients[client];}
-test('all six clients compile starter templates',()=>{for(const id of Object.keys(CLIENTS)){const r=compile(config(id),id);assert.deepEqual(r.errors,[],id);assert.ok(r.text.length>80);if(id==='mihomo')assert.ok(YAML.parse(r.text).dns);if(id==='singbox')assert.ok(JSON.parse(r.text).dns);}});
-test('iOS client configuration sections and DNS dialects remain separate',()=>{const loon=config('loon');loon.mitm.enabled=true;loon.mitm.hostname='*.example.com';const l=compile(loon,'loon').text;assert.match(l,/\[General\][\s\S]*ip-mode = v4-only/);assert.doesNotMatch(l,/loglevel =|ipv6 = false/);assert.match(l,/\[MITM\][\s\S]*hostname = \*\.example\.com/);const q=config('quantumultx');q.mitm.enabled=true;q.mitm.hostname='*.example.com';const x=compile(q,'quantumultx').text;assert.match(x,/\[dns\][\s\S]*server = 223\.5\.5\.5/);assert.match(x,/\[mitm\]/);const s=compile(config('surge'),'surge').text;assert.match(s,/\[General\][\s\S]*loglevel = info[\s\S]*encrypted-dns-server/);});
-test('multi-value rules preserve user order and policy',()=>{const c=config('mihomo');c.rules.push({...newRule(),name:'block',values:'ads.example.com\nmetrics.example.com',policy:'REJECT'});reorder(c.rules,1,0);const r=compile(c,'mihomo');const rules=YAML.parse(r.text).rules;assert.deepEqual(rules.slice(0,2),['DOMAIN-SUFFIX,ads.example.com,REJECT','DOMAIN-SUFFIX,metrics.example.com,REJECT']);assert.equal(rules.at(-1),'MATCH,PROXY');});
-test('sing-box typed DNS, new fakeip server and stack-free TUN',()=>{const c=config('singbox','tun');const r=compile(c,'singbox');assert.deepEqual(r.errors,[]);const j=JSON.parse(r.text);assert.equal(j.dns.servers[2].type,'fakeip');assert.equal(j.dns.servers[2].inet4_range,'198.18.0.0/15');assert.deepEqual(j.dns.rules[0].query_type,['A','AAAA']);assert.ok(j.inbounds.some(x=>x.type==='mixed'));assert.ok(j.inbounds.some(x=>x.type==='tun'&&!('stack'in x)));assert.ok(!('fakeip'in j.dns));});
-test('MRS and SRS stay client-specific, one row can reference multiple providers',()=>{const c=config('singbox');const source=n=>({path:n+'.srs',name:n+'.srs',ext:'srs',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/'+n+'.srs'});c.rules.push({...newRule(),type:'ruleset',sources:[source('one'),source('two')]});const j=compile(c,'singbox').config;assert.equal(j.route.rules.at(-1).rule_set.length,2);assert.equal(j.route.rule_set.length,2);assert.equal(compatible(source('one'),'mihomo'),false);});
-test('full configuration requires real nodes, templates exclude them',()=>{const c=config('mihomo');assert.ok(compile(c,'mihomo',{mode:'full'}).errors.length);c.nodes=[{name:'test',type:'ss',server:'192.0.2.1',port:443,cipher:'aes-128-gcm',password:'example-only'}];assert.equal(compile(c,'mihomo',{mode:'full'}).config.proxies.length,1);assert.equal(compile(c,'mihomo').config.proxies.length,0);assert.ok(!compile(c,'mihomo').text.includes('example-only'));});
-test('independent client state and persistence secret removal',()=>{const p=newProject();p.clients.mihomo.panel.secret='private';p.clients.surge.mitm.p12='private-ca';p.clients.singbox.nodes=[{tag:'private-node'}];p.subscriptions=[{url:'https://example.test/private'}];const clean=stripSecrets(p);assert.equal(clean.clients.mihomo.panel.secret,'');assert.equal(clean.clients.surge.mitm.p12,'');assert.deepEqual(clean.clients.singbox.nodes,[]);assert.equal(clean.subscriptions[0].url,'');assert.equal(p.clients.mihomo.panel.secret,'private');});
-test('reject invalid references and strategy cycles',()=>{const c=config('singbox');c.dns.final='missing';assert.ok(compile(c,'singbox').errors.length);const m=config('mihomo');m.groups[0].members=['PROXY'];assert.ok(compile(m,'mihomo').errors.some(x=>x.includes('循环')));});
-test('QX converts classical list syntax without silently dropping unsupported rules',()=>{assert.deepEqual(convertListToQX('# comment\nDOMAIN-SUFFIX,example.com\nIP-CIDR,192.0.2.0/24,no-resolve','PROXY'),['host-suffix,example.com,PROXY','ip-cidr,192.0.2.0/24,PROXY']);assert.throws(()=>convertListToQX('UNKNOWN,example.com','PROXY'));});
-test('node parser and explicit sing-box protocol adapter',()=>{const nodes=parseNodes('proxies:\n  - {name: test, type: ss, server: 192.0.2.1, port: 443, cipher: aes-128-gcm, password: sample}','mihomo');assert.equal(clashToSingbox(nodes)[0].type,'shadowsocks');assert.throws(()=>clashToSingbox([{...nodes[0],type:'unsupported'}]));});
-test('advanced JSON and YAML remain typed, obsolete TUN field is blocked',()=>{const c=config('singbox','tun');c.advanced='{"inbounds":[{"type":"tun","stack":"mixed"}]}';assert.ok(compile(c,'singbox').errors.length);const m=config('mihomo');m.advanced='mixed-port: 8000\n';assert.equal(compile(m,'mihomo').config['mixed-port'],8000);});
+import {readFile} from 'node:fs/promises';
+import {createPreset} from '../presets.mjs';
+import {compile,deepMerge,sources} from '../compiler.mjs';
+import {CLIENTS} from '../public/model.js';
+
+const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
+const resolveRules=config=>Object.fromEntries(sources(config).map(file=>[file.url,'DOMAIN-SUFFIX,example.org']));
+
+test('client catalog exposes independent FakeIP and RealIP templates without Surge',()=>{
+  assert.deepEqual(Object.keys(CLIENTS),clients);
+  for(const client of clients)for(const mode of ['fakeip','realip']){
+    const config=createPreset(client,mode);
+    assert.equal(config.templateId,mode);
+    assert.ok(config.templateName.includes(mode==='fakeip'?'FakeIP':'RealIP'));
+  }
+});
+
+test('all client templates compile with the provided default configurations',()=>{
+  for(const client of clients)for(const mode of ['fakeip','realip']){
+    const config=createPreset(client,mode);
+    const result=compile(config,client,{mode:'template',resolvedRules:resolveRules(config)});
+    assert.deepEqual(result.errors,[],client+' '+mode);
+    assert.ok(result.text.length>100,client+' '+mode);
+  }
+});
+
+test('sing-box 1.15 preserves native route and DNS rules and does not emit tun stack',async()=>{
+  const config=createPreset('singbox','fakeip');
+  const original=JSON.parse(await readFile(new URL('../public/defaults/singbox-1.15.json',import.meta.url),'utf8'));
+  const result=compile(config,'singbox',{mode:'template'});
+  assert.deepEqual(result.errors,[]);
+  const output=JSON.parse(result.text);
+  assert.equal(output.outbounds.length,original.outbounds.length);
+  assert.equal(output.route.rule_set.length,original.route.rule_set.length);
+  assert.ok(output.route.rules.some(rule=>rule.action==='sniff'));
+  assert.ok(output.route.rules.some(rule=>rule.action==='resolve'));
+  assert.equal(output.dns.rules.length,original.dns.rules.length);
+  assert.ok(output.dns.servers.some(server=>server.type==='fakeip'));
+  assert.ok(!('stack' in output.inbounds.find(inbound=>inbound.type==='tun')));
+  assert.equal(config.nativeBase.experimental.clash_api.secret,'');
+  assert.equal(config.panel.secret,'');
+  assert.ok(!('clash_api' in output.experimental));
+
+  const realip=JSON.parse(compile(createPreset('singbox','realip'),'singbox',{mode:'template'}).text);
+  assert.ok(!realip.dns.servers.some(server=>server.type==='fakeip'));
+});
+
+test('sing-box panel fields use the panel editor and only emit the current token when enabled',()=>{
+  const config=createPreset('singbox','realip');
+  assert.ok(config.panel.listen);
+  assert.ok(config.panel.ui);
+  config.panel.enabled=true;
+  config.panel.secret='qa-panel-token';
+  const result=compile(config,'singbox',{mode:'template'});
+  assert.deepEqual(result.errors,[]);
+  assert.equal(JSON.parse(result.text).experimental.clash_api.secret,'qa-panel-token');
+});
+
+test('Mihomo conversion uses its own YAML fields and preserves default groups and rules',()=>{
+  const config=createPreset('mihomo','fakeip');
+  const result=compile(config,'mihomo',{mode:'template'});
+  assert.deepEqual(result.errors,[]);
+  assert.equal(result.extension,'yaml');
+  assert.ok(result.config.dns['fake-ip-range']);
+  assert.ok(result.config['proxy-groups'].length>=20);
+  assert.ok(result.config.rules.some(rule=>rule.startsWith('RULE-SET,')));
+  assert.ok(result.config.rules.some(rule=>rule==='MATCH,'+config.final));
+});
+
+test('native JSON/YAML extensions merge into the relevant client output',()=>{
+  const mihomo=createPreset('mihomo','realip');
+  mihomo.nativeExtensions.dns='dns:\n  nameserver:\n    - https://9.9.9.9/dns-query\nprofile:\n  store-selected: true';
+  const yaml=compile(mihomo,'mihomo',{mode:'template'});
+  assert.deepEqual(yaml.errors,[]);
+  assert.deepEqual(yaml.config.dns.nameserver,['https://9.9.9.9/dns-query']);
+  assert.equal(yaml.config.profile['store-selected'],true);
+
+  const singbox=createPreset('singbox','realip');
+  singbox.nativeExtensions.dns='{"dns":{"independent_cache":true}}';
+  const json=compile(singbox,'singbox',{mode:'template'});
+  assert.deepEqual(json.errors,[]);
+  assert.equal(JSON.parse(json.text).dns.independent_cache,true);
+});
+
+test('deep merge rejects prototype-pollution keys',()=>{
+  assert.throws(()=>deepMerge({},JSON.parse('{"constructor":{"prototype":{"polluted":true}}}')),/无效字段/);
+});
