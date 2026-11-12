@@ -62,7 +62,29 @@ export const RULE_TYPES = {
   geoip: "GeoIP 国家代码",
   user_agent: "User-Agent",
   native: "客户端原生规则",
+  custom: "自定义配置",
 };
+const ruleFields = {
+  ruleset: "RULE-SET", domain: "DOMAIN", domain_suffix: "DOMAIN-SUFFIX",
+  domain_keyword: "DOMAIN-KEYWORD", ip_cidr: "IP-CIDR", port: "DST-PORT",
+  process_name: "PROCESS-NAME", network: "NETWORK", protocol: "PROTOCOL",
+  clash_mode: "MODE", geoip: "GEOIP", user_agent: "USER-AGENT", native: "native",
+};
+export function ruleTypeLabel(type, client) {
+  if (type === "custom") return "自定义 " + CLIENTS[client].ext.toUpperCase();
+  const qxFields = {domain:"host",domain_suffix:"host-suffix",domain_keyword:"host-keyword",ip_cidr:"ip-cidr / ip6-cidr",port:"dest-port",geoip:"geoip",user_agent:"user-agent",ruleset:"filter_remote"};
+  const field = client === "singbox" ? (type === "ruleset" ? "rule_set" : type)
+    : client === "quantumultx" ? qxFields[type] || ruleFields[type] : ruleFields[type];
+  return (field || type) + "（" + (RULE_TYPES[type] || type) + "）";
+}
+export function ruleTypesFor(client) {
+  const supported = ["ruleset", "domain_suffix", "domain", "domain_keyword", "ip_cidr", "port"];
+  if (["mihomo", "singbox"].includes(client)) supported.push("process_name", "network", "protocol");
+  if (client === "singbox") supported.push("clash_mode");
+  if (client !== "singbox") supported.push("geoip");
+  if (["loon", "shadowrocket", "quantumultx"].includes(client)) supported.push("user_agent");
+  return [...supported, "custom"].map(type => [type, ruleTypeLabel(type, client)]);
+}
 export const newRule = () => ({
   id: uid(),
   name: "新规则",
