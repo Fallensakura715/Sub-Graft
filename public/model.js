@@ -83,7 +83,7 @@ export function ruleTypesFor(client) {
   if (client === "singbox") supported.push("clash_mode");
   if (client !== "singbox") supported.push("geoip");
   if (["loon", "shadowrocket", "quantumultx"].includes(client)) supported.push("user_agent");
-  return [...supported, "custom"].map(type => [type, ruleTypeLabel(type, client)]);
+  return supported.map(type => [type, ruleTypeLabel(type, client)]);
 }
 export const newRule = () => ({
   id: uid(),

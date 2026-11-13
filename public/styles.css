@@ -67,6 +67,7 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .entry-controls{top:7px;height:28px;gap:3px}
 .entry-controls button{padding:3px 7px}
 .rule-index{font-size:12px}
+.custom-rule-type{padding:8px 0;color:var(--muted);font-size:12px}
 .entry-card>details>summary{cursor:grab}.entry-card>details>summary:active{cursor:grabbing}
 .rule-card.dragging{opacity:.92;box-shadow:0 12px 28px #203d6330}
 .rule-extension-entry{margin:4px 0}

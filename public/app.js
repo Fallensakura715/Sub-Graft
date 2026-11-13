@@ -726,10 +726,12 @@ function rulesView() {
           'data-id="' + r.id + '" aria-label="删除规则"',
         ) +
         '</div><div class="rule-body"><div class="fields">' +
-        field("匹配类型", "rules." + i + ".type", r.type, {
-          options: types.some(([type]) => type === r.type) ? types : [[r.type, ruleTypeLabel(r.type, project.client)], ...types],
-          rerender: true,
-        }) +
+        (r.type === "custom"
+          ? '<div class="custom-rule-type">自定义原生规则 · ' + CLIENTS[project.client].ext.toUpperCase() + '</div>'
+          : field("匹配类型", "rules." + i + ".type", r.type, {
+              options: types.some(([type]) => type === r.type) ? types : [[r.type, ruleTypeLabel(r.type, project.client)], ...types],
+              rerender: true,
+            })) +
         (r.type === "custom" ? "" : field("目标策略", "rules." + i + ".policy", r.policy, {
           options: policies(),
         })) +
@@ -760,7 +762,7 @@ function rulesView() {
             button("选择规则集", "pick-rules", "", 'data-id="' + r.id + '"') +
             "</div>"
           : '<div class="rule-values">' + (r.type === "custom"
-            ? '<label class="field"><span>自定义 ' + CLIENTS[project.client].ext.toUpperCase() + ' 规则</span>' + codeEditor(r.values, project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf", "rule", 'data-rule-index="' + i + '"', 5) + '</label>'
+            ? '<label class="field"><span>规则内容 · ' + CLIENTS[project.client].ext.toUpperCase() + '</span>' + codeEditor(r.values, project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf", "rule", 'data-rule-index="' + i + '"', 5) + '</label>'
             : field("匹配值 · 每行一个，任一命中", "rules." + i + ".values", r.values, { area: true, rows: 2 })) +
             "</div>") +
         "</div></article>",
@@ -1940,6 +1942,20 @@ function addRuleAt(
     toast("已在此插入规则集规则，请从仓库选择文件。");
   }
 }
+function chooseRuleTypeAt(index) {
+  const types = [
+    ...ruleTypesFor(project.client),
+    ["custom", "自定义原生规则 · " + CLIENTS[project.client].ext.toUpperCase()],
+  ];
+  modal(
+    "添加分流规则",
+    '<label class="field"><span>规则类型</span><select id="new-rule-type">' +
+      options(types, "domain_suffix") +
+      "</select></label>",
+    button("取消", "close-modal") +
+      button("添加规则", "confirm-add-rule", "primary", 'data-index="' + index + '"'),
+  );
+}
 function sortableItems(kind) {
   if (kind === "groups") return cfg().groups;
   if (kind === "inbound.entries") return uiEntryOrder("inboundEntries");
@@ -2021,7 +2037,7 @@ function bindDrag() {
     if (kind === "rule-add") {
       active = null;
       clearDrag();
-      addRuleAt(to);
+      chooseRuleTypeAt(to);
       return;
     }
     const { card } = active;
@@ -2223,7 +2239,7 @@ function handleChange(event) {
 async function handleClick(event) {
   const insert = event.target.closest("[data-insert-rule-button]");
   if (insert) {
-    addRuleAt(
+    chooseRuleTypeAt(
       Number(insert.closest("[data-rule-add-slot]").dataset.ruleAddSlot),
     );
     return;
@@ -2370,7 +2386,11 @@ async function handleClick(event) {
         addRuleAt(c.rules.length);
         break;
       case "insert-rule":
-        addRuleAt(i);
+        chooseRuleTypeAt(i);
+        break;
+      case "confirm-add-rule":
+        $("#modal").close();
+        addRuleAt(i, $("#new-rule-type")?.value || "domain_suffix");
         break;
       case "delete-rule":
         c.rules = c.rules.filter((r) => r.id !== el.dataset.id);

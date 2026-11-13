@@ -153,10 +153,10 @@ test('custom DNS JSON inserts objects in order and reports malformed fragments',
   assert.ok(compile(config,'singbox').errors.length);
 });
 
-test('rule choices show client field names with Chinese descriptions and custom last',()=>{
+test('rule choices show supported client field names without a custom rule option',()=>{
   for(const client of clients){
     const types=ruleTypesFor(client);
-    assert.equal(types.at(-1)[0],'custom');
+    assert.ok(!types.some(([type])=>type==='custom'));
     const domain=types.find(([type])=>type==='domain')[1];
     assert.equal(domain,(client==='singbox'?'domain':client==='quantumultx'?'host':'DOMAIN')+'（完整域名）');
     if(!['mihomo','singbox'].includes(client))assert.ok(!types.some(([type])=>type==='process_name'));
