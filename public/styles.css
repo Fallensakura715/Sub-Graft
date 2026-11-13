@@ -154,12 +154,28 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .rule-card.drop-before,.server-card.drop-before,.sortable-card.drop-before,.custom-entry-card.drop-before{transform:translateY(-4px);border-color:#326bce;box-shadow:inset 0 2px #326bce}
 .rule-card.drop-after,.server-card.drop-after,.sortable-card.drop-after,.custom-entry-card.drop-after{transform:translateY(4px);border-color:#326bce;box-shadow:inset 0 -2px #326bce}
 .rule-card.dragging,.server-card.dragging,.sortable-card.dragging,.custom-entry-card.dragging{opacity:.96;box-shadow:0 9px 20px #203d6320}
-.code-editor-wrap{position:relative;min-width:0}
-.code-editor-wrap>textarea{display:block;min-height:180px;max-height:70vh;padding:12px 14px;font:13px/1.7 Consolas,'SFMono-Regular',monospace;tab-size:2;white-space:pre;}
-.code-editor-wrap>textarea.preview-editor{min-height:480px;max-height:calc(100vh - 205px);border:0;border-radius:0;background:#fbfdff}
-.code-editor-wrap>textarea.preview-editor[readonly]{cursor:default}
-.editor-actions{display:flex;align-items:center;gap:9px;min-height:37px;padding:5px 9px;border-top:1px solid var(--line);background:#fbfcfe}
+.code-editor-wrap{position:relative;min-width:0;border:1px solid #cfdcea;border-radius:6px;overflow:hidden;background:#f9fbfe}
+.editor-surface{position:relative;display:flex;min-width:0;max-height:70vh;overflow:auto;align-items:stretch}
+.editor-gutter{position:sticky;left:0;z-index:1;display:flex;flex:0 0 43px;flex-direction:column;align-items:stretch;overflow:hidden;padding:12px 0;background:#f0f4f9;color:#8192a5;text-align:right;font:13px/1.7 Consolas,'SFMono-Regular',monospace;user-select:none}
+.editor-gutter span{display:block;height:1.7em;padding:0 9px 0 2px}
+.editor-gutter .error-line{background:#fee5e6;color:#b92f3b}
+.code-editor-wrap>textarea{display:block;flex:1;width:0;min-width:100px;min-height:180px;max-height:none;padding:12px 14px;border:0;border-radius:0;background:#f9fbfe;font:13px/1.7 Consolas,'SFMono-Regular',monospace;tab-size:2;white-space:pre;resize:both}
+.code-editor-wrap>textarea:focus{outline:0;box-shadow:inset 0 0 0 1px #80a8d1}
+.code-editor-wrap>textarea[aria-invalid=true]{box-shadow:inset 2px 0 #d94a55}
+.code-editor-wrap textarea.preview-editor{min-height:480px;max-height:none;border:0;border-radius:0;background:#fbfdff}
+.code-editor-wrap textarea.preview-editor[readonly]{cursor:default}
+.editor-actions{display:flex;align-items:center;gap:9px;min-height:30px;padding:4px 9px;border-top:1px solid var(--line);background:#fbfcfe}
 .editor-status{flex:1;min-width:0;overflow:hidden;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.editor-diagnostics{border-top:1px solid #f0d8da;background:#fff7f7}
+.editor-diagnostic{display:flex;width:100%;justify-content:flex-start;gap:12px;border:0;border-radius:0;padding:5px 10px;background:transparent;color:#a5303b;text-align:left;font:12px/1.5 Consolas,'Microsoft YaHei',monospace;white-space:normal}
+.editor-diagnostic:hover{background:#ffeded}
+.editor-diagnostic b{flex:none;font-weight:600}
+.editor-completions{position:absolute;z-index:4;left:45px;top:42px;display:flex;flex-direction:column;min-width:190px;max-width:min(340px,calc(100% - 54px));max-height:220px;overflow:auto;border:1px solid #cfdcea;border-radius:5px;background:#fff;box-shadow:0 8px 24px #203d6326}
+.editor-completions[hidden]{display:none}
+.completion-option{justify-content:flex-start;width:100%;min-height:27px;padding:4px 9px;border:0;border-radius:0;background:#fff;font:12px/1.5 Consolas,monospace}
+.completion-option[aria-selected=true],.completion-option:hover{background:#e9f2ff;color:#245ab8}
+.preview-editor-wrap{overflow:hidden}
+@media(max-width:760px){.editor-gutter{flex-basis:35px}.editor-gutter span{padding-right:6px}.code-editor-wrap>textarea{padding:10px;font-size:12px}.editor-completions{left:37px;top:37px}}
 .completion-menu{position:relative;display:inline-flex;align-items:center}
 .completion-menu>summary{padding:4px 8px;color:#496c90;font-size:12px;list-style:none}
 .completion-menu>summary::-webkit-details-marker{display:none}

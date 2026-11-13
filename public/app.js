@@ -348,19 +348,14 @@ async function installTemplate(id) {
 }
 function codeEditor(text, format, scope, attrs = "", rows = 8) {
   if (format === "preview") format = CLIENTS[project.client].ext === "yaml" ? "yaml" : CLIENTS[project.client].ext;
-  const previewLocked = scope === "preview" && !previewEditMode;
-  const examples = format === "conf"
-    ? project.client === "quantumultx"
-      ? [{ label: "远程重写源", text: "[rewrite_remote]\nhttps://example.com/rewrite.conf, tag=重写源, enabled=true" }, { label: "本地重写", text: "[rewrite_local]\n^https://example.com/old url 302 https://example.com/new" }, { label: "MITM", text: "[mitm]\nhostname = *.example.com" }]
-      : [{ label: "本地重写", text: "[" + (project.client === "loon" ? "Rewrite" : "URL Rewrite") + "]\n^https://example.com/old https://example.com/new 302" }, { label: "脚本", text: "[Script]\n" }]
-    : format === "yaml"
-      ? scope === "rule"
-        ? [{ label: "域名规则", text: "- DOMAIN-SUFFIX,example.com,DIRECT" }]
-        : [{ label: "DNS", text: "dns:\n  nameserver:\n    - https://1.1.1.1/dns-query" }, { label: "规则", text: "rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT" }, { label: "对象", text: "{}" }]
-      : scope === "rule"
-        ? [{ label: "域名规则", text: '{"domain_suffix": ["example.com"], "action": "route", "outbound": "DIRECT"}' }, { label: "拒绝", text: '{"domain_suffix": ["example.com"], "action": "reject"}' }]
-        : [{ label: "DNS", text: '"dns": {"servers": [], "rules": []}' }, { label: "路由", text: '"route": {"rules": []}' }, { label: "域名", text: '"domain_suffix": ["example.com"]' }, { label: "对象", text: "{}" }];
-  return '<div class="code-editor-wrap"><textarea class="code-editor' + (scope === "preview" ? " preview-editor" : "") + '" data-code-editor data-format="' + format + '" data-editor-scope="' + scope + '" aria-label="' + format.toUpperCase() + ' 配置编辑器" rows="' + rows + '" ' + (previewLocked ? "readonly " : "") + attrs + '>' + esc(text) + '</textarea>' + (previewLocked ? "" : '<div class="editor-actions"><span class="editor-status" data-editor-status>待检查</span><button type="button" class="small" data-action="check-editor">检查格式</button><details class="completion-menu"><summary title="插入常用格式提示">补全</summary><div class="completion-items">' + examples.map(item => button(esc(item.label), "insert-completion", "small", 'data-insert-text="' + esc(item.text) + '"')).join("") + '</div></details></div>') + '</div>';
+  const previewLocked = scope === "preview" && !previewEditMode,
+    previewScope = scope === "preview";
+  const lineCount = String(text || "").split(/\r?\n/).length;
+  return '<div class="code-editor-wrap"><div class="editor-surface"><div class="editor-gutter" data-editor-gutter aria-hidden="true">' +
+    Array.from({ length: lineCount }, (_, index) => '<span>' + (index + 1) + '</span>').join("") +
+    '</div><textarea class="code-editor' + (previewScope ? " preview-editor" : "") + '" data-code-editor data-format="' + format + '" data-editor-scope="' + scope + '" aria-label="' + format.toUpperCase() + ' 配置编辑器" rows="' + rows + '" wrap="off" spellcheck="false" ' + (previewLocked ? "readonly " : "") + attrs + '>' + esc(text) + '</textarea>' +
+    (previewLocked ? "" : '<div class="editor-completions" data-editor-completions role="listbox" hidden></div>') +
+    '</div>' + (previewLocked ? "" : '<div class="editor-actions"><span class="editor-status" data-editor-status>自动检查</span></div><div class="editor-diagnostics" data-editor-diagnostics hidden></div>') + '</div>';
 }
 function nativeExtensionPanel(key, title) {
   const c = cfg(),
@@ -1723,6 +1718,8 @@ function modal(title, body, footer) {
     footer +
     "</div>";
   if (!el.open) el.showModal();
+  el.onkeydown = handleEditorKeydown;
+  bindCodeEditors();
 }
 function download(name, text, type = "text/plain") {
   const url = URL.createObjectURL(
@@ -1906,6 +1903,128 @@ function updatePreview() {
       ),
     ].join("");
 }
+const completionFields = {
+  root: ["log", "dns", "ntp", "certificate", "tls", "inbounds", "outbounds", "route", "experimental"],
+  "node-import": ["type", "tag", "name", "server", "server_port", "port", "method", "password", "uuid", "tls", "transport", "network", "alterId", "cipher"],
+  dns: ["servers", "rules", "final", "strategy", "independent_cache", "reverse_mapping", "disable_expire", "fakeip"],
+  route: ["rules", "rule_set", "final", "auto_detect_interface", "default_domain_resolver", "rule_set_download_detour"],
+  rules: ["domain", "domain_suffix", "domain_keyword", "ip_cidr", "port", "network", "protocol", "rule_set", "action", "outbound", "server", "invert"],
+  inbounds: ["type", "tag", "listen", "listen_port", "address", "auto_route", "strict_route", "stack", "mtu", "sniff", "sniff_override_destination", "tls"],
+  outbounds: ["type", "tag", "server", "server_port", "detour", "domain_resolver", "bind_interface", "bind_address", "tls", "interrupt_exist_connections"],
+};
+function editorContext(text, position) {
+  const stack = [];
+  let pendingKey = null;
+  for (let i = 0; i < position; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1, escaped = false;
+      for (; end < position; end++) {
+        if (escaped) escaped = false;
+        else if (text[end] === "\\") escaped = true;
+        else if (text[end] === '"') break;
+      }
+      if (end < position) {
+        let next = end + 1;
+        while (/\s/.test(text[next] || "") && next < position) next++;
+        pendingKey = text[next] === ":" ? text.slice(i + 1, end) : null;
+        i = end;
+        continue;
+      }
+    }
+    if (ch === "{" || ch === "[") { stack.push(pendingKey); pendingKey = null; }
+    else if (ch === "}" || ch === "]") { stack.pop(); pendingKey = null; }
+    else if (ch === ",") pendingKey = null;
+    else if (!/\s|:/.test(ch)) pendingKey = null;
+  }
+  return stack.filter(Boolean).at(-1) || "root";
+}
+function editorCompletionRange(editor) {
+  const text = editor.value, position = editor.selectionStart;
+  const before = text.slice(0, position), boundary = Math.max(before.lastIndexOf("{"), before.lastIndexOf(","));
+  const segment = before.slice(boundary + 1), spaces = segment.match(/^\s*/)[0].length, key = segment.slice(spaces);
+  if (key.includes(":")) return null;
+  if (key.startsWith('"')) return { start: boundary + 1 + spaces, end: position, quoted: true };
+  if (/^[\w-]*$/.test(key)) return { start: boundary + 1 + spaces, end: position, quoted: false };
+  return null;
+}
+function openEditorCompletions(editor) {
+  const menu = editor.closest(".code-editor-wrap")?.querySelector("[data-editor-completions]");
+  if (!menu || editor.readOnly || editor.dataset.format !== "json") return;
+  const range = editorCompletionRange(editor);
+  if (!range) { menu.hidden = true; return; }
+  const scope = editor.dataset.editorScope;
+  const context = scope === "node-import" ? "node-import" : scope === "dns-rule" || scope === "rule" ? "rules" : editorContext(editor.value, editor.selectionStart);
+  const fields = completionFields[context] || (context === "experimental" ? ["cache_file", "clash_api", "v2ray_api", "debug"] : completionFields.root);
+  const partial = editor.value.slice(range.start + (range.quoted ? 1 : 0), range.end).toLowerCase();
+  const menuItems = fields.filter(name => name.toLowerCase().startsWith(partial));
+  menu.innerHTML = menuItems.map((name, index) => '<button type="button" class="completion-option" role="option" aria-selected="' + (!index) + '" data-action="insert-field-completion" data-field="' + esc(name) + '">' + esc(name) + '</button>').join("");
+  menu.hidden = !menuItems.length;
+  editor.dataset.completionIndex = "0";
+}
+function insertFieldCompletion(editor, name) {
+  const range = editorCompletionRange(editor);
+  if (!range) return;
+  let end = range.end;
+  if (range.quoted && editor.value[end] === '"') end++;
+  const insertion = range.quoted || editor.dataset.format === "json" ? '"' + name + '": ' : name + ": ";
+  editor.closest(".code-editor-wrap").querySelector("[data-editor-completions]").hidden = true;
+  editor.focus();
+  editor.setRangeText(insertion, range.start, end, "end");
+  editor.dispatchEvent(new Event("input", { bubbles: true }));
+}
+function editorDiagnostic(message, text) {
+  const yaml = message.match(/line\s+(\d+),?\s+column\s+(\d+)/i);
+  const json = message.match(/position\s+(\d+)(?:\s+\(line\s+(\d+)\s+column\s+(\d+)\))?/i);
+  let line = yaml ? Number(yaml[1]) : json?.[2] ? Number(json[2]) : 0;
+  let column = yaml ? Number(yaml[2]) : json?.[3] ? Number(json[3]) : 0;
+  let rawOffset = json ? Number(json[1]) : null;
+  if (json && !line) {
+    const prefix = text.slice(0, rawOffset).split(/\r?\n/);
+    line = prefix.length;
+    column = prefix.at(-1).length + 1;
+  }
+  if (!line && /unexpected end of json|unterminated/i.test(message)) rawOffset = text.length;
+  if (!line && rawOffset === null) {
+    const token = message.match(/unexpected token ['"](.+?)['"]/i)?.[1];
+    if (token) rawOffset = text.indexOf(token);
+  }
+  if (!line && rawOffset !== null && rawOffset >= 0) {
+    const prefix = text.slice(0, rawOffset).split(/\r?\n/);
+    line = prefix.length;
+    column = prefix.at(-1).length + 1;
+  }
+  const parts = text.split(/\r?\n/);
+  const offset = line ? parts.slice(0, line - 1).reduce((sum, part) => sum + part.length + 1, 0) + Math.max(0, column - 1) : 0;
+  return { message, line, column, offset };
+}
+function updateEditorGutter(editor) {
+  const gutter = editor.closest(".editor-surface")?.querySelector("[data-editor-gutter]");
+  if (!gutter) return;
+  const count = editor.value.split(/\r?\n/).length;
+  const errorLines = new Set((editor.editorDiagnostics || []).filter(item => item.line).map(item => item.line));
+  gutter.innerHTML = Array.from({ length: count }, (_, index) => '<span class="' + (errorLines.has(index + 1) ? "error-line" : "") + '">' + (index + 1) + "</span>").join("");
+  gutter.scrollTop = editor.scrollTop;
+}
+function setEditorDiagnostics(editor, errors, success = "格式有效") {
+  const wrapper = editor.closest(".code-editor-wrap"), list = wrapper?.querySelector("[data-editor-diagnostics]"), status = wrapper?.querySelector("[data-editor-status]");
+  editor.editorDiagnostics = errors.map(message => editorDiagnostic(message, editor.value));
+  editor.toggleAttribute("aria-invalid", errors.length > 0);
+  if (status) status.textContent = errors.length ? editor.editorDiagnostics[0].message : success;
+  if (list) {
+    list.innerHTML = editor.editorDiagnostics.map(item => '<button type="button" class="editor-diagnostic" data-action="focus-editor-diagnostic" data-offset="' + item.offset + '"><b>' + (item.line ? "第 " + item.line + " 行" + (item.column ? " · 第 " + item.column + " 列" : "") : "格式错误") + '</b><span>' + esc(item.message) + '</span></button>').join("");
+    list.hidden = errors.length === 0;
+  }
+  updateEditorGutter(editor);
+}
+function bindCodeEditors() {
+  document.querySelectorAll("[data-code-editor]").forEach(editor => {
+    if (editor.dataset.editorBound) return;
+    editor.dataset.editorBound = "true";
+    editor.addEventListener("scroll", () => updateEditorGutter(editor));
+    if (!editor.readOnly) checkEditor(editor, { compilePreview: editor.dataset.editorScope === "preview" });
+  });
+}
 function checkEditor(editor, { compilePreview = false } = {}) {
   if (!editor) return;
   const scope = editor.dataset.editorScope,
@@ -1913,22 +2032,22 @@ function checkEditor(editor, { compilePreview = false } = {}) {
     text = editor.value,
     previous = editorValidationTimers.get(editor);
   clearTimeout(previous);
+  if (status) status.textContent = "检查中…";
   const timer = setTimeout(async () => {
     if (!editor.isConnected || editor.value !== text) return;
-    if (status) status.textContent = "检查中…";
     try {
       if (compilePreview && scope === "preview") {
         const result = await api("/api/compile", { client: project.client, config: clone(cfg()), mode: compileResult?.mode || "template", configText: text });
         if (editor.value !== text || !editor.isConnected) return;
         previewVerified = result.errors.length ? "" : text;
-        if (status) status.textContent = result.errors.length ? result.errors[0] : "配置有效";
+        setEditorDiagnostics(editor, result.errors, "配置有效");
       } else {
         const result = await api("/api/validate-editor", { client: project.client, scope, text });
         if (editor.value !== text || !editor.isConnected) return;
-        if (status) status.textContent = result.errors.length ? result.errors[0] : "格式有效";
+        setEditorDiagnostics(editor, result.errors);
       }
     } catch (error) {
-      if (status) status.textContent = error.message;
+      if (editor.isConnected && editor.value === text) setEditorDiagnostics(editor, [error.message]);
     }
   }, 280);
   editorValidationTimers.set(editor, timer);
@@ -1936,37 +2055,39 @@ function checkEditor(editor, { compilePreview = false } = {}) {
 function handleEditorKeydown(event) {
   const editor = event.target;
   if (!editor.matches("[data-code-editor]")) return;
+  const menu = editor.closest(".code-editor-wrap")?.querySelector("[data-editor-completions]");
+  if (event.ctrlKey && event.code === "Space") { event.preventDefault(); openEditorCompletions(editor); return; }
+  if (!menu?.hidden) {
+    const items = [...menu.querySelectorAll("[data-field]")];
+    let index = Number(editor.dataset.completionIndex || 0);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      index = (index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+      editor.dataset.completionIndex = String(index);
+      items.forEach((item, position) => item.setAttribute("aria-selected", position === index));
+      return;
+    }
+    if (event.key === "Enter" && items.length) { event.preventDefault(); insertFieldCompletion(editor, items[index].dataset.field); return; }
+    if (event.key === "Escape") { menu.hidden = true; return; }
+  }
   const pairs = { "{": "}", "[": "]", "(": ")", '"': '"' };
   const close = pairs[event.key];
   if (editor.readOnly || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
   const start = editor.selectionStart, end = editor.selectionEnd;
   if (event.key === "Backspace" && start === end && pairs[editor.value[start - 1]] && pairs[editor.value[start - 1]] === editor.value[start]) {
-    event.preventDefault();
-    editor.setRangeText("", start - 1, start + 1, "end");
-    editor.dispatchEvent(new Event("input", { bubbles: true }));
-    return;
+    event.preventDefault(); editor.setRangeText("", start - 1, start + 1, "end"); editor.dispatchEvent(new Event("input", { bubbles: true })); return;
   }
-  if (event.key === "Tab") {
-    event.preventDefault(); editor.setRangeText("  ", start, end, "end");
-    editor.dispatchEvent(new Event("input", { bubbles: true })); return;
-  }
-  if (["}", "]", ")"].includes(event.key) && editor.value[start] === event.key && start === end) {
-    event.preventDefault(); editor.setSelectionRange(start + 1, start + 1); return;
-  }
-  if (event.key === '"' && editor.value[start] === '"' && start === end) {
-    event.preventDefault(); editor.setSelectionRange(start + 1, start + 1); return;
-  }
+  if (event.key === "Tab") { event.preventDefault(); editor.setRangeText("  ", start, end, "end"); editor.dispatchEvent(new Event("input", { bubbles: true })); return; }
+  if (["}", "]", ")"].includes(event.key) && editor.value[start] === event.key && start === end) { event.preventDefault(); editor.setSelectionRange(start + 1, start + 1); return; }
+  if (event.key === '"' && editor.value[start] === '"' && start === end) { event.preventDefault(); editor.setSelectionRange(start + 1, start + 1); openEditorCompletions(editor); return; }
   if (!close) return;
   event.preventDefault();
   const selected = editor.value.slice(start, end);
   editor.setRangeText(event.key + selected + close, start, end, "end");
   if (start === end) editor.setSelectionRange(start + 1, start + 1);
   else editor.setSelectionRange(start + 1, end + 1);
-  if (event.key === "{" || event.key === "[") {
-    const menu = editor.closest(".code-editor-wrap")?.querySelector(".completion-menu");
-    if (menu) menu.open = true;
-  }
   editor.dispatchEvent(new Event("input", { bubbles: true }));
+  if (event.key === "{" || event.key === '"') openEditorCompletions(editor);
 }
 async function loadRepo() {
   repoBusy = true;
@@ -2136,6 +2257,9 @@ function bindDrag() {
 function handleInput(event) {
   const el = event.target;
   if (el.matches("[data-code-editor]")) {
+    updateEditorGutter(el);
+    const completionMenu = el.closest(".code-editor-wrap")?.querySelector("[data-editor-completions]");
+    if (completionMenu && !completionMenu.hidden) openEditorCompletions(el);
     if (el.dataset.editorScope === "preview") {
       previewDraft = el.value;
       previewEdited = true;
@@ -2155,7 +2279,7 @@ function handleInput(event) {
       bindValue(el);
       save();
     }
-    checkEditor(el);
+    checkEditor(el, { compilePreview: el.dataset.editorScope === "preview" });
     return;
   }
   if (el.hasAttribute("data-extension-name")) {
@@ -2378,9 +2502,20 @@ async function handleClick(event) {
       case "mitm-tab":
         c.mitmTab = el.dataset.tab; save(); render();
         break;
-      case "check-editor": {
+      case "focus-editor-diagnostic": {
+        const editor = el.closest(".code-editor-wrap")?.querySelector("[data-code-editor]"),
+          offset = Number(el.dataset.offset);
+        if (editor) {
+          editor.focus();
+          editor.setSelectionRange(offset, offset);
+          const line = editor.value.slice(0, offset).split(/\r?\n/).length;
+          editor.scrollTop = (line - 1) * parseFloat(getComputedStyle(editor).lineHeight || "20");
+        }
+        break;
+      }
+      case "insert-field-completion": {
         const editor = el.closest(".code-editor-wrap")?.querySelector("[data-code-editor]");
-        checkEditor(editor, { compilePreview: editor?.dataset.editorScope === "preview" });
+        if (editor) insertFieldCompletion(editor, el.dataset.field);
         break;
       }
       case "begin-preview-edit":
@@ -2421,16 +2556,6 @@ async function handleClick(event) {
         render();
         updatePreview();
         toast("配置修改已保存。");
-        break;
-      }
-      case "insert-completion": {
-        const editor = el.closest(".code-editor-wrap")?.querySelector("[data-code-editor]");
-        if (editor) {
-          const start = editor.selectionStart, end = editor.selectionEnd;
-          editor.setRangeText(el.dataset.insertText, start, end, "end");
-          editor.focus();
-          editor.dispatchEvent(new Event("input", { bubbles: true }));
-        }
         break;
       }
       case "close-modal":
@@ -2786,18 +2911,24 @@ async function handleClick(event) {
         break;
       }
       case "import-nodes":
+        {
+        const format = project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf";
         modal(
           "导入 " + CLIENTS[project.client].name + " 节点",
-          '<textarea id="node-source" class="code-editor" aria-label="原生节点配置" placeholder="粘贴当前客户端原生配置或节点列表"></textarea><div class="row">' +
+          codeEditor("", format, "node-import", 'id="node-source" placeholder="粘贴当前客户端原生配置或节点列表"', 14) + '<div class="row">' +
             button("选择文件", "node-file") +
             "</div>",
           button("取消", "close-modal") +
             button("解析并导入", "parse-nodes", "primary"),
         );
+        }
         break;
       case "node-file": {
         const text = await readUpload(".yaml,.yml,.json,.conf,.txt");
-        if (text !== null) $("#node-source").value = text;
+        if (text !== null) {
+          $("#node-source").value = text;
+          $("#node-source").dispatchEvent(new Event("input", { bubbles: true }));
+        }
         break;
       }
       case "parse-nodes": {
@@ -2993,6 +3124,7 @@ const studioApp = createApp({
   setup() {
     onUpdated(() => {
       collapseEntryEditors();
+      bindCodeEditors();
       bindDrag();
       renderInspector();
     });
