@@ -404,6 +404,7 @@ export function stripSecrets(project) {
     c.nodes = [];
     c.nodeWarnings = [];
     c.advanced = "";
+    c.sectionOverrides = {};
     if (c.nativeExtensions)
       for (const key of Object.keys(c.nativeExtensions))
         c.nativeExtensions[key] = "";

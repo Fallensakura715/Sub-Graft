@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
 import YAML from 'yaml';
-import {compile,parseIni,parseNodes,clashToSingbox,sources,validateConfigText,validateConf,customRules} from './compiler.mjs';
+import {compile,extractConfigSection,validateConfigSection,parseIni,parseNodes,clashToSingbox,sources,validateConfigText,validateConf,customRules} from './compiler.mjs';
 import {listRepository} from './repositories.mjs';
 import {REPOS,CLIENTS} from './public/model.js';
 import {createPreset,userDefaultSummary} from './presets.mjs';
@@ -42,6 +42,10 @@ async function compileRequest(data){
   if(!result.errors.length)result.text=String(data.configText).trimEnd()+'\n';
  }
  return result;
+}
+async function compileSectionRequest(data){
+ const result=await compileRequest({...data,mode:data.config?.nodes?.length?'full':'template'});
+ return extractConfigSection(result,data.client,String(data.section||''));
 }
 async function convert(data){
  if(!CLIENTS[data.client])throw Error('未知客户端');
@@ -87,7 +91,8 @@ export function createServer({publishedPath=path.join(root,'.runtime','published
      if(url.pathname==='/api/validate-editor'){
       if(!CLIENTS[data.client])throw Error('未知客户端');
       let errors=[];
-      if(data.scope==='rule'){
+      if(data.scope==='section-preview')errors=validateConfigSection(data.client,String(data.section||''),String(data.text||'')).errors;
+      else if(data.scope==='rule'){
        try{customRules({name:'自定义配置',values:String(data.text||'')},data.client);}catch(error){errors=[error.message];}
       }else if(data.scope==='dns-rule'){
        try{const value=JSON.parse(String(data.text||''));if(!(Array.isArray(value)?value.every(item=>item&&typeof item==='object'&&!Array.isArray(item)):value&&typeof value==='object'&&!Array.isArray(value)))throw Error('JSON DNS 规则须为对象或对象数组');}catch(error){errors=[error.message];}
@@ -98,6 +103,7 @@ export function createServer({publishedPath=path.join(root,'.runtime','published
       return json(res,200,{errors});
      }
      if(url.pathname==='/api/compile')return json(res,200,await compileRequest(data));
+     if(url.pathname==='/api/compile-section')return json(res,200,await compileSectionRequest(data));
      if(url.pathname==='/api/convert')return json(res,200,await convert(data));
      if(url.pathname==='/api/parse-nodes')return json(res,200,{nodes:parseNodes(data.text,data.client),warnings:[]});
      if(url.pathname==='/api/backend-check'){const backend=new URL(data.backend);backend.pathname=backend.pathname.replace(/\/$/,'')+'/version';return json(res,200,{version:(await fetchText(backend)).slice(0,300)});}

@@ -53,6 +53,33 @@ test('default-template API serves FakeIP and RealIP presets for every supported 
   }finally{await close(app);}
 });
 
+test('section preview compiles the full template then returns only the selected native section',async()=>{
+  const app=createServer(),url=await listen(app),singbox=createPreset('singbox','fakeip'),mihomo=createPreset('mihomo','realip');
+  try{
+    const dns=await (await post(url+'/api/compile-section',{client:'singbox',config:singbox,section:'dns'})).json();
+    const rules=await (await post(url+'/api/compile-section',{client:'singbox',config:singbox,section:'rules'})).json();
+    const groups=await (await post(url+'/api/compile-section',{client:'mihomo',config:mihomo,section:'groups'})).json();
+    assert.deepEqual(dns.errors,[]);
+    assert.ok(JSON.parse(dns.text).dns.servers.length>0);
+    assert.equal('route' in JSON.parse(dns.text),false);
+    assert.deepEqual(rules.errors,[]);
+    assert.ok(JSON.parse(rules.text).route.rules.length>0);
+    assert.deepEqual(groups.errors,[]);
+    assert.match(groups.text,/proxy-groups:/);
+    assert.doesNotMatch(groups.text,/^dns:/m);
+    singbox.nodes=[{type:'shadowsocks',tag:'section-node',server:'192.0.2.8',server_port:443,method:'aes-128-gcm',password:'fixture'}];
+    const outbounds=await (await post(url+'/api/compile-section',{client:'singbox',config:singbox,section:'groups'})).json();
+    assert.ok(JSON.parse(outbounds.text).outbounds.some(item=>item.tag==='section-node'));
+    for(const [text,valid] of [['{"dns":{"servers":[]}}',true],['{"dns": [}',false],['{"route":{}}',false]]){
+      const checked=await (await post(url+'/api/validate-editor',{client:'singbox',scope:'section-preview',section:'dns',text})).json();
+      assert.equal(checked.errors.length===0,valid);
+    }
+    singbox.sectionOverrides={dns:'{"dns":{"servers":[],"final":"section-dns"}}'};
+    const saved=await (await post(url+'/api/compile',{client:'singbox',config:singbox,mode:'full'})).json();
+    assert.equal(JSON.parse(saved.text).dns.final,'section-dns');
+  }finally{await close(app);}
+});
+
 test('rule source fetching rejects unconfigured external repositories',async()=>{
   const app=createServer(),url=await listen(app),config=createPreset('quantumultx','realip');
   config.rules.push({...newRule(),type:'ruleset',name:'outside',policy:config.final,sources:[{tag:'outside',name:'outside',path:'outside.list',ext:'list',url:'https://example.com/outside.list'}]});

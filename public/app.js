@@ -133,7 +133,14 @@ let page = "templates",
   previewEditMode = false,
   previewBaseline = "",
   previewEditBaselineEdited = false,
-  previewVerified = "";
+  previewVerified = "",
+  previewKind = "full",
+  previewSection = "",
+  sectionReturnPage = "templates",
+  sectionPreviewResult = null,
+  sectionDraft = "",
+  sectionBaseline = "",
+  sectionEditMode = false;
 const cfg = () => project.clients[project.client];
 const button = (label, action, cls = "", attrs = "") =>
   '<button type="button" class="' +
@@ -348,7 +355,7 @@ async function installTemplate(id) {
 }
 function codeEditor(text, format, scope, attrs = "", rows = 8) {
   if (format === "preview") format = CLIENTS[project.client].ext === "yaml" ? "yaml" : CLIENTS[project.client].ext;
-  const previewLocked = scope === "preview" && !previewEditMode,
+  const previewLocked = (scope === "preview" && !previewEditMode) || (scope === "section-preview" && !sectionEditMode),
     previewScope = scope === "preview";
   const lineCount = String(text || "").split(/\r?\n/).length;
   return '<div class="code-editor-wrap"><div class="editor-surface"><div class="editor-gutter" data-editor-gutter aria-hidden="true">' +
@@ -379,7 +386,7 @@ function scheduleCompile() {
   clearTimeout(compileTimer);
   compileResult = null;
   compileSeq++;
-  if (page === "preview" && !previewEdited)
+  if (page === "preview" && previewKind === "full" && !previewEdited)
     compileTimer = setTimeout(() => generatePreview("template", false), 600);
   else renderInspector();
 }
@@ -566,12 +573,17 @@ function currentSectionSummary() {
       if (c.mitmTab === "certificate") return ["CA 配置", c.mitm.enabled ? "HTTPS 解密已启用" : "HTTPS 解密未启用"];
       return ["重写与本地配置", show(["远程重写 " + (c.nativeExtensionEntries.mitm?.length || 0) + " 段", c.mitm.rewrite, c.mitm.script])];
     case "preview":
-      return ["配置预览", compileResult ? compileResult.errors?.[0] || (previewDirty ? "有未保存编辑" : compileResult.mode === "full" ? "完整配置已生成" : "模板预览已生成") : "尚未生成配置"];
+      return previewKind === "section"
+        ? [sectionName(previewSection), cfg().sectionOverrides?.[previewSection] !== undefined ? "已应用编辑配置" : sectionPreviewResult?.errors?.[0] || "已包含当前模板配置"]
+        : ["配置预览", compileResult ? compileResult.errors?.[0] || (previewDirty ? "有未保存编辑" : compileResult.mode === "full" ? "完整配置已生成" : "模板预览已生成") : "尚未生成配置"];
     case "settings":
       return ["项目设置", show([project.name, project.backend])];
     default:
       return ["当前部分", c.templateName];
   }
+}
+function sectionName(section) {
+  return ({ templates: "订阅与配置", subscriptions: "订阅与配置", rules: "分流规则", dns: "DNS", groups: "策略组", inbounds: "TUN / 入站", panel: "面板与 API", mitm: "MITM 与重写", settings: "项目设置" })[section] || "当前部分";
 }
 function renderInspector() {
   const el = $("#inspector");
@@ -615,7 +627,7 @@ function renderInspector() {
             c.final,
     ) +
     '</pre><div class="inspector-actions">' +
-    button("查看生成配置", "preview-page", "full") +
+    button(page === "preview" && previewKind === "section" ? "返回本部分" : page === "preview" ? "重新生成完整配置" : "查看本部分配置", page === "preview" && previewKind === "section" ? "back-section" : page === "preview" ? "preview-page" : "preview-section", "full") +
     '<p class="sensitive">Token、证书和节点凭据仅保留在当前页面内存中。含凭据的高级配置也不自动保存。</p></div></div><div class="current-summary"><span>' +
     esc(sectionName) +
     '</span><p>' +
@@ -1616,6 +1628,7 @@ function subscriptionsView(embedded = false) {
   );
 }
 function previewView() {
+  if (previewKind === "section") return sectionPreviewView();
   const c = cfg(),
     pull = currentPullUrl(),
     base = project.publicBaseUrl || location.origin,
@@ -1673,6 +1686,29 @@ function previewView() {
             '</p>' + codeEditor(c.advanced, project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf", "fragment", 'data-bind="advanced"', 10),
         ),
     )
+  );
+}
+function sectionPreviewView() {
+  const format = CLIENTS[project.client].ext,
+    overridden = cfg().sectionOverrides?.[previewSection] !== undefined,
+    editingActions = sectionEditMode
+      ? button("取消", "cancel-section-edit", "small") + button("保存", "save-section-edit", "small primary")
+      : button("编辑", "begin-section-edit", "small", sectionPreviewResult?.errors?.length || !sectionDraft ? "disabled" : "") +
+        button("复制", "copy-section", "small", sectionDraft ? "" : "disabled") +
+        button(icon("download") + "下载", "download-section", "small", sectionDraft ? "" : "disabled");
+  return heading(
+    "本部分生成配置",
+    sectionName(previewSection) + " · 已包含当前模板配置",
+    (overridden ? button("恢复表单配置", "reset-section", "", sectionEditMode ? "disabled" : "") : "") + button("重新生成", "refresh-section", "", sectionEditMode ? "disabled" : ""),
+  ) + withInspector(
+    '<section class="panel"><div class="panel-head"><h2>' + CLIENTS[project.client].name + " · " + esc(sectionName(previewSection)) +
+    '</h2><div class="row">' + editingActions + '</div></div>' +
+    (sectionPreviewResult?.errors?.length ? '<div class="panel-body">' + sectionPreviewResult.errors.map(message => '<div class="hint error">' + esc(message) + '</div>').join("") + '</div>' : "") +
+    (sectionPreviewResult?.warnings?.length ? '<div class="panel-body">' + sectionPreviewResult.warnings.map(message => '<div class="hint warn">' + esc(message) + '</div>').join("") + '</div>' : "") +
+    '<div class="panel-body section-code-body">' + (sectionDraft ? "" : '<div class="empty">当前客户端没有此部分的原生配置。</div>') +
+    codeEditor(sectionDraft, format, "section-preview", 'id="config-section-preview" placeholder="本部分暂无生成配置。"', 20) +
+    (sectionEditMode || overridden ? '<p class="section-note">保存后应用到本次会话的生成配置。可用“恢复表单配置”取消本部分的直接编辑。</p>' : "") +
+    '</div></section>',
   );
 }
 function settingsView() {
@@ -1887,6 +1923,29 @@ async function generatePreview(mode = "template", notify = true) {
     compileBusy = false;
   }
 }
+async function generateSectionPreview(section) {
+  const client = project.client,
+    seq = ++compileSeq;
+  sectionEditMode = false;
+  sectionPreviewResult = { errors: [], warnings: [], text: "" };
+  sectionDraft = "";
+  render();
+  try {
+    const result = await api("/api/compile-section", { client, config: clone(cfg()), section });
+    if (seq !== compileSeq || client !== project.client || previewSection !== section) return null;
+    sectionPreviewResult = result;
+    sectionDraft = result.text ?? "";
+    sectionBaseline = sectionDraft;
+    render();
+    return result;
+  } catch (error) {
+    if (seq !== compileSeq) return null;
+    sectionPreviewResult = { errors: [error.message], warnings: [], text: "" };
+    sectionDraft = "";
+    render();
+    return sectionPreviewResult;
+  }
+}
 function updatePreview() {
   const el = $("#config-preview"),
     msg = $("#compile-messages");
@@ -2042,7 +2101,7 @@ function checkEditor(editor, { compilePreview = false } = {}) {
         previewVerified = result.errors.length ? "" : text;
         setEditorDiagnostics(editor, result.errors, "配置有效");
       } else {
-        const result = await api("/api/validate-editor", { client: project.client, scope, text });
+        const result = await api("/api/validate-editor", { client: project.client, scope, text, ...(scope === "section-preview" ? { section: previewSection } : {}) });
         if (editor.value !== text || !editor.isConnected) return;
         setEditorDiagnostics(editor, result.errors);
       }
@@ -2267,6 +2326,8 @@ function handleInput(event) {
       previewVerified = "";
       compileSeq++;
       clearTimeout(compileTimer);
+    } else if (el.dataset.editorScope === "section-preview") {
+      sectionDraft = el.value;
     } else if (el.dataset.extensionKey) {
       const entry = cfg().nativeExtensionEntries[el.dataset.extensionKey]?.find(item => item.id === el.dataset.extensionId);
       if (entry) entry.values = el.value;
@@ -2380,6 +2441,8 @@ function handleChange(event) {
   }
   if (el.id === "client-select") {
     project.client = el.value;
+    previewKind = "full";
+    sectionEditMode = false;
     page = cfg().templateId && availableNavItems().some(([id]) => id === page) ? page : "templates";
     repoError = "";
     compileResult = null;
@@ -2442,7 +2505,9 @@ async function handleClick(event) {
   }
   const nav = event.target.closest("[data-page]");
   if (nav) {
+    if (sectionEditMode) { toast("请先保存或取消分区配置编辑。"); return; }
     page = nav.dataset.page;
+    if (page === "preview") previewKind = "full";
     render();
     if (page === "preview") {
       if (previewEdited) updatePreview();
@@ -2946,10 +3011,73 @@ async function handleClick(event) {
       }
       case "preview-page":
       case "preview-template":
+        previewKind = "full";
         await generatePreview("template");
         break;
       case "preview-full":
+        previewKind = "full";
         await generatePreview("full");
+        break;
+      case "preview-section":
+        sectionReturnPage = page;
+        previewSection = page;
+        previewKind = "section";
+        page = "preview";
+        await generateSectionPreview(previewSection);
+        break;
+      case "back-section":
+        if (sectionEditMode) throw Error("请先保存或取消分区配置编辑");
+        page = sectionReturnPage;
+        render();
+        break;
+      case "refresh-section":
+        await generateSectionPreview(previewSection);
+        toast("已重新生成本部分配置。");
+        break;
+      case "reset-section":
+        delete cfg().sectionOverrides?.[previewSection];
+        save();
+        await generateSectionPreview(previewSection);
+        toast("已恢复表单配置。");
+        break;
+      case "begin-section-edit":
+        sectionBaseline = sectionDraft;
+        sectionEditMode = true;
+        render();
+        break;
+      case "cancel-section-edit":
+        sectionDraft = sectionBaseline;
+        sectionEditMode = false;
+        render();
+        toast("已取消本次修改。");
+        break;
+      case "save-section-edit": {
+        const editor = $("#config-section-preview"),
+          result = await api("/api/validate-editor", { client: project.client, scope: "section-preview", section: previewSection, text: editor?.value ?? sectionDraft });
+        if (result.errors.length) {
+          if (editor) setEditorDiagnostics(editor, result.errors);
+          toast("配置检查失败，请修正后再保存。");
+          break;
+        }
+        sectionDraft = editor?.value ?? sectionDraft;
+        sectionBaseline = sectionDraft;
+        (cfg().sectionOverrides ??= {})[previewSection] = sectionDraft;
+        sectionEditMode = false;
+        previewEdited = false;
+        compileResult = null;
+        save();
+        render();
+        toast("本部分配置修改已保存。");
+        break;
+      }
+      case "copy-section":
+        if (!sectionDraft) throw Error("本部分没有可复制的配置");
+        await navigator.clipboard.writeText(sectionDraft);
+        toast("本部分配置已复制。");
+        break;
+      case "download-section":
+        if (!sectionDraft) throw Error("本部分没有可下载的配置");
+        download(project.client + "-" + previewSection + "." + CLIENTS[project.client].ext, sectionDraft, CLIENTS[project.client].ext === "json" ? "application/json" : "text/plain");
         break;
       case "publish-config": {
         if (previewEditMode) throw Error("请先保存或取消预览编辑");

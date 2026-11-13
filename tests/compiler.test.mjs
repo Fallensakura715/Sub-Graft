@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createPreset} from '../presets.mjs';
-import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni} from '../compiler.mjs';
+import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni,extractConfigSection} from '../compiler.mjs';
 import {CLIENTS,defaultClient,newProject,newRule,ruleTypesFor,validateProject,prepareMitmEntries,stripSecrets} from '../public/model.js';
 import {normalizeList} from '../rule-adapter.mjs';
 
@@ -195,6 +195,65 @@ test('editable client configurations and native fragments reject malformed forma
   assert.deepEqual(validateConfigText('loon','[Rewrite]\n^https://example.com/old 302').errors,[]);
   assert.ok(validateConfigText('loon','rewrite_local =').errors.length);
   assert.deepEqual(validateConf('[MITM]\nhostname = example.com')['MITM'],['hostname = example.com']);
+});
+
+test('section extraction keeps native INI groups while excluding unrelated sections',()=>{
+  const config=createPreset('loon','realip');
+  const compiled=compile(config,'loon',{mode:'template',resolvedRules:resolveRules(config)});
+  const dns=extractConfigSection(compiled,'loon','dns');
+  const groups=extractConfigSection(compiled,'loon','groups');
+  assert.match(dns.text,/\[General\]/);
+  assert.match(dns.text,/dns-server =/);
+  assert.doesNotMatch(dns.text,/\[Proxy Group\]/);
+  assert.match(groups.text,/\[Proxy Group\]/);
+  assert.doesNotMatch(groups.text,/\[General\]/);
+  const singbox=createPreset('singbox','realip');
+  const mitm=extractConfigSection(compile(singbox,'singbox',{mode:'template',resolvedRules:resolveRules(singbox)}),'singbox','mitm');
+  assert.equal(mitm.text,'');
+});
+
+test('section previews expose only native sections for every supported client',()=>{
+  for(const client of clients){
+    const config=createPreset(client,'realip');
+    const compiled=compile(config,client,{mode:'template',resolvedRules:resolveRules(config)});
+    assert.deepEqual(compiled.errors,[],client);
+    const dns=extractConfigSection(compiled,client,'dns');
+    const rules=extractConfigSection(compiled,client,'rules');
+    assert.deepEqual(dns.errors,[],client+' DNS');
+    assert.deepEqual(rules.errors,[],client+' rules');
+    assert.ok(dns.text.length>0,client+' DNS output');
+    assert.ok(rules.text.length>0,client+' rules output');
+    if(compiled.config){
+      assert.ok(Object.keys(JSON.parse(JSON.stringify(dns.config || {}))).length>0,client+' DNS keys');
+      assert.ok(Object.keys(rules.config || {}).length>0,client+' rule keys');
+      assert.equal(extractConfigSection(compiled,client,'mitm').text,'',client+' unsupported MITM');
+    }else{
+      const sections=Object.keys(parseIni(dns.text)).map(name=>name.toLowerCase());
+      assert.ok(sections.every(name=>['dns','general','host'].includes(name)),client+' DNS isolation');
+      const ruleSections=Object.keys(parseIni(rules.text)).map(name=>name.toLowerCase());
+      assert.ok(ruleSections.every(name=>['rule','remote rule','filter_local','filter_remote'].includes(name)),client+' rule isolation');
+    }
+  }
+});
+
+test('saved section edits replace their native section in generated output and stay out of automatic storage',()=>{
+  for(const client of ['singbox','mihomo','loon']){
+    const config=createPreset(client,'realip');
+    config.sectionOverrides={dns:client==='singbox'?' {"dns":{"servers":[],"final":"custom-dns"}}':client==='mihomo'?'dns:\n  enable: false\n  nameserver: [9.9.9.9]':'[General]\ndns-server = 9.9.9.9'};
+    const result=compile(config,client,{mode:'template',resolvedRules:resolveRules(config)});
+    assert.deepEqual(result.errors,[],client);
+    if(client==='singbox'){
+      assert.deepEqual(result.config.dns,{servers:[],final:'custom-dns'});
+      assert.ok(result.config.route.rules.length);
+    }else if(client==='mihomo'){
+      assert.deepEqual(result.config.dns,{enable:false,nameserver:['9.9.9.9']});
+      assert.ok(result.config.rules.length);
+    }else{
+      assert.deepEqual(parseIni(result.text).General,['dns-server = 9.9.9.9']);
+      assert.ok(parseIni(result.text).Rule.length);
+    }
+    assert.deepEqual(stripSecrets({clients:{[client]:config}}).clients[client].sectionOverrides,{});
+  }
 });
 
 test('adjacent Quantumult X static-resource rules share one ordered editable rule',()=>{

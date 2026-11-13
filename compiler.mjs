@@ -43,6 +43,72 @@ export function validateConfigText(client, text) {
     return { errors: [error.message] };
   }
 }
+const fullConfigSections = new Set(["templates", "subscriptions", "settings", "preview"]);
+const objectSectionKeys = {
+    mihomo: {
+      dns: ["dns"],
+      rules: ["rule-providers", "rules"],
+      groups: ["proxies", "proxy-groups"],
+      inbounds: ["mixed-port", "port", "socks-port", "redir-port", "tproxy-port", "allow-lan", "bind-address", "authentication", "tun", "listeners"],
+      panel: ["external-controller", "secret", "external-ui", "external-ui-url"],
+      mitm: [],
+    },
+    singbox: {
+      dns: ["dns"],
+      rules: ["route"],
+      groups: ["outbounds"],
+      inbounds: ["inbounds"],
+      panel: ["experimental"],
+      mitm: [],
+    },
+  };
+const iniSectionNames = {
+    dns: ["dns", "general", "host"],
+    rules: ["rule", "remote rule", "filter_local", "filter_remote"],
+    groups: ["proxy", "proxy group", "policy", "server_local", "server_remote"],
+    mitm: ["rewrite", "url rewrite", "script", "mitm", "rewrite_local", "rewrite_remote"],
+    panel: [],
+  };
+function parseConfigSection(client, section, text) {
+  const errors = validateConfigText(client, text).errors;
+  if (errors.length) throw Error(errors[0]);
+  const parsed = client === "mihomo" ? YAML.parse(text) : client === "singbox" ? JSON.parse(text) : parseIni(text);
+  if (!fullConfigSections.has(section)) {
+    const allowed = objectSectionKeys[client]?.[section] || iniSectionNames[section] || [];
+    for (const key of Object.keys(parsed))
+      if (!allowed.includes(client === "mihomo" || client === "singbox" ? key : key.toLowerCase()))
+        throw Error("此部分不包含配置字段：" + key);
+  }
+  return ["mihomo", "singbox"].includes(client) ? deepMerge({}, parsed) : parsed;
+}
+export function validateConfigSection(client, section, text) {
+  try {
+    parseConfigSection(client, section, text);
+    return { errors: [] };
+  } catch (error) {
+    return { errors: [error.message] };
+  }
+}
+export function extractConfigSection(result, client, section) {
+  if (result.errors?.length || fullConfigSections.has(section)) return result;
+  if (result.config) {
+    const keys = objectSectionKeys[client]?.[section];
+    if (!keys) return result;
+    if (!keys.length) return { ...result, config: {}, text: "" };
+    const config = Object.fromEntries(keys.filter(key => key in result.config).map(key => [key, result.config[key]]));
+    if (!Object.keys(config).length) return { ...result, config, text: "" };
+    const text = client === "mihomo" ? YAML.stringify(config) : JSON.stringify(config, null, 2);
+    return { ...result, config, text };
+  }
+  const selected = new Set(iniSectionNames[section] || []);
+  if (!selected.size) return { ...result, text: "" };
+  const sections = parseIni(result.text);
+  const text = Object.entries(sections)
+    .filter(([name]) => selected.has(name.toLowerCase()))
+    .map(([name, values]) => (name ? "[" + name + "]\n" : "") + values.join("\n"))
+    .join("\n\n");
+  return { ...result, text: text ? text + "\n" : "" };
+}
 export function deepMerge(a, b) {
   if (!b || typeof b !== "object" || Array.isArray(b)) return b;
   const out = { ...a };
@@ -274,6 +340,14 @@ export function compile(
           throw Error("高级配置必须是对象");
         config = deepMerge(config, extra);
       }
+      for (const [section, value] of Object.entries(c.sectionOverrides || {})) {
+        const extra = parseConfigSection(client, section, value);
+        if (fullConfigSections.has(section)) config = extra;
+        else {
+          for (const key of objectSectionKeys[client]?.[section] || []) delete config[key];
+          Object.assign(config, extra);
+        }
+      }
       if (
         client === "singbox" &&
         config.inbounds?.some((i) => i.type === "tun" && "stack" in i)
@@ -291,6 +365,13 @@ export function compile(
       ))
         text = mergeIni(text, fragment);
       if (c.advanced.trim()) text = mergeIni(text, c.advanced);
+      for (const [section, value] of Object.entries(c.sectionOverrides || {})) {
+        const extra = parseConfigSection(client, section, value);
+        const selected = new Set(iniSectionNames[section] || []);
+        const sections = fullConfigSections.has(section) ? {} : Object.fromEntries(Object.entries(parseIni(text)).filter(([name]) => !selected.has(name.toLowerCase())));
+        Object.assign(sections, extra);
+        text = Object.entries(sections).map(([name, values]) => "[" + name + "]\n" + values.join("\n")).join("\n\n") + "\n";
+      }
     }
     if (mode === "template" && client === "mihomo")
       text = "# 无订阅节点的基础模板\n" + text;
