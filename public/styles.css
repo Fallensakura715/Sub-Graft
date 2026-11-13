@@ -102,7 +102,7 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .entry-add-row:hover{border-color:#326bce;background:#eef5ff;color:#245ab8}
 .entry-add-row .icon{height:18px;width:18px}
 .insert-slot{height:auto;margin:0 0 6px}
-.insert-slot .insert-button{cursor:pointer}
+.insert-slot .insert-button{cursor:pointer;font-size:14px}
 #rules-list>.entry-card{margin-bottom:4px}
 #inbound-list>.sortable-card>.entry-card,#mitm-panels>.sortable-card>.entry-card{margin-bottom:4px}
 .mitm-host-card.entry-card .entry-editor{padding:8px 11px}
