@@ -103,8 +103,14 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .server-card.entry-card{margin:0 0 4px;padding:0}
 .server-card.entry-card .entry-editor>.field{margin:0}
 .entry-add-row{display:flex;width:100%;min-height:42px;align-items:center;justify-content:flex-start;gap:9px;margin:0 0 6px;padding:7px 12px;border:1px dashed #9eb8d6;border-radius:6px;background:#f7faff;color:#426b9b;text-align:left}
+.entry-add-control{display:flex;align-items:stretch;gap:6px;margin:0 0 6px;min-width:0}
+.entry-add-control>.entry-add-row{flex:1;width:auto;margin:0}
+.entry-add-control label{display:flex;flex:0 0 142px;min-width:0}
+.entry-add-control select{height:100%;min-height:40px;padding:5px 8px;font-size:12px}
 .entry-add-row:hover{border-color:#326bce;background:#eef5ff;color:#245ab8}
 .entry-add-row .icon{height:18px;width:18px}
+.inline-custom-entries{display:grid;gap:4px;min-width:0;padding-top:4px}
+.inline-custom-entries .custom-entry-card{margin:0}
 .insert-slot{height:auto;margin:0 0 6px}
 .insert-slot .insert-button{cursor:pointer;font-size:14px}
 #rules-list>.entry-card{margin-bottom:4px}
@@ -122,6 +128,8 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
   .meta-row{padding:3px 6px;font-size:11px}
   .entry-card>details>summary,.custom-config>summary{min-height:34px;padding-top:4px;padding-bottom:4px;font-size:13px}
   .entry-add-row{min-height:40px}
+  .entry-add-control label{flex-basis:112px}
+  .entry-add-control select{min-height:40px}
 }
 
 #rules-list>.insert-slot{display:flex;min-height:40px;margin:0 0 4px}

@@ -145,8 +145,22 @@ const button = (label, action, cls = "", attrs = "") =>
   ">" +
   label +
   "</button>";
-const addEntryRow = (action, attrs = "") =>
-  button(icon("plus") + "<span>在此添加</span>", action, "entry-add-row", attrs);
+const addChoices = {
+  "add-group": ["策略组", "groups"],
+  "add-dns-server": ["DNS 服务器", "dns"],
+  "add-dns-rule": ["DNS 规则", "dns"],
+  "add-dns-policy": ["DNS 策略", "dns"],
+  "add-dns-text-server": ["DNS 服务器", "dns"],
+  "add-tun": ["入站", "inbounds"],
+  "add-mitm-host": ["主机名", "mitm"],
+};
+const addEntryRow = (action, attrs = "") => {
+  const choice = addChoices[action];
+  return '<div class="entry-add-control">' +
+    button(icon("plus") + "<span>在此添加</span>", action, "entry-add-row", attrs) +
+    (choice ? '<label><span class="visually-hidden">添加类型</span><select data-entry-type data-add-action="' + action + '" data-extension-key="' + choice[1] + '"><option value="standard">' + choice[0] + '</option><option value="custom">自定义</option><option value="import">导入片段…</option></select></label>' : "") +
+    "</div>";
+};
 const sortHandle = () => "";
 const dnsTextServerKind = (path) => "dns.textServers:" + path;
 function dnsTextServerValues(path) {
@@ -356,7 +370,15 @@ function nativeExtensionPanel(key, title) {
       const stateKey = entryKey("extensions:" + key, item.id);
       return '<article class="server-card custom-entry-card" data-sort-zone="extensions:' + key + '" data-sort-index="' + index + '" data-item-id="' + esc(item.id) + '"><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(item.name || "自定义配置") + '</span><span class="entry-preview">' + esc(item.values.trim().split(/\r?\n/)[0] || "填写配置片段") + '</span></summary><div class="panel-body"><label class="field"><span>条目名称</span><input data-extension-name data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '" value="' + esc(item.name) + '"></label>' + codeEditor(item.values, format, "fragment", 'data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '"', 6) + button("删除", "delete-extension", "small ghost danger", 'data-key="' + key + '" data-id="' + esc(item.id) + '"') + '</div></details></article>';
     }).join("");
-  return '<section class="panel custom-extension-panel"><div class="panel-head"><div><h2>自定义 ' + format.toUpperCase() + ' · ' + esc(title) + '</h2><p class="section-note">每个片段单独校验，可重复添加并调整顺序。</p></div><div class="row">' + button("导入 ." + CLIENTS[project.client].ext + " 文件", "import-extension", "small", 'data-key="' + key + '"') + '</div></div><div class="panel-body" data-sort-zone-list="extensions:' + key + '">' + addEntryRow("add-extension", 'data-key="' + key + '"') + (cards || '<div class="empty">尚无自定义配置。</div>') + '</div></section>';
+  return cards ? '<div class="inline-custom-entries" data-sort-zone-list="extensions:' + key + '" aria-label="' + esc(title) + ' 自定义配置">' + cards + '</div>' : "";
+}
+function addNativeExtension(key, values = "", name = "自定义配置") {
+  const entry = { id: uid(), name, values };
+  cfg().nativeExtensionEntries[key].push(entry);
+  expandedEntries.add(entryKey("extensions:" + key, entry.id));
+  save();
+  render();
+  document.querySelector('textarea[data-extension-key="' + key + '"][data-extension-id="' + entry.id + '"]')?.focus();
 }
 function scheduleCompile() {
   clearTimeout(compileTimer);
@@ -628,11 +650,11 @@ function pageContent() {
     case "rules":
       return rulesView();
     case "dns":
-    return dnsView() + nativeExtensionPanel("dns", "DNS");
+      return dnsView();
     case "inbounds":
-      return inboundView() + nativeExtensionPanel("inbounds", "入站");
+      return inboundView();
     case "panel":
-      return panelView() + nativeExtensionPanel("panel", "面板");
+      return panelView();
     case "mitm":
       return mitmView();
     case "groups":
@@ -824,7 +846,7 @@ function rulesView() {
         '<div id="rules-list">' +
         cards +
         slot(c.rules.length) +
-        '<div class="rule-extension-entry">' + nativeExtensionPanel("rules", "分流规则") + "</div>" +
+        nativeExtensionPanel("rules", "分流规则") +
         "</div>" +
         (c.rules.length
           ? ""
@@ -1060,7 +1082,7 @@ function dnsView() {
               ) +
               "</div>",
           )
-          .join("") + button("+ 添加解析策略", "add-dns-policy", "add-dashed"),
+          .join("") + addEntryRow("add-dns-policy"),
       );
   } else if (project.client === "loon") {
     content = panel(
@@ -1114,7 +1136,7 @@ function dnsView() {
       "DNS，各用各的语法。",
       CLIENTS[project.client].name +
         " 的设置独立保存，不会套用其他客户端字段。",
-    ) + withInspector(content)
+    ) + withInspector(content + nativeExtensionPanel("dns", "DNS"))
   );
 }
 function singServers() {
@@ -1268,7 +1290,7 @@ function singDNSRules() {
               : "") +
             "</div></div>",
         )
-        .join("") + button("+ 添加 DNS 规则", "add-dns-rule", "add-dashed"),
+        .join("") + addEntryRow("add-dns-rule"),
     ) +
     '<div class="hint">DNS 规则与流量分流分别管理。规则集 tag 可以在生成配置的 rule_set 中查看。</div>'
   );
@@ -1347,7 +1369,7 @@ function inboundView() {
         '<div class="sortable-card" data-sort-zone="inbound.entries" data-sort-index="' + index + '">' +
         inboundPanel(entry, index) +
         "</div>",
-      ).join("") + "</div>";
+      ).join("") + nativeExtensionPanel("inbounds", "入站") + "</div>";
   } else
     content = panel(
       CLIENTS[project.client].name + " 网络接管",
@@ -1397,7 +1419,7 @@ function panelView() {
     heading(
       "面板与访问控制。",
       "面板地址、Token 和客户端对应的 API 字段分别管理。",
-    ) + withInspector(content)
+    ) + withInspector(content + nativeExtensionPanel("panel", "面板"))
   );
 }
 function mitmHostValues() {
@@ -1519,8 +1541,7 @@ function groupsView() {
       "让节点有条理。",
       "策略组顺序会传入输出配置，拖动或用上下按钮调整。",
     ) + withInspector(
-      '<div id="groups-list">' + addEntryRow("add-group") + cards.join("") + "</div>" +
-        nativeExtensionPanel("groups", "策略组与出站"),
+      '<div id="groups-list">' + addEntryRow("add-group") + cards.join("") + nativeExtensionPanel("groups", "策略组与出站") + "</div>",
     )
   );
 }
@@ -2311,6 +2332,24 @@ async function handleClick(event) {
     c = cfg(),
     i = Number(el.dataset.index);
   try {
+    const entryType = el.closest(".entry-add-control")?.querySelector("[data-entry-type]");
+    if (entryType?.value === "custom") {
+      entryType.value = "standard";
+      if (a === "add-dns-rule") {
+        const rule = { id: uid(), type: "custom", values: "", action: "route", server: c.dns.final };
+        c.dns.rules.push(rule);
+        expandedEntries.add(entryKey("dns.rules", rule.id));
+        save();
+        render();
+      } else addNativeExtension(entryType.dataset.extensionKey);
+      return;
+    }
+    if (entryType?.value === "import") {
+      const format = CLIENTS[project.client].ext;
+      const text = await readUpload(format === "yaml" ? ".yaml,.yml,.txt" : "." + format + ",.txt");
+      if (text !== null) addNativeExtension(entryType.dataset.extensionKey, text, "导入的配置");
+      return;
+    }
     switch (a) {
       case "import-extension": {
         const format = CLIENTS[project.client].ext;
