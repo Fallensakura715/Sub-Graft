@@ -124,9 +124,10 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
   .entry-add-row{min-height:40px}
 }
 
-.app-frame{max-width:1240px}
+.app-frame{max-width:1120px}
 .main{padding-top:25px;padding-bottom:24px}
 .shell{grid-template-columns:184px minmax(0,1fr)}
+.page-head p{margin-top:0}
 .entry-card>details>summary::before,.custom-config>summary::before{content:'';width:7px;height:7px;margin:0 5px 0 2px;border-top:1.5px solid currentColor;border-right:1.5px solid currentColor;align-self:center;transform:rotate(45deg);transform-origin:center}
 .entry-card>details[open]>summary::before,.custom-config[open]>summary::before{transform:rotate(135deg);translate:0 -1px}
 .rule-card>details>summary,.server-title[draggable=true],.panel-head[draggable=true],.sortable-card details>summary[draggable=true]{cursor:grab}

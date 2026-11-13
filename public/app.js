@@ -413,7 +413,7 @@ function render() {
 }
 function heading(title, description, actions = "") {
   return (
-    '<div class="page-head"><div><h1>' +
+    '<div class="page-head"><div><h1 class="visually-hidden">' +
     title +
     "</h1><p>" +
     description +
