@@ -82,7 +82,6 @@ const navItems = [
   ["templates", "link", "订阅与配置"],
   ["groups", "network", "策略组"],
   ["rules", "list", "分流规则"],
-  ["repository", "search", "在线仓库"],
   ["dns", "globe", "DNS"],
   ["inbounds", "route", "TUN / 入站"],
   ["panel", "panel", "面板与 API"],
@@ -110,6 +109,7 @@ try {
 let pendingImport = null;
 let pendingDnsServer = null;
 let page = "templates",
+  rulesTab = "rules",
   templateTab = "builtin",
   repoId = project.client === "singbox" ? "sing" : "meta",
   repoFiles = [],
@@ -562,7 +562,7 @@ function renderInspector() {
 function pageContent() {
   if (
     !cfg().templateId &&
-    !["templates", "settings", "subscriptions", "repository"].includes(page)
+    !["templates", "settings", "subscriptions"].includes(page)
   )
     return (
       heading("先选一个起点", "使用现成模板，然后按需要调整。") +
@@ -581,8 +581,6 @@ function pageContent() {
       );
     case "rules":
       return rulesView();
-    case "repository":
-      return heading("在线规则仓库。", "按客户端筛选规则集，并添加至指定分流规则。") + withInspector(repoView());
     case "dns":
     return dnsView() + nativeExtensionPanel("dns", "DNS");
     case "inbounds":
@@ -684,6 +682,13 @@ function templatesView(embedded = false) {
 function rulesView() {
   const c = cfg(),
     types = ruleTypesFor(project.client);
+  const tabs =
+    '<div class="tabs">' +
+    button("规则编排", "rules-tab", "tab " + (rulesTab === "rules" ? "active" : ""), 'data-tab="rules"') +
+    button("在线仓库", "rules-tab", "tab " + (rulesTab === "repository" ? "active" : ""), 'data-tab="repository"') +
+    "</div>";
+  if (rulesTab === "repository")
+    return heading("分流规则", "按客户端筛选规则集，并添加至指定分流规则。") + withInspector(tabs + repoView());
   const slot = (index) =>
     '<div class="insert-slot" data-rule-add-slot="' +
     index +
@@ -767,10 +772,8 @@ function rulesView() {
       "从上到下匹配规则；每条规则可包含多个匹配值或规则集。",
     ) +
     withInspector(
-      '<div class="tabs">' +
-        button("规则编排", "scroll-rules", "tab active") +
-        '<button type="button" class="tab" data-page="repository">在线仓库</button>' +
-        '</div><div id="rules-list">' +
+      tabs +
+        '<div id="rules-list">' +
         slot(0) +
         cards +
         '<div class="rule-extension-entry">' + nativeExtensionPanel("rules", "分流规则") + "</div>" +
@@ -1926,7 +1929,10 @@ function addRuleAt(
   cfg().rules.splice(Math.max(0, Math.min(index, cfg().rules.length)), 0, rule);
   expandedEntries.add(entryKey("rules", rule.id));
   activeRuleId = type === "ruleset" ? rule.id : null;
-  if (type === "ruleset") page = "repository";
+  if (type === "ruleset") {
+    page = "rules";
+    rulesTab = "repository";
+  }
   save();
   render();
   if (type === "ruleset") {
@@ -2358,12 +2364,19 @@ async function handleClick(event) {
       }
       case "pick-rules":
         activeRuleId = el.dataset.id;
-        page = "repository";
+        page = "rules";
+        rulesTab = "repository";
         render();
         break;
       case "browse-rules":
-        page = "repository";
+        page = "rules";
+        rulesTab = "repository";
         render();
+        break;
+      case "rules-tab":
+        rulesTab = el.dataset.tab;
+        render();
+        if (rulesTab === "rules") $("#rules-list")?.scrollIntoView({ block: "start" });
         break;
       case "scroll-rules":
         $("#rules-list")?.scrollIntoView({ block: "start" });
