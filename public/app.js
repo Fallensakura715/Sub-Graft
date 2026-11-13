@@ -1966,7 +1966,17 @@ function bindDrag() {
     const handle = card.querySelector("summary, .server-title, .panel-head");
     if (handle) handle.draggable = true;
   });
+  root.querySelectorAll("[data-insert-rule-button]").forEach(button => button.draggable = true);
   root.ondragstart = event => {
+    const addButton = event.target.closest("[data-insert-rule-button]");
+    if (addButton && event.target === addButton) {
+      const slot = addButton.closest("[data-rule-add-slot]");
+      active = { card: slot, kind: "rule-add", from: Number(slot.dataset.ruleAddSlot), to: null };
+      event.dataTransfer.setData("application/x-studio-action", "add-rule");
+      event.dataTransfer.effectAllowed = "copy";
+      addButton.classList.add("dragging");
+      return;
+    }
     const card = event.target.closest(selector);
     if (!card || event.target !== card.querySelector("summary, .server-title, .panel-head")) return;
     const kind = kindOf(card);
@@ -1978,6 +1988,16 @@ function bindDrag() {
   };
   root.ondragover = event => {
     if (!active) return;
+    const addSlot = event.target.closest("[data-rule-add-slot]");
+    if (addSlot && active.card.parentElement === addSlot.parentElement && ["rules", "rule-add"].includes(active.kind)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = active.kind === "rule-add" ? "copy" : "move";
+      let to = Number(addSlot.dataset.ruleAddSlot);
+      if (active.kind === "rules" && to > active.from) to--;
+      active.to = Math.max(0, Math.min(cfg().rules.length - (active.kind === "rules" ? 1 : 0), to));
+      return;
+    }
+    if (active.kind === "rule-add") return;
     const target = event.target.closest(selector);
     if (!target || kindOf(target) !== active.kind || target.parentElement !== active.card.parentElement) return;
     event.preventDefault();
@@ -1990,8 +2010,21 @@ function bindDrag() {
   };
   root.ondrop = event => {
     if (!active) return;
+    const { kind, from } = active, to = active.to;
     event.preventDefault();
-    const { card, kind, from } = active, to = active.to ?? from;
+    if (to === null) {
+      active = null;
+      clearDrag();
+      render();
+      return;
+    }
+    if (kind === "rule-add") {
+      active = null;
+      clearDrag();
+      addRuleAt(to);
+      return;
+    }
+    const { card } = active;
     const items = kind === "rules" ? cfg().rules : sortableItems(kind);
     if (items && to >= 0) {
       reorder(items, from, to);
