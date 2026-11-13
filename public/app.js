@@ -96,8 +96,10 @@ function availableNavItems() {
 }
 const expandedEntries = new Set();
 const editorValidationTimers = new WeakMap();
+const addRowPositions = new Map();
 const entryKey = (kind, id) => project.client + ":" + kind + ":" + id;
 let pendingMitmHost = false;
+let pendingMitmHostIndex = null;
 let project;
 try {
   project = validateProject(
@@ -161,10 +163,32 @@ const addChoices = {
   "add-tun": ["入站", "inbounds"],
   "add-mitm-host": ["主机名", "mitm"],
 };
-const addEntryRow = (action, attrs = "") => {
+const addPositionKey = (zone) => project.client + ":" + zone;
+function addPosition(zone, count, fallback = count) {
+  const stored = addRowPositions.get(addPositionKey(zone));
+  return Math.max(0, Math.min(count, stored ?? fallback));
+}
+function requestedAddIndex(element, count, fallback = count) {
+  const raw = Number(element?.dataset.insertIndex);
+  return Math.max(0, Math.min(count, Number.isInteger(raw) ? raw : fallback));
+}
+function moveToInsertionIndex(items, from, index) {
+  if (from < 0 || from >= items.length) return;
+  const [item] = items.splice(from, 1);
+  items.splice(Math.max(0, Math.min(items.length, index)), 0, item);
+}
+function rowsWithAddEntry(action, attrs, zone, rows, fallback = rows.length) {
+  const index = addPosition(zone, rows.length, fallback);
+  const before = rows.slice(0, index).join("");
+  const after = rows.slice(index).join("");
+  return before + addEntryRow(action, attrs, zone, index) + after;
+}
+const addEntryRow = (action, attrs = "", zone = "", index = 0) => {
   const choice = addChoices[action];
-  return '<div class="entry-add-control">' +
-    button(icon("plus") + "<span>在此添加</span>", action, "entry-add-row", attrs) +
+  const zoneAttrs = zone ? ' data-add-row-zone="' + esc(zone) + '"' : "";
+  const indexAttr = zone ? ' data-insert-index="' + index + '"' : "";
+  return '<div class="entry-add-control"' + zoneAttrs + '>' +
+    button(icon("plus") + "<span>在此添加</span>", action, "entry-add-row", attrs + indexAttr) +
     (choice ? '<label><span class="visually-hidden">添加类型</span><select data-entry-type data-add-action="' + action + '" data-extension-key="' + choice[1] + '"><option value="standard">' + choice[0] + '</option><option value="custom">自定义配置片段</option><option value="import">导入片段…</option></select></label>' : "") +
     "</div>";
 };
@@ -180,22 +204,22 @@ function setDnsTextServerValues(path, values) {
 }
 function dnsTextServerList(path, label) {
   const kind = dnsTextServerKind(path);
-  const items = [
-    ...dnsTextServerValues(path),
-    ...(pendingDnsServer?.client === project.client && pendingDnsServer.path === path ? [""] : []),
-  ];
+  const items = dnsTextServerValues(path);
+  if (pendingDnsServer?.client === project.client && pendingDnsServer.path === path)
+    items.splice(Math.max(0, Math.min(items.length, pendingDnsServer.index ?? items.length)), 0, "");
+  const rows = items.map((value, index) =>
+    '<div class="server-card dns-text-server" data-sort-zone="' + kind + '" data-sort-index="' + index +
+    '"><div class="row between server-title">' + sortHandle(kind, index, " DNS 服务器") +
+    '<h3>' + esc(value || "新 DNS 服务器") + '</h3><div class="row">' +
+    button("↑", "dns-row-up", "order-btn", 'data-kind="' + kind + '" data-index="' + index + '" aria-label="上移 DNS 服务器" ' + (index === 0 || !value ? "disabled" : "")) +
+    button("↓", "dns-row-down", "order-btn", 'data-kind="' + kind + '" data-index="' + index + '" aria-label="下移 DNS 服务器" ' + (index === items.length - 1 || !value ? "disabled" : "")) +
+    button("删除", "delete-dns-text-server", "small ghost danger", 'data-path="' + path + '" data-index="' + index + '"') +
+    '</div></div><label class="field"><span>服务器地址</span><input data-dns-text-server-index="' + index +
+    '" data-dns-path="' + path + '" value="' + esc(value) + '" placeholder="例如 https://1.1.1.1/dns-query"></label></div>',
+  );
   return '<div class="field wide"><span>' + esc(label) + '</span><div class="dns-text-server-list">' +
-    addEntryRow("add-dns-text-server", 'data-path="' + path + '"') +
-    items.map((value, index) =>
-      '<div class="server-card dns-text-server" data-sort-zone="' + kind + '" data-sort-index="' + index +
-      '"><div class="row between server-title">' + sortHandle(kind, index, " DNS 服务器") +
-      '<h3>' + esc(value || "新 DNS 服务器") + '</h3><div class="row">' +
-      button("↑", "dns-row-up", "order-btn", 'data-kind="' + kind + '" data-index="' + index + '" aria-label="上移 DNS 服务器" ' + (index === 0 || !value ? "disabled" : "")) +
-      button("↓", "dns-row-down", "order-btn", 'data-kind="' + kind + '" data-index="' + index + '" aria-label="下移 DNS 服务器" ' + (index === items.length - 1 || !value ? "disabled" : "")) +
-      button("删除", "delete-dns-text-server", "small ghost danger", 'data-path="' + path + '" data-index="' + index + '"') +
-      '</div></div><label class="field"><span>服务器地址</span><input data-dns-text-server-index="' + index +
-      '" data-dns-path="' + path + '" value="' + esc(value) + '" placeholder="例如 https://1.1.1.1/dns-query"></label></div>',
-    ).join("") + "</div></div>";
+    rowsWithAddEntry("add-dns-text-server", 'data-path="' + path + '"', kind, rows, 0) +
+    "</div></div>";
 }
 function uiEntryOrder(key) {
   return project.uiOrder[project.client][key];
@@ -461,7 +485,7 @@ function collapseEntryEditors() {
     if (!item) return;
     const header = card.querySelector('.rule-top, .server-title, .panel-head');
     if (!header) return;
-    const itemId = typeof item === "string" ? item : item.id ?? index;
+    const itemId = typeof item === "string" ? item || index : item.id ?? index;
     const stateKey = entryKey(kind, itemId), details = document.createElement("details");
     details.dataset.entryKey = stateKey;
     details.open = expandedEntries.has(stateKey);
@@ -856,8 +880,9 @@ function rulesView() {
           : '<div class="rule-values">' + field("匹配值 · 每行一个，任一命中", "rules." + i + ".values", r.values, { area: true, rows: 2 }) +
             "</div>") +
         "</div></article>",
-    )
-    .join("");
+    );
+  const insertAt = addPosition("rules", cards.length, cards.length);
+  const cardsWithInsert = cards.slice(0, insertAt).join("") + slot(insertAt) + cards.slice(insertAt).join("");
   return (
     heading(
       "挑选规则，安排去向。",
@@ -866,8 +891,7 @@ function rulesView() {
     withInspector(
       tabs +
         '<div id="rules-list">' +
-        cards +
-        slot(c.rules.length) +
+        cardsWithInsert +
         nativeExtensionPanel("rules", "分流规则") +
         "</div>" +
         (c.rules.length
@@ -1072,39 +1096,20 @@ function dnsView() {
         : "") +
       panel(
         "按域名指定解析器",
-        d.policies
-          .map(
-            (r, i) =>
-              '<div class="server-card" data-sort-zone="dns.policies" data-sort-index="' +
-              i +
-              '"><div class="row between server-title"><h3>DNS 策略 ' +
-              (i + 1) +
-              '</h3><div class="row">' +
-              button("↑", "dns-row-up", "order-btn", 'data-kind="dns.policies" data-index="' + i + '" aria-label="上移 DNS 策略"') +
-              button("↓", "dns-row-down", "order-btn", 'data-kind="dns.policies" data-index="' + i + '" aria-label="下移 DNS 策略"') +
-              '</div></div><div class="fields">' +
-              field(
-                "域名匹配 · 每行一个",
-                "dns.policies." + i + ".domains",
-                r.domains,
-                { area: true },
-              ) +
-              field(
-                "DNS 服务器 · 每行一个",
-                "dns.policies." + i + ".servers",
-                r.servers,
-                { area: true },
-              ) +
-              "</div>" +
-              button(
-                "删除",
-                "delete-dns-policy",
-                "small ghost danger",
-                'data-index="' + i + '"',
-              ) +
-              "</div>",
-          )
-          .join("") + addEntryRow("add-dns-policy"),
+        rowsWithAddEntry("add-dns-policy", "", "dns.policies", d.policies.map((r, i) =>
+          '<div class="server-card" data-sort-zone="dns.policies" data-sort-index="' + i +
+          '"><div class="row between server-title"><h3>DNS 策略 ' +
+          (i + 1) +
+          '</h3><div class="row">' +
+          button("↑", "dns-row-up", "order-btn", 'data-kind="dns.policies" data-index="' + i + '" aria-label="上移 DNS 策略"') +
+          button("↓", "dns-row-down", "order-btn", 'data-kind="dns.policies" data-index="' + i + '" aria-label="下移 DNS 策略"') +
+          '</div></div><div class="fields">' +
+          field("域名匹配 · 每行一个", "dns.policies." + i + ".domains", r.domains, { area: true }) +
+          field("DNS 服务器 · 每行一个", "dns.policies." + i + ".servers", r.servers, { area: true }) +
+          "</div>" +
+          button("删除", "delete-dns-policy", "small ghost danger", 'data-index="' + i + '"') +
+          "</div>"
+        ), d.policies.length),
       );
   } else if (project.client === "loon") {
     content = panel(
@@ -1166,8 +1171,7 @@ function singServers() {
   return (
     panel(
       "DNS 服务器",
-      addEntryRow("add-dns-server") +
-        d.servers
+      rowsWithAddEntry("add-dns-server", "", "dns.servers", d.servers
         .map((s, i) => {
           const p = "dns.servers." + i + ".";
           return (
@@ -1226,7 +1230,7 @@ function singServers() {
             "</div></div>"
           );
         })
-        .join(""),
+        , 0),
     ) +
     panel(
       "默认解析设置",
@@ -1248,7 +1252,7 @@ function singDNSRules() {
   return (
     panel(
       "DNS 规则 · 从上到下匹配",
-      d.rules
+      rowsWithAddEntry("add-dns-rule", "", "dns.rules", d.rules
         .map(
           (r, i) =>
             r.type === "custom" ? configFragmentCard(r, {
@@ -1319,7 +1323,7 @@ function singDNSRules() {
               : "") +
             "</div></div>",
         )
-        .join("") + addEntryRow("add-dns-rule"),
+        , d.rules.length),
     ) +
     '<div class="hint">DNS 规则与流量分流分别管理。规则集 tag 可以在生成配置的 rule_set 中查看。</div>'
   );
@@ -1393,12 +1397,13 @@ function inboundView() {
             : ""),
         sortHandle("inbound.entries", index, " TUN"),
       );
-    content = '<div id="inbound-list">' + addEntryRow("add-tun") +
-      uiEntryOrder("inboundEntries").map((entry, index) =>
+    const inboundEntries = uiEntryOrder("inboundEntries");
+    content = '<div id="inbound-list">' +
+      rowsWithAddEntry("add-tun", "", "inbound.entries", inboundEntries.map((entry, index) =>
         '<div class="sortable-card" data-sort-zone="inbound.entries" data-sort-index="' + index + '">' +
         inboundPanel(entry, index) +
         "</div>",
-      ).join("") + nativeExtensionPanel("inbounds", "入站") + "</div>";
+      ), inboundEntries.length) + nativeExtensionPanel("inbounds", "入站") + "</div>";
   } else
     content = panel(
       CLIENTS[project.client].name + " 网络接管",
@@ -1469,7 +1474,8 @@ function mitmView() {
   else {
     const currentTab = ["rewrite", "hostnames", "certificate"].includes(c.mitmTab) ? c.mitmTab : "rewrite";
     const tabs = '<div class="tabs mitm-tabs">' + [["rewrite", "重写与本地配置"], ["hostnames", "Hostnames"], ["certificate", "CA 配置"]].map(([id, label]) => '<button type="button" class="tab ' + (currentTab === id ? "active" : "") + '" data-action="mitm-tab" data-tab="' + id + '">' + label + '</button>').join("") + '</div>';
-    const hosts = [...mitmHostValues(), ...(pendingMitmHost ? [""] : [])];
+    const hosts = mitmHostValues();
+    if (pendingMitmHost) hosts.splice(Math.max(0, Math.min(hosts.length, pendingMitmHostIndex ?? hosts.length)), 0, "");
     const hostRows = hosts.map((hostname, index) =>
       '<div class="server-card mitm-host-card" data-sort-zone="mitm.hostnames" data-sort-index="' + index +
       '"><div class="row between server-title">' + sortHandle("mitm.hostnames", index, " MITM 主机名") +
@@ -1479,7 +1485,7 @@ function mitmView() {
       button("删除", "delete-mitm-host", "small ghost danger", 'data-index="' + index + '"') +
       '</div></div><label class="field"><span>主机名</span><input data-mitm-host-index="' + index +
       '" value="' + esc(hostname) + '" placeholder="例如 *.example.com"></label></div>',
-    ).join("");
+    );
     const certificatePanel = () => panel(
           "HTTPS 解密",
           toggle("启用 MITM", "mitm.enabled", m.enabled, "只匹配上方主机名单。") +
@@ -1487,7 +1493,7 @@ function mitmView() {
             field("证书密码", "mitm.passphrase", m.passphrase, { type: "password", sensitive: true }) +
             '<p class="sensitive">证书私钥不会写入本地自动保存。发布完整配置时会包含当前填入的证书。</p>',
         );
-    content = tabs + '<div id="mitm-list">' + (currentTab === "hostnames" ? '<div id="mitm-hosts">' + addEntryRow("add-mitm-host") + hostRows + '</div>' : "") +
+    content = tabs + '<div id="mitm-list">' + (currentTab === "hostnames" ? '<div id="mitm-hosts">' + rowsWithAddEntry("add-mitm-host", "", "mitm.hostnames", hostRows, 0) + '</div>' : "") +
       (currentTab === "rewrite" ? nativeExtensionPanel("mitm", "重写源与本地配置") : "") +
       (currentTab === "certificate" ? '<div id="mitm-panels">' + certificatePanel() + '</div>' : "") + '</div>';
   }
@@ -1570,7 +1576,7 @@ function groupsView() {
       "让节点有条理。",
       "策略组顺序会传入输出配置，拖动或用上下按钮调整。",
     ) + withInspector(
-      '<div id="groups-list">' + addEntryRow("add-group") + cards.join("") + nativeExtensionPanel("groups", "策略组与出站") + "</div>",
+      '<div id="groups-list">' + rowsWithAddEntry("add-group", "", "groups", cards, 0) + nativeExtensionPanel("groups", "策略组与出站") + "</div>",
     )
   );
 }
@@ -2244,13 +2250,17 @@ function sortableItems(kind) {
   if (kind === "inbound.entries") return uiEntryOrder("inboundEntries");
   if (kind === "mitm.entries") return uiEntryOrder("mitmEntries");
   if (kind.startsWith("extensions:")) return cfg().nativeExtensionEntries[kind.slice("extensions:".length)];
-  if (kind === "mitm.hostnames") return [...mitmHostValues(), ...(pendingMitmHost ? [""] : [])];
+  if (kind === "mitm.hostnames") {
+    const hosts = mitmHostValues();
+    if (pendingMitmHost) hosts.splice(Math.max(0, Math.min(hosts.length, pendingMitmHostIndex ?? hosts.length)), 0, "");
+    return hosts;
+  }
   if (kind.startsWith("dns.textServers:")) {
     const path = kind.slice("dns.textServers:".length);
-    return [
-      ...dnsTextServerValues(path),
-      ...(pendingDnsServer?.client === project.client && pendingDnsServer.path === path ? [""] : []),
-    ];
+    const values = dnsTextServerValues(path);
+    if (pendingDnsServer?.client === project.client && pendingDnsServer.path === path)
+      values.splice(Math.max(0, Math.min(values.length, pendingDnsServer.index ?? values.length)), 0, "");
+    return values;
   }
   if (kind.startsWith("dns.")) return cfg().dns[kind.slice(4)];
   return null;
@@ -2264,11 +2274,13 @@ function bindDrag() {
   root.ondragstart = event => event.preventDefault();
   root.onpointerdown = event => {
     if (event.button !== 0 || event.target.closest("input, textarea, select, .entry-controls, .entry-editor, .custom-config .panel-body")) return;
-    const add = event.target.closest("[data-insert-rule-button]");
-    const card = add ? add.closest("[data-rule-add-slot]") : event.target.closest(selector);
+    const ruleAdd = event.target.closest("[data-insert-rule-button]");
+    const genericAdd = event.target.closest(".entry-add-control > .entry-add-row[data-insert-index]");
+    const add = ruleAdd || genericAdd;
+    const card = ruleAdd ? ruleAdd.closest("[data-rule-add-slot]") : genericAdd ? genericAdd.closest("[data-add-row-zone]") : event.target.closest(selector);
     if (!card || (!add && !event.target.closest("summary, .server-title, .panel-head"))) return;
-    const kind = add ? "rule-add" : kindOf(card);
-    active = {card, kind, from: add ? 0 : kind === "rules" ? cfg().rules.findIndex(rule => rule.id === card.dataset.ruleId) : Number(card.dataset.sortIndex), x:event.clientX, y:event.clientY, pointer:event.pointerId, started:false};
+    const kind = ruleAdd ? "rule-add" : genericAdd ? "add:" + card.dataset.addRowZone : kindOf(card);
+    active = {card, kind, from: ruleAdd ? Number(card.dataset.ruleAddSlot) : genericAdd ? Number(genericAdd.dataset.insertIndex) : kind === "rules" ? cfg().rules.findIndex(rule => rule.id === card.dataset.ruleId) : Number(card.dataset.sortIndex), x:event.clientX, y:event.clientY, pointer:event.pointerId, started:false};
   };
   root.onpointermove = event => {
     if (!active || event.pointerId !== active.pointer) return;
@@ -2276,7 +2288,7 @@ function bindDrag() {
     event.preventDefault();
     if (!active.started) {
       active.started = true;
-      const source = active.kind === "rule-add" ? active.card.querySelector("[data-insert-rule-button]") : active.card;
+      const source = active.kind === "rule-add" || active.kind.startsWith("add:") ? active.card.querySelector(".entry-add-row, [data-insert-rule-button]") : active.card;
       const rect = source.getBoundingClientRect();
       active.ghost = source.cloneNode(true);
       active.ghost.classList.add("drag-ghost");
@@ -2287,11 +2299,13 @@ function bindDrag() {
     }
     active.ghost.style.transform = "translate("+(event.clientX-active.x)+"px,"+(event.clientY-active.y)+"px)";
     const hit = document.elementFromPoint(event.clientX,event.clientY);
-    const target = hit?.closest(selector + ", [data-rule-add-slot]");
+    const target = hit?.closest(selector + ", [data-rule-add-slot], [data-add-row-zone]");
     const parent = active.card.parentElement;
     if (!target || target === active.card || target.parentElement !== parent) return;
-    if (active.kind !== "rule-add" && kindOf(target) !== active.kind && !(active.kind === "rules" && target.hasAttribute("data-rule-add-slot"))) return;
-    if (active.kind === "rule-add" && !target.matches(".rule-card, [data-rule-add-slot]")) return;
+    if (active.kind === "rule-add" && !target.matches(".rule-card[data-rule-id], [data-rule-add-slot]")) return;
+    const targetKind = target.dataset.sortZone || target.dataset.addRowZone || "rules";
+    if (active.kind.startsWith("add:") && targetKind !== active.kind.slice(4)) return;
+    if (!active.kind.startsWith("add:") && active.kind !== "rule-add" && targetKind !== active.kind && !(active.kind === "rules" && target.hasAttribute("data-rule-add-slot"))) return;
     const cards = [...parent.children], positions = new Map(cards.map(card => [card,card.getBoundingClientRect().top]));
     const rect = target.getBoundingClientRect(), before = event.clientY < rect.top+rect.height/2;
     const reference = before ? target : target.nextElementSibling;
@@ -2310,9 +2324,12 @@ function bindDrag() {
     const drag = active;
     active = null;
     if (!drag.started) return;
+    const preceding = [...drag.card.parentElement.children].slice(0,[...drag.card.parentElement.children].indexOf(drag.card));
     const to = drag.kind === "rule-add"
-      ? [...drag.card.parentElement.children].slice(0,[...drag.card.parentElement.children].indexOf(drag.card)).filter(item=>item.matches(".rule-card[data-rule-id]")).length
-      : peers(drag.card).indexOf(drag.card);
+      ? preceding.filter(item=>item.matches(".rule-card[data-rule-id]")).length
+      : drag.kind.startsWith("add:")
+        ? preceding.filter(item=>item.matches(selector) && kindOf(item) === drag.kind.slice(4)).length
+        : peers(drag.card).indexOf(drag.card);
     drag.ghost.remove();
     drag.card.classList.remove("dragging");
     if (root.hasPointerCapture(drag.pointer)) root.releasePointerCapture(drag.pointer);
@@ -2324,16 +2341,21 @@ function bindDrag() {
     root.addEventListener("click", suppressDragClick, true);
     setTimeout(() => root.removeEventListener("click", suppressDragClick, true), 0);
     if (cancelled) { render(); return; }
-    if (drag.kind === "rule-add") { render(); chooseRuleTypeAt(to); return; }
+    if (drag.kind === "rule-add" || drag.kind.startsWith("add:")) {
+      addRowPositions.set(addPositionKey(drag.kind === "rule-add" ? "rules" : drag.kind.slice(4)), to);
+      render();
+      return;
+    }
     const items = drag.kind === "rules" ? cfg().rules : sortableItems(drag.kind);
     if (items) {
       reorder(items,drag.from,to);
       if (drag.kind === "mitm.hostnames") {
         pendingMitmHost = items.includes("");
+        pendingMitmHostIndex = pendingMitmHost ? items.indexOf("") : null;
         cfg().mitm.hostname = items.filter(Boolean).join("\n");
       } else if (drag.kind.startsWith("dns.textServers:")) {
         const path = drag.kind.slice("dns.textServers:".length);
-        pendingDnsServer = items.includes("") ? {client:project.client,path} : null;
+        pendingDnsServer = items.includes("") ? {client:project.client,path,index:items.indexOf("")} : null;
         setDnsTextServerValues(path,items);
       }
       save();
@@ -2439,16 +2461,24 @@ function handleChange(event) {
   if (el.hasAttribute("data-dns-text-server-index")) {
     const path = el.dataset.dnsPath;
     const values = dnsTextServerValues(path);
-    const index = Number(el.dataset.dnsTextServerIndex);
+    const displayIndex = Number(el.dataset.dnsTextServerIndex);
+    const pendingIndex = pendingDnsServer?.client === project.client && pendingDnsServer.path === path ? pendingDnsServer.index : null;
+    const isPending = pendingIndex === displayIndex;
+    const index = displayIndex - (pendingIndex !== null && displayIndex > pendingIndex ? 1 : 0);
     const value = el.value.trim();
     if (value) {
-      if (index === values.length) values.push(value);
+      if (isPending) values.splice(index, 0, value);
+      else if (index === values.length) values.push(value);
       else if (index < values.length) values[index] = value;
       else return;
       pendingDnsServer = null;
       setDnsTextServerValues(path, values);
+      if (isPending) {
+        expandedEntries.delete(entryKey(dnsTextServerKind(path), displayIndex));
+        expandedEntries.add(entryKey(dnsTextServerKind(path), value));
+      }
       save();
-    } else if (index < values.length) {
+    } else if (!isPending && index < values.length) {
       el.value = values[index];
       el.closest(".entry-card")?.querySelector(".entry-name")?.replaceChildren(values[index]);
     }
@@ -2456,16 +2486,25 @@ function handleChange(event) {
   }
   if (el.hasAttribute("data-mitm-host-index")) {
     const hosts = mitmHostValues();
-    const index = Number(el.dataset.mitmHostIndex);
+    const displayIndex = Number(el.dataset.mitmHostIndex);
+    const pendingIndex = pendingMitmHost ? pendingMitmHostIndex : null;
+    const isPending = pendingIndex === displayIndex;
+    const index = displayIndex - (pendingIndex !== null && displayIndex > pendingIndex ? 1 : 0);
     const value = el.value.trim();
     if (value) {
-      if (index === hosts.length) hosts.push(value);
+      if (isPending) hosts.splice(index, 0, value);
+      else if (index === hosts.length) hosts.push(value);
       else if (index < hosts.length) hosts[index] = value;
       else return;
       pendingMitmHost = false;
+      pendingMitmHostIndex = null;
       cfg().mitm.hostname = hosts.join("\n");
+      if (isPending) {
+        expandedEntries.delete(entryKey("mitm.hostnames", displayIndex));
+        expandedEntries.add(entryKey("mitm.hostnames", value));
+      }
       save();
-    } else if (index < hosts.length) {
+    } else if (!isPending && index < hosts.length) {
       el.value = hosts[index];
       el.closest(".entry-card")?.querySelector(".entry-name")?.replaceChildren(hosts[index]);
     }
@@ -2530,9 +2569,7 @@ function handleChange(event) {
 async function handleClick(event) {
   const insert = event.target.closest("[data-insert-rule-button]");
   if (insert) {
-    chooseRuleTypeAt(
-      Number(insert.closest("[data-rule-add-slot]").dataset.ruleAddSlot),
-    );
+    chooseRuleTypeAt(requestedAddIndex(insert, cfg().rules.length, Number(insert.closest("[data-rule-add-slot]").dataset.ruleAddSlot)));
     return;
   }
   const nav = event.target.closest("[data-page]");
@@ -2819,12 +2856,14 @@ async function handleClick(event) {
         render();
         break;
       case "add-dns-server":
-        c.dns.servers.unshift({
+        const dnsServerIndex = requestedAddIndex(el, c.dns.servers.length, 0);
+        const dnsServer = {
           ...clone(defaultClient("singbox").dns.servers[0]),
           id: uid(),
           tag: "dns-" + (c.dns.servers.length + 1),
-        });
-        expandedEntries.add(entryKey("dns.servers", c.dns.servers[0].id));
+        };
+        c.dns.servers.splice(dnsServerIndex, 0, dnsServer);
+        expandedEntries.add(entryKey("dns.servers", dnsServer.id));
         save();
         render();
         break;
@@ -2835,37 +2874,48 @@ async function handleClick(event) {
         break;
       case "add-dns-text-server": {
         const path = el.dataset.path;
-        pendingDnsServer = { client: project.client, path };
-        expandedEntries.add(entryKey(dnsTextServerKind(path), dnsTextServerValues(path).length));
+        const index = requestedAddIndex(el, dnsTextServerValues(path).length, 0);
+        pendingDnsServer = { client: project.client, path, index };
+        expandedEntries.add(entryKey(dnsTextServerKind(path), index));
         render();
         break;
       }
       case "delete-dns-text-server": {
         const path = el.dataset.path;
         const values = dnsTextServerValues(path);
-        if (pendingDnsServer?.client === project.client && pendingDnsServer.path === path && i >= values.length) {
+        const pendingIndex = pendingDnsServer?.client === project.client && pendingDnsServer.path === path ? pendingDnsServer.index : null;
+        if (pendingIndex === i) {
           pendingDnsServer = null;
-        } else values.splice(i, 1);
+        } else values.splice(i - (pendingIndex !== null && i > pendingIndex ? 1 : 0), 1);
         setDnsTextServerValues(path, values);
         save();
         render();
         break;
       }
-      case "add-tun":
+      case "add-tun": {
+        const entries = uiEntryOrder("inboundEntries"), tunIndex = entries.indexOf("tun");
+        moveToInsertionIndex(entries, tunIndex, requestedAddIndex(el, entries.length, 0));
         c.inbound.tun = true;
         expandedEntries.add(entryKey("inbound.entries", "tun"));
         save();
         render();
         break;
+      }
       case "add-mitm-host":
         pendingMitmHost = true;
-        expandedEntries.add(entryKey("mitm.hostnames", mitmHostValues().length));
+        pendingMitmHostIndex = requestedAddIndex(el, sortableItems("mitm.hostnames").length, 0);
+        expandedEntries.add(entryKey("mitm.hostnames", pendingMitmHostIndex));
         render();
         break;
       case "delete-mitm-host": {
         const hosts = mitmHostValues();
-        if (pendingMitmHost && i >= hosts.length) pendingMitmHost = false;
-        else hosts.splice(i, 1);
+        if (pendingMitmHost && i === pendingMitmHostIndex) {
+          pendingMitmHost = false;
+          pendingMitmHostIndex = null;
+        } else {
+          hosts.splice(i - (pendingMitmHost && i > pendingMitmHostIndex ? 1 : 0), 1);
+          if (pendingMitmHost && i < pendingMitmHostIndex) pendingMitmHostIndex--;
+        }
         c.mitm.hostname = hosts.join("\n");
         save();
         render();
@@ -2873,25 +2923,30 @@ async function handleClick(event) {
       }
       case "mitm-host-up":
       case "mitm-host-down": {
-        const hosts = mitmHostValues();
+        const hosts = sortableItems("mitm.hostnames");
         reorder(hosts, i, i + (a === "mitm-host-up" ? -1 : 1));
-        c.mitm.hostname = hosts.join("\n");
+        pendingMitmHost = hosts.includes("");
+        pendingMitmHostIndex = pendingMitmHost ? hosts.indexOf("") : null;
+        c.mitm.hostname = hosts.filter(Boolean).join("\n");
         save();
         render();
         break;
       }
-      case "add-dns-rule":
-        c.dns.rules.push({
+      case "add-dns-rule": {
+        const index = requestedAddIndex(el, c.dns.rules.length, c.dns.rules.length);
+        const rule = {
           id: uid(),
           type: "domain_suffix",
           values: "",
           action: "route",
           server: c.dns.final,
-        });
-        expandedEntries.add(entryKey("dns.rules", c.dns.rules.at(-1).id));
+        };
+        c.dns.rules.splice(index, 0, rule);
+        expandedEntries.add(entryKey("dns.rules", rule.id));
         save();
         render();
         break;
+      }
       case "delete-dns-rule":
         c.dns.rules.splice(i, 1);
         save();
@@ -2909,17 +2964,18 @@ async function handleClick(event) {
           items = sortableItems(kind);
         if (kind.startsWith("dns.textServers:")) {
           const path = kind.slice("dns.textServers:".length);
-          const values = dnsTextServerValues(path);
-          reorder(values, i, i + (a === "dns-row-up" ? -1 : 1));
-          setDnsTextServerValues(path, values);
+          reorder(items, i, i + (a === "dns-row-up" ? -1 : 1));
+          pendingDnsServer = items.includes("") ? {client:project.client,path,index:items.indexOf("")} : null;
+          setDnsTextServerValues(path, items);
         } else if (items) reorder(items, i, i + (a === "dns-row-up" ? -1 : 1));
         save();
         render();
         break;
       }
       case "add-dns-policy":
-        c.dns.policies.push({ id: uid(), domains: "", servers: "223.5.5.5" });
-        expandedEntries.add(entryKey("dns.policies", c.dns.policies.at(-1).id));
+        const policy = { id: uid(), domains: "", servers: "223.5.5.5" };
+        c.dns.policies.splice(requestedAddIndex(el, c.dns.policies.length, c.dns.policies.length), 0, policy);
+        expandedEntries.add(entryKey("dns.policies", policy.id));
         save();
         render();
         break;
@@ -2938,12 +2994,14 @@ async function handleClick(event) {
         toast("已生成随机 Token，仅保留在当前会话。");
         break;
       case "add-group":
-        c.groups.unshift({
+        const groupIndex = requestedAddIndex(el, c.groups.length, 0);
+        const group = {
           ...clone(defaultClient(project.client).groups[0]),
           id: uid(),
           name: "策略组 " + (c.groups.length + 1),
-        });
-        expandedEntries.add(entryKey("groups", c.groups[0].id));
+        };
+        c.groups.splice(groupIndex, 0, group);
+        expandedEntries.add(entryKey("groups", group.id));
         save();
         render();
         break;

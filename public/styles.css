@@ -134,7 +134,8 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 
 #rules-list>.insert-slot{display:flex;margin:0 0 6px}
 #rules-list>.insert-slot>.entry-add-row{margin:0;cursor:grab}
-#rules-list>.insert-slot.dragging{display:none!important}
+#rules-list>.insert-slot>.entry-add-row{touch-action:none;user-select:none}
+.entry-add-control>.entry-add-row[data-insert-index]{touch-action:none;cursor:grab;user-select:none}
 .drag-insertion-placeholder{height:40px;margin:0 0 4px;border:1px dashed #326bce;border-radius:6px;background:#eaf2ff;pointer-events:none}
 .drag-ghost{position:fixed!important;z-index:9999!important;pointer-events:none!important;opacity:.96!important;margin:0!important;box-shadow:0 12px 32px #203d6340!important;transition:none!important}
 .entry-card>details>summary,[data-insert-rule-button]{touch-action:none;user-select:none;cursor:grab}
