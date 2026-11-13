@@ -1970,7 +1970,7 @@ function bindDrag() {
     const card = event.target.closest(selector);
     if (!card || event.target !== card.querySelector("summary, .server-title, .panel-head")) return;
     const kind = kindOf(card);
-    active = { card, kind, from: kind === "rules" ? cfg().rules.findIndex(rule => rule.id === card.dataset.ruleId) : Number(card.dataset.sortIndex) };
+    active = { card, kind, from: kind === "rules" ? cfg().rules.findIndex(rule => rule.id === card.dataset.ruleId) : Number(card.dataset.sortIndex), to: null };
     event.dataTransfer.setData("application/x-studio-action", "sort");
     event.dataTransfer.setData("text/plain", kind);
     event.dataTransfer.effectAllowed = "move";
@@ -1982,26 +1982,16 @@ function bindDrag() {
     if (!target || kindOf(target) !== active.kind || target.parentElement !== active.card.parentElement) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    if (target === active.card) return;
-    const rect = target.getBoundingClientRect(), before = event.clientY < rect.top + rect.height / 2;
-    const reference = before ? target : target.nextElementSibling;
-    if (reference === active.card || active.card.nextElementSibling === reference) return;
-    const cards = peers(active.card), positions = new Map(cards.map(card => [card, card.getBoundingClientRect().top]));
-    target.parentElement.insertBefore(active.card, reference);
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      cards.filter(card => card !== active.card).forEach(card => {
-        const delta = positions.get(card) - card.getBoundingClientRect().top;
-        if (delta) {
-          card.getAnimations().forEach(animation => animation.cancel());
-          card.animate([{ transform: "translateY(" + delta + "px)" }, { transform: "translateY(0)" }], { duration: 180, easing: "ease-out" });
-        }
-      });
-    }
+    const cards = peers(active.card), targetIndex = cards.indexOf(target);
+    const before = event.clientY < target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
+    let to = targetIndex + (before ? 0 : 1);
+    if (to > active.from) to--;
+    active.to = Math.max(0, Math.min(cards.length - 1, to));
   };
   root.ondrop = event => {
     if (!active) return;
     event.preventDefault();
-    const { card, kind, from } = active, to = peers(card).indexOf(card);
+    const { card, kind, from } = active, to = active.to ?? from;
     const items = kind === "rules" ? cfg().rules : sortableItems(kind);
     if (items && to >= 0) {
       reorder(items, from, to);
