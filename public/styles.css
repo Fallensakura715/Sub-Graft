@@ -81,6 +81,9 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .inspector-head{padding:8px 12px}
 .inspector-body{display:flex;align-items:center;gap:14px;padding:5px 12px}
 .inspector-body>div:first-child{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
+.current-summary{display:flex;align-items:flex-start;gap:10px;padding:6px 12px;border-top:1px solid var(--line);font-size:12px;line-height:1.45}
+.current-summary>span{flex:none;color:var(--muted)}
+.current-summary>p{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--ink)}
 .meta-row{justify-content:flex-start;gap:6px;padding:4px 8px;border:0;white-space:nowrap}
 .mini-code,.inspector-actions .sensitive{display:none}
 .inspector-actions{display:flex;align-items:center;gap:8px}

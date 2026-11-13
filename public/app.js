@@ -515,11 +515,48 @@ function withInspector(content) {
     "</div></div>"
   );
 }
+function currentSectionSummary() {
+  const c = cfg(), show = (values) => values.filter(Boolean).join(" · ") || "暂无配置";
+  switch (page) {
+    case "templates":
+      return ["订阅与配置", show([c.templateName, project.subscriptions.length + " 个订阅", c.nodes.length + " 个节点"])];
+    case "rules":
+      if (rulesTab === "repository")
+        return ["在线仓库", show([repoLoaded ? repoFiles.length + " 个文件" : "尚未读取", "已选 " + selectedFiles.size + " 个"])];
+      return ["分流规则", show([c.rules.filter((rule) => rule.enabled).length + " 条启用", ...c.rules.slice(0, 3).map((rule) => rule.name), "兜底 " + c.final])];
+    case "groups":
+      return ["策略组", show(c.groups.map((group) => group.name + " · " + group.type))];
+    case "dns": {
+      const dns = c.dns;
+      const current = project.client === "singbox"
+        ? c.dnsTab === "rules"
+          ? dns.rules.map((rule) => rule.type + " · " + rule.values)
+          : dns.servers.map((server) => server.tag + " · " + server.type)
+        : [dns.enabled === undefined ? "" : dns.enabled ? "已启用" : "未启用", dns.mode || dns.ipMode, ...dnsTextServerValues("dns.servers").slice(0, 3), ...(dns.nameservers ? lines(dns.nameservers).slice(0, 3) : [])];
+      return ["DNS", show(current)];
+    }
+    case "inbounds":
+      return ["TUN / 入站", show(["Mixed " + (c.inbound.mixed ? "已启用" : "未启用") + " · " + c.inbound.listen + ":" + c.inbound.port, "TUN " + (c.inbound.tun ? "已启用" : "未启用") + " · " + c.inbound.device])];
+    case "panel":
+      return ["面板与 API", show([c.panel.enabled ? "已启用" : "未启用", c.panel.listen, c.panel.ui])];
+    case "mitm":
+      if (c.mitmTab === "hostnames") return ["MITM 主机名", show(mitmHostValues())];
+      if (c.mitmTab === "certificate") return ["CA 配置", c.mitm.enabled ? "HTTPS 解密已启用" : "HTTPS 解密未启用"];
+      return ["重写与本地配置", show(["远程重写 " + (c.nativeExtensionEntries.mitm?.length || 0) + " 段", c.mitm.rewrite, c.mitm.script])];
+    case "preview":
+      return ["配置预览", compileResult ? compileResult.errors?.[0] || (previewEdited ? "有未保存编辑" : compileResult.mode === "full" ? "完整配置已生成" : "模板预览已生成") : "尚未生成配置"];
+    case "settings":
+      return ["项目设置", show([project.name, project.backend])];
+    default:
+      return ["当前部分", c.templateName];
+  }
+}
 function renderInspector() {
   const el = $("#inspector");
   if (!el) return;
   const c = cfg(),
-    rules = c.rules.filter((r) => r.enabled);
+    rules = c.rules.filter((r) => r.enabled),
+    [sectionName, sectionValue] = currentSectionSummary();
   el.innerHTML =
     '<div class="inspector-head">' +
     icon("file") +
@@ -557,7 +594,11 @@ function renderInspector() {
     ) +
     '</pre><div class="inspector-actions">' +
     button("查看生成配置", "preview-page", "full") +
-    '<p class="sensitive">Token、证书和节点凭据仅保留在当前页面内存中。含凭据的高级配置也不自动保存。</p></div></div>';
+    '<p class="sensitive">Token、证书和节点凭据仅保留在当前页面内存中。含凭据的高级配置也不自动保存。</p></div></div><div class="current-summary"><span>' +
+    esc(sectionName) +
+    '</span><p>' +
+    esc(sectionValue) +
+    '</p></div>';
 }
 function pageContent() {
   if (
