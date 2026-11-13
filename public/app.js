@@ -165,7 +165,7 @@ const addEntryRow = (action, attrs = "") => {
   const choice = addChoices[action];
   return '<div class="entry-add-control">' +
     button(icon("plus") + "<span>在此添加</span>", action, "entry-add-row", attrs) +
-    (choice ? '<label><span class="visually-hidden">添加类型</span><select data-entry-type data-add-action="' + action + '" data-extension-key="' + choice[1] + '"><option value="standard">' + choice[0] + '</option><option value="custom">自定义</option><option value="import">导入片段…</option></select></label>' : "") +
+    (choice ? '<label><span class="visually-hidden">添加类型</span><select data-entry-type data-add-action="' + action + '" data-extension-key="' + choice[1] + '"><option value="standard">' + choice[0] + '</option><option value="custom">自定义配置片段</option><option value="import">导入片段…</option></select></label>' : "") +
     "</div>";
 };
 const sortHandle = () => "";
@@ -364,18 +364,25 @@ function codeEditor(text, format, scope, attrs = "", rows = 8) {
     (previewLocked ? "" : '<div class="editor-completions" data-editor-completions role="listbox" hidden></div>') +
     '</div>' + (previewLocked ? "" : '<div class="editor-actions"><span class="editor-status" data-editor-status>自动检查</span></div><div class="editor-diagnostics" data-editor-diagnostics hidden></div>') + '</div>';
 }
+const newConfigFragment = (values = "", name = "自定义配置") => ({ id: uid(), name, values });
+function configFragmentCard(item, { cardClass = "server-card", attrs, stateKey, nameAttrs, editorAttrs, scope = "fragment", controls, extra = "", actionsWidth = 64 }) {
+  const format = project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf";
+  return '<article class="' + cardClass + ' entry-card custom-entry-card" style="--entry-actions:' + actionsWidth + 'px" ' + attrs + '><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(item.name || "自定义配置") + '</span><span class="entry-preview">' + esc(item.values.trim().split(/\r?\n/)[0] || "填写配置片段") + '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' + nameAttrs + ' value="' + esc(item.name || "自定义配置") + '"></label>' + extra + '<label class="field"><span>配置片段 · ' + format.toUpperCase() + '</span>' + codeEditor(item.values, format, scope, editorAttrs, 6) + '</label></div></details><div class="entry-controls">' + controls + '</div></article>';
+}
 function nativeExtensionPanel(key, title) {
   const c = cfg(),
-    format = project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf",
     items = c.nativeExtensionEntries?.[key] || [],
-    cards = items.map((item, index) => {
-      const stateKey = entryKey("extensions:" + key, item.id);
-      return '<article class="server-card custom-entry-card" data-sort-zone="extensions:' + key + '" data-sort-index="' + index + '" data-item-id="' + esc(item.id) + '"><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(item.name || "自定义配置") + '</span><span class="entry-preview">' + esc(item.values.trim().split(/\r?\n/)[0] || "填写配置片段") + '</span></summary><div class="panel-body"><label class="field"><span>条目名称</span><input data-extension-name data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '" value="' + esc(item.name) + '"></label>' + codeEditor(item.values, format, "fragment", 'data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '"', 6) + button("删除", "delete-extension", "small ghost danger", 'data-key="' + key + '" data-id="' + esc(item.id) + '"') + '</div></details></article>';
-    }).join("");
+    cards = items.map((item, index) => configFragmentCard(item, {
+      attrs: 'data-sort-zone="extensions:' + key + '" data-sort-index="' + index + '" data-item-id="' + esc(item.id) + '"',
+      stateKey: entryKey("extensions:" + key, item.id),
+      nameAttrs: 'data-extension-name data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '"',
+      editorAttrs: 'data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '"',
+      controls: button("删除", "delete-extension", "small ghost danger", 'data-key="' + key + '" data-id="' + esc(item.id) + '"'),
+    })).join("");
   return cards ? '<div class="inline-custom-entries" data-sort-zone-list="extensions:' + key + '" aria-label="' + esc(title) + ' 自定义配置">' + cards + '</div>' : "";
 }
 function addNativeExtension(key, values = "", name = "自定义配置") {
-  const entry = { id: uid(), name, values };
+  const entry = newConfigFragment(values, name);
   cfg().nativeExtensionEntries[key].push(entry);
   expandedEntries.add(entryKey("extensions:" + key, entry.id));
   save();
@@ -767,13 +774,25 @@ function rulesView() {
   const slot = (index) =>
     '<div class="insert-slot" data-rule-add-slot="' +
     index +
-    '"><button type="button" class="insert-button entry-add-row" data-insert-rule-button aria-label="' + (index === cfg().rules.length ? "在末尾" : "在第 " + (index + 1) + " 条前") + '添加规则">' +
+    '"><button type="button" class="entry-add-row" data-insert-rule-button aria-label="' + (index === cfg().rules.length ? "在末尾" : "在第 " + (index + 1) + " 条前") + '添加规则">' +
     icon("plus") +
     "<span>在此添加</span></button></div>";
   const cards = c.rules
     .map(
       (r, i) =>
-        slot(i) + '<article class="rule-card" data-rule-id="' +
+        r.type === "custom" ? configFragmentCard(r, {
+          cardClass: "rule-card",
+          attrs: 'data-rule-id="' + r.id + '"',
+          stateKey: entryKey("rules", r.id),
+          nameAttrs: 'data-bind="rules.' + i + '.name"',
+          editorAttrs: 'data-rule-index="' + i + '"',
+          scope: "rule",
+          extra: toggle("启用规则", "rules." + i + ".enabled", r.enabled),
+          actionsWidth: 136,
+          controls: button("↑", "rule-up", "order-btn", 'data-id="' + r.id + '" aria-label="上移规则" ' + (i === 0 ? "disabled" : "")) +
+            button("↓", "rule-down", "order-btn", 'data-id="' + r.id + '" aria-label="下移规则" ' + (i === c.rules.length - 1 ? "disabled" : "")) +
+            button("删除", "delete-rule", "small ghost danger", 'data-id="' + r.id + '" aria-label="删除规则"'),
+        }) : '<article class="rule-card" data-rule-id="' +
         r.id +
         '"><div class="rule-top"><span class="rule-index">' +
         String(i + 1).padStart(2, "0") +
@@ -801,15 +820,13 @@ function rulesView() {
           'data-id="' + r.id + '" aria-label="删除规则"',
         ) +
         '</div><div class="rule-body"><div class="fields">' +
-        (r.type === "custom"
-          ? '<div class="custom-rule-type">自定义原生规则 · ' + CLIENTS[project.client].ext.toUpperCase() + '</div>'
-          : field("匹配类型", "rules." + i + ".type", r.type, {
+        field("匹配类型", "rules." + i + ".type", r.type, {
               options: types.some(([type]) => type === r.type) ? types : [[r.type, ruleTypeLabel(r.type, project.client)], ...types],
               rerender: true,
-            })) +
-        (r.type === "custom" ? "" : field("目标策略", "rules." + i + ".policy", r.policy, {
+            }) +
+        field("目标策略", "rules." + i + ".policy", r.policy, {
           options: policies(),
-        })) +
+        }) +
         "</div>" +
         (r.type === "ruleset"
           ? '<div class="chips">' +
@@ -836,9 +853,7 @@ function rulesView() {
             " 个规则集，任一命中</small>" +
             button("选择规则集", "pick-rules", "", 'data-id="' + r.id + '"') +
             "</div>"
-          : '<div class="rule-values">' + (r.type === "custom"
-            ? '<label class="field"><span>规则内容 · ' + CLIENTS[project.client].ext.toUpperCase() + '</span>' + codeEditor(r.values, project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf", "rule", 'data-rule-index="' + i + '"', 5) + '</label>'
-            : field("匹配值 · 每行一个，任一命中", "rules." + i + ".values", r.values, { area: true, rows: 2 })) +
+          : '<div class="rule-values">' + field("匹配值 · 每行一个，任一命中", "rules." + i + ".values", r.values, { area: true, rows: 2 }) +
             "</div>") +
         "</div></article>",
     )
@@ -857,7 +872,7 @@ function rulesView() {
         "</div>" +
         (c.rules.length
           ? ""
-          : '<div class="empty">没有分流规则。可在顶部添加一条规则，或从仓库选择规则集。</div>') +
+          : '<div class="empty">没有分流规则。可通过“在此添加”创建规则，或从仓库选择规则集。</div>') +
         panel(
           "没有命中以上规则时",
           field("兜底策略", "final", c.final, { options: policies() }),
@@ -1236,7 +1251,17 @@ function singDNSRules() {
       d.rules
         .map(
           (r, i) =>
-            '<div class="server-card" data-dns-rule-id="' +
+            r.type === "custom" ? configFragmentCard(r, {
+              attrs: 'data-dns-rule-id="' + r.id + '" data-sort-zone="dns.rules" data-sort-index="' + i + '"',
+              stateKey: entryKey("dns.rules", r.id),
+              nameAttrs: 'data-bind="dns.rules.' + i + '.name"',
+              editorAttrs: 'data-bind="dns.rules.' + i + '.values"',
+              scope: "dns-rule",
+              actionsWidth: 136,
+              controls: button("↑", "dns-up", "order-btn", 'data-index="' + i + '" aria-label="上移 DNS 规则" ' + (i === 0 ? "disabled" : "")) +
+                button("↓", "dns-down", "order-btn", 'data-index="' + i + '" aria-label="下移 DNS 规则" ' + (i === d.rules.length - 1 ? "disabled" : "")) +
+                button("删除", "delete-dns-rule", "small ghost danger", 'data-index="' + i + '"'),
+            }) : '<div class="server-card" data-dns-rule-id="' +
             r.id +
             '" data-sort-zone="dns.rules" data-sort-index="' +
             i +
@@ -1274,20 +1299,17 @@ function singDNSRules() {
                 ["network", "network（网络类型）"],
                 ["protocol", "protocol（协议）"],
                 ...(r.type === "native" ? [["native", "native（客户端原生规则）"]] : []),
-                ["custom", "自定义 JSON"],
               ],
             }) +
-            (r.type === "custom" ? "" : field("动作", "dns.rules." + i + ".action", r.action, {
+            field("动作", "dns.rules." + i + ".action", r.action, {
               options: [
                 ["route", "指定 DNS 服务器"],
                 ["reject", "拒绝"],
               ],
               rerender: true,
-            })) +
-            (r.type === "custom"
-              ? '<label class="field"><span>JSON DNS 规则对象或对象数组</span>' + codeEditor(r.values, "json", "dns-rule", 'data-bind="dns.rules.' + i + '.values"', 5) + '</label>'
-              : field("匹配内容 · 每行一个", "dns.rules." + i + ".values", r.values, { area: true })) +
-            (r.type !== "custom" && r.action === "route"
+            }) +
+            field("匹配内容 · 每行一个", "dns.rules." + i + ".values", r.values, { area: true }) +
+            (r.action === "route"
               ? field(
                   "目标 DNS 服务器",
                   "dns.rules." + i + ".server",
@@ -2180,11 +2202,13 @@ async function loadRepo() {
 function addRuleAt(
   index,
   type = "domain_suffix",
+  values = "",
+  name = type === "custom" ? "自定义配置" : type === "ruleset" ? "新规则集" : "新" + (RULE_TYPES[type] || "规则"),
 ) {
   const rule = {
     ...newRule(),
+    ...newConfigFragment(values, name),
     type,
-    name: type === "ruleset" ? "新规则集" : "新" + (RULE_TYPES[type] || "规则"),
   };
   cfg().rules.splice(Math.max(0, Math.min(index, cfg().rules.length)), 0, rule);
   expandedEntries.add(entryKey("rules", rule.id));
@@ -2203,7 +2227,8 @@ function addRuleAt(
 function chooseRuleTypeAt(index) {
   const types = [
     ...ruleTypesFor(project.client),
-    ["custom", "自定义原生规则 · " + CLIENTS[project.client].ext.toUpperCase()],
+    ["custom", "自定义配置片段"],
+    ["import", "导入片段…"],
   ];
   modal(
     "添加分流规则",
@@ -2251,8 +2276,9 @@ function bindDrag() {
     event.preventDefault();
     if (!active.started) {
       active.started = true;
-      const rect = active.card.getBoundingClientRect();
-      active.ghost = active.card.cloneNode(true);
+      const source = active.kind === "rule-add" ? active.card.querySelector("[data-insert-rule-button]") : active.card;
+      const rect = source.getBoundingClientRect();
+      active.ghost = source.cloneNode(true);
       active.ghost.classList.add("drag-ghost");
       active.ghost.style.cssText = "width:"+rect.width+"px;height:"+rect.height+"px;left:"+rect.left+"px;top:"+rect.top+"px";
       document.body.append(active.ghost);
@@ -2290,7 +2316,13 @@ function bindDrag() {
     drag.ghost.remove();
     drag.card.classList.remove("dragging");
     if (root.hasPointerCapture(drag.pointer)) root.releasePointerCapture(drag.pointer);
-    root.addEventListener("click",event=>{event.preventDefault();event.stopImmediatePropagation();},{capture:true,once:true});
+    const suppressDragClick = event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      root.removeEventListener("click", suppressDragClick, true);
+    };
+    root.addEventListener("click", suppressDragClick, true);
+    setTimeout(() => root.removeEventListener("click", suppressDragClick, true), 0);
     if (cancelled) { render(); return; }
     if (drag.kind === "rule-add") { render(); chooseRuleTypeAt(to); return; }
     const items = drag.kind === "rules" ? cfg().rules : sortableItems(drag.kind);
@@ -2522,21 +2554,20 @@ async function handleClick(event) {
     i = Number(el.dataset.index);
   try {
     const entryType = el.closest(".entry-add-control")?.querySelector("[data-entry-type]");
-    if (entryType?.value === "custom") {
+    if (entryType && ["custom", "import"].includes(entryType.value)) {
+      const imported = entryType.value === "import";
+      const format = CLIENTS[project.client].ext;
+      const text = imported ? await readUpload(format === "yaml" ? ".yaml,.yml,.txt" : "." + format + ",.txt") : "";
+      if (text === null) return;
       entryType.value = "standard";
+      const name = imported ? "导入的配置" : "自定义配置";
       if (a === "add-dns-rule") {
-        const rule = { id: uid(), type: "custom", values: "", action: "route", server: c.dns.final };
+        const rule = { ...newConfigFragment(text, name), type: "custom", action: "route", server: c.dns.final };
         c.dns.rules.push(rule);
         expandedEntries.add(entryKey("dns.rules", rule.id));
         save();
         render();
-      } else addNativeExtension(entryType.dataset.extensionKey);
-      return;
-    }
-    if (entryType?.value === "import") {
-      const format = CLIENTS[project.client].ext;
-      const text = await readUpload(format === "yaml" ? ".yaml,.yml,.txt" : "." + format + ",.txt");
-      if (text !== null) addNativeExtension(entryType.dataset.extensionKey, text, "导入的配置");
+      } else addNativeExtension(entryType.dataset.extensionKey, text, name);
       return;
     }
     switch (a) {
@@ -2544,19 +2575,11 @@ async function handleClick(event) {
         const format = CLIENTS[project.client].ext;
         const text = await readUpload(format === "yaml" ? ".yaml,.yml,.txt" : "." + format + ",.txt");
         if (text === null) break;
-        const entry = { id: uid(), name: "导入的配置", values: text };
-        c.nativeExtensionEntries[el.dataset.key].push(entry);
-        expandedEntries.add(entryKey("extensions:" + el.dataset.key, entry.id));
-        save();
-        render();
+        addNativeExtension(el.dataset.key, text, "导入的配置");
         break;
       }
       case "add-extension": {
-        const entry = { id: uid(), name: "自定义配置", values: "" };
-        c.nativeExtensionEntries[el.dataset.key].push(entry);
-        expandedEntries.add(entryKey("extensions:" + el.dataset.key, entry.id));
-        save(); render();
-        $("[data-extension-key=\"" + el.dataset.key + "\"][data-extension-id=\"" + entry.id + "\"]")?.focus();
+        addNativeExtension(el.dataset.key);
         break;
       }
       case "delete-extension":
@@ -2708,10 +2731,20 @@ async function handleClick(event) {
       case "insert-rule":
         chooseRuleTypeAt(i);
         break;
-      case "confirm-add-rule":
+      case "confirm-add-rule": {
+        const type = $("#new-rule-type")?.value || "domain_suffix";
+        if (type === "import") {
+          const format = CLIENTS[project.client].ext;
+          const text = await readUpload(format === "yaml" ? ".yaml,.yml,.txt" : "." + format + ",.txt");
+          if (text === null) break;
+          $("#modal").close();
+          addRuleAt(i, "custom", text, "导入的配置");
+          break;
+        }
         $("#modal").close();
-        addRuleAt(i, $("#new-rule-type")?.value || "domain_suffix");
+        addRuleAt(i, type);
         break;
+      }
       case "delete-rule":
         c.rules = c.rules.filter((r) => r.id !== el.dataset.id);
         save();

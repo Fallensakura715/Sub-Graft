@@ -132,10 +132,9 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
   .entry-add-control select{min-height:40px}
 }
 
-#rules-list>.insert-slot{display:flex;min-height:40px;margin:0 0 4px}
-#rules-list>.insert-slot>.insert-button{width:100%;min-height:40px;margin:0;padding:6px 11px;border:1px dashed #9eb8d6;border-radius:6px;background:#f7faff;color:#426b9b;font-size:12px;line-height:1.5;cursor:grab;opacity:1}
-#rules-list>.insert-slot>.insert-button:hover{border-color:#326bce;background:#eef5ff;color:#245ab8}
-#rules-list>.insert-slot>.insert-button.dragging{opacity:.35}
+#rules-list>.insert-slot{display:flex;margin:0 0 6px}
+#rules-list>.insert-slot>.entry-add-row{margin:0;cursor:grab}
+#rules-list>.insert-slot.dragging{display:none!important}
 .drag-insertion-placeholder{height:40px;margin:0 0 4px;border:1px dashed #326bce;border-radius:6px;background:#eaf2ff;pointer-events:none}
 .drag-ghost{position:fixed!important;z-index:9999!important;pointer-events:none!important;opacity:.96!important;margin:0!important;box-shadow:0 12px 32px #203d6340!important;transition:none!important}
 .entry-card>details>summary,[data-insert-rule-button]{touch-action:none;user-select:none;cursor:grab}
