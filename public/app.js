@@ -2051,7 +2051,8 @@ function bindDrag() {
       return;
     }
     const card = event.target.closest(selector);
-    if (!card || event.target !== card.querySelector("summary, .server-title, .panel-head")) return;
+    const handle = card?.querySelector("summary, .server-title, .panel-head");
+    if (!card || !handle?.contains(event.target)) return;
     const kind = kindOf(card);
     active = { card, kind, from: kind === "rules" ? cfg().rules.findIndex(rule => rule.id === card.dataset.ruleId) : Number(card.dataset.sortIndex), to: null };
     event.dataTransfer.setData("application/x-studio-action", "sort");
@@ -2075,15 +2076,26 @@ function bindDrag() {
     if (!target || kindOf(target) !== active.kind || target.parentElement !== active.card.parentElement) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    const cards = peers(active.card), targetIndex = cards.indexOf(target);
+    if (target === active.card) return;
+    const cards = peers(active.card), beforePositions = new Map(cards.map(card => [card, card.getBoundingClientRect().top]));
     const before = event.clientY < target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
-    let to = targetIndex + (before ? 0 : 1);
-    if (to > active.from) to--;
-    active.to = Math.max(0, Math.min(cards.length - 1, to));
+    const parent = active.card.parentElement;
+    parent.insertBefore(active.card, before ? target : target.nextElementSibling);
+    for (const card of peers(active.card)) {
+      if (card === active.card) continue;
+      const offset = beforePositions.get(card) - card.getBoundingClientRect().top;
+      if (!offset) continue;
+      card.style.transition = "none";
+      card.style.transform = "translateY(" + offset + "px)";
+      card.getBoundingClientRect();
+      card.style.transition = "";
+      requestAnimationFrame(() => { card.style.transform = ""; });
+    }
+    active.to = peers(active.card).indexOf(active.card);
   };
   root.ondrop = event => {
     if (!active) return;
-    const { kind, from } = active, to = active.to;
+    const { kind, from } = active, to = kind === "rule-add" ? active.to : peers(active.card).indexOf(active.card);
     event.preventDefault();
     if (to === null) {
       active = null;
