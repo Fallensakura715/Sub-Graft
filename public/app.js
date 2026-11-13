@@ -17,6 +17,7 @@ import {
   RULE_TYPES,
   ruleTypeLabel,
   ruleTypesFor,
+  prepareMitmEntries,
   validateProject,
   fileTag,
 } from "./model.js";
@@ -81,6 +82,7 @@ const navItems = [
   ["templates", "link", "订阅与配置"],
   ["groups", "network", "策略组"],
   ["rules", "list", "分流规则"],
+  ["repository", "search", "在线仓库"],
   ["dns", "globe", "DNS"],
   ["inbounds", "route", "TUN / 入站"],
   ["panel", "panel", "面板与 API"],
@@ -94,6 +96,7 @@ function availableNavItems() {
     !(id === "mitm" && !CLIENTS[project.client].mitm));
 }
 const expandedEntries = new Set();
+const editorValidationTimers = new WeakMap();
 const entryKey = (kind, id) => project.client + ":" + kind + ":" + id;
 let pendingMitmHost = false;
 let project;
@@ -123,7 +126,10 @@ let page = "templates",
   compileBusy = false,
   compileSeq = 0,
   compileTimer,
-  toastTimer;
+  toastTimer,
+  previewDraft = "",
+  previewEdited = false,
+  previewVerified = "";
 const cfg = () => project.clients[project.client];
 const button = (label, action, cls = "", attrs = "") =>
   '<button type="button" class="' +
@@ -137,16 +143,7 @@ const button = (label, action, cls = "", attrs = "") =>
   "</button>";
 const addEntryRow = (action, attrs = "") =>
   button(icon("plus") + "<span>在此添加</span>", action, "entry-add-row", attrs);
-const sortHandle = (kind, index, label) =>
-  '<button type="button" class="drag-handle" draggable="true" data-sort-handle data-sort-kind="' +
-  kind +
-  '" data-sort-index="' +
-  index +
-  '" aria-label="拖动' +
-  label +
-  '">' +
-  icon("grip") +
-  "</button>";
+const sortHandle = () => "";
 const dnsTextServerKind = (path) => "dns.textServers:" + path;
 function dnsTextServerValues(path) {
   const value = path.split(".").reduce((node, part) => node?.[part], cfg());
@@ -331,39 +328,36 @@ async function installTemplate(id) {
   result.config.nodeWarnings = previous.nodeWarnings;
   project.clients[project.client] = result.config;
 }
+function codeEditor(text, format, scope, attrs = "", rows = 8) {
+  if (format === "preview") format = CLIENTS[project.client].ext === "yaml" ? "yaml" : CLIENTS[project.client].ext;
+  const examples = format === "conf"
+    ? project.client === "quantumultx"
+      ? [{ label: "远程重写源", text: "[rewrite_remote]\nhttps://example.com/rewrite.conf, tag=重写源, enabled=true" }, { label: "本地重写", text: "[rewrite_local]\n^https://example.com/old url 302 https://example.com/new" }, { label: "MITM", text: "[mitm]\nhostname = *.example.com" }]
+      : [{ label: "本地重写", text: "[" + (project.client === "loon" ? "Rewrite" : "URL Rewrite") + "]\n^https://example.com/old https://example.com/new 302" }, { label: "脚本", text: "[Script]\n" }]
+    : format === "yaml"
+      ? scope === "rule"
+        ? [{ label: "域名规则", text: "- DOMAIN-SUFFIX,example.com,DIRECT" }]
+        : [{ label: "DNS", text: "dns:\n  nameserver:\n    - https://1.1.1.1/dns-query" }, { label: "规则", text: "rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT" }, { label: "对象", text: "{}" }]
+      : scope === "rule"
+        ? [{ label: "域名规则", text: '{"domain_suffix": ["example.com"], "action": "route", "outbound": "DIRECT"}' }, { label: "拒绝", text: '{"domain_suffix": ["example.com"], "action": "reject"}' }]
+        : [{ label: "DNS", text: '"dns": {"servers": [], "rules": []}' }, { label: "路由", text: '"route": {"rules": []}' }, { label: "域名", text: '"domain_suffix": ["example.com"]' }, { label: "对象", text: "{}" }];
+  return '<div class="code-editor-wrap"><textarea class="code-editor' + (scope === "preview" ? " preview-editor" : "") + '" data-code-editor data-format="' + format + '" data-editor-scope="' + scope + '" aria-label="' + format.toUpperCase() + ' 配置编辑器" rows="' + rows + '" ' + attrs + '>' + esc(text) + '</textarea><div class="editor-actions"><span class="editor-status" data-editor-status>待检查</span><button type="button" class="small" data-action="check-editor">检查格式</button><details class="completion-menu"><summary title="插入常用格式提示">补全</summary><div class="completion-items">' + examples.map(item => button(esc(item.label), "insert-completion", "small", 'data-insert-text="' + esc(item.text) + '"')).join("") + '</div></details></div></div>';
+}
 function nativeExtensionPanel(key, title) {
   const c = cfg(),
-    format =
-      project.client === "mihomo"
-        ? "YAML"
-        : project.client === "singbox"
-          ? "JSON"
-          : "CONF";
-  const stateKey = entryKey("extensions", key);
-  return '<details class="panel custom-config" data-entry-key="' + stateKey + '" ' +
-    (expandedEntries.has(stateKey) ? "open" : "") + '><summary>自定义 ' + format +
-    '（' + title + '）<span class="entry-preview">' +
-    esc(c.nativeExtensions?.[key]?.trim().split(/\r?\n/)[0] || "点击展开，手写或导入配置片段") +
-    '</span></summary><div class="panel-body">' +
-    field(
-      format + " 配置片段",
-      "nativeExtensions." + key,
-      c.nativeExtensions?.[key] || "",
-      {
-        area: true,
-        rows: 4,
-        help: ["mihomo", "singbox"].includes(project.client)
-          ? "填写当前客户端原生配置对象片段；数组字段会整体替换。"
-          : "填写当前客户端原生配置段，支持键覆盖和规则追加。",
-      },
-    ) + button("导入 ." + CLIENTS[project.client].ext + " 文件", "import-extension", "small", 'data-key="' + key + '"') +
-    '</div></details>';
+    format = project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf",
+    items = c.nativeExtensionEntries?.[key] || [],
+    cards = items.map((item, index) => {
+      const stateKey = entryKey("extensions:" + key, item.id);
+      return '<article class="server-card custom-entry-card" data-sort-zone="extensions:' + key + '" data-sort-index="' + index + '" data-item-id="' + esc(item.id) + '"><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(item.name || "自定义配置") + '</span><span class="entry-preview">' + esc(item.values.trim().split(/\r?\n/)[0] || "填写配置片段") + '</span></summary><div class="panel-body"><label class="field"><span>条目名称</span><input data-extension-name data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '" value="' + esc(item.name) + '"></label>' + codeEditor(item.values, format, "fragment", 'data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '"', 6) + button("删除", "delete-extension", "small ghost danger", 'data-key="' + key + '" data-id="' + esc(item.id) + '"') + '</div></details></article>';
+    }).join("");
+  return '<section class="panel custom-extension-panel"><div class="panel-head"><div><h2>自定义 ' + format.toUpperCase() + ' · ' + esc(title) + '</h2><p class="section-note">每个片段单独校验，可重复添加并调整顺序。</p></div><div class="row">' + button("导入 ." + CLIENTS[project.client].ext + " 文件", "import-extension", "small", 'data-key="' + key + '"') + button("添加片段", "add-extension", "small primary", 'data-key="' + key + '"') + '</div></div><div class="panel-body" data-sort-zone-list="extensions:' + key + '">' + (cards || '<div class="empty">尚无自定义配置。</div>') + '</div></section>';
 }
 function scheduleCompile() {
   clearTimeout(compileTimer);
   compileResult = null;
   compileSeq++;
-  if (page === "preview")
+  if (page === "preview" && !previewEdited)
     compileTimer = setTimeout(() => generatePreview("template", false), 600);
   else renderInspector();
 }
@@ -568,7 +562,7 @@ function renderInspector() {
 function pageContent() {
   if (
     !cfg().templateId &&
-    !["templates", "settings", "subscriptions"].includes(page)
+    !["templates", "settings", "subscriptions", "repository"].includes(page)
   )
     return (
       heading("先选一个起点", "使用现成模板，然后按需要调整。") +
@@ -587,6 +581,8 @@ function pageContent() {
       );
     case "rules":
       return rulesView();
+    case "repository":
+      return heading("在线规则仓库。", "按客户端筛选规则集，并添加至指定分流规则。") + withInspector(repoView());
     case "dns":
     return dnsView() + nativeExtensionPanel("dns", "DNS");
     case "inbounds":
@@ -594,7 +590,7 @@ function pageContent() {
     case "panel":
       return panelView() + nativeExtensionPanel("panel", "面板");
     case "mitm":
-      return mitmView() + nativeExtensionPanel("mitm", "MITM 与重写");
+      return mitmView();
     case "groups":
       return groupsView();
     case "subscriptions":
@@ -699,13 +695,7 @@ function rulesView() {
       (r, i) =>
         '<article class="rule-card" data-rule-id="' +
         r.id +
-        '"><div class="rule-top"><button class="drag-handle" draggable="true" data-drag-rule="' +
-        r.id +
-        '" aria-label="拖动规则 ' +
-        esc(r.name) +
-        '">' +
-        icon("grip") +
-        '</button><span class="rule-index">' +
+        '"><div class="rule-top"><span class="rule-index">' +
         String(i + 1).padStart(2, "0") +
         '</span><input class="rule-title" aria-label="规则名称" data-bind="rules.' +
         i +
@@ -764,14 +754,9 @@ function rulesView() {
             " 个规则集，任一命中</small>" +
             button("选择规则集", "pick-rules", "", 'data-id="' + r.id + '"') +
             "</div>"
-          : '<div class="rule-values">' +
-            field(
-              r.type === "custom" ? "自定义 " + CLIENTS[project.client].ext.toUpperCase() + " 规则" : "匹配值 · 每行一个，任一命中",
-              "rules." + i + ".values",
-              r.values,
-              { area: true, rows: r.type === "custom" ? 5 : 2,
-                help: r.type === "custom" ? (project.client === "singbox" ? '填写规则对象或对象数组，例如 {"domain_suffix":["example.com"],"action":"route","outbound":"DIRECT"}；按当前条目位置匹配。' : "填写包含策略的原生规则行或 YAML 字符串列表；按当前条目位置匹配。") : "" },
-            ) +
+          : '<div class="rule-values">' + (r.type === "custom"
+            ? '<label class="field"><span>自定义 ' + CLIENTS[project.client].ext.toUpperCase() + ' 规则</span>' + codeEditor(r.values, project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf", "rule", 'data-rule-index="' + i + '"', 5) + '</label>'
+            : field("匹配值 · 每行一个，任一命中", "rules." + i + ".values", r.values, { area: true, rows: 2 })) +
             "</div>") +
         "</div></article>",
     )
@@ -784,15 +769,11 @@ function rulesView() {
     withInspector(
       '<div class="tabs">' +
         button("规则编排", "scroll-rules", "tab active") +
-        button("浏览在线仓库", "browse-rules", "tab") +
+        '<button type="button" class="tab" data-page="repository">在线仓库</button>' +
         '</div><div id="rules-list">' +
         slot(0) +
         cards +
-        (c.nativeExtensions?.rules?.trim()
-          ? '<div class="rule-extension-entry">' +
-            nativeExtensionPanel("rules", "分流规则") +
-            "</div>"
-          : "") +
+        '<div class="rule-extension-entry">' + nativeExtensionPanel("rules", "分流规则") + "</div>" +
         "</div>" +
         (c.rules.length
           ? ""
@@ -811,8 +792,7 @@ function rulesView() {
                 { options: policies().filter((x) => x !== "REJECT") },
               ),
             )
-          : "") +
-        repoView(),
+          : "")
     )
   );
 }
@@ -1002,11 +982,7 @@ function dnsView() {
             (r, i) =>
               '<div class="server-card" data-sort-zone="dns.policies" data-sort-index="' +
               i +
-              '"><div class="row between server-title"><button type="button" class="drag-handle" draggable="true" data-sort-handle data-sort-kind="dns.policies" data-sort-index="' +
-              i +
-              '" aria-label="拖动 DNS 策略">' +
-              icon("grip") +
-              '</button><h3>DNS 策略 ' +
+              '"><div class="row between server-title"><h3>DNS 策略 ' +
               (i + 1) +
               '</h3><div class="row">' +
               button("↑", "dns-row-up", "order-btn", 'data-kind="dns.policies" data-index="' + i + '" aria-label="上移 DNS 策略"') +
@@ -1102,11 +1078,7 @@ function singServers() {
           return (
             '<div class="server-card" data-sort-zone="dns.servers" data-sort-index="' +
             i +
-            '"><div class="row between server-title"><button type="button" class="drag-handle" draggable="true" data-sort-handle data-sort-kind="dns.servers" data-sort-index="' +
-            i +
-            '" aria-label="拖动 DNS 服务器">' +
-            icon("grip") +
-            '</button><h3>' +
+            '"><div class="row between server-title"><h3>' +
             esc(s.tag || "未命名服务器") +
             '</h3><div class="row">' +
             button("↑", "dns-row-up", "order-btn", 'data-kind="dns.servers" data-index="' + i + '" aria-label="上移 DNS 服务器"') +
@@ -1188,11 +1160,7 @@ function singDNSRules() {
             r.id +
             '" data-sort-zone="dns.rules" data-sort-index="' +
             i +
-            '"><div class="row between server-title"><button type="button" class="drag-handle" draggable="true" data-sort-handle data-sort-kind="dns.rules" data-sort-index="' +
-            i +
-            '" aria-label="拖动 DNS 规则">' +
-            icon("grip") +
-            '</button><h3>规则 ' +
+            '"><div class="row between server-title"><h3>规则 ' +
             (i + 1) +
             '</h3><div class="row">' +
             button(
@@ -1236,12 +1204,9 @@ function singDNSRules() {
               ],
               rerender: true,
             })) +
-            field(
-              r.type === "custom" ? "JSON 规则对象或对象数组" : "匹配内容 · 每行一个",
-              "dns.rules." + i + ".values",
-              r.values,
-              { area: true },
-            ) +
+            (r.type === "custom"
+              ? '<label class="field"><span>JSON DNS 规则对象或对象数组</span>' + codeEditor(r.values, "json", "dns-rule", 'data-bind="dns.rules.' + i + '.values"', 5) + '</label>'
+              : field("匹配内容 · 每行一个", "dns.rules." + i + ".values", r.values, { area: true })) +
             (r.type !== "custom" && r.action === "route"
               ? field(
                   "目标 DNS 服务器",
@@ -1391,7 +1356,7 @@ function mitmHostValues() {
     .filter(Boolean);
 }
 function mitmView() {
-  const c = cfg(),
+  const c = prepareMitmEntries(cfg(), project.client),
     m = c.mitm;
   let content;
   if (!CLIENTS[project.client].mitm)
@@ -1400,6 +1365,8 @@ function mitmView() {
       '<p class="muted">MITM 与 HTTPS 解密只会输出到支持该配置语法的客户端。</p>',
     );
   else {
+    const currentTab = ["rewrite", "hostnames", "certificate"].includes(c.mitmTab) ? c.mitmTab : "rewrite";
+    const tabs = '<div class="tabs mitm-tabs">' + [["rewrite", "重写与本地配置"], ["hostnames", "Hostnames"], ["certificate", "CA 配置"]].map(([id, label]) => '<button type="button" class="tab ' + (currentTab === id ? "active" : "") + '" data-action="mitm-tab" data-tab="' + id + '">' + label + '</button>').join("") + '</div>';
     const hosts = [...mitmHostValues(), ...(pendingMitmHost ? [""] : [])];
     const hostRows = hosts.map((hostname, index) =>
       '<div class="server-card mitm-host-card" data-sort-zone="mitm.hostnames" data-sort-index="' + index +
@@ -1411,37 +1378,16 @@ function mitmView() {
       '</div></div><label class="field"><span>主机名</span><input data-mitm-host-index="' + index +
       '" value="' + esc(hostname) + '" placeholder="例如 *.example.com"></label></div>',
     ).join("");
-    const mitmPanel = (entry, index) => entry === "https"
-      ? panel(
+    const certificatePanel = () => panel(
           "HTTPS 解密",
           toggle("启用 MITM", "mitm.enabled", m.enabled, "只匹配上方主机名单。") +
-            '<details><summary>证书与高级选项</summary>' +
             field("PKCS#12 / p12 · Base64（可选）", "mitm.p12", m.p12, { area: true, sensitive: true }) +
             field("证书密码", "mitm.passphrase", m.passphrase, { type: "password", sensitive: true }) +
-            '<p class="sensitive">证书私钥不会写入本地自动保存。发布完整配置时会包含当前填入的证书。</p></details>',
-          sortHandle("mitm.entries", index, " HTTPS 解密"),
-        )
-      : entry === "rewrite"
-        ? panel(
-            project.client === "quantumultx" ? "重写与脚本 · rewrite_local" : "URL 重写",
-            field("按当前客户端原生语法填写", "mitm.rewrite", m.rewrite, {
-              area: true,
-              rows: 7,
-              help: "这些内容会原样输出到当前客户端对应的配置段。",
-            }),
-            sortHandle("mitm.entries", index, " URL 重写"),
-          )
-        : panel(
-            "脚本 · Script",
-            field("脚本定义", "mitm.script", m.script, { area: true, rows: 6 }),
-            sortHandle("mitm.entries", index, " 脚本"),
-          );
-    content = '<div id="mitm-list"><div id="mitm-hosts">' + addEntryRow("add-mitm-host") + hostRows +
-      '</div><div id="mitm-panels">' + uiEntryOrder("mitmEntries").filter((entry) => entry !== "script" || project.client !== "quantumultx").map((entry, index) =>
-        '<div class="sortable-card" data-sort-zone="mitm.entries" data-sort-index="' + index + '">' +
-        mitmPanel(entry, index) +
-        "</div>",
-      ).join("") + "</div></div>";
+            '<p class="sensitive">证书私钥不会写入本地自动保存。发布完整配置时会包含当前填入的证书。</p>',
+        );
+    content = tabs + '<div id="mitm-list">' + (currentTab === "hostnames" ? '<div id="mitm-hosts">' + addEntryRow("add-mitm-host") + hostRows + '</div>' : "") +
+      (currentTab === "rewrite" ? nativeExtensionPanel("mitm", "重写源与本地配置") : "") +
+      (currentTab === "certificate" ? '<div id="mitm-panels">' + certificatePanel() + '</div>' : "") + '</div>';
   }
   return (
     heading(
@@ -1494,11 +1440,7 @@ function groupsView() {
                 ) +
                 "</div>"
               : ""),
-          '<div class="row"><button type="button" class="drag-handle" draggable="true" data-sort-handle data-sort-kind="groups" data-sort-index="' +
-            i +
-            '" aria-label="拖动策略组">' +
-            icon("grip") +
-            "</button>" +
+          '<div class="row">' +
             button(
               "↑",
               "group-up",
@@ -1625,9 +1567,8 @@ function previewView() {
         '</h2><div class="row">' +
         button("复制", "copy-config", "small") +
         button(icon("download") + "下载", "download-config", "small") +
-        '</div></div><div id="compile-messages"></div><pre class="preview" id="config-preview">' +
-        esc(compileResult?.text || "点击“生成模板预览”或“生成完整配置”。") +
-        "</pre></section>" +
+        '</div></div><div id="compile-messages"></div>' +
+        codeEditor(previewDraft, "preview", "preview", 'id="config-preview" placeholder="点击“生成模板预览”或“生成完整配置”。"', 24) + "</section>" +
         panel(
           "客户端拉取链接",
           '<label class="field"><span>公开站点根地址</span><input id="public-base-url" data-project-bind="publicBaseUrl" value="' +
@@ -1658,9 +1599,7 @@ function previewView() {
                 (project.client === "mihomo" ? "YAML" : "JSON") +
                 " 对象，递归合并；数组整体替换。含节点或凭据的高级配置仅在本次会话保留。"
               : "填写原生 INI 配置段，相同键会覆盖，规则行追加。") +
-            '</p><textarea class="code-editor" data-bind="advanced" aria-label="高级配置">' +
-            esc(c.advanced) +
-            "</textarea>",
+            '</p>' + codeEditor(c.advanced, project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf", "fragment", 'data-bind="advanced"', 10),
         ),
     )
   );
@@ -1830,7 +1769,7 @@ async function generatePreview(mode = "template", notify = true) {
   }
   const out = $("#config-preview");
   if (out)
-    out.textContent =
+    out.value =
       "正在生成 " + (mode === "full" ? "完整配置" : "模板") + "…";
   try {
     const result = await api("/api/compile", {
@@ -1840,6 +1779,9 @@ async function generatePreview(mode = "template", notify = true) {
     });
     if (seq !== compileSeq || key !== project.client) return null;
     compileResult = { ...result, mode, client: key };
+    previewDraft = result.text || "";
+    previewEdited = false;
+    previewVerified = "";
     updatePreview();
     if (notify)
       toast(result.errors.length ? "请先修正配置问题。" : "配置已生成。");
@@ -1853,6 +1795,9 @@ async function generatePreview(mode = "template", notify = true) {
       mode,
       client: key,
     };
+    previewDraft = "";
+    previewEdited = false;
+    previewVerified = "";
     updatePreview();
     return compileResult;
   } finally {
@@ -1862,7 +1807,9 @@ async function generatePreview(mode = "template", notify = true) {
 function updatePreview() {
   const el = $("#config-preview"),
     msg = $("#compile-messages");
-  if (el) el.textContent = compileResult?.text || "配置尚未通过检查。";
+  if (el) el.value = previewDraft || "";
+  if (el && previewVerified && previewVerified === previewDraft)
+    el.closest(".code-editor-wrap").querySelector("[data-editor-status]").textContent = "配置有效";
   if (msg)
     msg.innerHTML = [
       ...(compileResult?.errors || []).map(
@@ -1872,6 +1819,71 @@ function updatePreview() {
         (s) => '<div class="hint warn">' + esc(s) + "</div>",
       ),
     ].join("");
+}
+function checkEditor(editor, { compilePreview = false } = {}) {
+  if (!editor) return;
+  const scope = editor.dataset.editorScope,
+    status = editor.closest(".code-editor-wrap")?.querySelector("[data-editor-status]"),
+    text = editor.value,
+    previous = editorValidationTimers.get(editor);
+  clearTimeout(previous);
+  const timer = setTimeout(async () => {
+    if (!editor.isConnected || editor.value !== text) return;
+    if (status) status.textContent = "检查中…";
+    try {
+      if (compilePreview && scope === "preview") {
+        const result = await api("/api/compile", { client: project.client, config: clone(cfg()), mode: compileResult?.mode || "template", configText: text });
+        if (editor.value !== text || !editor.isConnected) return;
+        compileResult = { ...result, mode: compileResult?.mode || "template", client: project.client };
+        previewVerified = result.errors.length ? "" : text;
+        if (previewVerified) compileResult.text = text;
+        updatePreview();
+        if (status) status.textContent = result.errors.length ? result.errors[0] : "配置有效";
+      } else {
+        const result = await api("/api/validate-editor", { client: project.client, scope, text });
+        if (editor.value !== text || !editor.isConnected) return;
+        if (status) status.textContent = result.errors.length ? result.errors[0] : "格式有效";
+      }
+    } catch (error) {
+      if (status) status.textContent = error.message;
+    }
+  }, 280);
+  editorValidationTimers.set(editor, timer);
+}
+function handleEditorKeydown(event) {
+  const editor = event.target;
+  if (!editor.matches("[data-code-editor]")) return;
+  const pairs = { "{": "}", "[": "]", "(": ")", '"': '"' };
+  const close = pairs[event.key];
+  if (editor.readOnly || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+  const start = editor.selectionStart, end = editor.selectionEnd;
+  if (event.key === "Backspace" && start === end && pairs[editor.value[start - 1]] && pairs[editor.value[start - 1]] === editor.value[start]) {
+    event.preventDefault();
+    editor.setRangeText("", start - 1, start + 1, "end");
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    return;
+  }
+  if (event.key === "Tab") {
+    event.preventDefault(); editor.setRangeText("  ", start, end, "end");
+    editor.dispatchEvent(new Event("input", { bubbles: true })); return;
+  }
+  if (["}", "]", ")"].includes(event.key) && editor.value[start] === event.key && start === end) {
+    event.preventDefault(); editor.setSelectionRange(start + 1, start + 1); return;
+  }
+  if (event.key === '"' && editor.value[start] === '"' && start === end) {
+    event.preventDefault(); editor.setSelectionRange(start + 1, start + 1); return;
+  }
+  if (!close) return;
+  event.preventDefault();
+  const selected = editor.value.slice(start, end);
+  editor.setRangeText(event.key + selected + close, start, end, "end");
+  if (start === end) editor.setSelectionRange(start + 1, start + 1);
+  else editor.setSelectionRange(start + 1, end + 1);
+  if (event.key === "{" || event.key === "[") {
+    const menu = editor.closest(".code-editor-wrap")?.querySelector(".completion-menu");
+    if (menu) menu.open = true;
+  }
+  editor.dispatchEvent(new Event("input", { bubbles: true }));
 }
 async function loadRepo() {
   repoBusy = true;
@@ -1914,6 +1926,7 @@ function addRuleAt(
   cfg().rules.splice(Math.max(0, Math.min(index, cfg().rules.length)), 0, rule);
   expandedEntries.add(entryKey("rules", rule.id));
   activeRuleId = type === "ruleset" ? rule.id : null;
+  if (type === "ruleset") page = "repository";
   save();
   render();
   if (type === "ruleset") {
@@ -1925,6 +1938,7 @@ function sortableItems(kind) {
   if (kind === "groups") return cfg().groups;
   if (kind === "inbound.entries") return uiEntryOrder("inboundEntries");
   if (kind === "mitm.entries") return uiEntryOrder("mitmEntries");
+  if (kind.startsWith("extensions:")) return cfg().nativeExtensionEntries[kind.slice("extensions:".length)];
   if (kind === "mitm.hostnames") return [...mitmHostValues(), ...(pendingMitmHost ? [""] : [])];
   if (kind.startsWith("dns.textServers:")) {
     const path = kind.slice("dns.textServers:".length);
@@ -1937,146 +1951,108 @@ function sortableItems(kind) {
   return null;
 }
 function bindDrag() {
-  const ruleList = $("#rules-list");
-  ruleList?.querySelectorAll(".rule-card[data-rule-id]").forEach((card) => {
-    const startRuleDrag = (event) => {
-      event.dataTransfer.setData("application/x-studio-action", "rule");
-      event.dataTransfer.setData("text/plain", card.dataset.ruleId);
-      event.dataTransfer.effectAllowed = "move";
-      card.classList.add("dragging");
-      const rect = card.getBoundingClientRect();
-      event.dataTransfer.setDragImage(
-        card,
-        Math.max(0, Math.min(rect.width, event.clientX - rect.left)),
-        Math.max(0, Math.min(rect.height, event.clientY - rect.top)),
-      );
-    };
-    const summary = card.querySelector("summary");
-    if (summary) {
-      summary.draggable = true;
-      summary.addEventListener("dragstart", startRuleDrag);
-    }
-    card
-      .querySelector("[data-drag-rule]")
-      ?.addEventListener("dragstart", startRuleDrag);
-    card.addEventListener("dragend", () => card.classList.remove("dragging"));
+  const root = $("#app"), selector = ".rule-card[data-rule-id], [data-sort-zone]";
+  let active = null;
+  const kindOf = card => card.dataset.sortZone || "rules";
+  const peers = card => [...card.parentElement.children].filter(item => item.matches(selector) && kindOf(item) === kindOf(card));
+  const clearDrag = () => root.querySelectorAll(".dragging").forEach(card => card.classList.remove("dragging"));
+  root.querySelectorAll(selector).forEach(card => {
+    const handle = card.querySelector("summary, .server-title, .panel-head");
+    if (handle) handle.draggable = true;
   });
-  document.querySelectorAll("[data-insert-rule-button]").forEach((handle) =>
-    handle.addEventListener("dragstart", (event) => {
-      event.dataTransfer.setData("application/x-studio-action", "insert");
-      event.dataTransfer.effectAllowed = "copy";
-    }),
-  );
-  document.querySelectorAll("[data-sort-handle]").forEach((handle) =>
-    handle.addEventListener("dragstart", (event) => {
-      event.dataTransfer.setData("application/x-studio-action", "sort");
-      event.dataTransfer.setData(
-        "text/plain",
-        handle.dataset.sortKind + "|" + handle.dataset.sortIndex,
-      );
-      event.dataTransfer.effectAllowed = "move";
-    }),
-  );
-  ruleList?.addEventListener("dragover", (event) => {
-    if (!event.dataTransfer.types.includes("application/x-studio-action"))
-      return;
+  root.ondragstart = event => {
+    const card = event.target.closest(selector);
+    if (!card || event.target !== card.querySelector("summary, .server-title, .panel-head")) return;
+    const kind = kindOf(card);
+    active = { card, kind, from: kind === "rules" ? cfg().rules.findIndex(rule => rule.id === card.dataset.ruleId) : Number(card.dataset.sortIndex) };
+    event.dataTransfer.setData("application/x-studio-action", "sort");
+    event.dataTransfer.setData("text/plain", kind);
+    event.dataTransfer.effectAllowed = "move";
+    card.classList.add("dragging");
+  };
+  root.ondragover = event => {
+    if (!active) return;
+    const target = event.target.closest(selector);
+    if (!target || kindOf(target) !== active.kind || target.parentElement !== active.card.parentElement) return;
     event.preventDefault();
-    ruleList.querySelectorAll(".drop-active").forEach((slot) =>
-      slot.classList.remove("drop-active"),
-    );
-    event.target.closest("[data-rule-add-slot]")?.classList.add("drop-active");
-  });
-  ruleList?.addEventListener("dragleave", (event) => {
-    if (!ruleList.contains(event.relatedTarget))
-      ruleList.querySelectorAll(".drop-active").forEach((slot) =>
-        slot.classList.remove("drop-active"),
-      );
-  });
-  ruleList?.addEventListener("drop", (event) => {
-    const action = event.dataTransfer.getData("application/x-studio-action");
-    if (!action) return;
-    event.preventDefault();
-    event.stopPropagation();
-    ruleList.querySelectorAll(".drop-active").forEach((slot) =>
-      slot.classList.remove("drop-active"),
-    );
-    const slot = event.target.closest("[data-rule-add-slot]");
-    let index = slot ? Number(slot.dataset.ruleAddSlot) : cfg().rules.length;
-    if (!slot && action === "rule") {
-      for (const [i, card] of [
-        ...ruleList.querySelectorAll(".rule-card[data-rule-id]"),
-      ].entries()) {
-        const rect = card.getBoundingClientRect();
-        if (event.clientY < rect.top + rect.height / 2) {
-          index = i;
-          break;
+    event.dataTransfer.dropEffect = "move";
+    if (target === active.card) return;
+    const rect = target.getBoundingClientRect(), before = event.clientY < rect.top + rect.height / 2;
+    const reference = before ? target : target.nextElementSibling;
+    if (reference === active.card || active.card.nextElementSibling === reference) return;
+    const cards = peers(active.card), positions = new Map(cards.map(card => [card, card.getBoundingClientRect().top]));
+    target.parentElement.insertBefore(active.card, reference);
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      cards.filter(card => card !== active.card).forEach(card => {
+        const delta = positions.get(card) - card.getBoundingClientRect().top;
+        if (delta) {
+          card.getAnimations().forEach(animation => animation.cancel());
+          card.animate([{ transform: "translateY(" + delta + "px)" }, { transform: "translateY(0)" }], { duration: 180, easing: "ease-out" });
         }
-      }
+      });
     }
-    if (action === "insert") {
-      addRuleAt(index);
-      return;
-    }
-    if (action !== "rule") return;
-    const from = cfg().rules.findIndex(
-      (r) => r.id === event.dataTransfer.getData("text/plain"),
-    );
-    if (from < 0) return;
-    const [row] = cfg().rules.splice(from, 1);
-    const target = from < index ? index - 1 : index;
-    cfg().rules.splice(
-      Math.max(0, Math.min(target, cfg().rules.length)),
-      0,
-      row,
-    );
-    save();
-    render();
-    toast("规则顺序已更新。");
-  });
-  document.querySelectorAll("[data-sort-zone]").forEach((zone) => {
-    zone.addEventListener("dragover", (event) => {
-      if (event.dataTransfer.types.includes("application/x-studio-action"))
-        event.preventDefault();
-    });
-    zone.addEventListener("drop", (event) => {
-      const action = event.dataTransfer.getData("application/x-studio-action");
-      if (action !== "sort") return;
-      event.preventDefault();
-      const [kind, fromText] = event.dataTransfer
-          .getData("text/plain")
-          .split("|"),
-        items = sortableItems(kind),
-        to = Number(zone.dataset.sortIndex);
-      if (kind !== zone.dataset.sortZone || !items) return;
-      const from = Number(fromText);
+  };
+  root.ondrop = event => {
+    if (!active) return;
+    event.preventDefault();
+    const { card, kind, from } = active, to = peers(card).indexOf(card);
+    const items = kind === "rules" ? cfg().rules : sortableItems(kind);
+    if (items && to >= 0) {
+      reorder(items, from, to);
       if (kind === "mitm.hostnames") {
-        const hosts = [...items];
-        reorder(hosts, from, to);
-        pendingMitmHost = hosts.includes("");
-        cfg().mitm.hostname = hosts.filter(Boolean).join("\n");
+        pendingMitmHost = items.includes("");
+        cfg().mitm.hostname = items.filter(Boolean).join("\n");
       } else if (kind.startsWith("dns.textServers:")) {
         const path = kind.slice("dns.textServers:".length);
-        const values = [...items];
-        reorder(values, from, to);
-        pendingDnsServer = values.includes("") ? { client: project.client, path } : null;
-        setDnsTextServerValues(path, values);
-      } else reorder(items, from, to);
+        pendingDnsServer = items.includes("") ? { client: project.client, path } : null;
+        setDnsTextServerValues(path, items);
+      }
       save();
-      render();
-      toast(({
-        groups: "策略组",
-        "dns.servers": "DNS 服务器",
-        "dns.rules": "DNS 规则",
-        "dns.policies": "DNS 策略",
-        "inbound.entries": "入站条目",
-        "mitm.entries": "MITM 配置",
-        "mitm.hostnames": "MITM 主机名",
-      }[kind] || "DNS 服务器") + "顺序已更新。");
-    });
-  });
+    }
+    active = null;
+    clearDrag();
+    render();
+    toast("条目顺序已更新。");
+  };
+  root.ondragend = () => {
+    const cancelled = !!active;
+    active = null;
+    clearDrag();
+    if (cancelled) render();
+  };
 }
 function handleInput(event) {
   const el = event.target;
+  if (el.matches("[data-code-editor]")) {
+    if (el.dataset.editorScope === "preview") {
+      previewDraft = el.value;
+      previewEdited = true;
+      previewVerified = "";
+      compileSeq++;
+      clearTimeout(compileTimer);
+    } else if (el.dataset.extensionKey) {
+      const entry = cfg().nativeExtensionEntries[el.dataset.extensionKey]?.find(item => item.id === el.dataset.extensionId);
+      if (entry) entry.values = el.value;
+      save();
+    } else if (el.dataset.editorScope === "rule") {
+      const index = Number(el.dataset.ruleIndex);
+      if (cfg().rules[index]) cfg().rules[index].values = el.value;
+      save();
+    } else if (el.dataset.bind) {
+      bindValue(el);
+      save();
+    }
+    checkEditor(el);
+    return;
+  }
+  if (el.hasAttribute("data-extension-name")) {
+    const entry = cfg().nativeExtensionEntries[el.dataset.extensionKey]?.find(item => item.id === el.dataset.extensionId);
+    if (entry) entry.name = el.value;
+    const summary = el.closest("details")?.querySelector(".entry-name");
+    if (summary) summary.textContent = el.value || "自定义配置";
+    save();
+    return;
+  }
   if (el.hasAttribute("data-dns-text-server-index")) {
     const index = Number(el.dataset.dnsTextServerIndex);
     const value = el.value.trim();
@@ -2170,6 +2146,11 @@ function handleChange(event) {
     page = cfg().templateId && availableNavItems().some(([id]) => id === page) ? page : "templates";
     repoError = "";
     compileResult = null;
+    previewDraft = "";
+    previewEdited = false;
+    previewVerified = "";
+    compileSeq++;
+    clearTimeout(compileTimer);
     repoId = project.client === "singbox" ? "sing" : "meta";
     repoFiles = [];
     repoFolders = [];
@@ -2222,7 +2203,10 @@ async function handleClick(event) {
   if (nav) {
     page = nav.dataset.page;
     render();
-    if (page === "preview") generatePreview();
+    if (page === "preview") {
+      if (previewEdited) updatePreview();
+      else generatePreview();
+    }
     return;
   }
   const el = event.target.closest("[data-action]");
@@ -2236,10 +2220,42 @@ async function handleClick(event) {
         const format = CLIENTS[project.client].ext;
         const text = await readUpload(format === "yaml" ? ".yaml,.yml,.txt" : "." + format + ",.txt");
         if (text === null) break;
-        c.nativeExtensions[el.dataset.key] = text;
-        expandedEntries.add(entryKey("extensions", el.dataset.key));
+        const entry = { id: uid(), name: "导入的配置", values: text };
+        c.nativeExtensionEntries[el.dataset.key].push(entry);
+        expandedEntries.add(entryKey("extensions:" + el.dataset.key, entry.id));
         save();
         render();
+        break;
+      }
+      case "add-extension": {
+        const entry = { id: uid(), name: "自定义配置", values: "" };
+        c.nativeExtensionEntries[el.dataset.key].push(entry);
+        expandedEntries.add(entryKey("extensions:" + el.dataset.key, entry.id));
+        save(); render();
+        $("[data-extension-key=\"" + el.dataset.key + "\"][data-extension-id=\"" + entry.id + "\"]")?.focus();
+        break;
+      }
+      case "delete-extension":
+        c.nativeExtensionEntries[el.dataset.key] = c.nativeExtensionEntries[el.dataset.key].filter(item => item.id !== el.dataset.id);
+        expandedEntries.delete(entryKey("extensions:" + el.dataset.key, el.dataset.id));
+        save(); render();
+        break;
+      case "mitm-tab":
+        c.mitmTab = el.dataset.tab; save(); render();
+        break;
+      case "check-editor": {
+        const editor = el.closest(".code-editor-wrap")?.querySelector("[data-code-editor]");
+        checkEditor(editor, { compilePreview: editor?.dataset.editorScope === "preview" });
+        break;
+      }
+      case "insert-completion": {
+        const editor = el.closest(".code-editor-wrap")?.querySelector("[data-code-editor]");
+        if (editor) {
+          const start = editor.selectionStart, end = editor.selectionEnd;
+          editor.setRangeText(el.dataset.insertText, start, end, "end");
+          editor.focus();
+          editor.dispatchEvent(new Event("input", { bubbles: true }));
+        }
         break;
       }
       case "close-modal":
@@ -2342,11 +2358,12 @@ async function handleClick(event) {
       }
       case "pick-rules":
         activeRuleId = el.dataset.id;
+        page = "repository";
         render();
-        $("#repository")?.scrollIntoView({ block: "start" });
         break;
       case "browse-rules":
-        $("#repository")?.scrollIntoView({ block: "start" });
+        page = "repository";
+        render();
         break;
       case "scroll-rules":
         $("#rules-list")?.scrollIntoView({ block: "start" });
@@ -2619,7 +2636,12 @@ async function handleClick(event) {
         break;
       case "publish-config": {
         if ($("#modal").open) $("#modal").close();
-        const result = await generatePreview("full", false);
+        const configText = page === "preview" && previewDraft && (previewVerified || previewDraft !== compileResult?.text)
+          ? previewDraft
+          : undefined;
+        const result = configText !== undefined
+          ? await api("/api/compile", { client: project.client, config: clone(cfg()), mode: "full", configText })
+          : await generatePreview("full", false);
         if (!result || result.errors.length)
           throw Error(result?.errors.join("；") || "完整配置生成失败");
         const base = (
@@ -2631,6 +2653,7 @@ async function handleClick(event) {
           published = await api("/api/publish", {
             client: project.client,
             config: clone(cfg()),
+            ...(configText !== undefined ? { configText } : {}),
             token,
             baseUrl: base,
           });
@@ -2668,19 +2691,27 @@ async function handleClick(event) {
         );
         break;
       case "export-template":
-      case "export-full":
+      case "export-full": {
         $("#modal").close();
-        await generatePreview(a === "export-full" ? "full" : "template");
+        const edited = a === "export-full" && page === "preview" && previewDraft && (previewVerified || previewDraft !== compileResult?.text);
+        if (edited) {
+          const result = await api("/api/compile", { client: project.client, config: clone(cfg()), mode: "full", configText: previewDraft });
+          compileResult = { ...result, mode: "full", client: project.client };
+          previewVerified = result.errors.length ? "" : previewDraft;
+          if (!result.errors.length) compileResult.text = previewDraft;
+          updatePreview();
+        } else await generatePreview(a === "export-full" ? "full" : "template");
         if (compileResult?.text && !compileResult.errors.length)
           downloadConfig();
         break;
+      }
       case "download-config":
         downloadConfig();
         break;
       case "copy-config":
-        if (!compileResult?.text || compileResult.errors.length)
+        if (!compileResult?.text || compileResult.errors.length || (previewDraft !== compileResult.text && previewVerified !== previewDraft))
           throw Error("请先生成有效配置");
-        await navigator.clipboard.writeText(compileResult.text);
+        await navigator.clipboard.writeText(previewDraft || compileResult.text);
         toast("配置已复制。");
         break;
       case "export-project":
@@ -2760,11 +2791,11 @@ async function handleClick(event) {
   }
 }
 function downloadConfig() {
-  if (!compileResult?.text || compileResult.errors.length)
+  if (!compileResult?.text || compileResult.errors.length || (previewDraft !== compileResult.text && previewVerified !== previewDraft))
     throw Error("请先生成有效配置");
   download(
     project.client + "-" + compileResult.mode + "." + compileResult.extension,
-    compileResult.text,
+    previewDraft || compileResult.text,
     compileResult.extension === "json" ? "application/json" : "text/plain",
   );
 }
@@ -2782,6 +2813,7 @@ const studioApp = createApp({
         onClick: handleClick,
         onInput: handleInput,
         onChange: handleChange,
+        onKeydown: handleEditorKeydown,
       },
       markupNodes(viewMarkup.value),
     );

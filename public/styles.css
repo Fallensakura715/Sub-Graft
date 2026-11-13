@@ -119,3 +119,49 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
   .entry-card>details>summary,.custom-config>summary{min-height:34px;padding-top:4px;padding-bottom:4px;font-size:13px}
   .entry-add-row{min-height:40px}
 }
+
+.app-frame{max-width:1240px}
+.main{padding-top:25px;padding-bottom:24px}
+.shell{grid-template-columns:184px minmax(0,1fr)}
+.entry-card>details>summary::before,.custom-config>summary::before{content:'';width:7px;height:7px;margin:0 5px 0 2px;border-top:1.5px solid currentColor;border-right:1.5px solid currentColor;align-self:center;transform:rotate(45deg);transform-origin:center}
+.entry-card>details[open]>summary::before,.custom-config[open]>summary::before{transform:rotate(135deg)}
+.rule-card>details>summary,.server-title[draggable=true],.panel-head[draggable=true],.sortable-card details>summary[draggable=true]{cursor:grab}
+.server-title[draggable=true]:active,.panel-head[draggable=true]:active,.sortable-card details>summary[draggable=true]:active{cursor:grabbing}
+.rule-card,.server-card[data-sort-zone],.sortable-card[data-sort-zone],.custom-entry-card[data-sort-zone]{transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease}
+.rule-card.drop-before,.server-card.drop-before,.sortable-card.drop-before,.custom-entry-card.drop-before{transform:translateY(-4px);border-color:#326bce;box-shadow:inset 0 2px #326bce}
+.rule-card.drop-after,.server-card.drop-after,.sortable-card.drop-after,.custom-entry-card.drop-after{transform:translateY(4px);border-color:#326bce;box-shadow:inset 0 -2px #326bce}
+.rule-card.dragging,.server-card.dragging,.sortable-card.dragging,.custom-entry-card.dragging{opacity:.6;box-shadow:0 9px 20px #203d6320}
+.code-editor-wrap{position:relative;min-width:0}
+.code-editor-wrap>textarea{display:block;min-height:180px;max-height:70vh;padding:12px 14px;font:13px/1.7 Consolas,'SFMono-Regular',monospace;tab-size:2;white-space:pre;}
+.code-editor-wrap>textarea.preview-editor{min-height:480px;max-height:calc(100vh - 205px);border:0;border-radius:0;background:#fbfdff}
+.editor-actions{display:flex;align-items:center;gap:9px;min-height:37px;padding:5px 9px;border-top:1px solid var(--line);background:#fbfcfe}
+.editor-status{flex:1;min-width:0;overflow:hidden;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.completion-menu{position:relative;display:inline-flex;align-items:center}
+.completion-menu>summary{padding:4px 8px;color:#496c90;font-size:12px;list-style:none}
+.completion-menu>summary::-webkit-details-marker{display:none}
+.completion-items{position:absolute;right:0;bottom:100%;z-index:4;display:flex;gap:5px;width:max-content;max-width:min(80vw,440px);padding:7px;border:1px solid var(--line);border-radius:6px;background:white;box-shadow:0 5px 18px #263b5219}
+.code-editor-wrap .field{margin-bottom:0}
+.rule-values>.field{margin-bottom:0}
+.custom-extension-panel>.panel-body{display:grid;gap:8px}
+.custom-extension-panel .custom-entry-card{margin:0;padding:0}
+.custom-extension-panel .custom-config>summary{min-height:38px;padding:7px 11px;gap:8px;color:var(--ink);font-weight:600}
+.custom-extension-panel .custom-config .panel-body{padding:10px 12px;border-top:1px solid var(--line)}
+.custom-extension-panel .custom-config[open]>summary{border:0}
+.custom-extension-panel .entry-preview{font-weight:400}
+.custom-extension-panel .panel-body>.code-editor-wrap{margin:0 0 8px}
+.custom-extension-panel .code-editor-wrap>textarea{min-height:135px}
+.custom-extension-panel .panel-body>.field{margin-bottom:9px}
+.custom-extension-panel .panel-head>div:first-child{min-width:0}
+.custom-extension-panel .panel-head .section-note{font-size:12px}
+.mitm-tabs{margin-bottom:12px}
+.repo-original{white-space:normal}
+@media(max-width:760px){
+  .shell{grid-template-columns:1fr}
+  .code-editor-wrap>textarea.preview-editor{min-height:380px;max-height:70vh}
+  .editor-actions{gap:5px;padding-inline:6px}
+  .completion-items{max-width:88vw;flex-wrap:wrap}
+  .custom-extension-panel>.panel-head{align-items:flex-start}
+}
+@media(prefers-reduced-motion:reduce){
+  .rule-card,.server-card[data-sort-zone],.sortable-card[data-sort-zone],.custom-entry-card[data-sort-zone]{transition:none}
+}

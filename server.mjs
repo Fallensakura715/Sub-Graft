@@ -3,7 +3,8 @@ import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
-import {compile,parseNodes,clashToSingbox,sources} from './compiler.mjs';
+import YAML from 'yaml';
+import {compile,parseIni,parseNodes,clashToSingbox,sources,validateConfigText,validateConf,customRules} from './compiler.mjs';
 import {listRepository} from './repositories.mjs';
 import {REPOS,CLIENTS} from './public/model.js';
 import {createPreset,userDefaultSummary} from './presets.mjs';
@@ -34,7 +35,13 @@ async function compileRequest(data){
   const pending=sources(data.config).filter(f=>!(data.client==='quantumultx'&&f.iosNative));
   await Promise.all(pending.map(async f=>{const safe=validRaw(f.url,!!f.iosNative),key='raw:'+safe,old=cache.get(key);if(old&&Date.now()-old.at<300000){resolvedRules[f.url]=old.value;return;}const value=await fetchText(safe);cache.set(key,{at:Date.now(),value});resolvedRules[f.url]=value;}));
  }
- return compile(data.config,data.client,{mode:data.mode||'template',resolvedRules});
+ const result=compile(data.config,data.client,{mode:data.mode||'template',resolvedRules});
+ if(data.configText!==undefined){
+  const checked=validateConfigText(data.client,String(data.configText));
+  result.errors=[...result.errors,...checked.errors];
+  if(!result.errors.length)result.text=String(data.configText).trimEnd()+'\n';
+ }
+ return result;
 }
 async function convert(data){
  if(!CLIENTS[data.client])throw Error('未知客户端');
@@ -77,6 +84,19 @@ export function createServer({publishedPath=path.join(root,'.runtime','published
     if(req.method==='POST'){
      if(!String(req.headers['content-type']).startsWith('application/json'))throw Error('仅接受 JSON 请求');
      const data=await body(req);
+     if(url.pathname==='/api/validate-editor'){
+      if(!CLIENTS[data.client])throw Error('未知客户端');
+      let errors=[];
+      if(data.scope==='rule'){
+       try{customRules({name:'自定义配置',values:String(data.text||'')},data.client);}catch(error){errors=[error.message];}
+      }else if(data.scope==='dns-rule'){
+       try{const value=JSON.parse(String(data.text||''));if(!(Array.isArray(value)?value.every(item=>item&&typeof item==='object'&&!Array.isArray(item)):value&&typeof value==='object'&&!Array.isArray(value)))throw Error('JSON DNS 规则须为对象或对象数组');}catch(error){errors=[error.message];}
+      }else if(data.scope==='fragment'){
+       const text=String(data.text||'').trim();
+       try{if(!text)throw Error('配置片段不能为空');if(['mihomo','singbox'].includes(data.client)){const value=data.client==='singbox'?JSON.parse(text):YAML.parse(text);if(!value||typeof value!=='object'||Array.isArray(value))throw Error('配置片段必须是对象');}else validateConf(text);}catch(error){errors=[error.message];}
+      }else errors=validateConfigText(data.client,String(data.text||'')).errors;
+      return json(res,200,{errors});
+     }
      if(url.pathname==='/api/compile')return json(res,200,await compileRequest(data));
      if(url.pathname==='/api/convert')return json(res,200,await convert(data));
      if(url.pathname==='/api/parse-nodes')return json(res,200,{nodes:parseNodes(data.text,data.client),warnings:[]});

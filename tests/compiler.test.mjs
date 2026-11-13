@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createPreset} from '../presets.mjs';
-import {compile,deepMerge,sources} from '../compiler.mjs';
-import {CLIENTS,defaultClient,newProject,newRule,ruleTypesFor,validateProject} from '../public/model.js';
+import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni} from '../compiler.mjs';
+import {CLIENTS,defaultClient,newProject,newRule,ruleTypesFor,validateProject,prepareMitmEntries,stripSecrets} from '../public/model.js';
 import {normalizeList} from '../rule-adapter.mjs';
 
 const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
@@ -161,4 +161,88 @@ test('rule choices show client field names with Chinese descriptions and custom 
     assert.equal(domain,(client==='singbox'?'domain':client==='quantumultx'?'host':'DOMAIN')+'（完整域名）');
     if(!['mihomo','singbox'].includes(client))assert.ok(!types.some(([type])=>type==='process_name'));
   }
+});
+
+test('multiple native YAML, JSON, and CONF fragments are validated and compiled in order',()=>{
+  const mihomo=createPreset('mihomo','realip');
+  mihomo.nativeExtensionEntries.dns=[
+    {id:'first',name:'上游',values:'dns:\n  nameserver:\n    - https://9.9.9.9/dns-query'},
+    {id:'second',name:'缓存',values:'profile:\n  store-selected: true'},
+  ];
+  const yaml=compile(mihomo,'mihomo');
+  assert.deepEqual(yaml.errors,[]);
+  assert.deepEqual(yaml.config.dns.nameserver,['https://9.9.9.9/dns-query']);
+  assert.equal(yaml.config.profile['store-selected'],true);
+
+  const singbox=createPreset('singbox','realip');
+  singbox.nativeExtensionEntries.dns=[{id:'first',name:'DNS',values:'{"dns":{"independent_cache":true}}'}];
+  const json=compile(singbox,'singbox');
+  assert.deepEqual(json.errors,[]);
+  assert.equal(JSON.parse(json.text).dns.independent_cache,true);
+
+  const loon=createPreset('loon','realip');
+  loon.nativeExtensionEntries.mitm=[{id:'first',name:'Rewrite',values:'[Rewrite]\n^https://example.com/old url 302 https://example.com/new'}];
+  const conf=compile(loon,'loon',{resolvedRules:resolveRules(loon)});
+  assert.deepEqual(conf.errors,[]);
+  assert.match(conf.text,/\[Rewrite\][\s\S]*https:\/\/example\.com\/new/);
+});
+
+test('editable client configurations and native fragments reject malformed formats',()=>{
+  assert.deepEqual(validateConfigText('mihomo','dns:\n  enable: true').errors,[]);
+  assert.ok(validateConfigText('mihomo','dns: [').errors.length);
+  assert.deepEqual(validateConfigText('singbox','{"dns":{"rules":[]}}').errors,[]);
+  assert.ok(validateConfigText('singbox','{"dns": [}').errors.length);
+  assert.deepEqual(validateConfigText('loon','[Rewrite]\n^https://example.com/old 302').errors,[]);
+  assert.ok(validateConfigText('loon','rewrite_local =').errors.length);
+  assert.deepEqual(validateConf('[MITM]\nhostname = example.com')['MITM'],['hostname = example.com']);
+});
+
+test('adjacent Quantumult X static-resource rules share one ordered editable rule',()=>{
+  const config=createPreset('quantumultx','realip');
+  const comics=config.rules.find(rule=>rule.name==='漫画静态资源 · 域名后缀');
+  assert.ok(comics);
+  assert.ok(comics.values.includes('twmanga.com'));
+  assert.ok(comics.values.includes('manhuagui.com'));
+  assert.equal(config.rules.filter(rule=>rule.name==='漫画静态资源 · 域名后缀').length,1);
+  const result=compile(config,'quantumultx');
+  assert.deepEqual(result.errors,[]);
+  assert.ok(result.text.includes('host-suffix,twmanga.com,漫画静态资源'));
+  assert.ok(result.text.includes('host-suffix,manhuagui.com,漫画静态资源'));
+});
+
+test('remote rewrite sources become independent ordered fragments without duplicate or deleted sources',async()=>{
+  const original=parseIni(await readFile(new URL('../public/defaults/ios-default.conf',import.meta.url),'utf8')).rewrite_remote;
+  const config=createPreset('quantumultx','realip');
+  assert.equal(config.nativeExtensionEntries.mitm.length,original.length);
+  assert.ok(!parseIni(config.nativeIni).rewrite_remote);
+  const first=compile(config,'quantumultx');
+  assert.deepEqual(first.errors,[]);
+  assert.deepEqual(parseIni(first.text).rewrite_remote,original);
+  const [removed]=config.nativeExtensionEntries.mitm.splice(1,1);
+  config.nativeExtensionEntries.mitm.reverse();
+  const second=compile(config,'quantumultx');
+  assert.deepEqual(second.errors,[]);
+  assert.deepEqual(parseIni(second.text).rewrite_remote,original.filter((_,index)=>index!==1).reverse());
+  assert.ok(!second.text.includes(removed.values.split('\n')[1]));
+});
+
+test('legacy local rewrite and custom fragments migrate once and preserve separate sources with URL queries',()=>{
+  const project=newProject(),config=project.clients.quantumultx;
+  config.templateId='custom';
+  config.nativeIni='[rewrite_remote]\nhttps://example.com/rewrite?source=first, tag=one\nhttps://example.com/rewrite?source=second, tag=two';
+  config.mitm.rewrite='^https://example.com/old url 302 https://example.com/new';
+  config.nativeExtensions.mitm='[mitm]\nhostname = example.com';
+  const migrated=validateProject(project).clients.quantumultx;
+  assert.equal(migrated.nativeExtensionEntries.mitm.length,4);
+  prepareMitmEntries(migrated,'quantumultx');
+  assert.equal(migrated.nativeExtensionEntries.mitm.length,4);
+  const result=compile(migrated,'quantumultx');
+  assert.deepEqual(result.errors,[]);
+  assert.equal(parseIni(result.text).rewrite_remote.length,2);
+  assert.deepEqual(parseIni(result.text).rewrite_local,[config.mitm.rewrite]);
+  assert.throws(()=>validateConf('[Rewrite]\n^example url reject\n[Malformed'),/第 3 行/);
+  migrated.nativeExtensionEntries.mitm.push({id:'secret',name:'证书',values:'[mitm]\np12 = certificate'});
+  const saved=stripSecrets({clients:{quantumultx:migrated},subscriptions:[]});
+  assert.equal(saved.clients.quantumultx.nativeExtensionEntries.mitm.at(-1).values,'');
+  assert.equal(saved.clients.quantumultx.nativeExtensionEntries.mitm[0].values,migrated.nativeExtensionEntries.mitm[0].values);
 });

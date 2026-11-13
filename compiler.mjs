@@ -31,6 +31,18 @@ const atom = (v, label) => {
   return v;
 };
 const unique = (x) => [...new Set(x)];
+export function validateConfigText(client, text) {
+  try {
+    if (["mihomo", "singbox"].includes(client)) {
+      const parsed = client === "mihomo" ? YAML.parse(text) : JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        throw Error("完整配置的顶层必须是对象");
+    } else validateConf(text);
+    return { errors: [] };
+  } catch (error) {
+    return { errors: [error.message] };
+  }
+}
 export function deepMerge(a, b) {
   if (!b || typeof b !== "object" || Array.isArray(b)) return b;
   const out = { ...a };
@@ -65,6 +77,17 @@ export function customRules(rule, client) {
   } catch (error) {
     throw Error("自定义规则「" + (rule.name || "未命名") + "」：" + error.message);
   }
+}
+export function validateConf(text) {
+  for (const [index, raw] of String(text).split(/\r?\n/).entries()) {
+    const line = raw.trim();
+    if (line.startsWith("[") && !/^\[[^\[\]]+\]$/.test(line))
+      throw Error("CONF 第 " + (index + 1) + " 行的配置段标题无效");
+  }
+  const sections = parseIni(text), names = Object.keys(sections);
+  if (!String(text).trim() || !names.some(Boolean) || names.includes(""))
+    throw Error("CONF 配置需使用 [section] 标题和对应的配置内容");
+  return sections;
 }
 export function validate(c, client, mode) {
   const errors = [],
@@ -235,7 +258,7 @@ export function compile(
     else if (client === "singbox") config = singboxConfig(c);
     else text = iniConfig(c, client, resolvedRules);
     if (config) {
-      for (const fragment of Object.values(c.nativeExtensions || {}).filter(
+      for (const fragment of [...Object.values(c.nativeExtensions || {}), ...Object.values(c.nativeExtensionEntries || {}).flat().map((entry) => entry.values)].filter(
         (v) => String(v || "").trim(),
       )) {
         const extra =
@@ -263,7 +286,7 @@ export function compile(
     } else {
       if (client === "quantumultx" && c.nativeIni)
         text = overlayIni(c.nativeIni, text);
-      for (const fragment of Object.values(c.nativeExtensions || {}).filter(
+      for (const fragment of [...Object.values(c.nativeExtensions || {}), ...Object.values(c.nativeExtensionEntries || {}).flat().map((entry) => entry.values)].filter(
         (v) => String(v || "").trim(),
       ))
         text = mergeIni(text, fragment);
@@ -885,10 +908,10 @@ export function parseIni(text) {
 }
 export function mergeIni(base, extra) {
   const sections = parseIni(base);
-  for (const [k, values] of Object.entries(parseIni(extra))) {
+  for (const [k, values] of Object.entries(validateConf(extra))) {
     sections[k] ??= [];
     for (const s of values) {
-      const m = s.match(/^([^=]+?)\s*=/);
+      const m = s.match(/^([\w.-]+)\s*=/);
       const index = m
         ? sections[k].findIndex(
             (v) => v.match(/^([^=]+?)\s*=/)?.[1].trim() === m[1].trim(),

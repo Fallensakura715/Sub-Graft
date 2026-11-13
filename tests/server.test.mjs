@@ -116,3 +116,33 @@ test('published client links read, update at the same URL, and revoke',async()=>
     assert.equal((await fetch(second.url)).status,404);
   }finally{await close(app);await rm(dir,{recursive:true,force:true});}
 });
+
+test('editor validation checks client formats, and publishing preserves an edited configuration',async()=>{
+  const app=createServer(),url=await listen(app),directory=await mkdtemp(path.join(os.tmpdir(),'subscription-studio-edited-'));
+  try{
+    const cases=[
+      ['mihomo','fragment','dns:\n  enable: true',true],
+      ['mihomo','fragment','dns: [',false],
+      ['singbox','fragment','{"dns":{"independent_cache":true}}',true],
+      ['singbox','dns-rule','[{"domain":["example.com"],"action":"reject"}]',true],
+      ['singbox','preview','{"dns": {}}',true],
+      ['singbox','preview','{"dns": [}',false],
+      ['quantumultx','fragment','[Rewrite]\n^https://example.com/old 302',true],
+      ['quantumultx','fragment','rewrite_local = invalid',false],
+    ];
+    for(const [client,scope,text,valid] of cases){
+      const response=await post(url+'/api/validate-editor',{client,scope,text});
+      const result=await response.json();
+      assert.equal(result.errors.length===0,valid,client+' '+scope);
+    }
+    const config=createPreset('singbox','realip');
+    config.nodes=[{type:'shadowsocks',tag:'editor-node',server:'192.0.2.8',server_port:443,method:'aes-128-gcm',password:'fixture'}];
+    const edited='{"route":{"final":"DIRECT"}}\n';
+    const result=await (await post(url+'/api/compile',{client:'singbox',config,mode:'full',configText:edited})).json();
+    assert.deepEqual(result.errors,[]);
+    assert.equal(result.text,edited);
+    assert.equal(JSON.parse(result.text).route.final,'DIRECT');
+    const publication=await (await post(url+'/api/publish',{client:'singbox',config,mode:'full',configText:edited,baseUrl:url},)).json();
+    assert.equal((await (await fetch(publication.url)).text()),edited);
+  }finally{await close(app);await rm(directory,{recursive:true,force:true});}
+});

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {defaultClient,newRule,uid,fileTag} from './public/model.js';
+import {defaultClient,newRule,uid,fileTag,RULE_TYPES,prepareMitmEntries} from './public/model.js';
 import {parseIni} from './compiler.mjs';
 
 const defaultsDir=path.join(path.dirname(fileURLToPath(import.meta.url)),'public','defaults');
@@ -78,7 +78,12 @@ function fromIOS(mode,client){
  const policy=x=>{const value=String(x||'').trim();if(value.toLowerCase()==='direct')return 'DIRECT';if(value.toLowerCase()==='reject')return 'REJECT';if(value.toLowerCase()==='proxy')return final;if(groupsByName.has(value))return value;return [...groupsByName].find(name=>name.toLowerCase()===value.toLowerCase())||final;};
  c.templateId=mode;c.templateName=modeName(mode);c.nativeIni=iosDefault;c.groups=groups;
  const remote=(sections.filter_remote||[]).map((raw,index)=>{const url=raw.split(',')[0].trim(),get=name=>raw.match(new RegExp('(?:^|,)\\s*'+name+'\\s*=\\s*([^,]+)'))?.[1]?.trim(),tag=get('tag')||'远程规则 '+(index+1),selectedPolicy=policy(get('force-policy')||'proxy');return {...newRule(),id:uid(),name:tag,type:'ruleset',enabled:get('enabled')!=='false',policy:selectedPolicy,sources:[{tag,name:tag,path:url,ext:/\.list(?:$|\?)/i.test(url)?'list':'list',url,iosNative:true,raw}]};});
- const local=(sections.filter_local||[]).filter(raw=>!/^final\s*,/i.test(raw)).map((raw,index)=>{const parts=raw.split(',').map(x=>x.trim()),type=parts.shift().toLowerCase(),value=parts.shift()||'',target=policy(parts.shift()||'proxy'),mapped={host:'domain', 'host-suffix':'domain_suffix','host-keyword':'domain_keyword','ip-cidr':'ip_cidr','ip6-cidr':'ip_cidr',geoip:'geoip','user-agent':'user_agent','dest-port':'port'}[type];return {...newRule(),name:value||'本地规则 '+(index+1),type:mapped||'native',values:value,policy:target,nativeRule:{raw,type,value,policy:target}};});
+ const local=[];
+ for(const [index,raw] of (sections.filter_local||[]).filter(raw=>!/^final\s*,/i.test(raw)).entries()){
+  const parts=raw.split(',').map(x=>x.trim()),type=parts.shift().toLowerCase(),value=parts.shift()||'',target=policy(parts.shift()||'proxy'),mapped={host:'domain', 'host-suffix':'domain_suffix','host-keyword':'domain_keyword','ip-cidr':'ip_cidr','ip6-cidr':'ip_cidr',geoip:'geoip','user-agent':'user_agent','dest-port':'port'}[type],previous=local.at(-1);
+  if(mapped&&previous?.type===mapped&&previous.policy===target){previous.values+='\n'+value;continue;}
+  local.push({...newRule(),name:mapped?target+' · '+RULE_TYPES[mapped]:value||'本地规则 '+(index+1),type:mapped||'native',values:value,policy:target,nativeRule:{raw,type,value,policy:target}});
+ }
  c.rules=[...remote,...local];c.final=policy(final);
  if(client==='quantumultx'){
   const d=sections.dns||[],servers=d.filter(x=>/^server\s*=/i.test(x)).map(x=>x.replace(/^server\s*=\s*/i,'').trim()).filter(Boolean),doh=d.find(x=>/^doh-server\s*=/i.test(x))?.replace(/^doh-server\s*=\s*/i,'').trim()||'';
@@ -99,7 +104,7 @@ function fromIOS(mode,client){
 export function createPreset(client,mode){
  if(!['fakeip','realip'].includes(mode))throw Error('模板类型无效');
  if(client==='singbox'||client==='mihomo')return fromSingbox(mode,client);
- if(client==='quantumultx'||client==='loon'||client==='shadowrocket')return fromIOS(mode,client);
+ if(client==='quantumultx'||client==='loon'||client==='shadowrocket')return prepareMitmEntries(fromIOS(mode,client),client);
  throw Error('不支持的客户端');
 }
 export function userDefaultSummary(){return {singbox:{dnsServers:singboxDefault.dns.servers.length,dnsRules:singboxDefault.dns.rules.length,groups:singboxDefault.outbounds.filter(o=>['selector','urltest'].includes(o.type)).length,routes:singboxDefault.route.rules.filter(r=>r.outbound).length,ruleSets:singboxDefault.route.rule_set.length},ios:{groups:(parseIni(iosDefault).policy||[]).length,remoteRules:(parseIni(iosDefault).filter_remote||[]).length,localRules:(parseIni(iosDefault).filter_local||[]).length,remoteRewrites:(parseIni(iosDefault).rewrite_remote||[]).length}};}

@@ -94,6 +94,33 @@ export const newRule = () => ({
   sources: [],
   policy: "PROXY",
 });
+export function prepareMitmEntries(config, client) {
+  if (!CLIENTS[client]?.mitm) return config;
+  config.mitm = { ...config.mitm };
+  const entries = [];
+  if (client === "quantumultx" && config.nativeIni) {
+    let section = "";
+    config.nativeIni = config.nativeIni.split(/\r?\n/).filter(raw => {
+      const title = raw.trim().match(/^\[([^\]]+)\]$/);
+      if (title) section = title[1].toLowerCase();
+      if (section !== "rewrite_remote") return true;
+      if (!title && raw.trim() && !/^\s*[#;]/.test(raw)) {
+        const name = raw.match(/(?:^|,)\s*tag\s*=\s*([^,]+)/i)?.[1]?.trim() || raw.split(",")[0].split("/").at(-1);
+        entries.push({ id: uid(), name: "源 · " + name, values: "[rewrite_remote]\n" + raw });
+      }
+      return false;
+    }).join("\n");
+  }
+  for (const [key, section] of [["rewrite", client === "quantumultx" ? "rewrite_local" : client === "loon" ? "Rewrite" : "URL Rewrite"], ["script", "Script"]]) {
+    const text = String(config.mitm?.[key] || "");
+    for (const raw of text.split(/\r?\n/).filter(line => line.trim() && !/^\s*[#;]/.test(line)))
+      entries.push({ id: uid(), name: (key === "script" ? "脚本 · " : "本地 · ") + raw.trim().slice(0, 48), values: "[" + section + "]\n" + raw });
+    if (config.mitm) config.mitm[key] = "";
+  }
+  config.nativeExtensionEntries ??= {};
+  config.nativeExtensionEntries.mitm = [...entries, ...(config.nativeExtensionEntries.mitm || [])];
+  return config;
+}
 export function defaultClient(id) {
   const base = {
     templateId: null,
@@ -122,9 +149,18 @@ export function defaultClient(id) {
       panel: "",
       mitm: "",
     },
+    nativeExtensionEntries: {
+      dns: [],
+      rules: [],
+      groups: [],
+      inbounds: [],
+      panel: [],
+      mitm: [],
+    },
     nodes: [],
     nodeWarnings: [],
     dnsTab: "servers",
+    mitmTab: "rewrite",
   };
   if (id === "mihomo")
     return {
@@ -371,6 +407,9 @@ export function stripSecrets(project) {
     if (c.nativeExtensions)
       for (const key of Object.keys(c.nativeExtensions))
         c.nativeExtensions[key] = "";
+    for (const entries of Object.values(c.nativeExtensionEntries || {}))
+      for (const entry of entries)
+        if (/(?:["']?(?:token|secret|password|passphrase|p12|ca-p12|ca-passphrase)["']?\s*[:=])/i.test(entry.values)) entry.values = "";
     if (c.panel) c.panel.secret = "";
     if (c.inbound) {
       c.inbound.password = "";
@@ -457,8 +496,29 @@ export function validateProject(p) {
         ...defaultClient(id).nativeExtensions,
         ...p.clients[id].nativeExtensions,
       },
+      nativeExtensionEntries: Object.fromEntries(
+        Object.keys(defaultClient(id).nativeExtensionEntries).map((key) => [
+          key,
+          Array.isArray(p.clients[id].nativeExtensionEntries?.[key])
+            ? p.clients[id].nativeExtensionEntries[key].map((item) => ({
+                id: String(item.id || uid()),
+                name: String(item.name || "自定义配置"),
+                values: String(item.values || ""),
+              }))
+            : [],
+        ]),
+      ),
+      mitmTab: ["rewrite", "hostnames", "certificate"].includes(p.clients[id].mitmTab)
+        ? p.clients[id].mitmTab
+        : "rewrite",
       nodes: [],
     };
+    for (const [key, values] of Object.entries(clean.clients[id].nativeExtensions)) {
+      if (!String(values || "").trim()) continue;
+      (clean.clients[id].nativeExtensionEntries[key] ??= []).unshift({ id: uid(), name: "已有自定义配置", values: String(values) });
+      clean.clients[id].nativeExtensions[key] = "";
+    }
+    prepareMitmEntries(clean.clients[id], id);
   }
   return clean;
 }
