@@ -738,13 +738,13 @@ function rulesView() {
   const slot = (index) =>
     '<div class="insert-slot" data-rule-add-slot="' +
     index +
-    '"><button type="button" class="insert-button entry-add-row" data-insert-rule-button aria-label="在列表顶部添加规则">' +
+    '"><button type="button" class="insert-button entry-add-row" data-insert-rule-button aria-label="' + (index === cfg().rules.length ? "在末尾" : "在第 " + (index + 1) + " 条前") + '添加规则">' +
     icon("plus") +
     "<span>在此添加</span></button></div>";
   const cards = c.rules
     .map(
       (r, i) =>
-        '<article class="rule-card" data-rule-id="' +
+        slot(i) + '<article class="rule-card" data-rule-id="' +
         r.id +
         '"><div class="rule-top"><span class="rule-index">' +
         String(i + 1).padStart(2, "0") +
@@ -822,8 +822,8 @@ function rulesView() {
     withInspector(
       tabs +
         '<div id="rules-list">' +
-        slot(0) +
         cards +
+        slot(c.rules.length) +
         '<div class="rule-extension-entry">' + nativeExtensionPanel("rules", "分流规则") + "</div>" +
         "</div>" +
         (c.rules.length
@@ -2034,106 +2034,83 @@ function bindDrag() {
   let active = null;
   const kindOf = card => card.dataset.sortZone || "rules";
   const peers = card => [...card.parentElement.children].filter(item => item.matches(selector) && kindOf(item) === kindOf(card));
-  const clearDrag = () => root.querySelectorAll(".dragging").forEach(card => card.classList.remove("dragging"));
-  root.querySelectorAll(selector).forEach(card => {
-    const handle = card.querySelector("summary, .server-title, .panel-head");
-    if (handle) handle.draggable = true;
-  });
-  root.querySelectorAll("[data-insert-rule-button]").forEach(button => button.draggable = true);
-  root.ondragstart = event => {
-    const addButton = event.target.closest("[data-insert-rule-button]");
-    if (addButton && event.target === addButton) {
-      const slot = addButton.closest("[data-rule-add-slot]");
-      active = { card: slot, kind: "rule-add", from: Number(slot.dataset.ruleAddSlot), to: null };
-      event.dataTransfer.setData("application/x-studio-action", "add-rule");
-      event.dataTransfer.effectAllowed = "copy";
-      addButton.classList.add("dragging");
-      return;
-    }
-    const card = event.target.closest(selector);
-    const handle = card?.querySelector("summary, .server-title, .panel-head");
-    if (!card || !handle?.contains(event.target)) return;
-    const kind = kindOf(card);
-    active = { card, kind, from: kind === "rules" ? cfg().rules.findIndex(rule => rule.id === card.dataset.ruleId) : Number(card.dataset.sortIndex), to: null };
-    event.dataTransfer.setData("application/x-studio-action", "sort");
-    event.dataTransfer.setData("text/plain", kind);
-    event.dataTransfer.effectAllowed = "move";
-    card.classList.add("dragging");
+  root.querySelectorAll("[draggable]").forEach(element => element.draggable = false);
+  root.ondragstart = event => event.preventDefault();
+  root.onpointerdown = event => {
+    if (event.button !== 0 || event.target.closest("input, textarea, select, .entry-controls, .entry-editor, .custom-config .panel-body")) return;
+    const add = event.target.closest("[data-insert-rule-button]");
+    const card = add ? add.closest("[data-rule-add-slot]") : event.target.closest(selector);
+    if (!card || (!add && !event.target.closest("summary, .server-title, .panel-head"))) return;
+    const kind = add ? "rule-add" : kindOf(card);
+    active = {card, kind, from: add ? 0 : kind === "rules" ? cfg().rules.findIndex(rule => rule.id === card.dataset.ruleId) : Number(card.dataset.sortIndex), x:event.clientX, y:event.clientY, pointer:event.pointerId, started:false};
   };
-  root.ondragover = event => {
-    if (!active) return;
-    const addSlot = event.target.closest("[data-rule-add-slot]");
-    if (addSlot && active.card.parentElement === addSlot.parentElement && ["rules", "rule-add"].includes(active.kind)) {
-      event.preventDefault();
-      event.dataTransfer.dropEffect = active.kind === "rule-add" ? "copy" : "move";
-      let to = Number(addSlot.dataset.ruleAddSlot);
-      if (active.kind === "rules" && to > active.from) to--;
-      active.to = Math.max(0, Math.min(cfg().rules.length - (active.kind === "rules" ? 1 : 0), to));
-      return;
-    }
-    if (active.kind === "rule-add") return;
-    const target = event.target.closest(selector);
-    if (!target || kindOf(target) !== active.kind || target.parentElement !== active.card.parentElement) return;
+  root.onpointermove = event => {
+    if (!active || event.pointerId !== active.pointer) return;
+    if (!active.started && Math.hypot(event.clientX-active.x,event.clientY-active.y)<5) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    if (target === active.card) return;
-    const cards = peers(active.card), beforePositions = new Map(cards.map(card => [card, card.getBoundingClientRect().top]));
-    const before = event.clientY < target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
+    if (!active.started) {
+      active.started = true;
+      const rect = active.card.getBoundingClientRect();
+      active.ghost = active.card.cloneNode(true);
+      active.ghost.classList.add("drag-ghost");
+      active.ghost.style.cssText = "width:"+rect.width+"px;height:"+rect.height+"px;left:"+rect.left+"px;top:"+rect.top+"px";
+      document.body.append(active.ghost);
+      active.card.classList.add("dragging");
+      root.setPointerCapture(event.pointerId);
+    }
+    active.ghost.style.transform = "translate("+(event.clientX-active.x)+"px,"+(event.clientY-active.y)+"px)";
+    const hit = document.elementFromPoint(event.clientX,event.clientY);
+    const target = hit?.closest(selector + ", [data-rule-add-slot]");
     const parent = active.card.parentElement;
-    parent.insertBefore(active.card, before ? target : target.nextElementSibling);
-    for (const card of peers(active.card)) {
+    if (!target || target === active.card || target.parentElement !== parent) return;
+    if (active.kind !== "rule-add" && kindOf(target) !== active.kind && !(active.kind === "rules" && target.hasAttribute("data-rule-add-slot"))) return;
+    if (active.kind === "rule-add" && !target.matches(".rule-card, [data-rule-add-slot]")) return;
+    const cards = [...parent.children], positions = new Map(cards.map(card => [card,card.getBoundingClientRect().top]));
+    const rect = target.getBoundingClientRect(), before = event.clientY < rect.top+rect.height/2;
+    const reference = before ? target : target.nextElementSibling;
+    if (reference === active.card || active.card.nextElementSibling === reference) return;
+    parent.insertBefore(active.card,reference);
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) for (const card of cards) {
       if (card === active.card) continue;
-      const offset = beforePositions.get(card) - card.getBoundingClientRect().top;
-      if (!offset) continue;
-      card.style.transition = "none";
-      card.style.transform = "translateY(" + offset + "px)";
-      card.getBoundingClientRect();
-      card.style.transition = "";
-      requestAnimationFrame(() => { card.style.transform = ""; });
+      const delta = positions.get(card)-card.getBoundingClientRect().top;
+      if (delta) card.animate([{transform:"translateY("+delta+"px)"},{transform:"translateY(0)"}],{duration:170,easing:"ease-out"});
     }
-    active.to = peers(active.card).indexOf(active.card);
+    if (event.clientY > innerHeight-60) window.scrollBy(0,15);
+    else if (event.clientY < 80) window.scrollBy(0,-15);
   };
-  root.ondrop = event => {
+  const finish = cancelled => {
     if (!active) return;
-    const { kind, from } = active, to = kind === "rule-add" ? active.to : peers(active.card).indexOf(active.card);
-    event.preventDefault();
-    if (to === null) {
-      active = null;
-      clearDrag();
-      render();
-      return;
-    }
-    if (kind === "rule-add") {
-      active = null;
-      clearDrag();
-      chooseRuleTypeAt(to);
-      return;
-    }
-    const { card } = active;
-    const items = kind === "rules" ? cfg().rules : sortableItems(kind);
-    if (items && to >= 0) {
-      reorder(items, from, to);
-      if (kind === "mitm.hostnames") {
+    const drag = active;
+    active = null;
+    if (!drag.started) return;
+    const to = drag.kind === "rule-add"
+      ? [...drag.card.parentElement.children].slice(0,[...drag.card.parentElement.children].indexOf(drag.card)).filter(item=>item.matches(".rule-card[data-rule-id]")).length
+      : peers(drag.card).indexOf(drag.card);
+    drag.ghost.remove();
+    drag.card.classList.remove("dragging");
+    if (root.hasPointerCapture(drag.pointer)) root.releasePointerCapture(drag.pointer);
+    root.addEventListener("click",event=>{event.preventDefault();event.stopImmediatePropagation();},{capture:true,once:true});
+    if (cancelled) { render(); return; }
+    if (drag.kind === "rule-add") { render(); chooseRuleTypeAt(to); return; }
+    const items = drag.kind === "rules" ? cfg().rules : sortableItems(drag.kind);
+    if (items) {
+      reorder(items,drag.from,to);
+      if (drag.kind === "mitm.hostnames") {
         pendingMitmHost = items.includes("");
         cfg().mitm.hostname = items.filter(Boolean).join("\n");
-      } else if (kind.startsWith("dns.textServers:")) {
-        const path = kind.slice("dns.textServers:".length);
-        pendingDnsServer = items.includes("") ? { client: project.client, path } : null;
-        setDnsTextServerValues(path, items);
+      } else if (drag.kind.startsWith("dns.textServers:")) {
+        const path = drag.kind.slice("dns.textServers:".length);
+        pendingDnsServer = items.includes("") ? {client:project.client,path} : null;
+        setDnsTextServerValues(path,items);
       }
       save();
     }
-    active = null;
-    clearDrag();
     render();
-    toast("条目顺序已更新。");
   };
-  root.ondragend = () => {
-    const cancelled = !!active;
-    active = null;
-    clearDrag();
-    if (cancelled) render();
-  };
+  root.onpointerup = ()=>finish(false);
+  root.onpointercancel = ()=>finish(true);
+  root.onlostpointercapture = ()=>finish(true);
+  root.onkeydown = event=>{if(event.key==="Escape")finish(true);};
 }
 function handleInput(event) {
   const el = event.target;
