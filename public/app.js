@@ -1,3 +1,4 @@
+import { createApp, h, onUpdated, ref } from "/vendor/vue.js";
 import {
   CLIENTS,
   REPOS,
@@ -53,6 +54,25 @@ const icons = {
   arrow: "m9 5 7 7-7 7",
   search: "M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
 };
+const viewMarkup = ref("");
+const viewVersion = ref(0);
+function vnodeFromNode(node) {
+  if (node.nodeType === Node.TEXT_NODE) return node.nodeValue;
+  if (node.nodeType !== Node.ELEMENT_NODE) return null;
+  const props = {};
+  for (const attr of node.attributes) {
+    props[attr.name] = attr.value;
+  }
+  const children = [...node.childNodes].map(vnodeFromNode).filter((n) => n !== null);
+  return h(node.localName, props, children.length ? children : undefined);
+}
+function markupNodes(markup) {
+  const template = document.createElement("template");
+  template.innerHTML = markup;
+  return [...template.content.childNodes]
+    .map(vnodeFromNode)
+    .filter((node) => node !== null);
+}
 const icon = (name) =>
   '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="' +
   (icons[name] || icons.file) +
@@ -75,6 +95,7 @@ function availableNavItems() {
 }
 const expandedEntries = new Set();
 const entryKey = (kind, id) => project.client + ":" + kind + ":" + id;
+let pendingMitmHost = false;
 let project;
 try {
   project = validateProject(
@@ -84,8 +105,8 @@ try {
   project = newProject();
 }
 let pendingImport = null;
+let pendingDnsServer = null;
 let page = "templates",
-  newRuleType = "domain_suffix",
   templateTab = "builtin",
   repoId = project.client === "singbox" ? "sing" : "meta",
   repoFiles = [],
@@ -114,6 +135,49 @@ const button = (label, action, cls = "", attrs = "") =>
   ">" +
   label +
   "</button>";
+const addEntryRow = (action, attrs = "") =>
+  button(icon("plus") + "<span>在此添加</span>", action, "entry-add-row", attrs);
+const sortHandle = (kind, index, label) =>
+  '<button type="button" class="drag-handle" draggable="true" data-sort-handle data-sort-kind="' +
+  kind +
+  '" data-sort-index="' +
+  index +
+  '" aria-label="拖动' +
+  label +
+  '">' +
+  icon("grip") +
+  "</button>";
+const dnsTextServerKind = (path) => "dns.textServers:" + path;
+function dnsTextServerValues(path) {
+  const value = path.split(".").reduce((node, part) => node?.[part], cfg());
+  return String(value || "").split(/[\r\n,]+/).map((item) => item.trim()).filter(Boolean);
+}
+function setDnsTextServerValues(path, values) {
+  const separator = ["loon", "shadowrocket"].includes(project.client) ? ", " : "\n";
+  setPath(cfg(), path, values.filter(Boolean).join(separator));
+}
+function dnsTextServerList(path, label) {
+  const kind = dnsTextServerKind(path);
+  const items = [
+    ...dnsTextServerValues(path),
+    ...(pendingDnsServer?.client === project.client && pendingDnsServer.path === path ? [""] : []),
+  ];
+  return '<div class="field wide"><span>' + esc(label) + '</span><div class="dns-text-server-list">' +
+    addEntryRow("add-dns-text-server", 'data-path="' + path + '"') +
+    items.map((value, index) =>
+      '<div class="server-card dns-text-server" data-sort-zone="' + kind + '" data-sort-index="' + index +
+      '"><div class="row between server-title">' + sortHandle(kind, index, " DNS 服务器") +
+      '<h3>' + esc(value || "新 DNS 服务器") + '</h3><div class="row">' +
+      button("↑", "dns-row-up", "order-btn", 'data-kind="' + kind + '" data-index="' + index + '" aria-label="上移 DNS 服务器" ' + (index === 0 || !value ? "disabled" : "")) +
+      button("↓", "dns-row-down", "order-btn", 'data-kind="' + kind + '" data-index="' + index + '" aria-label="下移 DNS 服务器" ' + (index === items.length - 1 || !value ? "disabled" : "")) +
+      button("删除", "delete-dns-text-server", "small ghost danger", 'data-path="' + path + '" data-index="' + index + '"') +
+      '</div></div><label class="field"><span>服务器地址</span><input data-dns-text-server-index="' + index +
+      '" data-dns-path="' + path + '" value="' + esc(value) + '" placeholder="例如 https://1.1.1.1/dns-query"></label></div>',
+    ).join("") + "</div></div>";
+}
+function uiEntryOrder(key) {
+  return project.uiOrder[project.client][key];
+}
 const options = (items, current) =>
   items
     .map((item) => {
@@ -307,7 +371,7 @@ function render() {
   const c = cfg();
   const navigation = availableNavItems();
   if (!navigation.some(([id]) => id === page)) page = "templates";
-  $("#app").innerHTML =
+  const markup =
     '<div class="app-frame"><header class="header"><div class="brand"><span class="brand-mark">' +
     icon("route") +
     '</span>订阅工坊</div><div class="breadcrumb">' +
@@ -345,9 +409,8 @@ function render() {
     '<div class="side-bottom">SubConverter 驱动<br>配置在本地编辑，按客户端编译。</div></aside><main class="main">' +
     pageContent() +
     "</main></div></div>";
-  collapseEntryEditors();
-  bindDrag();
-  renderInspector();
+  viewMarkup.value = markup;
+  viewVersion.value++;
 }
 function heading(title, description, actions = "") {
   return (
@@ -368,7 +431,8 @@ function collapseEntryEditors() {
     if (!item) return;
     const header = card.querySelector('.rule-top, .server-title, .panel-head');
     if (!header) return;
-    const stateKey = entryKey(kind, item.id), details = document.createElement("details");
+    const itemId = typeof item === "string" ? item : item.id ?? index;
+    const stateKey = entryKey(kind, itemId), details = document.createElement("details");
     details.dataset.entryKey = stateKey;
     details.open = expandedEntries.has(stateKey);
     let name, preview;
@@ -386,6 +450,22 @@ function collapseEntryEditors() {
     } else if (kind === "dns.rules") {
       name = "DNS 规则 " + (index + 1);
       preview = item.type + " · " + item.values + (item.type === "custom" ? "" : " → " + (item.action === "reject" ? "reject" : item.server));
+    } else if (kind === "inbound.entries") {
+      name = item === "tun" ? "TUN 虚拟网卡" : "Mixed 入站";
+      preview = item === "tun"
+        ? (cfg().inbound.tun ? "已启用" : "未启用") + " · " + cfg().inbound.device
+        : (cfg().inbound.mixed ? "已启用" : "未启用") + " · " + cfg().inbound.listen + ":" + cfg().inbound.port;
+    } else if (kind === "mitm.entries") {
+      name = { https: "HTTPS 解密", rewrite: "URL 重写", script: "脚本" }[item] || item;
+      preview = item === "https"
+        ? (cfg().mitm.enabled ? "已启用" : "未启用") + " · " + cfg().mitm.hostname
+        : item === "rewrite" ? cfg().mitm.rewrite : cfg().mitm.script;
+    } else if (kind === "mitm.hostnames") {
+      name = item || "新主机名";
+      preview = item ? "MITM 主机名" : "填写要匹配的域名";
+    } else if (kind.startsWith("dns.textServers:")) {
+      name = item || "新 DNS 服务器";
+      preview = item ? "DNS 服务器地址" : "填写解析器地址";
     } else {
       name = "DNS 策略 " + (index + 1);
       preview = item.domains + " → " + item.servers;
@@ -412,7 +492,7 @@ function collapseEntryEditors() {
     const controls = document.createElement("div");
     controls.className = "entry-controls";
     header.querySelectorAll('button').forEach(button => controls.append(button));
-    if (kind === "groups") editor.append(...card.querySelector('.panel-body').childNodes);
+    if (["groups", "inbound.entries", "mitm.entries"].includes(kind)) editor.append(...card.querySelector('.panel-body').childNodes);
     else if (kind === "rules") editor.append(...card.querySelector('.rule-body').childNodes);
     else {
       header.remove();
@@ -436,9 +516,9 @@ function collapseEntryEditors() {
 }
 function withInspector(content) {
   return (
-    '<div class="workspace"><div class="content">' +
+    '<div class="workspace"><aside class="inspector" id="inspector"></aside><div class="content">' +
     content +
-    '</div><aside class="inspector" id="inspector"></aside></div>'
+    "</div></div>"
   );
 }
 function renderInspector() {
@@ -611,13 +691,12 @@ function rulesView() {
   const slot = (index) =>
     '<div class="insert-slot" data-rule-add-slot="' +
     index +
-    '"><button type="button" draggable="true" class="insert-button" data-insert-rule-button aria-label="拖动或点击，在此添加规则">' +
+    '"><button type="button" class="insert-button entry-add-row" data-insert-rule-button aria-label="在列表顶部添加规则">' +
     icon("plus") +
     "<span>在此添加</span></button></div>";
   const cards = c.rules
     .map(
       (r, i) =>
-        slot(i) +
         '<article class="rule-card" data-rule-id="' +
         r.id +
         '"><div class="rule-top"><button class="drag-handle" draggable="true" data-drag-rule="' +
@@ -700,28 +779,24 @@ function rulesView() {
   return (
     heading(
       "挑选规则，安排去向。",
-      "拖动规则或使用卡片上下的插入点；一条规则可包含多个匹配值或规则集。",
-      '<label class="rule-type-picker"><span>新增类型</span><select id="new-rule-type">' +
-        options(types, newRuleType) +
-        "</select></label>" +
-        button(icon("plus") + "添加到末尾", "add-rule", "primary"),
+      "从上到下匹配规则；每条规则可包含多个匹配值或规则集。",
     ) +
     withInspector(
       '<div class="tabs">' +
         button("规则编排", "scroll-rules", "tab active") +
         button("浏览在线仓库", "browse-rules", "tab") +
         '</div><div id="rules-list">' +
+        slot(0) +
         cards +
         (c.nativeExtensions?.rules?.trim()
           ? '<div class="rule-extension-entry">' +
             nativeExtensionPanel("rules", "分流规则") +
             "</div>"
           : "") +
-        slot(c.rules.length) +
         "</div>" +
         (c.rules.length
           ? ""
-          : '<div class="empty">没有分流规则。可在上方选择类型后添加，或从仓库选择规则集。</div>') +
+          : '<div class="empty">没有分流规则。可在顶部添加一条规则，或从仓库选择规则集。</div>') +
         panel(
           "没有命中以上规则时",
           field("兜底策略", "final", c.final, { options: policies() }),
@@ -891,22 +966,19 @@ function dnsView() {
             ],
             rerender: true,
           }) +
-          field("上游解析器 · nameserver", "dns.nameservers", d.nameservers, {
-            area: true,
-          }) +
-          field(
-            "引导解析器 · default-nameserver",
+          dnsTextServerList("dns.nameservers", "上游解析器 · nameserver") +
+          dnsTextServerList(
             "dns.defaultNameservers",
-            d.defaultNameservers,
-            { area: true },
+            "引导解析器 · default-nameserver",
           ) +
-          field(
-            "代理节点域名解析",
+          dnsTextServerList(
             "dns.proxyNameservers",
-            d.proxyNameservers,
-            { area: true },
+            "代理节点域名解析",
           ) +
-          field("Fallback", "dns.fallback", d.fallback, { area: true }) +
+          dnsTextServerList(
+            "dns.fallback",
+            "Fallback",
+          ) +
           "</div>" +
           toggle("DNS 遵循路由规则", "dns.respectRules", d.respectRules),
       ) +
@@ -971,7 +1043,7 @@ function dnsView() {
           options: ["v4-only", "dual", "prefer-v4", "prefer-v6", "v6-only"],
           wide: true,
         }) +
-        field("dns-server", "dns.servers", d.servers, { wide: true }) +
+        dnsTextServerList("dns.servers", "dns-server") +
         field("doh-server", "dns.doh", d.doh, { wide: true }) +
         field("doq-server", "dns.doq", d.doq, { wide: true }) +
         field("[Host] 域名映射", "dns.hosts", d.hosts, {
@@ -984,10 +1056,7 @@ function dnsView() {
     content = panel(
       "Quantumult X · [dns]",
       '<div class="fields">' +
-        field("server · 每行一个", "dns.servers", d.servers, {
-          area: true,
-          wide: true,
-        }) +
+        dnsTextServerList("dns.servers", "server · 每行一个") +
         field("doh-server", "dns.doh", d.doh, { wide: true }) +
         field("原生 DNS 规则", "dns.policies", d.policies, {
           area: true,
@@ -1002,7 +1071,7 @@ function dnsView() {
     content = panel(
       "Shadowrocket DNS",
       '<div class="fields">' +
-        field("dns-server", "dns.servers", d.servers, { wide: true }) +
+        dnsTextServerList("dns.servers", "dns-server") +
         field("fallback-dns-server", "dns.fallback", d.fallback, {
           wide: true,
         }) +
@@ -1026,7 +1095,8 @@ function singServers() {
   return (
     panel(
       "DNS 服务器",
-      d.servers
+      addEntryRow("add-dns-server") +
+        d.servers
         .map((s, i) => {
           const p = "dns.servers." + i + ".";
           return (
@@ -1089,7 +1159,7 @@ function singServers() {
             "</div></div>"
           );
         })
-        .join("") + button("+ 添加 DNS 服务器", "add-dns-server", "add-dashed"),
+        .join(""),
     ) +
     panel(
       "默认解析设置",
@@ -1193,8 +1263,8 @@ function inboundView() {
     sg = project.client === "singbox";
   let content;
   if (["mihomo", "singbox"].includes(project.client)) {
-    content =
-      panel(
+    const inboundPanel = (entry, index) => entry === "mixed"
+      ? panel(
         "Mixed 入站",
         toggle(
           "启用 Mixed",
@@ -1219,8 +1289,9 @@ function inboundView() {
               "</div>"
             : "") +
           (!sg ? toggle("允许局域网连接", "inbound.allowLan", i.allowLan) : ""),
-      ) +
-      panel(
+        sortHandle("inbound.entries", index, " Mixed 入站"),
+      )
+      : panel(
         "TUN 虚拟网卡",
         toggle(
           "启用 TUN",
@@ -1253,7 +1324,14 @@ function inboundView() {
           (sg
             ? '<div class="hint">sing-box 1.15 不使用 TUN stack 字段；网卡地址通过 address 配置。</div>'
             : ""),
+        sortHandle("inbound.entries", index, " TUN"),
       );
+    content = '<div id="inbound-list">' + addEntryRow("add-tun") +
+      uiEntryOrder("inboundEntries").map((entry, index) =>
+        '<div class="sortable-card" data-sort-zone="inbound.entries" data-sort-index="' + index + '">' +
+        inboundPanel(entry, index) +
+        "</div>",
+      ).join("") + "</div>";
   } else
     content = panel(
       CLIENTS[project.client].name + " 网络接管",
@@ -1306,6 +1384,12 @@ function panelView() {
     ) + withInspector(content)
   );
 }
+function mitmHostValues() {
+  return String(cfg().mitm.hostname || "")
+    .split(/[\r\n,]+/)
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
 function mitmView() {
   const c = cfg(),
     m = c.mitm;
@@ -1315,42 +1399,50 @@ function mitmView() {
       "当前客户端没有原生 MITM 模块",
       '<p class="muted">MITM 与 HTTPS 解密只会输出到支持该配置语法的客户端。</p>',
     );
-  else
-    content =
-      panel(
-        "HTTPS 解密",
-        toggle("启用 MITM", "mitm.enabled", m.enabled, "只匹配下方主机名单。") +
-          field("主机名 · 每行一个", "mitm.hostname", m.hostname, {
-            area: true,
-            help: "填写需要调试的域名；证书由客户端生成并信任。",
-          }) +
-          "<details><summary>证书与高级选项</summary>" +
-          field("PKCS#12 / p12 · Base64（可选）", "mitm.p12", m.p12, {
-            area: true,
-            sensitive: true,
-          }) +
-          field("证书密码", "mitm.passphrase", m.passphrase, {
-            type: "password",
-            sensitive: true,
-          }) +
-          '<p class="sensitive">证书私钥不会写入本地自动保存。发布完整配置时会包含当前填入的证书。</p></details>',
-      ) +
-      panel(
-        project.client === "quantumultx"
-          ? "重写与脚本 · rewrite_local"
-          : "URL 重写",
-        field("按当前客户端原生语法填写", "mitm.rewrite", m.rewrite, {
-          area: true,
-          rows: 7,
-          help: "这些内容会原样输出到当前客户端对应的配置段。",
-        }),
-      ) +
-      (project.client === "quantumultx"
-        ? ""
+  else {
+    const hosts = [...mitmHostValues(), ...(pendingMitmHost ? [""] : [])];
+    const hostRows = hosts.map((hostname, index) =>
+      '<div class="server-card mitm-host-card" data-sort-zone="mitm.hostnames" data-sort-index="' + index +
+      '"><div class="row between server-title">' + sortHandle("mitm.hostnames", index, " MITM 主机名") +
+      '<h3>' + esc(hostname || "新主机名") + '</h3><div class="row">' +
+      button("↑", "mitm-host-up", "order-btn", 'data-index="' + index + '" aria-label="上移主机名" ' + (index === 0 || !hostname ? "disabled" : "")) +
+      button("↓", "mitm-host-down", "order-btn", 'data-index="' + index + '" aria-label="下移主机名" ' + (index === hosts.length - 1 || !hostname ? "disabled" : "")) +
+      button("删除", "delete-mitm-host", "small ghost danger", 'data-index="' + index + '"') +
+      '</div></div><label class="field"><span>主机名</span><input data-mitm-host-index="' + index +
+      '" value="' + esc(hostname) + '" placeholder="例如 *.example.com"></label></div>',
+    ).join("");
+    const mitmPanel = (entry, index) => entry === "https"
+      ? panel(
+          "HTTPS 解密",
+          toggle("启用 MITM", "mitm.enabled", m.enabled, "只匹配上方主机名单。") +
+            '<details><summary>证书与高级选项</summary>' +
+            field("PKCS#12 / p12 · Base64（可选）", "mitm.p12", m.p12, { area: true, sensitive: true }) +
+            field("证书密码", "mitm.passphrase", m.passphrase, { type: "password", sensitive: true }) +
+            '<p class="sensitive">证书私钥不会写入本地自动保存。发布完整配置时会包含当前填入的证书。</p></details>',
+          sortHandle("mitm.entries", index, " HTTPS 解密"),
+        )
+      : entry === "rewrite"
+        ? panel(
+            project.client === "quantumultx" ? "重写与脚本 · rewrite_local" : "URL 重写",
+            field("按当前客户端原生语法填写", "mitm.rewrite", m.rewrite, {
+              area: true,
+              rows: 7,
+              help: "这些内容会原样输出到当前客户端对应的配置段。",
+            }),
+            sortHandle("mitm.entries", index, " URL 重写"),
+          )
         : panel(
             "脚本 · Script",
             field("脚本定义", "mitm.script", m.script, { area: true, rows: 6 }),
-          ));
+            sortHandle("mitm.entries", index, " 脚本"),
+          );
+    content = '<div id="mitm-list"><div id="mitm-hosts">' + addEntryRow("add-mitm-host") + hostRows +
+      '</div><div id="mitm-panels">' + uiEntryOrder("mitmEntries").filter((entry) => entry !== "script" || project.client !== "quantumultx").map((entry, index) =>
+        '<div class="sortable-card" data-sort-zone="mitm.entries" data-sort-index="' + index + '">' +
+        mitmPanel(entry, index) +
+        "</div>",
+      ).join("") + "</div></div>";
+  }
   return (
     heading(
       "MITM 与重写。",
@@ -1433,9 +1525,8 @@ function groupsView() {
     heading(
       "让节点有条理。",
       "策略组顺序会传入输出配置，拖动或用上下按钮调整。",
-      button(icon("plus") + "添加策略组", "add-group", "primary"),
     ) + withInspector(
-      '<div id="groups-list">' + cards.join("") + "</div>" +
+      '<div id="groups-list">' + addEntryRow("add-group") + cards.join("") + "</div>" +
         nativeExtensionPanel("groups", "策略组与出站"),
     )
   );
@@ -1813,7 +1904,7 @@ async function loadRepo() {
 }
 function addRuleAt(
   index,
-  type = $("#new-rule-type")?.value || "domain_suffix",
+  type = "domain_suffix",
 ) {
   const rule = {
     ...newRule(),
@@ -1832,6 +1923,16 @@ function addRuleAt(
 }
 function sortableItems(kind) {
   if (kind === "groups") return cfg().groups;
+  if (kind === "inbound.entries") return uiEntryOrder("inboundEntries");
+  if (kind === "mitm.entries") return uiEntryOrder("mitmEntries");
+  if (kind === "mitm.hostnames") return [...mitmHostValues(), ...(pendingMitmHost ? [""] : [])];
+  if (kind.startsWith("dns.textServers:")) {
+    const path = kind.slice("dns.textServers:".length);
+    return [
+      ...dnsTextServerValues(path),
+      ...(pendingDnsServer?.client === project.client && pendingDnsServer.path === path ? [""] : []),
+    ];
+  }
   if (kind.startsWith("dns.")) return cfg().dns[kind.slice(4)];
   return null;
 }
@@ -1947,15 +2048,55 @@ function bindDrag() {
         items = sortableItems(kind),
         to = Number(zone.dataset.sortIndex);
       if (kind !== zone.dataset.sortZone || !items) return;
-      reorder(items, Number(fromText), to);
+      const from = Number(fromText);
+      if (kind === "mitm.hostnames") {
+        const hosts = [...items];
+        reorder(hosts, from, to);
+        pendingMitmHost = hosts.includes("");
+        cfg().mitm.hostname = hosts.filter(Boolean).join("\n");
+      } else if (kind.startsWith("dns.textServers:")) {
+        const path = kind.slice("dns.textServers:".length);
+        const values = [...items];
+        reorder(values, from, to);
+        pendingDnsServer = values.includes("") ? { client: project.client, path } : null;
+        setDnsTextServerValues(path, values);
+      } else reorder(items, from, to);
       save();
       render();
-      toast(kind === "groups" ? "策略组顺序已更新。" : "DNS 顺序已更新。");
+      toast(({
+        groups: "策略组",
+        "dns.servers": "DNS 服务器",
+        "dns.rules": "DNS 规则",
+        "dns.policies": "DNS 策略",
+        "inbound.entries": "入站条目",
+        "mitm.entries": "MITM 配置",
+        "mitm.hostnames": "MITM 主机名",
+      }[kind] || "DNS 服务器") + "顺序已更新。");
     });
   });
 }
-document.addEventListener("input", (event) => {
+function handleInput(event) {
   const el = event.target;
+  if (el.hasAttribute("data-dns-text-server-index")) {
+    const index = Number(el.dataset.dnsTextServerIndex);
+    const value = el.value.trim();
+    const row = el.closest(".dns-text-server");
+    const name = row?.querySelector(".entry-name, h3");
+    if (name) name.textContent = value || "新 DNS 服务器";
+    row?.querySelector('[data-action="dns-row-up"]')?.toggleAttribute("disabled", index === 0 || !value);
+    row?.querySelector('[data-action="dns-row-down"]')?.toggleAttribute("disabled", index === row.parentElement.querySelectorAll(".dns-text-server").length - 1 || !value);
+    return;
+  }
+  if (el.hasAttribute("data-mitm-host-index")) {
+    const index = Number(el.dataset.mitmHostIndex);
+    const value = el.value.trim();
+    const row = el.closest(".mitm-host-card");
+    const name = row?.querySelector(".entry-name, h3");
+    if (name) name.textContent = value || "新主机名";
+    row?.querySelector('[data-action="mitm-host-up"]')?.toggleAttribute("disabled", index === 0 || !value);
+    row?.querySelector('[data-action="mitm-host-down"]')?.toggleAttribute("disabled", index === row.parentElement.querySelectorAll(".mitm-host-card").length - 1 || !value);
+    return;
+  }
   if (el.id === "repo-search") {
     repoSearch = el.value;
     $("#repo-results").innerHTML = repoResults();
@@ -1973,7 +2114,7 @@ document.addEventListener("input", (event) => {
     setPath(project, el.dataset.projectBind, el.value);
     save();
   }
-});
+}
 function bindValue(el) {
   let value =
     el.type === "checkbox"
@@ -1987,12 +2128,46 @@ function bindValue(el) {
   if (/^groups\.\d+\.members$/.test(p)) value = lines(value);
   setPath(target, p, value);
 }
-document.addEventListener("change", (event) => {
+function handleChange(event) {
   const el = event.target;
+  if (el.hasAttribute("data-dns-text-server-index")) {
+    const path = el.dataset.dnsPath;
+    const values = dnsTextServerValues(path);
+    const index = Number(el.dataset.dnsTextServerIndex);
+    const value = el.value.trim();
+    if (value) {
+      if (index === values.length) values.push(value);
+      else if (index < values.length) values[index] = value;
+      else return;
+      pendingDnsServer = null;
+      setDnsTextServerValues(path, values);
+      save();
+    } else if (index < values.length) {
+      el.value = values[index];
+      el.closest(".entry-card")?.querySelector(".entry-name")?.replaceChildren(values[index]);
+    }
+    return;
+  }
+  if (el.hasAttribute("data-mitm-host-index")) {
+    const hosts = mitmHostValues();
+    const index = Number(el.dataset.mitmHostIndex);
+    const value = el.value.trim();
+    if (value) {
+      if (index === hosts.length) hosts.push(value);
+      else if (index < hosts.length) hosts[index] = value;
+      else return;
+      pendingMitmHost = false;
+      cfg().mitm.hostname = hosts.join("\n");
+      save();
+    } else if (index < hosts.length) {
+      el.value = hosts[index];
+      el.closest(".entry-card")?.querySelector(".entry-name")?.replaceChildren(hosts[index]);
+    }
+    return;
+  }
   if (el.id === "client-select") {
     project.client = el.value;
     page = cfg().templateId && availableNavItems().some(([id]) => id === page) ? page : "templates";
-    if (!ruleTypesFor(project.client).some(([id]) => id === newRuleType)) newRuleType = "domain_suffix";
     repoError = "";
     compileResult = null;
     repoId = project.client === "singbox" ? "sing" : "meta";
@@ -2010,10 +2185,6 @@ document.addEventListener("change", (event) => {
     bindValue(el);
     save();
     if (el.hasAttribute("data-rerender")) render();
-    return;
-  }
-  if (el.id === "new-rule-type") {
-    newRuleType = el.value;
     return;
   }
   if (el.id === "repo-select") {
@@ -2038,8 +2209,8 @@ document.addEventListener("change", (event) => {
       : selectedFiles.delete(el.dataset.file);
     $("#selected-count").textContent = "已选 " + selectedFiles.size + " 个文件";
   }
-});
-document.addEventListener("click", async (event) => {
+}
+async function handleClick(event) {
   const insert = event.target.closest("[data-insert-rule-button]");
   if (insert) {
     addRuleAt(
@@ -2222,12 +2393,12 @@ document.addEventListener("click", async (event) => {
         render();
         break;
       case "add-dns-server":
-        c.dns.servers.push({
+        c.dns.servers.unshift({
           ...clone(defaultClient("singbox").dns.servers[0]),
           id: uid(),
           tag: "dns-" + (c.dns.servers.length + 1),
         });
-        expandedEntries.add(entryKey("dns.servers", c.dns.servers.at(-1).id));
+        expandedEntries.add(entryKey("dns.servers", c.dns.servers[0].id));
         save();
         render();
         break;
@@ -2236,6 +2407,53 @@ document.addEventListener("click", async (event) => {
         save();
         render();
         break;
+      case "add-dns-text-server": {
+        const path = el.dataset.path;
+        pendingDnsServer = { client: project.client, path };
+        expandedEntries.add(entryKey(dnsTextServerKind(path), dnsTextServerValues(path).length));
+        render();
+        break;
+      }
+      case "delete-dns-text-server": {
+        const path = el.dataset.path;
+        const values = dnsTextServerValues(path);
+        if (pendingDnsServer?.client === project.client && pendingDnsServer.path === path && i >= values.length) {
+          pendingDnsServer = null;
+        } else values.splice(i, 1);
+        setDnsTextServerValues(path, values);
+        save();
+        render();
+        break;
+      }
+      case "add-tun":
+        c.inbound.tun = true;
+        expandedEntries.add(entryKey("inbound.entries", "tun"));
+        save();
+        render();
+        break;
+      case "add-mitm-host":
+        pendingMitmHost = true;
+        expandedEntries.add(entryKey("mitm.hostnames", mitmHostValues().length));
+        render();
+        break;
+      case "delete-mitm-host": {
+        const hosts = mitmHostValues();
+        if (pendingMitmHost && i >= hosts.length) pendingMitmHost = false;
+        else hosts.splice(i, 1);
+        c.mitm.hostname = hosts.join("\n");
+        save();
+        render();
+        break;
+      }
+      case "mitm-host-up":
+      case "mitm-host-down": {
+        const hosts = mitmHostValues();
+        reorder(hosts, i, i + (a === "mitm-host-up" ? -1 : 1));
+        c.mitm.hostname = hosts.join("\n");
+        save();
+        render();
+        break;
+      }
       case "add-dns-rule":
         c.dns.rules.push({
           id: uid(),
@@ -2263,7 +2481,12 @@ document.addEventListener("click", async (event) => {
       case "dns-row-down": {
         const kind = el.dataset.kind,
           items = sortableItems(kind);
-        if (items) reorder(items, i, i + (a === "dns-row-up" ? -1 : 1));
+        if (kind.startsWith("dns.textServers:")) {
+          const path = kind.slice("dns.textServers:".length);
+          const values = dnsTextServerValues(path);
+          reorder(values, i, i + (a === "dns-row-up" ? -1 : 1));
+          setDnsTextServerValues(path, values);
+        } else if (items) reorder(items, i, i + (a === "dns-row-up" ? -1 : 1));
         save();
         render();
         break;
@@ -2289,12 +2512,12 @@ document.addEventListener("click", async (event) => {
         toast("已生成随机 Token，仅保留在当前会话。");
         break;
       case "add-group":
-        c.groups.push({
+        c.groups.unshift({
           ...clone(defaultClient(project.client).groups[0]),
           id: uid(),
           name: "策略组 " + (c.groups.length + 1),
         });
-        expandedEntries.add(entryKey("groups", c.groups.at(-1).id));
+        expandedEntries.add(entryKey("groups", c.groups[0].id));
         save();
         render();
         break;
@@ -2535,7 +2758,7 @@ document.addEventListener("click", async (event) => {
   } catch (e) {
     toast(e.message);
   }
-});
+}
 function downloadConfig() {
   if (!compileResult?.text || compileResult.errors.length)
     throw Error("请先生成有效配置");
@@ -2544,6 +2767,33 @@ function downloadConfig() {
     compileResult.text,
     compileResult.extension === "json" ? "application/json" : "text/plain",
   );
+}
+const studioApp = createApp({
+  setup() {
+    onUpdated(() => {
+      collapseEntryEditors();
+      bindDrag();
+      renderInspector();
+    });
+    return () => h(
+      "div",
+      {
+        key: viewVersion.value,
+        onClick: handleClick,
+        onInput: handleInput,
+        onChange: handleChange,
+      },
+      markupNodes(viewMarkup.value),
+    );
+  },
+});
+studioApp.mount("#app");
+for (const eventName of ["click", "input", "change"]) {
+  $("#modal").addEventListener(eventName, {
+    click: handleClick,
+    input: handleInput,
+    change: handleChange,
+  }[eventName]);
 }
 render();
 function repositoryFolders() {

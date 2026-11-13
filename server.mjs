@@ -95,7 +95,7 @@ export function createServer({publishedPath=path.join(root,'.runtime','published
    }
    if(!['GET','HEAD'].includes(req.method))return json(res,405,{error:'不支持该请求'});
    const rel=url.pathname==='/'?'index.html':decodeURIComponent(url.pathname).replace(/^\//,'');
-   const file=path.resolve(root,'public',rel);if(!file.startsWith(path.join(root,'public')+path.sep))return json(res,403,{error:'无效路径'});
+   const file=url.pathname==='/vendor/vue.js'?fileURLToPath(import.meta.resolve('vue/dist/vue.esm-browser.prod.js')):path.resolve(root,'public',rel);if(url.pathname!=='/vendor/vue.js'&&!file.startsWith(path.join(root,'public')+path.sep))return json(res,403,{error:'无效路径'});
    const types={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json':'application/json','.svg':'image/svg+xml'};
    const content=await readFile(file);res.writeHead(200,{'Content-Type':(types[path.extname(file)]||'application/octet-stream')+'; charset=utf-8','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});res.end(req.method==='HEAD'?undefined:content);
   }catch(error){json(res,error.code==='ENOENT'?404:400,{error:error.code==='ENOENT'?'文件不存在':error.message});}

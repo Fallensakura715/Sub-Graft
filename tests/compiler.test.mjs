@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createPreset} from '../presets.mjs';
 import {compile,deepMerge,sources} from '../compiler.mjs';
-import {CLIENTS,defaultClient,newRule,ruleTypesFor} from '../public/model.js';
+import {CLIENTS,defaultClient,newProject,newRule,ruleTypesFor,validateProject} from '../public/model.js';
 import {normalizeList} from '../rule-adapter.mjs';
 
 const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
@@ -16,6 +16,16 @@ test('client catalog exposes independent FakeIP and RealIP templates without Sur
     assert.equal(config.templateId,mode);
     assert.ok(config.templateName.includes(mode==='fakeip'?'FakeIP':'RealIP'));
   }
+});
+
+test('section drag order persists per client and rejects unknown entries',()=>{
+  const project=newProject();
+  project.uiOrder.mihomo.inboundEntries=['tun','mixed','other'];
+  project.uiOrder.loon.mitmEntries=['script','https'];
+  const restored=validateProject(JSON.parse(JSON.stringify(project)));
+  assert.deepEqual(restored.uiOrder.mihomo.inboundEntries,['tun','mixed']);
+  assert.deepEqual(restored.uiOrder.loon.mitmEntries,['script','https','rewrite']);
+  assert.deepEqual(restored.uiOrder.singbox.inboundEntries,['mixed','tun']);
 });
 
 test('all client templates compile with the provided default configurations',()=>{

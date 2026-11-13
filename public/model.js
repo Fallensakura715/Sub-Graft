@@ -275,6 +275,12 @@ export function newProject() {
     schemaVersion: 1,
     name: "我的日常配置",
     client: "mihomo",
+    uiOrder: Object.fromEntries(
+      Object.keys(CLIENTS).map((id) => [id, {
+        inboundEntries: ["mixed", "tun"],
+        mitmEntries: ["https", "rewrite", "script"],
+      }]),
+    ),
     clients: Object.fromEntries(
       Object.keys(CLIENTS).map((id) => [id, defaultClient(id)]),
     ),
@@ -423,6 +429,14 @@ export function validateProject(p) {
   const clean = newProject();
   clean.name = String(p.name || clean.name).slice(0, 120);
   clean.client = p.client;
+  for (const id of Object.keys(CLIENTS)) {
+    for (const [key, defaults] of Object.entries(clean.uiOrder[id])) {
+      const saved = p.uiOrder?.[id]?.[key];
+      clean.uiOrder[id][key] = Array.isArray(saved)
+        ? [...new Set(saved.filter((item) => defaults.includes(item))), ...defaults.filter((item) => !saved.includes(item))]
+        : [...defaults];
+    }
+  }
   clean.backend = String(p.backend || clean.backend);
   clean.publicBaseUrl = String(p.publicBaseUrl || "");
   clean.subscriptions = Array.isArray(p.subscriptions) ? p.subscriptions : [];
