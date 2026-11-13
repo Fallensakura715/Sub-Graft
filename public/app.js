@@ -129,6 +129,10 @@ let page = "templates",
   toastTimer,
   previewDraft = "",
   previewEdited = false,
+  previewDirty = false,
+  previewEditMode = false,
+  previewBaseline = "",
+  previewEditBaselineEdited = false,
   previewVerified = "";
 const cfg = () => project.clients[project.client];
 const button = (label, action, cls = "", attrs = "") =>
@@ -330,6 +334,7 @@ async function installTemplate(id) {
 }
 function codeEditor(text, format, scope, attrs = "", rows = 8) {
   if (format === "preview") format = CLIENTS[project.client].ext === "yaml" ? "yaml" : CLIENTS[project.client].ext;
+  const previewLocked = scope === "preview" && !previewEditMode;
   const examples = format === "conf"
     ? project.client === "quantumultx"
       ? [{ label: "远程重写源", text: "[rewrite_remote]\nhttps://example.com/rewrite.conf, tag=重写源, enabled=true" }, { label: "本地重写", text: "[rewrite_local]\n^https://example.com/old url 302 https://example.com/new" }, { label: "MITM", text: "[mitm]\nhostname = *.example.com" }]
@@ -341,7 +346,7 @@ function codeEditor(text, format, scope, attrs = "", rows = 8) {
       : scope === "rule"
         ? [{ label: "域名规则", text: '{"domain_suffix": ["example.com"], "action": "route", "outbound": "DIRECT"}' }, { label: "拒绝", text: '{"domain_suffix": ["example.com"], "action": "reject"}' }]
         : [{ label: "DNS", text: '"dns": {"servers": [], "rules": []}' }, { label: "路由", text: '"route": {"rules": []}' }, { label: "域名", text: '"domain_suffix": ["example.com"]' }, { label: "对象", text: "{}" }];
-  return '<div class="code-editor-wrap"><textarea class="code-editor' + (scope === "preview" ? " preview-editor" : "") + '" data-code-editor data-format="' + format + '" data-editor-scope="' + scope + '" aria-label="' + format.toUpperCase() + ' 配置编辑器" rows="' + rows + '" ' + attrs + '>' + esc(text) + '</textarea><div class="editor-actions"><span class="editor-status" data-editor-status>待检查</span><button type="button" class="small" data-action="check-editor">检查格式</button><details class="completion-menu"><summary title="插入常用格式提示">补全</summary><div class="completion-items">' + examples.map(item => button(esc(item.label), "insert-completion", "small", 'data-insert-text="' + esc(item.text) + '"')).join("") + '</div></details></div></div>';
+  return '<div class="code-editor-wrap"><textarea class="code-editor' + (scope === "preview" ? " preview-editor" : "") + '" data-code-editor data-format="' + format + '" data-editor-scope="' + scope + '" aria-label="' + format.toUpperCase() + ' 配置编辑器" rows="' + rows + '" ' + (previewLocked ? "readonly " : "") + attrs + '>' + esc(text) + '</textarea>' + (previewLocked ? "" : '<div class="editor-actions"><span class="editor-status" data-editor-status>待检查</span><button type="button" class="small" data-action="check-editor">检查格式</button><details class="completion-menu"><summary title="插入常用格式提示">补全</summary><div class="completion-items">' + examples.map(item => button(esc(item.label), "insert-completion", "small", 'data-insert-text="' + esc(item.text) + '"')).join("") + '</div></details></div>') + '</div>';
 }
 function nativeExtensionPanel(key, title) {
   const c = cfg(),
@@ -544,7 +549,7 @@ function currentSectionSummary() {
       if (c.mitmTab === "certificate") return ["CA 配置", c.mitm.enabled ? "HTTPS 解密已启用" : "HTTPS 解密未启用"];
       return ["重写与本地配置", show(["远程重写 " + (c.nativeExtensionEntries.mitm?.length || 0) + " 段", c.mitm.rewrite, c.mitm.script])];
     case "preview":
-      return ["配置预览", compileResult ? compileResult.errors?.[0] || (previewEdited ? "有未保存编辑" : compileResult.mode === "full" ? "完整配置已生成" : "模板预览已生成") : "尚未生成配置"];
+      return ["配置预览", compileResult ? compileResult.errors?.[0] || (previewDirty ? "有未保存编辑" : compileResult.mode === "full" ? "完整配置已生成" : "模板预览已生成") : "尚未生成配置"];
     case "settings":
       return ["项目设置", show([project.name, project.backend])];
     default:
@@ -1597,13 +1602,16 @@ function subscriptionsView(embedded = false) {
 function previewView() {
   const c = cfg(),
     pull = currentPullUrl(),
-    base = project.publicBaseUrl || location.origin;
+    base = project.publicBaseUrl || location.origin,
+    editingActions = previewEditMode
+      ? button("取消", "cancel-preview-edit", "small") + button("保存", "save-preview-edit", "small primary")
+      : button("编辑", "begin-preview-edit", "small", compileResult?.text && !compileResult.errors.length ? "" : "disabled");
   return (
     heading(
       "检查，再导出。",
       "编译后的配置可下载，也可发布为客户端自动拉取的链接。",
-      button("生成模板预览", "preview-template") +
-        button("生成完整配置", "preview-full", "primary"),
+      button("生成模板预览", "preview-template", "", previewEditMode ? "disabled" : "") +
+        button("生成完整配置", "preview-full", "primary", previewEditMode ? "disabled" : ""),
     ) +
     withInspector(
       '<section class="panel"><div class="panel-head"><h2>' +
@@ -1611,8 +1619,9 @@ function previewView() {
         " · " +
         CLIENTS[project.client].ext +
         '</h2><div class="row">' +
-        button("复制", "copy-config", "small") +
-        button(icon("download") + "下载", "download-config", "small") +
+        editingActions +
+        button("复制", "copy-config", "small", previewEditMode ? "disabled" : "") +
+        button(icon("download") + "下载", "download-config", "small", previewEditMode ? "disabled" : "") +
         '</div></div><div id="compile-messages"></div>' +
         codeEditor(previewDraft, "preview", "preview", 'id="config-preview" placeholder="点击“生成模板预览”或“生成完整配置”。"', 24) + "</section>" +
         panel(
@@ -1827,7 +1836,12 @@ async function generatePreview(mode = "template", notify = true) {
     compileResult = { ...result, mode, client: key };
     previewDraft = result.text || "";
     previewEdited = false;
+    previewDirty = false;
+    previewEditMode = false;
+    previewBaseline = previewDraft;
+    previewEditBaselineEdited = false;
     previewVerified = "";
+    render();
     updatePreview();
     if (notify)
       toast(result.errors.length ? "请先修正配置问题。" : "配置已生成。");
@@ -1843,7 +1857,12 @@ async function generatePreview(mode = "template", notify = true) {
     };
     previewDraft = "";
     previewEdited = false;
+    previewDirty = false;
+    previewEditMode = false;
+    previewBaseline = "";
+    previewEditBaselineEdited = false;
     previewVerified = "";
+    render();
     updatePreview();
     return compileResult;
   } finally {
@@ -1855,7 +1874,7 @@ function updatePreview() {
     msg = $("#compile-messages");
   if (el) el.value = previewDraft || "";
   if (el && previewVerified && previewVerified === previewDraft)
-    el.closest(".code-editor-wrap").querySelector("[data-editor-status]").textContent = "配置有效";
+    el.closest(".code-editor-wrap").querySelector("[data-editor-status]")?.replaceChildren("配置有效");
   if (msg)
     msg.innerHTML = [
       ...(compileResult?.errors || []).map(
@@ -1880,10 +1899,7 @@ function checkEditor(editor, { compilePreview = false } = {}) {
       if (compilePreview && scope === "preview") {
         const result = await api("/api/compile", { client: project.client, config: clone(cfg()), mode: compileResult?.mode || "template", configText: text });
         if (editor.value !== text || !editor.isConnected) return;
-        compileResult = { ...result, mode: compileResult?.mode || "template", client: project.client };
         previewVerified = result.errors.length ? "" : text;
-        if (previewVerified) compileResult.text = text;
-        updatePreview();
         if (status) status.textContent = result.errors.length ? result.errors[0] : "配置有效";
       } else {
         const result = await api("/api/validate-editor", { client: project.client, scope, text });
@@ -2113,6 +2129,7 @@ function handleInput(event) {
     if (el.dataset.editorScope === "preview") {
       previewDraft = el.value;
       previewEdited = true;
+      previewDirty = true;
       previewVerified = "";
       compileSeq++;
       clearTimeout(compileTimer);
@@ -2234,6 +2251,10 @@ function handleChange(event) {
     compileResult = null;
     previewDraft = "";
     previewEdited = false;
+    previewDirty = false;
+    previewEditMode = false;
+    previewBaseline = "";
+    previewEditBaselineEdited = false;
     previewVerified = "";
     compileSeq++;
     clearTimeout(compileTimer);
@@ -2332,6 +2353,46 @@ async function handleClick(event) {
       case "check-editor": {
         const editor = el.closest(".code-editor-wrap")?.querySelector("[data-code-editor]");
         checkEditor(editor, { compilePreview: editor?.dataset.editorScope === "preview" });
+        break;
+      }
+      case "begin-preview-edit":
+        previewEditBaselineEdited = previewEdited;
+        previewEditMode = true;
+        render();
+        break;
+      case "cancel-preview-edit":
+        previewDraft = previewBaseline;
+        previewEdited = previewEditBaselineEdited;
+        previewDirty = false;
+        previewVerified = previewDraft === compileResult?.text ? previewDraft : "";
+        previewEditMode = false;
+        render();
+        updatePreview();
+        toast("已取消本次修改。");
+        break;
+      case "save-preview-edit": {
+        if (!compileResult?.text) throw Error("请先生成配置预览");
+        const key = project.client, mode = compileResult.mode || "template", text = $("#config-preview").value;
+        const result = await api("/api/compile", { client: key, config: clone(cfg()), mode, configText: text });
+        if (key !== project.client) break;
+        if (result.errors.length) {
+          previewVerified = "";
+          const status = $("#config-preview")?.closest(".code-editor-wrap")?.querySelector("[data-editor-status]");
+          if (status) status.textContent = result.errors[0];
+          toast("配置检查失败，请修正后再保存。");
+          break;
+        }
+        compileResult = { ...result, mode, client: key };
+        previewDraft = result.text || text;
+        previewBaseline = previewDraft;
+        previewVerified = previewDraft;
+        previewEdited = true;
+        previewDirty = false;
+        previewEditMode = false;
+        previewEditBaselineEdited = true;
+        render();
+        updatePreview();
+        toast("配置修改已保存。");
         break;
       }
       case "insert-completion": {
@@ -2732,6 +2793,7 @@ async function handleClick(event) {
         await generatePreview("full");
         break;
       case "publish-config": {
+        if (previewEditMode) throw Error("请先保存或取消预览编辑");
         if ($("#modal").open) $("#modal").close();
         const configText = page === "preview" && previewDraft && (previewVerified || previewDraft !== compileResult?.text)
           ? previewDraft
@@ -2789,6 +2851,7 @@ async function handleClick(event) {
         break;
       case "export-template":
       case "export-full": {
+        if (previewEditMode) throw Error("请先保存或取消预览编辑");
         $("#modal").close();
         const edited = a === "export-full" && page === "preview" && previewDraft && (previewVerified || previewDraft !== compileResult?.text);
         if (edited) {
@@ -2806,6 +2869,7 @@ async function handleClick(event) {
         downloadConfig();
         break;
       case "copy-config":
+        if (previewEditMode) throw Error("请先保存或取消预览编辑");
         if (!compileResult?.text || compileResult.errors.length || (previewDraft !== compileResult.text && previewVerified !== previewDraft))
           throw Error("请先生成有效配置");
         await navigator.clipboard.writeText(previewDraft || compileResult.text);
@@ -2888,6 +2952,7 @@ async function handleClick(event) {
   }
 }
 function downloadConfig() {
+  if (previewEditMode) throw Error("请先保存或取消预览编辑");
   if (!compileResult?.text || compileResult.errors.length || (previewDraft !== compileResult.text && previewVerified !== previewDraft))
     throw Error("请先生成有效配置");
   download(

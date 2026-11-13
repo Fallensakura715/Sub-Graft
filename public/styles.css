@@ -138,6 +138,7 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .code-editor-wrap{position:relative;min-width:0}
 .code-editor-wrap>textarea{display:block;min-height:180px;max-height:70vh;padding:12px 14px;font:13px/1.7 Consolas,'SFMono-Regular',monospace;tab-size:2;white-space:pre;}
 .code-editor-wrap>textarea.preview-editor{min-height:480px;max-height:calc(100vh - 205px);border:0;border-radius:0;background:#fbfdff}
+.code-editor-wrap>textarea.preview-editor[readonly]{cursor:default}
 .editor-actions{display:flex;align-items:center;gap:9px;min-height:37px;padding:5px 9px;border-top:1px solid var(--line);background:#fbfcfe}
 .editor-status{flex:1;min-width:0;overflow:hidden;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
 .completion-menu{position:relative;display:inline-flex;align-items:center}
