@@ -1606,22 +1606,20 @@ function subscriptionsView(embedded = false) {
           project.subscriptions
             .map(
               (s, i) =>
-                '<div class="server-card"><div class="row between server-title"><h3>订阅 ' +
+                '<div class="subscription-row"><span class="subscription-index">订阅 ' +
                 (i + 1) +
-                "</h3>" +
-                button(
-                  "删除",
-                  "delete-subscription",
-                  "small ghost danger",
-                  'data-index="' + i + '"',
-                ) +
-                '</div><div class="fields">' +
+                '</span>' +
                 field("名称", "@subscriptions." + i + ".name", s.name) +
                 field("订阅 URL", "@subscriptions." + i + ".url", s.url, {
                   type: "password",
                   sensitive: true,
                 }) +
-                "</div></div>",
+                button(
+                  "删除",
+                  "delete-subscription",
+                  "small ghost danger",
+                  'data-index="' + i + '"',
+                ) + "</div>",
             )
             .join("") +
             button("+ 添加订阅源", "add-subscription", "add-dashed") +

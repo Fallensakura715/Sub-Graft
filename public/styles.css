@@ -212,4 +212,8 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .setup-layout{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:18px;align-items:start}
 .setup-subscriptions,.setup-configuration{min-width:0}
 .setup-layout #configuration{margin-top:0}
+.subscription-row{display:grid;grid-template-columns:auto minmax(90px,.8fr) minmax(0,2fr) auto;gap:9px;align-items:end;padding:8px 0;border-bottom:1px solid #edf1f6}
+.subscription-row .field{margin:0}
+.subscription-index{padding-bottom:6px;color:var(--muted);font-size:12px;white-space:nowrap}
 @media(max-width:920px){.setup-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.subscription-row{grid-template-columns:32px minmax(58px,.8fr) minmax(0,2fr) auto;gap:5px}.subscription-row .field>span{font-size:10px}.subscription-row .field input{padding-inline:5px;font-size:11px}.subscription-index{font-size:10px}.subscription-row .small{padding-inline:5px}}
