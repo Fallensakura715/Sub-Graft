@@ -954,7 +954,7 @@ function rulesView() {
   const cardsWithInsert = cards.slice(0, insertAt).join("") + slot(insertAt) + cards.slice(insertAt).join("");
   const ruleOptions =
     '<div class="rule-settings-row">' +
-    field("没有命中以上规则时", "final", c.final, { options: policies() }) +
+    field("未命中以上规则", "final", c.final, { options: policies() }) +
     (project.client === "singbox"
       ? field("规则集下载", "ruleDownload", c.ruleDownload || "PROXY", {
           options: policies().filter((x) => x !== "REJECT"),
@@ -967,8 +967,8 @@ function rulesView() {
       "从上到下匹配规则；每条规则可包含多个匹配值或规则集。",
     ) +
     withInspector(
-      ruleOptions +
-        tabs +
+      tabs +
+        ruleOptions +
         '<div id="rules-list">' +
         cardsWithInsert +
         nativeExtensionPanel("rules", "分流规则") +
