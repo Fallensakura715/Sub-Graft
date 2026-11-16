@@ -454,18 +454,12 @@ function render() {
     esc(project.name) +
     " / " +
     navigation.find((n) => n[0] === page)[2] +
-    '</div><div class="spacer"></div><span class="saved"><i class="status-dot"></i> 本地自动保存</span><label class="client-picker"><span>目标客户端</span><select id="client-select">' +
-    options(
-      Object.entries(CLIENTS).map(([id, c]) => [id, c.name]),
-      project.client,
-    ) +
-    "</select></label>" +
-    button(icon("download") + "导出配置", "export-open", "primary") +
+    '</div><div class="spacer"></div><span class="saved"><i class="status-dot"></i> 本地自动保存</span><a class="repository-placeholder" href="https://github.com/" target="_blank" rel="noopener noreferrer">https://github.com/</a>' +
     '</header><div class="shell"><aside class="sidebar"><div class="project"><strong>' +
     esc(project.name) +
     "</strong><span>" +
     esc(c.templateName) +
-    '</span></div><div class="nav-label">配置工作台</div>' +
+    '</span></div>' +
     navigation
       .map(
         ([id, ico, label]) =>
@@ -677,10 +671,7 @@ function renderInspector() {
   el.innerHTML =
     '<div class="inspector-head">' +
     icon("file") +
-    '配置摘要</div><div class="inspector-body"><div><div class="meta-row"><span>客户端</span><strong>' +
-    CLIENTS[project.client].name +
-    (project.client === "singbox" ? " 1.15" : "") +
-    '</strong></div><div class="meta-row"><span>当前模板</span><span>' +
+    '配置概览</div><div class="inspector-body"><div><div class="meta-row"><span>当前模板</span><span>' +
     esc(c.templateName) +
     '</span></div><div class="meta-row"><span>分流规则</span><span>' +
     rules.length +
@@ -709,8 +700,14 @@ function renderInspector() {
             "\n\n规则按从上到下匹配。\n同一行中的多个值：任一命中。\n兜底策略：" +
             c.final,
     ) +
-    '</pre><div class="inspector-actions">' +
-    button(page === "preview" && previewKind === "section" ? "返回本部分" : page === "preview" ? "重新生成完整配置" : "查看本部分配置", page === "preview" && previewKind === "section" ? "back-section" : page === "preview" ? "preview-page" : "preview-section", "full") +
+    '</pre><div class="inspector-actions"><label class="client-picker overview-client-picker"><span>目标客户端</span><select id="client-select">' +
+    options(
+      Object.entries(CLIENTS).map(([id, client]) => [id, client.name]),
+      project.client,
+    ) +
+    '</select></label>' +
+    button(page === "preview" && previewKind === "section" ? "返回本部分" : page === "preview" ? "重新生成完整配置" : "查看配置", page === "preview" && previewKind === "section" ? "back-section" : page === "preview" ? "preview-page" : "preview-section", "full") +
+    button(icon("download") + "导出配置", "export-open", "primary") +
     '<p class="sensitive">Token、证书和节点凭据仅保留在当前页面内存中。含凭据的高级配置也不自动保存。</p></div></div><div class="current-summary"><span>' +
     esc(sectionName) +
     '</span><p>' +
