@@ -209,3 +209,7 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
   .rule-card,.server-card[data-sort-zone],.sortable-card[data-sort-zone],.custom-entry-card[data-sort-zone]{transition:none}
 }
 #modal.wide-modal{max-width:min(1000px,calc(100vw - 32px))}
+.setup-layout{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:18px;align-items:start}
+.setup-subscriptions,.setup-configuration{min-width:0}
+.setup-layout #configuration{margin-top:0}
+@media(max-width:920px){.setup-layout{grid-template-columns:minmax(0,1fr)}}

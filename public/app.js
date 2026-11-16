@@ -685,9 +685,9 @@ function pageContent() {
           "订阅与配置",
           "先添加订阅，再选择或自定义当前客户端的配置。",
           button("导入项目", "import-project"),
-        ) + withInspector(subscriptionsView(true) +
-          '<section id="configuration"><div class="section-heading"><h2>配置模板</h2><p class="section-note">选择起点后，可在左侧继续编辑各项配置。</p></div>' +
-          templatesView(true) + '</section>')
+        ) + '<div class="setup-layout"><div class="setup-subscriptions">' + subscriptionsView(true) +
+          '</div><div class="setup-configuration"><section id="configuration"><div class="section-heading"><h2>配置模板</h2><p class="section-note">选择起点后，可继续编辑各项配置。</p></div>' +
+          templatesView(true) + '</section></div></div>'
       );
     case "rules":
       return rulesView();
