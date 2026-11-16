@@ -1161,7 +1161,7 @@ function dnsView() {
           "</div>" +
           button("删除", "delete-dns-policy", "small ghost danger", 'data-index="' + i + '"') +
           "</div>"
-        ), d.policies.length),
+        ), 0),
       );
   } else if (project.client === "loon") {
     content = panel(
@@ -1302,8 +1302,7 @@ function singServers() {
 function singDNSRules() {
   const d = cfg().dns;
   return (
-    panel(
-      "DNS 规则 · 从上到下匹配",
+    '<div class="dns-rule-list">' +
       rowsWithAddEntry("add-dns-rule", "", "dns.rules", d.rules
         .map(
           (r, i) =>
@@ -1376,8 +1375,8 @@ function singDNSRules() {
               : "") +
             "</div></div>",
         )
-        , d.rules.length),
-    ) +
+        , 0) +
+    "</div>" +
     '<div class="hint">DNS 规则与流量分流分别管理。规则集 tag 可以在生成配置的 rule_set 中查看。</div>'
   );
 }
@@ -3046,7 +3045,7 @@ async function handleClick(event) {
         break;
       }
       case "add-dns-rule": {
-        const index = requestedAddIndex(el, c.dns.rules.length, c.dns.rules.length);
+        const index = requestedAddIndex(el, c.dns.rules.length, 0);
         const rule = {
           id: uid(),
           type: "domain_suffix",
@@ -3087,7 +3086,7 @@ async function handleClick(event) {
       }
       case "add-dns-policy":
         const policy = { id: uid(), domains: "", servers: "223.5.5.5" };
-        c.dns.policies.splice(requestedAddIndex(el, c.dns.policies.length, c.dns.policies.length), 0, policy);
+        c.dns.policies.splice(requestedAddIndex(el, c.dns.policies.length, 0), 0, policy);
         expandedEntries.add(entryKey("dns.policies", policy.id));
         save();
         render();
