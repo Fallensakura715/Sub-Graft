@@ -124,6 +124,7 @@ let page = "templates",
   repoBusy = false,
   repoError = "",
   selectedFiles = new Set(),
+  selectionFiles = new Map(),
   activeRuleId = null,
   compileResult = null,
   compileBusy = false,
@@ -988,7 +989,7 @@ function repositoryLink() {
     encodeURIComponent(repo.branch) + (folder ? '/' + folder.split('/').map(encodeURIComponent).join('/') : '') +
     '" target="_blank" rel="noopener noreferrer">在 GitHub 打开原目录 ↗</a>';
 }
-function repoView() {
+function repoView(picking = false) {
   return (
     configuredSourcesView() +
     '<section class="panel" id="repository"><div class="panel-head"><h2>在线规则仓库</h2><span class="badge">真实仓库文件</span></div><div class="panel-body"><div class="toolbar"><select id="repo-select" aria-label="选择规则仓库">' +
@@ -1029,12 +1030,32 @@ function repoView() {
       : "选择多个文件后，创建一条包含多个规则集的规则。") +
     '</div></div><div id="repo-results">' +
     repoResults() +
-    '</div><div class="rule-summary"><span id="selected-count">已选 ' +
-    selectedFiles.size +
-    " 个文件</span>" +
-    button("添加选中规则集", "add-files", "primary") +
-    "</div></section>"
+    '</div>' + (picking ? "" : '<div class="rule-summary"><span id="selected-count">已选 ' +
+    selectedFiles.size + " 个文件</span>" + button("添加选中规则集", "add-files", "primary") + "</div>") + '</section>'
   );
+}
+const rulePickerIsOpen = () => $("#modal").open && $("#modal").dataset.kind === "rule-picker";
+function renderRulePicker() {
+  modal("选择规则集", repoView(true), '<span id="selected-count">已选 ' + selectedFiles.size + ' 个文件</span>' +
+    button("取消", "close-modal") + button("确认选择", "confirm-rule-sources", "primary"), "rule-picker");
+}
+function openRulePicker(id) {
+  const rule = cfg().rules.find(rule => rule.id === id);
+  if (!rule) return;
+  activeRuleId = id;
+  selectedFiles = new Set(rule.sources.map(file => file.url));
+  selectionFiles = new Map([...configuredRuleSources(cfg()), ...repoFiles, ...rule.sources].map(file => [file.url, file]));
+  renderRulePicker();
+}
+function refreshRepositoryView() {
+  if (rulePickerIsOpen()) renderRulePicker();
+  else render();
+}
+function clearRulePicker() {
+  if ($("#modal").dataset.kind !== "rule-picker") return;
+  activeRuleId = null;
+  selectedFiles.clear();
+  selectionFiles.clear();
 }
 function configuredSourcesView() {
   const files = configuredRuleSources(cfg());
@@ -1869,7 +1890,7 @@ function settingsView() {
 }
 function modal(title, body, footer, kind = "") {
   const el = $("#modal");
-  el.classList.toggle("wide-modal", kind === "section-preview");
+  el.classList.toggle("wide-modal", ["section-preview", "rule-picker"].includes(kind));
   el.dataset.kind = kind;
   el.innerHTML =
     '<div class="panel-head"><h2>' +
@@ -1884,6 +1905,7 @@ function modal(title, body, footer, kind = "") {
   if (!el.open) el.showModal();
   el.onkeydown = handleEditorKeydown;
   el.oncancel = () => {
+    clearRulePicker();
     if (el.dataset.kind === "section-preview" && sectionEditMode) {
       sectionDraft = sectionBaseline;
       sectionEditMode = false;
@@ -2306,7 +2328,7 @@ function handleEditorKeydown(event) {
 async function loadRepo() {
   repoBusy = true;
   repoError = "";
-  render();
+  refreshRepositoryView();
   try {
     const id = repoId,
       data = await api(
@@ -2322,14 +2344,14 @@ async function loadRepo() {
     repoFolders = data.folders || [];
     repoFolder = data.folder;
     repoLoaded = id;
-    selectedFiles.clear();
+    for (const file of repoFiles) selectionFiles.set(file.url, file);
     toast("已读取 " + data.files.length + " 个仓库文件");
   } catch (e) {
     repoError = e.message;
   } finally {
     repoBusy = false;
-    render();
-    $("#repository")?.scrollIntoView({ block: "start" });
+    refreshRepositoryView();
+    if (!rulePickerIsOpen()) $("#repository")?.scrollIntoView({ block: "start" });
   }
 }
 function addRuleAt(
@@ -2346,15 +2368,10 @@ function addRuleAt(
   cfg().rules.splice(Math.max(0, Math.min(index, cfg().rules.length)), 0, rule);
   expandedEntries.add(entryKey("rules", rule.id));
   activeRuleId = type === "ruleset" ? rule.id : null;
-  if (type === "ruleset") {
-    page = "rules";
-    rulesTab = "repository";
-  }
   save();
   render();
   if (type === "ruleset") {
-    $("#repository")?.scrollIntoView({ block: "start" });
-    toast("已在此插入规则集规则，请从仓库选择文件。");
+    openRulePicker(rule.id);
   }
 }
 function chooseRuleTypeAt(index) {
@@ -2681,9 +2698,9 @@ function handleChange(event) {
     repoFolders = [];
     repoFolder = "";
     repoLoaded = "";
-    selectedFiles.clear();
+    if (!rulePickerIsOpen()) selectedFiles.clear();
     repoError = "";
-    render();
+    refreshRepositoryView();
     return;
   }
   if (el.id === "repo-ext") {
@@ -2695,6 +2712,7 @@ function handleChange(event) {
     el.checked
       ? selectedFiles.add(el.dataset.file)
       : selectedFiles.delete(el.dataset.file);
+    document.querySelectorAll("input[data-file]").forEach(input => { input.checked = selectedFiles.has(input.dataset.file); });
     $("#selected-count").textContent = "已选 " + selectedFiles.size + " 个文件";
   }
 }
@@ -2835,6 +2853,7 @@ async function handleClick(event) {
           sectionDraft = sectionBaseline;
           sectionEditMode = false;
         }
+        clearRulePicker();
         $("#modal").close();
         break;
       case "template-tab":
@@ -2947,11 +2966,19 @@ async function handleClick(event) {
         break;
       }
       case "pick-rules":
-        activeRuleId = el.dataset.id;
-        page = "rules";
-        rulesTab = "repository";
-        render();
+        openRulePicker(el.dataset.id);
         break;
+      case "confirm-rule-sources": {
+        const rule = c.rules.find(rule => rule.id === activeRuleId);
+        if (!rule) throw Error("规则已被删除");
+        rule.sources = [...selectedFiles].map(url => selectionFiles.get(url)).filter(Boolean).map(clone);
+        clearRulePicker();
+        $("#modal").close();
+        save();
+        render();
+        toast("规则集已更新。");
+        break;
+      }
       case "browse-rules":
         page = "rules";
         rulesTab = "repository";
@@ -2973,7 +3000,7 @@ async function handleClick(event) {
         await loadRepo();
         break;
       case "add-files": {
-        const files = [...new Map([...configuredRuleSources(c), ...repoFiles].map((file) => [file.url, file])).values()].filter(
+        const files = [...new Map([...selectionFiles.values(), ...configuredRuleSources(c), ...repoFiles].map((file) => [file.url, file])).values()].filter(
           (f) => selectedFiles.has(f.url) && compatible(f, project.client),
         );
         if (!files.length) throw Error("请先选择兼容的规则文件");
