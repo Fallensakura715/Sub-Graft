@@ -112,6 +112,21 @@ test('Quantumult X remote HOST aliases compile to native Loon and Shadowrocket r
   assert.throws(()=>normalizeList('HOST-WILDCARD,*.example.com'),/无法无损转换/);
 });
 
+test('large inline rule sets compile without exceeding the argument limit',()=>{
+  const count=150000;
+  const values=Array.from({length:count},(_,index)=>'DOMAIN,rule-'+index+'.example.com').join('\n');
+  const url='https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/large.list';
+  for(const client of ['loon','quantumultx','shadowrocket']){
+    const config=defaultClient(client);config.templateId='custom';
+    config.rules=[{...newRule(),type:'ruleset',policy:'DIRECT',sources:[{name:'large',path:'large.list',ext:'list',url}]}];
+    const result=compile(config,client,{resolvedRules:{[url]:values}});
+    assert.deepEqual(result.errors,[],client);
+    assert.ok(result.text.includes('rule-0.example.com'),client);
+    assert.ok(result.text.includes('rule-'+(count-1)+'.example.com'),client);
+    assert.equal(result.text.split('\n').filter(line=>/rule-\d+\.example\.com/.test(line)).length,count,client);
+  }
+});
+
 test('custom rules retain their position, native syntax, and disabled state for every client',()=>{
   for(const client of clients){
     const config=defaultClient(client);config.templateId='custom';

@@ -1119,11 +1119,10 @@ function iniConfig(c, client, resolved) {
         if (resolved[f.url] === undefined)
           throw Error("输出前需要加载规则集内容");
         const normalized = normalizeList(resolved[f.url]);
-        inline.push(
-          ...(q
-            ? convertListToQX(normalized, target)
-            : inlineList(normalized, target)),
-        );
+        const entries = q
+          ? convertListToQX(normalized, target)
+          : inlineList(normalized, target);
+        for (const entry of entries) inline.push(entry);
       }
     else if (q && r.type === "native" && r.nativeRule?.raw) {
       const parts = r.nativeRule.raw.split(",");

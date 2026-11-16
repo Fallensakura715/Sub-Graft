@@ -290,13 +290,13 @@ const toggle = (label, path, value, help = "") =>
   esc(label) +
   "</h3>" +
   (help ? '<p class="section-note">' + esc(help) + "</p>" : "") +
-  '</div><label class="toggle"><input type="checkbox" data-bind="' +
+  '</div><label class="toggle rule-switch"><input type="checkbox" role="switch" data-bind="' +
   path +
   '" data-rerender ' +
   (value ? "checked" : "") +
   ' aria-label="' +
   esc(label) +
-  '"></label></div>';
+  '"><span aria-hidden="true"></span></label></div>';
 const panel = (title, body, action = "") =>
   '<section class="panel"><div class="panel-head"><h2>' +
   title +
@@ -393,6 +393,9 @@ function codeEditor(text, format, scope, attrs = "", rows = 8) {
     '</div>' + (previewLocked ? "" : '<div class="editor-actions"><span class="editor-status" data-editor-status>自动检查</span></div><div class="editor-diagnostics" data-editor-diagnostics hidden></div>') + '</div>';
 }
 const newConfigFragment = (values = "", name = "自定义配置") => ({ id: uid(), name, values });
+const ruleSwitchControl = (path, value) =>
+  '<label class="rule-switch" title="启用规则"><input type="checkbox" role="switch" data-bind="' + path +
+  '" data-rerender aria-label="启用规则" ' + (value ? "checked" : "") + '><span aria-hidden="true"></span></label>';
 function firstLine(value) {
   return String(value ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean) || "";
 }
@@ -411,9 +414,22 @@ function ruleDisplayName(item, kind = "rules") {
   if (item.type === "custom") return firstLine(item.values) || "自定义配置";
   return item.type ? ruleTypeLabel(item.type, project.client) : firstLine(item.values) || "分流规则";
 }
-function configFragmentCard(item, { cardClass = "server-card", attrs, stateKey, nameAttrs, editorAttrs, scope = "fragment", controls, extra = "", actionsWidth = 64, summaryName = null }) {
+function refreshRuleLabel(element) {
+  const match = element.dataset.bind?.match(/^(rules|dns\.rules|dns\.policies)\.(\d+)\.(name|values|type|domains|servers)$/);
+  if (!match) return;
+  const [, kind, rawIndex] = match;
+  const item = kind === "rules"
+    ? cfg().rules[Number(rawIndex)]
+    : kind === "dns.rules"
+      ? cfg().dns.rules[Number(rawIndex)]
+      : cfg().dns.policies[Number(rawIndex)];
+  const title = element.closest(".entry-card")?.querySelector(".entry-name, h3");
+  if (item && title) title.textContent = ruleDisplayName(item, kind);
+}
+function configFragmentCard(item, { cardClass = "server-card", attrs, stateKey, nameAttrs, editorAttrs, scope = "fragment", controls, extra = "", barControl = "", actionsWidth = 64, summaryName = null }) {
   const format = project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf";
-  return '<article class="' + cardClass + ' entry-card custom-entry-card" style="--entry-actions:' + actionsWidth + 'px" ' + attrs + '><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(summaryName ?? (item.name || "自定义配置")) + '</span><span class="entry-preview">' + esc(item.values.trim().split(/\r?\n/)[0] || "填写配置片段") + '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' + nameAttrs + ' value="' + esc(item.name || "自定义配置") + '"></label>' + extra + '<label class="field"><span>配置片段 · ' + format.toUpperCase() + '</span>' + codeEditor(item.values, format, scope, editorAttrs, 6) + '</label></div></details><div class="entry-controls">' + controls + '</div></article>';
+  const displayName = summaryName ?? (String(item.name ?? "").trim() || firstLine(item.values) || "自定义配置");
+  return '<article class="' + cardClass + ' entry-card custom-entry-card" style="--entry-actions:' + actionsWidth + 'px" ' + attrs + '><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(displayName) + '</span><span class="entry-preview">' + esc(item.values.trim().split(/\r?\n/)[0] || "填写配置片段") + '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' + nameAttrs + ' value="' + esc(item.name ?? "") + '"></label>' + extra + '<label class="field"><span>配置片段 · ' + format.toUpperCase() + '</span>' + codeEditor(item.values, format, scope, editorAttrs, 6) + '</label></div></details><div class="entry-controls">' + barControl + controls + '</div></article>';
 }
 function nativeExtensionPanel(key, title) {
   const c = cfg(),
@@ -542,10 +558,10 @@ function collapseEntryEditors() {
       preview = ruleTypeLabel(item.type, project.client) + " · " + value.replace(/\s+/g, " ") +
         (item.type === "custom" ? "" : " → " + item.policy) + (item.enabled ? "" : " · 已停用");
     } else if (kind === "groups") {
-      name = item.name;
+      name = String(item.name || "").trim() || item.type;
       preview = item.type + " · " + (item.includeNodes ? "全部订阅节点 + " : "") + item.members.join(", ");
     } else if (kind === "dns.servers") {
-      name = item.tag || "未命名服务器";
+      name = String(item.tag || "").trim() || item.type || item.server;
       preview = item.type + " · " + (item.server || item.inet4 || "系统解析") + (item.detour ? " → " + item.detour : "");
     } else if (kind === "dns.rules") {
       name = ruleDisplayName(item, kind);
@@ -582,15 +598,17 @@ function collapseEntryEditors() {
       label.append(titleInput);
       editor.append(label);
     }
-    const enabled = header.querySelector('input[type="checkbox"]');
-    if (enabled) {
-      const label = document.createElement("label");
-      label.className = "entry-enabled";
-      label.append(enabled, document.createTextNode("启用规则"));
-      editor.append(label);
-    }
     const controls = document.createElement("div");
     controls.className = "entry-controls";
+    const enabled = header.querySelector('input[type="checkbox"][data-bind$=".enabled"]');
+    if (enabled) {
+      const label = document.createElement("label");
+      label.className = "rule-switch";
+      label.title = "启用规则";
+      enabled.setAttribute("role", "switch");
+      label.append(enabled, Object.assign(document.createElement("span"), { ariaHidden: "true" }));
+      controls.append(label);
+    }
     header.querySelectorAll('button').forEach(button => controls.append(button));
     if (["groups", "inbound.entries", "mitm.entries"].includes(kind)) editor.append(...card.querySelector('.panel-body').childNodes);
     else if (kind === "rules") editor.append(...card.querySelector('.rule-body').childNodes);
@@ -602,6 +620,20 @@ function collapseEntryEditors() {
     card.replaceChildren(details, controls);
     card.classList.add("entry-card");
     card.style.setProperty("--entry-actions", (controls.childElementCount * 36 + 8) + "px");
+  });
+  document.querySelectorAll(".toggle-row input[role=switch]").forEach(input => {
+    if (!["dns.enabled", "inbound.mixed", "inbound.tun", "panel.enabled", "mitm.enabled"].includes(input.dataset.bind)) return;
+    const row = input.closest(".toggle-row");
+    const card = input.closest(".entry-card");
+    const controls = card?.querySelector(":scope > .entry-controls") || input.closest(".panel")?.querySelector(":scope > .panel-head");
+    if (!controls) return;
+    const label = input.closest(".rule-switch");
+    label.title = input.getAttribute("aria-label");
+    controls.append(label);
+    const help = row.querySelector(".section-note");
+    if (help) row.replaceWith(help);
+    else row.remove();
+    if (card) card.style.setProperty("--entry-actions", (controls.childElementCount * 36 + 8) + "px");
   });
   document.querySelectorAll('details[data-entry-key]').forEach(details => {
     details.addEventListener("toggle", () => {
@@ -730,9 +762,9 @@ function pageContent() {
           "订阅与配置",
           "先添加订阅，再选择或自定义当前客户端的配置。",
           button("导入项目", "import-project"),
-        ) + '<div class="setup-layout"><div class="setup-subscriptions">' + subscriptionsView(true) +
+        ) + withInspector('<div class="setup-layout"><div class="setup-subscriptions">' + subscriptionsView(true) +
           '</div><div class="setup-configuration"><section id="configuration"><div class="section-heading"><h2>配置模板</h2><p class="section-note">选择起点后，可继续编辑各项配置。</p></div>' +
-          templatesView(true) + '</section></div></div>'
+          templatesView(true) + '</section></div></div>')
       );
     case "rules":
       return rulesView();
@@ -751,7 +783,7 @@ function pageContent() {
     case "preview":
       return previewView();
     case "settings":
-      return settingsView();
+      return withInspector(settingsView());
   }
 }
 function templatesView(embedded = false) {
@@ -861,8 +893,8 @@ function rulesView() {
           editorAttrs: 'data-rule-index="' + i + '"',
           scope: "rule",
           summaryName: ruleDisplayName(r),
-          extra: toggle("启用规则", "rules." + i + ".enabled", r.enabled),
-          actionsWidth: 136,
+          barControl: ruleSwitchControl("rules." + i + ".enabled", r.enabled),
+          actionsWidth: 168,
           controls: button("↑", "rule-up", "order-btn", 'data-id="' + r.id + '" aria-label="上移规则" ' + (i === 0 ? "disabled" : "")) +
             button("↓", "rule-down", "order-btn", 'data-id="' + r.id + '" aria-label="下移规则" ' + (i === c.rules.length - 1 ? "disabled" : "")) +
             button("删除", "delete-rule", "small ghost danger", 'data-id="' + r.id + '" aria-label="删除规则"'),
@@ -884,7 +916,7 @@ function rulesView() {
         (i === c.rules.length - 1 ? "disabled" : "") +
         '>↓</button><input type="checkbox" data-bind="rules.' +
         i +
-        '.enabled" aria-label="启用规则" ' +
+        '.enabled" data-rerender aria-label="启用规则" ' +
         (r.enabled ? "checked" : "") +
         ">" +
         button(
@@ -932,35 +964,30 @@ function rulesView() {
     );
   const insertAt = addPosition("rules", cards.length, 0);
   const cardsWithInsert = cards.slice(0, insertAt).join("") + slot(insertAt) + cards.slice(insertAt).join("");
+  const ruleOptions =
+    '<div class="rule-settings-row">' +
+    field("没有命中以上规则时", "final", c.final, { options: policies() }) +
+    (project.client === "singbox"
+      ? field("规则集下载", "ruleDownload", c.ruleDownload || "PROXY", {
+          options: policies().filter((x) => x !== "REJECT"),
+        })
+      : "") +
+    "</div>";
   return (
     heading(
       "挑选规则，安排去向。",
       "从上到下匹配规则；每条规则可包含多个匹配值或规则集。",
     ) +
     withInspector(
-      tabs +
+      ruleOptions +
+        tabs +
         '<div id="rules-list">' +
         cardsWithInsert +
         nativeExtensionPanel("rules", "分流规则") +
         "</div>" +
         (c.rules.length
           ? ""
-          : '<div class="empty">没有分流规则。可通过“在此添加”创建规则，或从仓库选择规则集。</div>') +
-        panel(
-          "没有命中以上规则时",
-          field("兜底策略", "final", c.final, { options: policies() }),
-        ) +
-        (project.client === "singbox"
-          ? panel(
-              "规则集下载",
-              field(
-                "下载使用的出站",
-                "ruleDownload",
-                c.ruleDownload || "PROXY",
-                { options: policies().filter((x) => x !== "REJECT") },
-              ),
-            )
-          : "")
+          : '<div class="empty">没有分流规则。可通过“在此添加”创建规则，或从仓库选择规则集。</div>')
     )
   );
 }
@@ -1005,7 +1032,7 @@ function repoView() {
     (activeRuleId
       ? "将选中的文件追加到「" +
         esc(
-          cfg().rules.find((r) => r.id === activeRuleId)?.name || "当前规则",
+          ruleDisplayName(cfg().rules.find((r) => r.id === activeRuleId) || {}),
         ) +
         "」。"
       : "选择多个文件后，创建一条包含多个规则集的规则。") +
@@ -1227,7 +1254,7 @@ function singServers() {
             '<div class="server-card" data-sort-zone="dns.servers" data-sort-index="' +
             i +
             '"><div class="row between server-title"><h3>' +
-            esc(s.tag || "未命名服务器") +
+            esc(String(s.tag || "").trim() || s.type || s.server) +
             '</h3><div class="row">' +
             button("↑", "dns-row-up", "order-btn", 'data-kind="dns.servers" data-index="' + i + '" aria-label="上移 DNS 服务器"') +
             button("↓", "dns-row-down", "order-btn", 'data-kind="dns.servers" data-index="' + i + '" aria-label="下移 DNS 服务器"') +
@@ -2142,7 +2169,8 @@ function insertFieldCompletion(editor, name) {
 function editorDiagnostic(message, text) {
   const yaml = message.match(/line\s+(\d+),?\s+column\s+(\d+)/i);
   const json = message.match(/position\s+(\d+)(?:\s+\(line\s+(\d+)\s+column\s+(\d+)\))?/i);
-  let line = yaml ? Number(yaml[1]) : json?.[2] ? Number(json[2]) : 0;
+  const conf = message.match(/第\s*(\d+)\s*行/);
+  let line = yaml ? Number(yaml[1]) : json?.[2] ? Number(json[2]) : conf ? Number(conf[1]) : 0;
   let column = yaml ? Number(yaml[2]) : json?.[3] ? Number(json[3]) : 0;
   let rawOffset = json ? Number(json[1]) : null;
   if (json && !line) {
@@ -2154,6 +2182,11 @@ function editorDiagnostic(message, text) {
   if (!line && rawOffset === null) {
     const token = message.match(/unexpected token ['"](.+?)['"]/i)?.[1];
     if (token) rawOffset = text.indexOf(token);
+  }
+  if (!line && rawOffset === null) {
+    const field = message.match(/此部分不包含配置字段：(.+)/)?.[1]?.trim();
+    if (field) rawOffset = ['"' + field + '"', field + ":", "[" + field + "]"]
+      .map((key) => text.indexOf(key)).find((position) => position >= 0) ?? null;
   }
   if (!line && rawOffset !== null && rawOffset >= 0) {
     const prefix = text.slice(0, rawOffset).split(/\r?\n/);
@@ -2175,7 +2208,7 @@ function updateEditorGutter(editor) {
 function setEditorDiagnostics(editor, errors, success = "格式有效") {
   const wrapper = editor.closest(".code-editor-wrap"), list = wrapper?.querySelector("[data-editor-diagnostics]"), status = wrapper?.querySelector("[data-editor-status]");
   editor.editorDiagnostics = errors.map(message => editorDiagnostic(message, editor.value));
-  editor.toggleAttribute("aria-invalid", errors.length > 0);
+  editor.setAttribute("aria-invalid", String(errors.length > 0));
   if (status) status.textContent = errors.length ? editor.editorDiagnostics[0].message : success;
   if (list) {
     list.innerHTML = editor.editorDiagnostics.map(item => '<button type="button" class="editor-diagnostic" data-action="focus-editor-diagnostic" data-offset="' + item.offset + '"><b>' + (item.line ? "第 " + item.line + " 行" + (item.column ? " · 第 " + item.column + " 列" : "") : "格式错误") + '</b><span>' + esc(item.message) + '</span></button>').join("");
@@ -2187,11 +2220,14 @@ function focusEditorError(editor, errors) {
   if (!editor) return;
   setEditorDiagnostics(editor, errors);
   const diagnostic = editor.editorDiagnostics[0];
-  editor.focus();
+  editor.closest(".code-editor-wrap")?.scrollIntoView({ block: "start" });
+  editor.focus({ preventScroll: true });
   if (diagnostic?.offset !== undefined) {
     editor.setSelectionRange(diagnostic.offset, diagnostic.offset);
     const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 22;
     editor.scrollTop = Math.max(0, (diagnostic.line - 2) * lineHeight);
+    const surface = editor.closest(".editor-surface");
+    if (surface) surface.scrollTop = Math.max(0, (diagnostic.line - 2) * lineHeight);
   }
 }
 function bindCodeEditors() {
@@ -2478,10 +2514,14 @@ function handleInput(event) {
       save();
     } else if (el.dataset.editorScope === "rule") {
       const index = Number(el.dataset.ruleIndex);
-      if (cfg().rules[index]) cfg().rules[index].values = el.value;
+      if (cfg().rules[index]) {
+        cfg().rules[index].values = el.value;
+        el.closest(".entry-card")?.querySelector(".entry-name")?.replaceChildren(ruleDisplayName(cfg().rules[index]));
+      }
       save();
     } else if (el.dataset.bind) {
       bindValue(el);
+      refreshRuleLabel(el);
       save();
     }
     checkEditor(el, { compilePreview: el.dataset.editorScope === "preview" });
@@ -2491,7 +2531,7 @@ function handleInput(event) {
     const entry = cfg().nativeExtensionEntries[el.dataset.extensionKey]?.find(item => item.id === el.dataset.extensionId);
     if (entry) entry.name = el.value;
     const summary = el.closest("details")?.querySelector(".entry-name");
-    if (summary) summary.textContent = el.value || "自定义配置";
+    if (summary) summary.textContent = el.value.trim() || firstLine(entry?.values) || "自定义配置";
     save();
     return;
   }
@@ -2526,6 +2566,7 @@ function handleInput(event) {
     el.tagName !== "SELECT"
   ) {
     bindValue(el);
+    refreshRuleLabel(el);
     save();
   }
   if (el.dataset.projectBind) {
