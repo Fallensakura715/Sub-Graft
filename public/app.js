@@ -465,10 +465,40 @@ function render() {
       )
       .join("") +
     '<div class="side-bottom">SubConverter 驱动<br>配置在本地编辑，按客户端编译。</div></aside><main class="main">' +
+    validationBanner() +
     pageContent() +
     "</main></div></div>";
   viewMarkup.value = markup;
   viewVersion.value++;
+}
+function validationSection(message) {
+  const error = String(message);
+  if (/dns|解析器|解析策略|FakeIP|nameserver/i.test(error)) return "dns";
+  if (/策略组|成员不存在|循环引用/.test(error)) return "groups";
+  if (/入站|TUN|Mixed|监听地址/.test(error)) return "inbounds";
+  if (/面板|API/.test(error)) return "panel";
+  if (/MITM|证书|主机名|重写/.test(error)) return "mitm";
+  if (/规则|兜底|下载策略|MRS|SRS|端口规则|匹配值/.test(error)) return "rules";
+  if (/节点|订阅|模板/.test(error)) return "templates";
+  return "";
+}
+function validationBanner() {
+  if (page === "preview" || compileResult?.client !== project.client || !compileResult?.errors?.length) return "";
+  return '<div id="validation-errors" class="hint error validation-errors" role="alert"><strong>配置检查未通过</strong><ul>' +
+    compileResult.errors.map((message) => {
+      const section = validationSection(message);
+      return '<li>' + (section
+        ? '<button type="button" class="validation-jump" data-validation-section="' + section + '">' + esc(message) + '</button>'
+        : esc(message)) + '</li>';
+    }).join("") +
+    '</ul></div>';
+}
+function showValidationTarget(errors) {
+  const target = errors.map(validationSection).find(Boolean);
+  if (!target) return;
+  page = target;
+  render();
+  requestAnimationFrame(() => $("#validation-errors")?.scrollIntoView({ block: "start", behavior: "smooth" }));
 }
 function heading(title, description, actions = "") {
   return (
@@ -1958,6 +1988,7 @@ async function generatePreview(mode = "template", notify = true) {
     previewVerified = "";
     render();
     updatePreview();
+    if (result.errors.length) showValidationTarget(result.errors);
     if (notify)
       toast(result.errors.length ? "请先修正配置问题。" : "配置已生成。");
     return result;
@@ -2136,6 +2167,17 @@ function setEditorDiagnostics(editor, errors, success = "格式有效") {
     list.hidden = errors.length === 0;
   }
   updateEditorGutter(editor);
+}
+function focusEditorError(editor, errors) {
+  if (!editor) return;
+  setEditorDiagnostics(editor, errors);
+  const diagnostic = editor.editorDiagnostics[0];
+  editor.focus();
+  if (diagnostic?.offset !== undefined) {
+    editor.setSelectionRange(diagnostic.offset, diagnostic.offset);
+    const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 22;
+    editor.scrollTop = Math.max(0, (diagnostic.line - 2) * lineHeight);
+  }
 }
 function bindCodeEditors() {
   document.querySelectorAll("[data-code-editor]").forEach(editor => {
@@ -2600,6 +2642,13 @@ function handleChange(event) {
   }
 }
 async function handleClick(event) {
+  const validationJump = event.target.closest("[data-validation-section]");
+  if (validationJump) {
+    page = validationJump.dataset.validationSection;
+    render();
+    requestAnimationFrame(() => $("#validation-errors")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+    return;
+  }
   const typeChoice = event.target.closest("[data-entry-type][data-add-action]");
   if (typeChoice) {
     typeChoice.closest(".entry-type-picker")?.querySelectorAll("[data-entry-type]").forEach((option) =>
@@ -2707,8 +2756,7 @@ async function handleClick(event) {
         if (key !== project.client) break;
         if (result.errors.length) {
           previewVerified = "";
-          const status = $("#config-preview")?.closest(".code-editor-wrap")?.querySelector("[data-editor-status]");
-          if (status) status.textContent = result.errors[0];
+          focusEditorError($("#config-preview"), result.errors);
           toast("配置检查失败，请修正后再保存。");
           break;
         }
@@ -3213,7 +3261,7 @@ async function handleClick(event) {
         const editor = $("#config-section-preview"),
           result = await api("/api/validate-editor", { client: project.client, scope: "section-preview", section: previewSection, text: editor?.value ?? sectionDraft });
         if (result.errors.length) {
-          if (editor) setEditorDiagnostics(editor, result.errors);
+          focusEditorError(editor, result.errors);
           toast("配置检查失败，请修正后再保存。");
           break;
         }
