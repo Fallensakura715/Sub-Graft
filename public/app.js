@@ -1810,6 +1810,12 @@ function modal(title, body, footer, kind = "") {
     "</div>";
   if (!el.open) el.showModal();
   el.onkeydown = handleEditorKeydown;
+  el.oncancel = () => {
+    if (el.dataset.kind === "section-preview" && sectionEditMode) {
+      sectionDraft = sectionBaseline;
+      sectionEditMode = false;
+    }
+  };
   bindCodeEditors();
 }
 function download(name, text, type = "text/plain") {
