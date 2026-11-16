@@ -21,6 +21,8 @@ import {
   validateProject,
   fileTag,
   configuredRuleSources,
+  entryStateKey,
+  isEntryEnabled,
 } from "./model.js";
 const $ = (s) => document.querySelector(s),
   esc = (v) =>
@@ -147,6 +149,7 @@ let page = "templates",
   sectionEditMode = false;
 const cfg = () => project.clients[project.client];
 const button = (label, action, cls = "", attrs = "") =>
+  /(?:-up|-down)$/.test(action) ? "" :
   '<button type="button" class="' +
   cls +
   '" data-action="' +
@@ -154,7 +157,7 @@ const button = (label, action, cls = "", attrs = "") =>
   '" ' +
   attrs +
   ">" +
-  label +
+  (/^(delete|remove)-/.test(action) ? "删除" : label) +
   "</button>";
 const addChoices = {
   "add-group": ["策略组", "groups"],
@@ -214,7 +217,7 @@ function dnsTextServerList(path, label) {
   if (pendingDnsServer?.client === project.client && pendingDnsServer.path === path)
     items.splice(Math.max(0, Math.min(items.length, pendingDnsServer.index ?? items.length)), 0, "");
   const rows = items.map((value, index) =>
-    '<div class="server-card dns-text-server" data-sort-zone="' + kind + '" data-sort-index="' + index +
+    '<div class="server-card dns-text-server" data-sort-zone="' + kind + '" data-sort-index="' + index + '" data-entry-item="' + esc(value) +
     '"><div class="row between server-title">' + sortHandle(kind, index, " DNS 服务器") +
     '<h3>' + esc(value || "新 DNS 服务器") + '</h3><div class="row">' +
     button("↑", "dns-row-up", "order-btn", 'data-kind="' + kind + '" data-index="' + index + '" aria-label="上移 DNS 服务器" ' + (index === 0 || !value ? "disabled" : "")) +
@@ -397,7 +400,11 @@ function codeEditor(text, format, scope, attrs = "", rows = 8) {
 const newConfigFragment = (values = "", name = "自定义配置") => ({ id: uid(), name, values });
 const ruleSwitchControl = (path, value) =>
   '<label class="rule-switch" title="启用规则"><input type="checkbox" role="switch" data-bind="' + path +
-  '" data-rerender aria-label="启用规则" ' + (value ? "checked" : "") + '><span aria-hidden="true"></span></label>';
+  '" aria-label="启用规则" ' + (value ? "checked" : "") + '><span aria-hidden="true"></span></label>';
+const entrySwitchControl = (kind, item, index) =>
+  '<label class="rule-switch" title="启用条目"><input type="checkbox" role="switch" data-entry-enable="' +
+  esc(entryStateKey(kind, item, index)) + '" aria-label="启用条目" ' +
+  (isEntryEnabled(cfg(), kind, item, index) ? "checked" : "") + '><span aria-hidden="true"></span></label>';
 function firstLine(value) {
   return String(value ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean) || "";
 }
@@ -431,7 +438,7 @@ function refreshRuleLabel(element) {
 function configFragmentCard(item, { cardClass = "server-card", attrs, stateKey, nameAttrs, editorAttrs, scope = "fragment", controls, extra = "", barControl = "", actionsWidth = 64, summaryName = null }) {
   const format = project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf";
   const displayName = summaryName ?? (String(item.name ?? "").trim() || firstLine(item.values) || "自定义配置");
-  return '<article class="' + cardClass + ' entry-card custom-entry-card" style="--entry-actions:' + actionsWidth + 'px" ' + attrs + '><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(displayName) + '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' + nameAttrs + ' value="' + esc(item.name ?? "") + '"></label>' + extra + '<label class="field"><span>配置片段 · ' + format.toUpperCase() + '</span>' + codeEditor(item.values, format, scope, editorAttrs, 6) + '</label></div></details><div class="entry-controls">' + barControl + controls + '</div></article>';
+  return '<article class="' + cardClass + ' entry-card custom-entry-card" style="--entry-actions:' + actionsWidth + 'px" ' + attrs + '><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(displayName) + '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' + nameAttrs + ' value="' + esc(item.name ?? "") + '"></label>' + extra + '<label class="field"><span>配置片段</span>' + codeEditor(item.values, format, scope, editorAttrs, 6) + '</label></div></details><div class="entry-controls">' + barControl + controls + '</div></article>';
 }
 function nativeExtensionPanel(key, title) {
   const c = cfg(),
@@ -442,6 +449,7 @@ function nativeExtensionPanel(key, title) {
       nameAttrs: 'data-extension-name data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '"',
       editorAttrs: 'data-extension-key="' + key + '" data-extension-id="' + esc(item.id) + '"',
       controls: button("删除", "delete-extension", "small ghost danger", 'data-key="' + key + '" data-id="' + esc(item.id) + '"'),
+      barControl: entrySwitchControl("extensions:" + key, item, index),
     })).join("");
   return cards ? '<div class="inline-custom-entries" data-sort-zone-list="extensions:' + key + '" aria-label="' + esc(title) + ' 自定义配置">' + cards + '</div>' : "";
 }
@@ -551,7 +559,7 @@ function collapseEntryEditors() {
       name = ruleDisplayName(item);
       const value = item.type === "ruleset" ? item.sources.map(f => f.name || f.path).join(", ") : item.values || JSON.stringify(item.nativeRule || {});
       preview = ruleTypeLabel(item.type, project.client) + " · " + value.replace(/\s+/g, " ") +
-        (item.type === "custom" ? "" : " → " + item.policy) + (item.enabled ? "" : " · 已停用");
+        (item.type === "custom" ? "" : " → " + item.policy) + (isEntryEnabled(cfg(), kind, item, index) ? "" : " · 已停用");
     } else if (kind === "groups") {
       name = String(item.name || "").trim() || item.type;
       preview = item.type + " · " + (item.includeNodes ? "全部订阅节点 + " : "") + item.members.join(", ");
@@ -584,7 +592,7 @@ function collapseEntryEditors() {
     details.innerHTML = '<summary><span class="entry-name">' + esc(name) + '</span><span class="entry-preview">' + esc(preview) + '</span></summary>';
     const editor = document.createElement("div");
     editor.className = "entry-editor";
-    const titleInput = header.querySelector('.rule-title');
+    const titleInput = header.querySelector('input.rule-title');
     if (titleInput) {
       const label = document.createElement("label");
       label.className = "field";
@@ -604,7 +612,16 @@ function collapseEntryEditors() {
       label.append(enabled, Object.assign(document.createElement("span"), { ariaHidden: "true" }));
       controls.append(label);
     }
+    card.querySelectorAll('[data-action$="-up"], [data-action$="-down"]').forEach(button => button.remove());
     header.querySelectorAll('button').forEach(button => controls.append(button));
+    card.querySelectorAll('[data-action^="delete-"]').forEach(button => controls.append(button));
+    if (kind.startsWith("dns.textServers:")) {
+      const value = card.dataset.entryItem || "";
+      const entryIndex = sortableItems(kind)?.indexOf(value) ?? index;
+      if (value && !controls.querySelector('[role="switch"]'))
+        controls.insertAdjacentHTML("afterbegin", entrySwitchControl(kind, value, entryIndex));
+    } else if (item && !controls.querySelector('[role="switch"]'))
+      controls.insertAdjacentHTML("afterbegin", entrySwitchControl(kind, item, index));
     if (["groups", "inbound.entries", "mitm.entries"].includes(kind)) editor.append(...card.querySelector('.panel-body').childNodes);
     else if (kind === "rules") editor.append(...card.querySelector('.rule-body').childNodes);
     else {
@@ -629,6 +646,10 @@ function collapseEntryEditors() {
     if (help) row.replaceWith(help);
     else row.remove();
     if (card) card.style.setProperty("--entry-actions", (controls.childElementCount * 36 + 8) + "px");
+  });
+  document.querySelectorAll('.entry-card').forEach(card => {
+    const control = card.querySelector(':scope > .entry-controls input[role="switch"]');
+    card.classList.toggle("entry-disabled", control?.checked === false || card.querySelector('[data-bind$=".enabled"]')?.checked === false);
   });
   document.querySelectorAll('details[data-entry-key]').forEach(details => {
     details.addEventListener("toggle", () => {
@@ -893,17 +914,9 @@ function rulesView() {
         '"><div class="rule-top"><span class="rule-index">' +
         String(i + 1).padStart(2, "0") +
         '</span><h3 class="rule-title">' + esc(ruleDisplayName(r)) +
-        '</h3><button class="order-btn" data-action="rule-up" data-id="' +
-        r.id +
-        '" aria-label="上移规则" ' +
-        (i === 0 ? "disabled" : "") +
-        '>↑</button><button class="order-btn" data-action="rule-down" data-id="' +
-        r.id +
-        '" aria-label="下移规则" ' +
-        (i === c.rules.length - 1 ? "disabled" : "") +
-        '>↓</button><input type="checkbox" data-bind="rules.' +
+        '</h3><input type="checkbox" data-bind="rules.' +
         i +
-        '.enabled" data-rerender aria-label="启用规则" ' +
+        '.enabled" aria-label="启用规则" ' +
         (r.enabled ? "checked" : "") +
         ">" +
         button(
@@ -927,7 +940,7 @@ function rulesView() {
         (r.type === "ruleset"
           ? (CLIENTS[project.client].ruleSetNames
               ? '<div class="fields ruleset-names">' + r.sources.map((file, j) =>
-                  field(r.sources.length > 1 ? "规则集名称 " + (j + 1) : "规则集名称", "rules." + i + ".sources." + j + ".tag", fileTag(file)),
+                  field(r.sources.length > 1 ? "规则集名称 " + (j + 1) : "规则集名称", "rules." + i + ".sources." + j + ".tag", file.tag || file.name || fileTag(file)),
                 ).join("") + '</div>'
               : "") + '<div class="chips">' +
             r.sources
@@ -2607,6 +2620,12 @@ function bindValue(el) {
 }
 function handleChange(event) {
   const el = event.target;
+  if (el.hasAttribute("data-entry-enable")) {
+    (cfg().entryEnabled ??= {})[el.dataset.entryEnable] = el.checked;
+    el.closest(".entry-card")?.classList.toggle("entry-disabled", !el.checked);
+    save();
+    return;
+  }
   if (el.hasAttribute("data-dns-text-server-index")) {
     const path = el.dataset.dnsPath;
     const values = dnsTextServerValues(path);
@@ -2688,8 +2707,13 @@ function handleChange(event) {
   }
   if (el.dataset.bind) {
     bindValue(el);
+    if (el.getAttribute("role") === "switch")
+      el.closest(".entry-card")?.classList.toggle("entry-disabled", !el.checked);
     save();
-    if (el.hasAttribute("data-rerender")) render();
+    if (el.hasAttribute("data-rerender")) {
+      if (el.getAttribute("role") === "switch") setTimeout(render, 200);
+      else render();
+    }
     return;
   }
   if (el.id === "repo-select") {
@@ -2971,7 +2995,10 @@ async function handleClick(event) {
       case "confirm-rule-sources": {
         const rule = c.rules.find(rule => rule.id === activeRuleId);
         if (!rule) throw Error("规则已被删除");
-        rule.sources = [...selectedFiles].map(url => selectionFiles.get(url)).filter(Boolean).map(clone);
+        rule.sources = [...selectedFiles].map(url => selectionFiles.get(url)).filter(Boolean).map(file => ({
+          ...clone(file),
+          ...(CLIENTS[project.client].ruleSetNames ? { tag: file.tag || file.name || fileTag(file) } : {}),
+        }));
         clearRulePicker();
         $("#modal").close();
         save();

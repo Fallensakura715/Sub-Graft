@@ -6,6 +6,7 @@ import {
   fileTag,
   compatible,
   inferBehavior,
+  activeClientConfig,
 } from "./public/model.js";
 const ruleMap = {
   domain: "DOMAIN",
@@ -141,7 +142,7 @@ export function customRules(rule, client) {
       throw Error("请填写包含匹配类型、匹配值和策略的规则行；完整配置段请使用页面底部的自定义配置");
     return rules;
   } catch (error) {
-    throw Error("自定义规则「" + (rule.name || "未命名") + "」：" + error.message);
+    throw Error(rule.name && rule.name !== "自定义配置" ? "自定义规则「" + rule.name + "」：" + error.message : error.message);
   }
 }
 export function validateConf(text) {
@@ -310,7 +311,7 @@ export function compile(
   { mode = "template", resolvedRules = {} } = {},
 ) {
   if (!CLIENTS[client]) throw Error("未知客户端");
-  c = structuredClone(c);
+  c = activeClientConfig(c);
   if (mode === "template") {
     c.nodes = [];
     c.nodeWarnings = [];

@@ -3,11 +3,57 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createPreset} from '../presets.mjs';
 import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni,extractConfigSection} from '../compiler.mjs';
-import {CLIENTS,defaultClient,newProject,newRule,ruleTypesFor,validateProject,prepareMitmEntries,stripSecrets} from '../public/model.js';
+import {CLIENTS,defaultClient,newProject,newRule,ruleTypesFor,validateProject,prepareMitmEntries,stripSecrets,activeClientConfig,entryStateKey} from '../public/model.js';
 import {normalizeList} from '../rule-adapter.mjs';
 
 const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
 const resolveRules=config=>Object.fromEntries(sources(config).map(file=>[file.url,'DOMAIN-SUFFIX,example.org']));
+
+test('entry switches omit disabled rules, groups, DNS entries, and native extensions from compiled output',()=>{
+  const config=createPreset('singbox','realip'), rule=newRule(), group={...config.groups[0],id:'disabled-group',name:'Disabled group'},
+    server={id:'disabled-server',tag:'disabled-server',type:'local'}, dnsRule={id:'disabled-dns-rule',type:'domain',values:'disabled.example',server:config.dns.final,action:'reject'},
+    extension={id:'disabled-extension',name:'Disabled extension',values:'{"route":{"auto_detect_interface":false}}'};
+  rule.name='Disabled route';rule.values='disabled-route.example';rule.policy='DIRECT';
+  config.rules.push(rule);config.groups.push(group);config.dns.servers.push(server);config.dns.rules.push(dnsRule);config.nativeExtensionEntries.rules.push(extension);
+  config.mitm={hostname:'disabled.example\nretained.example'};
+  config.dns.nameservers='disabled.example\nretained.example';
+  Object.assign(config.entryEnabled,{
+    [entryStateKey('rules',rule)]:false,[entryStateKey('groups',group)]:false,
+    [entryStateKey('dns.servers',server)]:false,[entryStateKey('dns.rules',dnsRule)]:false,
+    [entryStateKey('extensions:rules',extension)]:false,[entryStateKey('mitm.hostnames','disabled.example',0)]:false,
+    [entryStateKey('dns.textServers:dns.nameservers','disabled.example',0)]:false,
+  });
+  const active=activeClientConfig(config), result=compile(config,'singbox',{mode:'template'});
+  assert.deepEqual(result.errors,[]);
+  assert.ok(!active.rules.some(item=>item.id===rule.id));
+  assert.ok(!active.groups.some(item=>item.id===group.id));
+  assert.ok(!active.dns.servers.some(item=>item.id===server.id));
+  assert.ok(!active.dns.rules.some(item=>item.id===dnsRule.id));
+  assert.ok(!active.nativeExtensionEntries.rules.some(item=>item.id===extension.id));
+  assert.ok(!active.mitm.hostname.includes('disabled.example'));
+  assert.equal(active.dns.nameservers,'retained.example');
+  assert.ok(!JSON.stringify(result.config).includes('disabled-route.example'));
+  assert.ok(!result.config.outbounds.some(item=>item.tag==='Disabled group'));
+  assert.ok(!result.config.dns.servers.some(item=>item.tag==='disabled-server'));
+  assert.ok(!result.config.dns.rules.some(item=>item.domain?.includes('disabled.example')));
+  assert.equal(result.config.route.auto_detect_interface,true);
+  assert.ok(config.rules.some(item=>item.id===rule.id));
+});
+
+test('MITM category switches remove prepared rewrite and script entries by section',()=>{
+  const config=createPreset('loon','realip');
+  config.mitm.rewrite='^https://example.com/old url 302 https://example.com/new';
+  config.mitm.script='http-request ^https://example.com/ script-path=example.js';
+  prepareMitmEntries(config,'loon');
+  config.entryEnabled={
+    [entryStateKey('mitm.entries','rewrite')]:false,
+    [entryStateKey('mitm.entries','script')]:false,
+  };
+  const active=activeClientConfig(config), result=compile(config,'loon',{mode:'template',resolvedRules:resolveRules(config)});
+  assert.deepEqual(result.errors,[]);
+  assert.deepEqual(active.nativeExtensionEntries.mitm,[]);
+  assert.doesNotMatch(result.text,/example\.com|\[Rewrite\]|\[Script\]/);
+});
 
 test('client catalog exposes independent FakeIP and RealIP templates without Surge',()=>{
   assert.deepEqual(Object.keys(CLIENTS),clients);

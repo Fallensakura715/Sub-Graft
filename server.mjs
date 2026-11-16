@@ -6,7 +6,7 @@ import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
 import YAML from 'yaml';
 import {compile,extractConfigSection,validateConfigSection,parseIni,parseNodes,clashToSingbox,sources,validateConfigText,validateConf,customRules} from './compiler.mjs';
 import {listRepository} from './repositories.mjs';
-import {REPOS,CLIENTS} from './public/model.js';
+import {REPOS,CLIENTS,activeClientConfig} from './public/model.js';
 import {createPreset,userDefaultSummary} from './presets.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url)),cache=new Map(),MAX=12*1024*1024;
@@ -32,7 +32,7 @@ function json(res,status,value){res.writeHead(status,{'Content-Type':'applicatio
 async function compileRequest(data){
  const resolvedRules={};
  if(!['mihomo','singbox'].includes(data.client)){
-  const pending=sources(data.config).filter(f=>!(data.client==='quantumultx'&&f.iosNative));
+  const pending=sources(activeClientConfig(data.config)).filter(f=>!(data.client==='quantumultx'&&f.iosNative));
   await Promise.all(pending.map(async f=>{const safe=validRaw(f.url,!!f.iosNative),key='raw:'+safe,old=cache.get(key);if(old&&Date.now()-old.at<300000){resolvedRules[f.url]=old.value;return;}const value=await fetchText(safe);cache.set(key,{at:Date.now(),value});resolvedRules[f.url]=value;}));
  }
  const result=compile(data.config,data.client,{mode:data.mode||'template',resolvedRules});
