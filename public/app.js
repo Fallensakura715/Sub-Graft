@@ -891,11 +891,8 @@ function rulesView() {
         r.id +
         '"><div class="rule-top"><span class="rule-index">' +
         String(i + 1).padStart(2, "0") +
-        '</span><input class="rule-title" aria-label="规则名称" data-bind="rules.' +
-        i +
-        '.name" value="' +
-        esc(r.name) +
-        '"><button class="order-btn" data-action="rule-up" data-id="' +
+        '</span><h3 class="rule-title">' + esc(ruleDisplayName(r)) +
+        '</h3><button class="order-btn" data-action="rule-up" data-id="' +
         r.id +
         '" aria-label="上移规则" ' +
         (i === 0 ? "disabled" : "") +
@@ -927,7 +924,11 @@ function rulesView() {
           : "") +
         "</div>" +
         (r.type === "ruleset"
-          ? '<div class="chips">' +
+          ? (CLIENTS[project.client].ruleSetNames
+              ? '<div class="fields ruleset-names">' + r.sources.map((file, j) =>
+                  field(r.sources.length > 1 ? "规则集名称 " + (j + 1) : "规则集名称", "rules." + i + ".sources." + j + ".tag", fileTag(file)),
+                ).join("") + '</div>'
+              : "") + '<div class="chips">' +
             r.sources
               .map(
                 (f, j) =>

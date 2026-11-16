@@ -1113,7 +1113,9 @@ function iniConfig(c, client, resolved) {
                   "$1" + target,
                 )
               : raw + ", force-policy=" + target;
-          remote.push(value);
+          remote.push(tag ? (/(?:^|,)\s*tag\s*=/i.test(value)
+            ? value.replace(/((?:^|,)\s*tag\s*=\s*)[^,]+/i, (_, prefix) => prefix + tag)
+            : value + ", tag=" + tag) : value);
           continue;
         }
         if (resolved[f.url] === undefined)

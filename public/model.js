@@ -1,8 +1,8 @@
 export const CLIENTS = {
-  mihomo: { name: "Mihomo", ext: "yaml", mitm: false },
-  singbox: { name: "sing-box", ext: "json", mitm: false },
+  mihomo: { name: "Mihomo", ext: "yaml", mitm: false, ruleSetNames: true },
+  singbox: { name: "sing-box", ext: "json", mitm: false, ruleSetNames: true },
   loon: { name: "Loon", ext: "conf", mitm: true },
-  quantumultx: { name: "Quantumult X", ext: "conf", mitm: true },
+  quantumultx: { name: "Quantumult X", ext: "conf", mitm: true, ruleSetNames: true },
   shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true },
 };
 export const REPOS = [
