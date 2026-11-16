@@ -189,7 +189,11 @@ const addEntryRow = (action, attrs = "", zone = "", index = 0) => {
   const indexAttr = zone ? ' data-insert-index="' + index + '"' : "";
   return '<div class="entry-add-control"' + zoneAttrs + '>' +
     button(icon("plus") + "<span>在此添加</span>", action, "entry-add-row", attrs + indexAttr) +
-    (choice ? '<label><span class="visually-hidden">添加类型</span><select data-entry-type data-add-action="' + action + '" data-extension-key="' + choice[1] + '"><option value="standard">' + choice[0] + '</option><option value="custom">自定义配置片段</option><option value="import">导入片段…</option></select></label>' : "") +
+    (choice ? '<div class="entry-type-picker" role="group" aria-label="添加类型">' +
+      [["standard", choice[0]], ["custom", "自定义配置"], ["import", "导入片段"]].map(([type, label]) =>
+        '<button type="button" class="entry-type-option" data-entry-type="' + type + '" data-add-action="' + action + '" data-extension-key="' + choice[1] + '" aria-pressed="' + (type === "standard") + '">' + esc(label) + '</button>',
+      ).join("") +
+      '</div>' : "") +
     "</div>";
 };
 const sortHandle = () => "";
@@ -405,9 +409,9 @@ function nativeExtensionPanel(key, title) {
     })).join("");
   return cards ? '<div class="inline-custom-entries" data-sort-zone-list="extensions:' + key + '" aria-label="' + esc(title) + ' 自定义配置">' + cards + '</div>' : "";
 }
-function addNativeExtension(key, values = "", name = "自定义配置") {
+function addNativeExtension(key, values = "", name = "自定义配置", index = cfg().nativeExtensionEntries[key].length) {
   const entry = newConfigFragment(values, name);
-  cfg().nativeExtensionEntries[key].push(entry);
+  cfg().nativeExtensionEntries[key].splice(Math.max(0, Math.min(cfg().nativeExtensionEntries[key].length, index)), 0, entry);
   expandedEntries.add(entryKey("extensions:" + key, entry.id));
   save();
   render();
@@ -2592,6 +2596,13 @@ function handleChange(event) {
   }
 }
 async function handleClick(event) {
+  const typeChoice = event.target.closest("[data-entry-type][data-add-action]");
+  if (typeChoice) {
+    typeChoice.closest(".entry-type-picker")?.querySelectorAll("[data-entry-type]").forEach((option) =>
+      option.setAttribute("aria-pressed", String(option === typeChoice)),
+    );
+    return;
+  }
   const insert = event.target.closest("[data-insert-rule-button]");
   if (insert) {
     chooseRuleTypeAt(requestedAddIndex(insert, cfg().rules.length, Number(insert.closest("[data-rule-add-slot]").dataset.ruleAddSlot)));
@@ -2615,21 +2626,23 @@ async function handleClick(event) {
     c = cfg(),
     i = Number(el.dataset.index);
   try {
-    const entryType = el.closest(".entry-add-control")?.querySelector("[data-entry-type]");
-    if (entryType && ["custom", "import"].includes(entryType.value)) {
-      const imported = entryType.value === "import";
+    const entryType = el.closest(".entry-add-control")?.querySelector('[data-entry-type][aria-pressed="true"]');
+    if (entryType && ["custom", "import"].includes(entryType.dataset.entryType)) {
+      const imported = entryType.dataset.entryType === "import";
       const format = CLIENTS[project.client].ext;
       const text = imported ? await readUpload(format === "yaml" ? ".yaml,.yml,.txt" : "." + format + ",.txt") : "";
       if (text === null) return;
-      entryType.value = "standard";
       const name = imported ? "导入的配置" : "自定义配置";
       if (a === "add-dns-rule") {
         const rule = { ...newConfigFragment(text, name), type: "custom", action: "route", server: c.dns.final };
-        c.dns.rules.push(rule);
+        c.dns.rules.splice(requestedAddIndex(el, c.dns.rules.length, 0), 0, rule);
         expandedEntries.add(entryKey("dns.rules", rule.id));
         save();
         render();
-      } else addNativeExtension(entryType.dataset.extensionKey, text, name);
+      } else {
+        const entries = c.nativeExtensionEntries[entryType.dataset.extensionKey] || [];
+        addNativeExtension(entryType.dataset.extensionKey, text, name, requestedAddIndex(el, entries.length, 0));
+      }
       return;
     }
     switch (a) {

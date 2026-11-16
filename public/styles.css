@@ -105,8 +105,9 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .entry-add-row{display:flex;width:100%;min-height:42px;align-items:center;justify-content:flex-start;gap:9px;margin:0 0 6px;padding:7px 12px;border:1px dashed #9eb8d6;border-radius:6px;background:#f7faff;color:#426b9b;text-align:left}
 .entry-add-control{display:flex;align-items:stretch;gap:6px;margin:0 0 6px;min-width:0}
 .entry-add-control>.entry-add-row{flex:1;width:auto;margin:0}
-.entry-add-control label{display:flex;flex:0 0 142px;min-width:0}
-.entry-add-control select{height:100%;min-height:40px;padding:5px 8px;font-size:12px}
+.entry-type-picker{display:flex;align-items:center;gap:2px;padding:3px;border-radius:6px;background:#edf2f7}
+.entry-type-option{min-height:34px;padding:4px 9px;border:0;border-radius:4px;background:transparent;color:#60758c;font-size:12px}
+.entry-type-option[aria-pressed=true]{background:#fff;box-shadow:0 1px 4px #203d6317;color:#245ab8;font-weight:600}
 .entry-add-row:hover{border-color:#326bce;background:#eef5ff;color:#245ab8}
 .entry-add-row .icon{height:18px;width:18px}
 .inline-custom-entries{display:grid;gap:4px;min-width:0;padding-top:4px}
@@ -128,8 +129,10 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
   .meta-row{padding:3px 6px;font-size:11px}
   .entry-card>details>summary,.custom-config>summary{min-height:34px;padding-top:4px;padding-bottom:4px;font-size:13px}
   .entry-add-row{min-height:40px}
-  .entry-add-control label{flex-basis:112px}
-  .entry-add-control select{min-height:40px}
+  .entry-add-control{flex-wrap:wrap}
+  .entry-add-control>.entry-add-row{flex-basis:100%}
+  .entry-type-picker{flex:1}
+  .entry-type-option{flex:1;padding-inline:5px;font-size:11px}
 }
 
 #rules-list>.insert-slot{display:flex;margin:0 0 6px}
