@@ -393,9 +393,27 @@ function codeEditor(text, format, scope, attrs = "", rows = 8) {
     '</div>' + (previewLocked ? "" : '<div class="editor-actions"><span class="editor-status" data-editor-status>自动检查</span></div><div class="editor-diagnostics" data-editor-diagnostics hidden></div>') + '</div>';
 }
 const newConfigFragment = (values = "", name = "自定义配置") => ({ id: uid(), name, values });
-function configFragmentCard(item, { cardClass = "server-card", attrs, stateKey, nameAttrs, editorAttrs, scope = "fragment", controls, extra = "", actionsWidth = 64 }) {
+function firstLine(value) {
+  return String(value ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean) || "";
+}
+function ruleDisplayName(item, kind = "rules") {
+  const name = String(item.name ?? "").trim();
+  if (name) return name;
+  if (kind === "dns.policies") return firstLine(item.domains) || firstLine(item.servers) || "未指定域名";
+  if (kind === "dns.rules") {
+    if (item.type === "custom") return firstLine(item.values) || "自定义 DNS 规则";
+    return item.type || firstLine(item.values) || "DNS 规则";
+  }
+  if (item.type === "ruleset") {
+    const source = item.sources?.find((file) => file.name || file.path);
+    return source?.name || source?.path || "规则集";
+  }
+  if (item.type === "custom") return firstLine(item.values) || "自定义配置";
+  return item.type ? ruleTypeLabel(item.type, project.client) : firstLine(item.values) || "分流规则";
+}
+function configFragmentCard(item, { cardClass = "server-card", attrs, stateKey, nameAttrs, editorAttrs, scope = "fragment", controls, extra = "", actionsWidth = 64, summaryName = null }) {
   const format = project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf";
-  return '<article class="' + cardClass + ' entry-card custom-entry-card" style="--entry-actions:' + actionsWidth + 'px" ' + attrs + '><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(item.name || "自定义配置") + '</span><span class="entry-preview">' + esc(item.values.trim().split(/\r?\n/)[0] || "填写配置片段") + '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' + nameAttrs + ' value="' + esc(item.name || "自定义配置") + '"></label>' + extra + '<label class="field"><span>配置片段 · ' + format.toUpperCase() + '</span>' + codeEditor(item.values, format, scope, editorAttrs, 6) + '</label></div></details><div class="entry-controls">' + controls + '</div></article>';
+  return '<article class="' + cardClass + ' entry-card custom-entry-card" style="--entry-actions:' + actionsWidth + 'px" ' + attrs + '><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(summaryName ?? (item.name || "自定义配置")) + '</span><span class="entry-preview">' + esc(item.values.trim().split(/\r?\n/)[0] || "填写配置片段") + '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' + nameAttrs + ' value="' + esc(item.name || "自定义配置") + '"></label>' + extra + '<label class="field"><span>配置片段 · ' + format.toUpperCase() + '</span>' + codeEditor(item.values, format, scope, editorAttrs, 6) + '</label></div></details><div class="entry-controls">' + controls + '</div></article>';
 }
 function nativeExtensionPanel(key, title) {
   const c = cfg(),
@@ -525,7 +543,7 @@ function collapseEntryEditors() {
     details.open = expandedEntries.has(stateKey);
     let name, preview;
     if (kind === "rules") {
-      name = item.name;
+      name = ruleDisplayName(item);
       const value = item.type === "ruleset" ? item.sources.map(f => f.name || f.path).join(", ") : item.values || JSON.stringify(item.nativeRule || {});
       preview = ruleTypeLabel(item.type, project.client) + " · " + value.replace(/\s+/g, " ") +
         (item.type === "custom" ? "" : " → " + item.policy) + (item.enabled ? "" : " · 已停用");
@@ -536,7 +554,7 @@ function collapseEntryEditors() {
       name = item.tag || "未命名服务器";
       preview = item.type + " · " + (item.server || item.inet4 || "系统解析") + (item.detour ? " → " + item.detour : "");
     } else if (kind === "dns.rules") {
-      name = "DNS 规则 " + (index + 1);
+      name = ruleDisplayName(item, kind);
       preview = item.type + " · " + item.values + (item.type === "custom" ? "" : " → " + (item.action === "reject" ? "reject" : item.server));
     } else if (kind === "inbound.entries") {
       name = item === "tun" ? "TUN 虚拟网卡" : "Mixed 入站";
@@ -555,7 +573,7 @@ function collapseEntryEditors() {
       name = item || "新 DNS 服务器";
       preview = item ? "DNS 服务器地址" : "填写解析器地址";
     } else {
-      name = "DNS 策略 " + (index + 1);
+      name = ruleDisplayName(item, kind);
       preview = item.domains + " → " + item.servers;
     }
     details.innerHTML = '<summary><span class="entry-name">' + esc(name) + '</span><span class="entry-preview">' + esc(preview) + '</span></summary>';
@@ -617,7 +635,7 @@ function currentSectionSummary() {
     case "rules":
       if (rulesTab === "repository")
         return ["在线仓库", show([repoLoaded ? repoFiles.length + " 个文件" : "尚未读取", "已选 " + selectedFiles.size + " 个"])];
-      return ["分流规则", show([c.rules.filter((rule) => rule.enabled).length + " 条启用", ...c.rules.slice(0, 3).map((rule) => rule.name), "兜底 " + c.final])];
+      return ["分流规则", show([c.rules.filter((rule) => rule.enabled).length + " 条启用", ...c.rules.slice(0, 3).map((rule) => ruleDisplayName(rule)), "兜底 " + c.final])];
     case "groups":
       return ["策略组", show(c.groups.map((group) => group.name + " · " + group.type))];
     case "dns": {
@@ -845,6 +863,7 @@ function rulesView() {
           nameAttrs: 'data-bind="rules.' + i + '.name"',
           editorAttrs: 'data-rule-index="' + i + '"',
           scope: "rule",
+          summaryName: ruleDisplayName(r),
           extra: toggle("启用规则", "rules." + i + ".enabled", r.enabled),
           actionsWidth: 136,
           controls: button("↑", "rule-up", "order-btn", 'data-id="' + r.id + '" aria-label="上移规则" ' + (i === 0 ? "disabled" : "")) +
@@ -1132,8 +1151,8 @@ function dnsView() {
         "按域名指定解析器",
         rowsWithAddEntry("add-dns-policy", "", "dns.policies", d.policies.map((r, i) =>
           '<div class="server-card" data-sort-zone="dns.policies" data-sort-index="' + i +
-          '"><div class="row between server-title"><h3>DNS 策略 ' +
-          (i + 1) +
+          '"><div class="row between server-title"><h3>' +
+          esc(ruleDisplayName(r, "dns.policies")) +
           '</h3><div class="row">' +
           button("↑", "dns-row-up", "order-btn", 'data-kind="dns.policies" data-index="' + i + '" aria-label="上移 DNS 策略"') +
           button("↓", "dns-row-down", "order-btn", 'data-kind="dns.policies" data-index="' + i + '" aria-label="下移 DNS 策略"') +
@@ -1295,6 +1314,7 @@ function singDNSRules() {
               nameAttrs: 'data-bind="dns.rules.' + i + '.name"',
               editorAttrs: 'data-bind="dns.rules.' + i + '.values"',
               scope: "dns-rule",
+              summaryName: ruleDisplayName(r, "dns.rules"),
               actionsWidth: 136,
               controls: button("↑", "dns-up", "order-btn", 'data-index="' + i + '" aria-label="上移 DNS 规则" ' + (i === 0 ? "disabled" : "")) +
                 button("↓", "dns-down", "order-btn", 'data-index="' + i + '" aria-label="下移 DNS 规则" ' + (i === d.rules.length - 1 ? "disabled" : "")) +
@@ -1303,8 +1323,8 @@ function singDNSRules() {
             r.id +
             '" data-sort-zone="dns.rules" data-sort-index="' +
             i +
-            '"><div class="row between server-title"><h3>规则 ' +
-            (i + 1) +
+            '"><div class="row between server-title"><h3>' +
+            esc(ruleDisplayName(r, "dns.rules")) +
             '</h3><div class="row">' +
             button(
               "↑",
