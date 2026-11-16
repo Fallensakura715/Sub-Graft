@@ -222,3 +222,8 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .validation-errors li+li{margin-top:3px}
 .validation-jump{display:inline;padding:0;border:0;background:transparent;color:inherit;text-align:left;white-space:normal;text-decoration:underline;text-decoration-color:#c77a80;text-underline-offset:2px}
 .validation-jump:hover{background:transparent;color:#8b3038}
+.rule-body .fields.ruleset-fields{grid-template-columns:minmax(0,1fr) 145px auto;align-items:end}
+.ruleset-fields .rule-source-picker{min-height:32px;padding:5px 9px}
+.chips{gap:5px;padding-top:3px}
+.chip{padding:2px 6px;line-height:1.35}
+@media(max-width:760px){.rule-body .fields.ruleset-fields{grid-template-columns:minmax(0,1fr)}.ruleset-fields .rule-source-picker{justify-self:start}}

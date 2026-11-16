@@ -896,7 +896,7 @@ function rulesView() {
           "ghost small danger",
           'data-id="' + r.id + '" aria-label="删除规则"',
         ) +
-        '</div><div class="rule-body"><div class="fields">' +
+        '</div><div class="rule-body"><div class="fields' + (r.type === "ruleset" ? " ruleset-fields" : "") + '">' +
         field("匹配类型", "rules." + i + ".type", r.type, {
               options: types.some(([type]) => type === r.type) ? types : [[r.type, ruleTypeLabel(r.type, project.client)], ...types],
               rerender: true,
@@ -904,6 +904,9 @@ function rulesView() {
         field("目标策略", "rules." + i + ".policy", r.policy, {
           options: policies(),
         }) +
+        (r.type === "ruleset"
+          ? button("选择规则集", "pick-rules", "rule-source-picker", 'data-id="' + r.id + '"')
+          : "") +
         "</div>" +
         (r.type === "ruleset"
           ? '<div class="chips">' +
@@ -925,10 +928,6 @@ function rulesView() {
                   "</span>",
               )
               .join("") +
-            '</div><div class="assignment row between"><small class="muted">' +
-            r.sources.length +
-            " 个规则集，任一命中</small>" +
-            button("选择规则集", "pick-rules", "", 'data-id="' + r.id + '"') +
             "</div>"
           : '<div class="rule-values">' + field("匹配值 · 每行一个，任一命中", "rules." + i + ".values", r.values, { area: true, rows: 2 }) +
             "</div>") +
