@@ -429,7 +429,7 @@ function refreshRuleLabel(element) {
 function configFragmentCard(item, { cardClass = "server-card", attrs, stateKey, nameAttrs, editorAttrs, scope = "fragment", controls, extra = "", barControl = "", actionsWidth = 64, summaryName = null }) {
   const format = project.client === "mihomo" ? "yaml" : project.client === "singbox" ? "json" : "conf";
   const displayName = summaryName ?? (String(item.name ?? "").trim() || firstLine(item.values) || "自定义配置");
-  return '<article class="' + cardClass + ' entry-card custom-entry-card" style="--entry-actions:' + actionsWidth + 'px" ' + attrs + '><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(displayName) + '</span><span class="entry-preview">' + esc(item.values.trim().split(/\r?\n/)[0] || "填写配置片段") + '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' + nameAttrs + ' value="' + esc(item.name ?? "") + '"></label>' + extra + '<label class="field"><span>配置片段 · ' + format.toUpperCase() + '</span>' + codeEditor(item.values, format, scope, editorAttrs, 6) + '</label></div></details><div class="entry-controls">' + barControl + controls + '</div></article>';
+  return '<article class="' + cardClass + ' entry-card custom-entry-card" style="--entry-actions:' + actionsWidth + 'px" ' + attrs + '><details class="custom-config" data-entry-key="' + stateKey + '" ' + (expandedEntries.has(stateKey) ? "open" : "") + '><summary><span class="entry-name">' + esc(displayName) + '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' + nameAttrs + ' value="' + esc(item.name ?? "") + '"></label>' + extra + '<label class="field"><span>配置片段 · ' + format.toUpperCase() + '</span>' + codeEditor(item.values, format, scope, editorAttrs, 6) + '</label></div></details><div class="entry-controls">' + barControl + controls + '</div></article>';
 }
 function nativeExtensionPanel(key, title) {
   const c = cfg(),
@@ -529,15 +529,8 @@ function showValidationTarget(errors) {
   requestAnimationFrame(() => $("#validation-errors")?.scrollIntoView({ block: "start", behavior: "smooth" }));
 }
 function heading(title, description, actions = "") {
-  return (
-    '<div class="page-head"><div><h1 class="visually-hidden">' +
-    title +
-    "</h1><p>" +
-    description +
-    '</p></div><div class="row">' +
-    actions +
-    "</div></div>"
-  );
+  return '<h1 class="visually-hidden">' + title + '</h1>' +
+    (actions ? '<div class="page-head"><div class="row">' + actions + '</div></div>' : "");
 }
 function collapseEntryEditors() {
   document.querySelectorAll('.rule-card, [data-sort-zone]').forEach(card => {
@@ -698,8 +691,7 @@ function renderInspector() {
   const el = $("#inspector");
   if (!el) return;
   const c = cfg(),
-    rules = c.rules.filter((r) => r.enabled),
-    [sectionName, sectionValue] = currentSectionSummary();
+    rules = c.rules.filter((r) => r.enabled);
   el.innerHTML =
     '<div class="inspector-head">' +
     icon("file") +
@@ -740,11 +732,7 @@ function renderInspector() {
     '</select></label>' +
     button(page === "preview" && previewKind === "section" ? "返回本部分" : page === "preview" ? "重新生成完整配置" : "查看配置", page === "preview" && previewKind === "section" ? "back-section" : page === "preview" ? "preview-page" : "preview-section", "full") +
     button(icon("download") + "导出配置", "export-open", "primary") +
-    '<p class="sensitive">Token、证书和节点凭据仅保留在当前页面内存中。含凭据的高级配置也不自动保存。</p></div></div><div class="current-summary"><span>' +
-    esc(sectionName) +
-    '</span><p>' +
-    esc(sectionValue) +
-    '</p></div>';
+    '<p class="sensitive">Token、证书和节点凭据仅保留在当前页面内存中。含凭据的高级配置也不自动保存。</p></div></div>';
 }
 function pageContent() {
   if (
@@ -958,7 +946,7 @@ function rulesView() {
               )
               .join("") +
             "</div>"
-          : '<div class="rule-values">' + field("匹配值 · 每行一个，任一命中", "rules." + i + ".values", r.values, { area: true, rows: 2 }) +
+          : '<div class="rule-values">' + field("匹配值", "rules." + i + ".values", r.values, { area: true, rows: 2 }) +
             "</div>") +
         "</div></article>",
     );
