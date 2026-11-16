@@ -20,6 +20,7 @@ import {
   prepareMitmEntries,
   validateProject,
   fileTag,
+  configuredRuleSources,
 } from "./model.js";
 const $ = (s) => document.querySelector(s),
   esc = (v) =>
@@ -988,6 +989,7 @@ function repositoryLink() {
 }
 function repoView() {
   return (
+    configuredSourcesView() +
     '<section class="panel" id="repository"><div class="panel-head"><h2>在线规则仓库</h2><span class="badge">真实仓库文件</span></div><div class="panel-body"><div class="toolbar"><select id="repo-select" aria-label="选择规则仓库">' +
     options(
       REPOS.map((r) => [r.id, r.label]),
@@ -1032,6 +1034,16 @@ function repoView() {
     button("添加选中规则集", "add-files", "primary") +
     "</div></section>"
   );
+}
+function configuredSourcesView() {
+  const files = configuredRuleSources(cfg());
+  return '<section class="panel configured-sources"><div class="panel-head"><h2>已添加的规则集</h2><span class="badge">' +
+    files.length + ' 个</span></div><div class="file-list">' +
+    files.map((file) => '<label class="file-row"><input type="checkbox" data-file="' + esc(file.url) + '" ' +
+      (selectedFiles.has(file.url) ? "checked" : "") + '><span>' + esc(file.name) + '<small>' + esc(file.path) +
+      '</small></span><a class="repo-original" href="' + esc(file.url) +
+      '" target="_blank" rel="noopener noreferrer">原文件 ↗</a><span class="badge">已添加</span></label>').join("") +
+    (files.length ? "" : '<div class="empty">尚未添加规则集。</div>') + '</div></section>';
 }
 function filteredFiles() {
   return repoFiles.filter(
@@ -2960,7 +2972,7 @@ async function handleClick(event) {
         await loadRepo();
         break;
       case "add-files": {
-        const files = repoFiles.filter(
+        const files = [...new Map([...configuredRuleSources(c), ...repoFiles].map((file) => [file.url, file])).values()].filter(
           (f) => selectedFiles.has(f.url) && compatible(f, project.client),
         );
         if (!files.length) throw Error("请先选择兼容的规则文件");

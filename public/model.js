@@ -458,6 +458,26 @@ export function fileTag(file) {
   }
   return "rs_" + (h >>> 0).toString(36);
 }
+export function configuredRuleSources(config) {
+  const files = new Map();
+  for (const source of [
+    ...(config.nativeBase?.route?.rule_set || []),
+    ...(config.rules || []).flatMap((rule) => rule.sources || []),
+  ]) {
+    if (!source.url) continue;
+    let pathname;
+    try { pathname = new URL(source.url).pathname; } catch { continue; }
+    const ext = source.ext || pathname.split(".").at(-1);
+    files.set(source.url, {
+      ...files.get(source.url),
+      ...source,
+      name: source.name || source.tag || pathname.split("/").at(-1),
+      path: source.path || pathname.replace(/^\//, ""),
+      ext,
+    });
+  }
+  return [...files.values()];
+}
 export function inferBehavior(path) {
   if (/(^|\/)(geoip|ipcidr|ip)\//i.test(path)) return "ipcidr";
   if (/(^|\/)(geosite|domain)\//i.test(path)) return "domain";
