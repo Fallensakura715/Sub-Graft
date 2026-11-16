@@ -881,7 +881,7 @@ function rulesView() {
             "</div>") +
         "</div></article>",
     );
-  const insertAt = addPosition("rules", cards.length, cards.length);
+  const insertAt = addPosition("rules", cards.length, 0);
   const cardsWithInsert = cards.slice(0, insertAt).join("") + slot(insertAt) + cards.slice(insertAt).join("");
   return (
     heading(
