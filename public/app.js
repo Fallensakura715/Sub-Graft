@@ -1739,6 +1739,29 @@ function sectionPreviewView() {
     '</div></section>',
   );
 }
+function openSectionPreviewModal() {
+  const format = CLIENTS[project.client].ext,
+    overridden = cfg().sectionOverrides?.[previewSection] !== undefined,
+    errors = sectionPreviewResult?.errors || [],
+    warnings = sectionPreviewResult?.warnings || [],
+    actions = sectionEditMode
+      ? button("取消", "cancel-section-edit") + button("保存", "save-section-edit", "primary")
+      : button("编辑", "begin-section-edit", "primary", sectionDraft && !errors.length ? "" : "disabled") +
+        button("复制", "copy-section", "small", sectionDraft ? "" : "disabled") +
+        button(icon("download") + "下载", "download-section", "small", sectionDraft ? "" : "disabled"),
+    body = errors.map((message) => '<div class="hint error">' + esc(message) + "</div>").join("") +
+      warnings.map((message) => '<div class="hint warn">' + esc(message) + "</div>").join("") +
+      (sectionDraft ? "" : '<div class="empty">当前客户端没有此部分的原生配置。</div>') +
+      codeEditor(sectionDraft, format, "section-preview", 'id="config-section-preview" placeholder="本部分暂无生成配置。"', 20) +
+      (sectionEditMode || overridden ? '<p class="section-note">保存后应用到本次会话的生成配置。可用“恢复表单配置”取消本部分的直接编辑。</p>' : ""),
+    footer = sectionEditMode
+      ? actions
+      : (overridden ? button("恢复表单配置", "reset-section") : "") +
+        button("重新生成", "refresh-section") +
+        button("关闭", "close-modal") +
+        actions;
+  modal(CLIENTS[project.client].name + " · " + sectionName(previewSection), body, footer, "section-preview");
+}
 function settingsView() {
   return (
     heading("项目设置。", "配置项目包含每个客户端的独立设置。") +
@@ -1769,8 +1792,10 @@ function settingsView() {
     )
   );
 }
-function modal(title, body, footer) {
+function modal(title, body, footer, kind = "") {
   const el = $("#modal");
+  el.classList.toggle("wide-modal", kind === "section-preview");
+  el.dataset.kind = kind;
   el.innerHTML =
     '<div class="panel-head"><h2>' +
     title +
@@ -2684,6 +2709,10 @@ async function handleClick(event) {
         break;
       }
       case "close-modal":
+        if ($("#modal").dataset.kind === "section-preview" && sectionEditMode) {
+          sectionDraft = sectionBaseline;
+          sectionEditMode = false;
+        }
         $("#modal").close();
         break;
       case "template-tab":
@@ -3113,8 +3142,15 @@ async function handleClick(event) {
         sectionReturnPage = page;
         previewSection = page;
         previewKind = "section";
-        page = "preview";
-        await generateSectionPreview(previewSection);
+        sectionEditMode = false;
+        {
+          const result = await generateSectionPreview(previewSection);
+          if (result) {
+            sectionEditMode = Boolean(sectionDraft) && !result.errors?.length;
+            sectionBaseline = sectionDraft;
+            openSectionPreviewModal();
+          }
+        }
         break;
       case "back-section":
         if (sectionEditMode) throw Error("请先保存或取消分区配置编辑");
@@ -3122,24 +3158,38 @@ async function handleClick(event) {
         render();
         break;
       case "refresh-section":
-        await generateSectionPreview(previewSection);
+        {
+          const result = await generateSectionPreview(previewSection);
+          if (result) {
+            sectionEditMode = Boolean(sectionDraft) && !result.errors?.length;
+            sectionBaseline = sectionDraft;
+            openSectionPreviewModal();
+          }
+        }
         toast("已重新生成本部分配置。");
         break;
       case "reset-section":
         delete cfg().sectionOverrides?.[previewSection];
         save();
-        await generateSectionPreview(previewSection);
+        {
+          const result = await generateSectionPreview(previewSection);
+          if (result) {
+            sectionEditMode = Boolean(sectionDraft) && !result.errors?.length;
+            sectionBaseline = sectionDraft;
+            openSectionPreviewModal();
+          }
+        }
         toast("已恢复表单配置。");
         break;
       case "begin-section-edit":
         sectionBaseline = sectionDraft;
         sectionEditMode = true;
-        render();
+        openSectionPreviewModal();
         break;
       case "cancel-section-edit":
         sectionDraft = sectionBaseline;
         sectionEditMode = false;
-        render();
+        openSectionPreviewModal();
         toast("已取消本次修改。");
         break;
       case "save-section-edit": {
@@ -3157,6 +3207,7 @@ async function handleClick(event) {
         previewEdited = false;
         compileResult = null;
         save();
+        $("#modal").close();
         render();
         toast("本部分配置修改已保存。");
         break;

@@ -205,3 +205,4 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 @media(prefers-reduced-motion:reduce){
   .rule-card,.server-card[data-sort-zone],.sortable-card[data-sort-zone],.custom-entry-card[data-sort-zone]{transition:none}
 }
+#modal.wide-modal{max-width:min(1000px,calc(100vw - 32px))}
