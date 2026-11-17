@@ -1,3 +1,11 @@
 node_modules/
-*.log
+dist/
 .runtime/
+.vite/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

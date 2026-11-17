@@ -1,0 +1,350 @@
+import {
+  ruleTypeLabel,
+  isEntryEnabled,
+  RULE_TYPES,
+  newRule,
+  ruleTypesFor,
+} from "../shared/model.js";
+import { esc } from "./helpers.js";
+
+export function createEntries({
+  forms: formsFeature,
+  drag: dragFeature,
+  state,
+  layout: layoutFeature,
+  session: sessionFeature,
+  repository: repositoryFeature,
+}) {
+  function collapseEntryEditors() {
+    document
+      .querySelectorAll(".rule-card, [data-sort-zone]")
+      .forEach((card) => {
+        const kind = card.dataset.sortZone || "rules";
+        const index =
+          kind === "rules"
+            ? formsFeature
+                .cfg()
+                .rules.findIndex((r) => r.id === card.dataset.ruleId)
+            : Number(card.dataset.sortIndex);
+        const item =
+          kind === "rules"
+            ? formsFeature.cfg().rules[index]
+            : dragFeature.sortableItems(kind)?.[index];
+        if (!item) return;
+        const header = card.querySelector(
+          ".rule-top, .server-title, .panel-head",
+        );
+        if (!header) return;
+        const itemId =
+          typeof item === "string" ? item || index : (item.id ?? index);
+        const stateKey = formsFeature.entryKey(kind, itemId),
+          details = document.createElement("details");
+        details.dataset.entryKey = stateKey;
+        details.open = state.expandedEntries.has(stateKey);
+        let name, preview;
+        if (kind === "rules") {
+          name = formsFeature.ruleDisplayName(item);
+          const value =
+            item.type === "ruleset"
+              ? item.sources.map((f) => f.name || f.path).join(", ")
+              : item.values || JSON.stringify(item.nativeRule || {});
+          preview =
+            ruleTypeLabel(item.type, state.project.client) +
+            " · " +
+            value.replace(/\s+/g, " ") +
+            (item.type === "custom" ? "" : " → " + item.policy) +
+            (isEntryEnabled(formsFeature.cfg(), kind, item, index)
+              ? ""
+              : " · 已停用");
+        } else if (kind === "groups") {
+          name = String(item.name || "").trim() || item.type;
+          preview =
+            item.type +
+            " · " +
+            (item.includeNodes ? "全部订阅节点 + " : "") +
+            item.members.join(", ");
+        } else if (kind === "dns.servers") {
+          name = String(item.tag || "").trim() || item.type || item.server;
+          preview =
+            item.type +
+            " · " +
+            (item.server || item.inet4 || "系统解析") +
+            (item.detour ? " → " + item.detour : "");
+        } else if (kind === "dns.rules") {
+          name = formsFeature.ruleDisplayName(item, kind);
+          preview =
+            item.type +
+            " · " +
+            item.values +
+            (item.type === "custom"
+              ? ""
+              : " → " + (item.action === "reject" ? "reject" : item.server));
+        } else if (kind === "inbound.entries") {
+          name = item === "tun" ? "TUN 虚拟网卡" : "Mixed 入站";
+          preview =
+            item === "tun"
+              ? (formsFeature.cfg().inbound.tun ? "已启用" : "未启用") +
+                " · " +
+                formsFeature.cfg().inbound.device
+              : (formsFeature.cfg().inbound.mixed ? "已启用" : "未启用") +
+                " · " +
+                formsFeature.cfg().inbound.listen +
+                ":" +
+                formsFeature.cfg().inbound.port;
+        } else if (kind === "mitm.entries") {
+          name =
+            { https: "HTTPS 解密", rewrite: "URL 重写", script: "脚本" }[
+              item
+            ] || item;
+          preview =
+            item === "https"
+              ? (formsFeature.cfg().mitm.enabled ? "已启用" : "未启用") +
+                " · " +
+                formsFeature.cfg().mitm.hostname
+              : item === "rewrite"
+                ? formsFeature.cfg().mitm.rewrite
+                : formsFeature.cfg().mitm.script;
+        } else if (kind === "mitm.hostnames") {
+          name = item || "新主机名";
+          preview = item ? "MITM 主机名" : "填写要匹配的域名";
+        } else if (kind.startsWith("dns.textServers:")) {
+          name = item || "新 DNS 服务器";
+          preview = item ? "DNS 服务器地址" : "填写解析器地址";
+        } else {
+          name = formsFeature.ruleDisplayName(item, kind);
+          preview = item.domains + " → " + item.servers;
+        }
+        details.innerHTML =
+          '<summary><span class="entry-name">' +
+          esc(name) +
+          '</span><span class="entry-preview">' +
+          esc(preview) +
+          "</span></summary>";
+        const editor = document.createElement("div");
+        editor.className = "entry-editor";
+        const titleInput = header.querySelector("input.rule-title");
+        if (titleInput) {
+          const label = document.createElement("label");
+          label.className = "field";
+          label.innerHTML = "<span>规则名称</span>";
+          titleInput.className = "";
+          label.append(titleInput);
+          editor.append(label);
+        }
+        const controls = document.createElement("div");
+        controls.className = "entry-controls";
+        const enabled = header.querySelector(
+          'input[type="checkbox"][data-bind$=".enabled"]',
+        );
+        if (enabled) {
+          const label = document.createElement("label");
+          label.className = "rule-switch";
+          label.title = "启用规则";
+          enabled.setAttribute("role", "switch");
+          label.append(
+            enabled,
+            Object.assign(document.createElement("span"), {
+              ariaHidden: "true",
+            }),
+          );
+          controls.append(label);
+        }
+        card
+          .querySelectorAll('[data-action$="-up"], [data-action$="-down"]')
+          .forEach((button) => button.remove());
+        header
+          .querySelectorAll("button")
+          .forEach((button) => controls.append(button));
+        card
+          .querySelectorAll('[data-action^="delete-"]')
+          .forEach((button) => controls.append(button));
+        if (kind.startsWith("dns.textServers:")) {
+          const value = card.dataset.entryItem || "";
+          const entryIndex =
+            dragFeature.sortableItems(kind)?.indexOf(value) ?? index;
+          if (value && !controls.querySelector('[role="switch"]'))
+            controls.insertAdjacentHTML(
+              "afterbegin",
+              formsFeature.entrySwitchControl(kind, value, entryIndex),
+            );
+        } else if (item && !controls.querySelector('[role="switch"]'))
+          controls.insertAdjacentHTML(
+            "afterbegin",
+            formsFeature.entrySwitchControl(kind, item, index),
+          );
+        if (["groups", "inbound.entries", "mitm.entries"].includes(kind))
+          editor.append(...card.querySelector(".panel-body").childNodes);
+        else if (kind === "rules")
+          editor.append(...card.querySelector(".rule-body").childNodes);
+        else {
+          header.remove();
+          editor.append(...card.childNodes);
+        }
+        details.append(editor);
+        card.replaceChildren(details, controls);
+        card.classList.add("entry-card");
+        card.style.setProperty(
+          "--entry-actions",
+          controls.childElementCount * 36 + 8 + "px",
+        );
+      });
+    document
+      .querySelectorAll(".toggle-row input[role=switch]")
+      .forEach((input) => {
+        if (
+          ![
+            "dns.enabled",
+            "inbound.mixed",
+            "inbound.tun",
+            "panel.enabled",
+            "mitm.enabled",
+          ].includes(input.dataset.bind)
+        )
+          return;
+        const row = input.closest(".toggle-row");
+        const card = input.closest(".entry-card");
+        const controls =
+          card?.querySelector(":scope > .entry-controls") ||
+          input.closest(".panel")?.querySelector(":scope > .panel-head");
+        if (!controls) return;
+        const label = input.closest(".rule-switch");
+        label.title = input.getAttribute("aria-label");
+        controls.append(label);
+        const help = row.querySelector(".section-note");
+        if (help) row.replaceWith(help);
+        else row.remove();
+        if (card)
+          card.style.setProperty(
+            "--entry-actions",
+            controls.childElementCount * 36 + 8 + "px",
+          );
+      });
+    document.querySelectorAll(".entry-card").forEach((card) => {
+      const control = card.querySelector(
+        ':scope > .entry-controls input[role="switch"]',
+      );
+      card.classList.toggle(
+        "entry-disabled",
+        control?.checked === false ||
+          card.querySelector('[data-bind$=".enabled"]')?.checked === false,
+      );
+    });
+    document.querySelectorAll("details[data-entry-key]").forEach((details) => {
+      details.addEventListener("toggle", () => {
+        if (!details.isConnected) return;
+        if (details.open) state.expandedEntries.add(details.dataset.entryKey);
+        else {
+          state.expandedEntries.delete(details.dataset.entryKey);
+          layoutFeature.render();
+        }
+      });
+    });
+  }
+
+  function refreshRuleLabel(element) {
+    const match = element.dataset.bind?.match(
+      /^(rules|dns\.rules|dns\.policies)\.(\d+)\.(name|values|type|domains|servers)$/,
+    );
+    if (!match) return;
+    const [, kind, rawIndex] = match;
+    const item =
+      kind === "rules"
+        ? formsFeature.cfg().rules[Number(rawIndex)]
+        : kind === "dns.rules"
+          ? formsFeature.cfg().dns.rules[Number(rawIndex)]
+          : formsFeature.cfg().dns.policies[Number(rawIndex)];
+    const title = element
+      .closest(".entry-card")
+      ?.querySelector(".entry-name, h3");
+    if (item && title)
+      title.textContent = formsFeature.ruleDisplayName(item, kind);
+  }
+
+  function addNativeExtension(
+    key,
+    values = "",
+    name = "自定义配置",
+    index = formsFeature.cfg().nativeExtensionEntries[key].length,
+  ) {
+    const entry = formsFeature.newConfigFragment(values, name);
+    formsFeature
+      .cfg()
+      .nativeExtensionEntries[
+        key
+      ].splice(Math.max(0, Math.min(formsFeature.cfg().nativeExtensionEntries[key].length, index)), 0, entry);
+    state.expandedEntries.add(
+      formsFeature.entryKey("extensions:" + key, entry.id),
+    );
+    sessionFeature.save();
+    layoutFeature.render();
+    document
+      .querySelector(
+        'textarea[data-extension-key="' +
+          key +
+          '"][data-extension-id="' +
+          entry.id +
+          '"]',
+      )
+      ?.focus();
+  }
+
+  function addRuleAt(
+    index,
+    type = "domain_suffix",
+    values = "",
+    name = type === "custom"
+      ? "自定义配置"
+      : type === "ruleset"
+        ? "新规则集"
+        : "新" + (RULE_TYPES[type] || "规则"),
+  ) {
+    const rule = {
+      ...newRule(),
+      ...formsFeature.newConfigFragment(values, name),
+      type,
+    };
+    formsFeature
+      .cfg()
+      .rules.splice(
+        Math.max(0, Math.min(index, formsFeature.cfg().rules.length)),
+        0,
+        rule,
+      );
+    state.expandedEntries.add(formsFeature.entryKey("rules", rule.id));
+    state.activeRuleId = type === "ruleset" ? rule.id : null;
+    sessionFeature.save();
+    layoutFeature.render();
+    if (type === "ruleset") {
+      repositoryFeature.openRulePicker(rule.id);
+    }
+  }
+
+  function chooseRuleTypeAt(index) {
+    const types = [
+      ...ruleTypesFor(state.project.client),
+      ["custom", "自定义配置片段"],
+      ["import", "导入片段…"],
+    ];
+    layoutFeature.modal(
+      "添加分流规则",
+      '<label class="field"><span>规则类型</span><select id="new-rule-type">' +
+        formsFeature.options(types, "domain_suffix") +
+        "</select></label>",
+      formsFeature.button("取消", "close-modal") +
+        formsFeature.button(
+          "添加规则",
+          "confirm-add-rule",
+          "primary",
+          'data-index="' + index + '"',
+        ),
+    );
+  }
+
+  return {
+    collapseEntryEditors,
+    refreshRuleLabel,
+    addNativeExtension,
+    addRuleAt,
+    chooseRuleTypeAt,
+  };
+}

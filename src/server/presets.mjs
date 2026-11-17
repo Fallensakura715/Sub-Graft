@@ -1,10 +1,10 @@
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {defaultClient,newRule,uid,fileTag,RULE_TYPES,prepareMitmEntries} from './public/model.js';
+import {defaultClient,newRule,uid,fileTag,RULE_TYPES,prepareMitmEntries} from '../shared/model.js';
 import {parseIni} from './compiler.mjs';
 
-const defaultsDir=path.join(path.dirname(fileURLToPath(import.meta.url)),'public','defaults');
+const defaultsDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../public/defaults');
 const [singboxDefault,iosDefault]=await Promise.all([
  readFile(path.join(defaultsDir,'singbox-1.15.json'),'utf8').then(JSON.parse),
  readFile(path.join(defaultsDir,'ios-default.conf'),'utf8')

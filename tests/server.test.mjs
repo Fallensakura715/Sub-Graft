@@ -4,10 +4,10 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {mkdtemp,rm} from 'node:fs/promises';
-import {createServer} from '../server.mjs';
-import {newRule,CLIENTS} from '../public/model.js';
-import {createPreset} from '../presets.mjs';
-import {normalizeList,inlineList} from '../rule-adapter.mjs';
+import {createServer} from '../src/server/server.mjs';
+import {newRule,CLIENTS} from '../src/shared/model.js';
+import {createPreset} from '../src/server/presets.mjs';
+import {normalizeList,inlineList} from '../src/server/rule-adapter.mjs';
 
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
 const close=async(...servers)=>{for(const server of servers){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
@@ -20,7 +20,7 @@ test('normalizes domain-only and CIDR lists with explicit unsupported-pattern er
 });
 
 test('repository browser descends into indexed folders without retrieving rule contents',async()=>{
-  const {listRepository}=await import('../repositories.mjs');
+  const {listRepository}=await import('../src/server/repositories.mjs');
   const original=globalThis.fetch,seen=[];
   globalThis.fetch=async input=>{
     const url=new URL(input);seen.push(url.toString());let tree;
@@ -145,7 +145,8 @@ test('published client links read, update at the same URL, and revoke',async()=>
 });
 
 test('editor validation checks client formats, and publishing preserves an edited configuration',async()=>{
-  const app=createServer(),url=await listen(app),directory=await mkdtemp(path.join(os.tmpdir(),'subscription-studio-edited-'));
+  const directory=await mkdtemp(path.join(os.tmpdir(),'subscription-studio-edited-'));
+  const app=createServer({publishedPath:path.join(directory,'published.json')}),url=await listen(app);
   try{
     const cases=[
       ['mihomo','fragment','dns:\n  enable: true',true],
@@ -172,4 +173,34 @@ test('editor validation checks client formats, and publishing preserves an edite
     const publication=await (await post(url+'/api/publish',{client:'singbox',config,mode:'full',configText:edited,baseUrl:url},)).json();
     assert.equal((await (await fetch(publication.url)).text()),edited);
   }finally{await close(app);await rm(directory,{recursive:true,force:true});}
+});
+
+test('conversion links retain current config, refresh source nodes on pull, and return subscription metadata',async()=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'studio-conversion-'));
+  let nodeName='first-node';
+  const backend=http.createServer((req,res)=>{
+    if(req.url.startsWith('/sub')){res.writeHead(200,{'Content-Type':'application/yaml','subscription-userinfo':'upload=10; download=20; total=1000; expire=2000000000'});res.end('proxies:\n  - name: '+nodeName+'\n    type: ss\n    server: 192.0.2.10\n    port: 443\n    cipher: aes-128-gcm\n    password: fixture\n');}
+    else {res.end('SubConverter fixture');}
+  });
+  const backendUrl=await listen(backend),app=createServer({publishedPath:path.join(dir,'links.json')}),url=await listen(app);
+  const config=createPreset('mihomo','realip');
+  const data={client:'mihomo',backend:backendUrl,urls:['https://fixture.example/sub'],config,baseUrl:url};
+  try{
+    const metadata=await (await post(url+'/api/convert',data)).json();
+    assert.equal(metadata.nodes[0].name,'first-node');
+    assert.deepEqual(metadata.subscriptionInfo,[{upload:10,download:20,total:1000,expire:2000000000}]);
+    const response=await post(url+'/api/conversion-link',data),published=await response.json();
+    assert.equal(response.status,200);
+    assert.ok((await (await fetch(published.url)).text()).includes('first-node'));
+    nodeName='second-node';
+    assert.ok((await (await fetch(published.url)).text()).includes('second-node'));
+    config.logLevel='debug';
+    const updated=await (await post(url+'/api/conversion-link',{...data,config,token:published.token})).json();
+    assert.equal(updated.url,published.url);
+    assert.match(await (await fetch(updated.url)).text(),/log-level: debug/);
+    const preview=await (await post(url+'/api/conversion-preview',{...data,backendDefault:true})).json();
+    assert.ok(preview.text.includes('second-node'));
+    const invalid=await post(url+'/api/conversion-link',{...data,urls:['file:///private']});
+    assert.equal(invalid.status,400);
+  }finally{await close(app,backend);await rm(dir,{recursive:true,force:true});}
 });

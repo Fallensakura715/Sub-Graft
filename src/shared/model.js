@@ -51,17 +51,17 @@ export const lines = (v) =>
 export const RULE_TYPES = {
   ruleset: "远程规则集",
   domain_suffix: "域名后缀",
-  domain: "完整域名",
+  domain: "域名",
   domain_keyword: "域名关键词",
   ip_cidr: "IP CIDR",
-  port: "目标端口",
+  port: "端口",
   process_name: "进程名称",
   network: "网络类型",
   protocol: "协议",
   clash_mode: "客户端模式",
   geoip: "GeoIP 国家代码",
   user_agent: "User-Agent",
-  native: "客户端原生规则",
+  native: "原生规则",
   custom: "自定义配置",
 };
 const ruleFields = {
@@ -447,7 +447,7 @@ export function applyTemplate(project, id) {
 }
 export function stripSecrets(project) {
   const p = clone(project);
-  p.subscriptions = (p.subscriptions || []).map((s) => ({ ...s, url: "" }));
+  p.subscriptions = (p.subscriptions || []).map((s) => ({ ...s, url: "", nodesByClient: {} }));
   for (const c of Object.values(p.clients)) {
     c.nodes = [];
     c.nodeWarnings = [];
@@ -547,6 +547,11 @@ export function validateProject(p) {
   }
   clean.backend = String(p.backend || clean.backend);
   clean.publicBaseUrl = String(p.publicBaseUrl || "");
+  if (p.preferences) {
+    const backends = Array.isArray(p.preferences.backends) ? p.preferences.backends.filter(b => b && typeof b.name === "string" && typeof b.url === "string" && /^https?:\/\//.test(b.url)).map(b => ({ id: String(b.id || uid()), name: b.name.slice(0, 80), url: b.url })) : [];
+    if (!backends.length) backends.push({ id: "local", name: "本地 SubConverter", url: "http://127.0.0.1:25500" });
+    clean.preferences = { defaultClient: CLIENTS[p.preferences.defaultClient] ? p.preferences.defaultClient : "mihomo", defaultBackend: backends.some(b => b.url === p.preferences.defaultBackend) ? p.preferences.defaultBackend : backends[0].url, theme: ["system", "light", "dark"].includes(p.preferences.theme) ? p.preferences.theme : "system", backends };
+  }
   clean.subscriptions = Array.isArray(p.subscriptions) ? p.subscriptions : [];
   clean.customTemplates = Array.isArray(p.customTemplates)
     ? p.customTemplates

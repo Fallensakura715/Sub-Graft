@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {createPreset} from '../presets.mjs';
-import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni,extractConfigSection} from '../compiler.mjs';
-import {CLIENTS,defaultClient,newProject,newRule,ruleTypesFor,validateProject,prepareMitmEntries,stripSecrets,activeClientConfig,entryStateKey} from '../public/model.js';
-import {normalizeList} from '../rule-adapter.mjs';
+import {createPreset} from '../src/server/presets.mjs';
+import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni,extractConfigSection} from '../src/server/compiler.mjs';
+import {CLIENTS,defaultClient,newProject,newRule,ruleTypesFor,validateProject,prepareMitmEntries,stripSecrets,activeClientConfig,entryStateKey} from '../src/shared/model.js';
+import {normalizeList} from '../src/server/rule-adapter.mjs';
 
 const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
 const resolveRules=config=>Object.fromEntries(sources(config).map(file=>[file.url,'DOMAIN-SUFFIX,example.org']));
@@ -219,7 +219,8 @@ test('rule choices show supported client field names without a custom rule optio
     const types=ruleTypesFor(client);
     assert.ok(!types.some(([type])=>type==='custom'));
     const domain=types.find(([type])=>type==='domain')[1];
-    assert.equal(domain,(client==='singbox'?'domain':client==='quantumultx'?'host':'DOMAIN')+'（完整域名）');
+    const field=client==='singbox'?'domain':client==='quantumultx'?'host':'DOMAIN';
+    assert.match(domain,new RegExp('^'+field+'（[^）]+）$'));
     if(!['mihomo','singbox'].includes(client))assert.ok(!types.some(([type])=>type==='process_name'));
   }
 });
