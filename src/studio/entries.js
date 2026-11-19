@@ -212,7 +212,11 @@ export function createEntries({
         controls.append(label);
         const help = row.querySelector(".section-note");
         if (help) row.replaceWith(help);
-        else row.remove();
+        else {
+          const body = row.parentElement;
+          row.remove();
+          if (body.matches(".panel-body") && !body.childElementCount && !body.textContent.trim()) body.remove();
+        }
         if (card)
           card.style.setProperty(
             "--entry-actions",
@@ -230,12 +234,15 @@ export function createEntries({
       );
     });
     document.querySelectorAll("details[data-entry-key]").forEach((details) => {
+      let edited = false;
+      details.addEventListener("input", () => { edited = true; });
+      details.addEventListener("change", () => { edited = true; });
       details.addEventListener("toggle", () => {
         if (!details.isConnected) return;
         if (details.open) state.expandedEntries.add(details.dataset.entryKey);
         else {
           state.expandedEntries.delete(details.dataset.entryKey);
-          layoutFeature.render();
+          if (edited) layoutFeature.render();
         }
       });
     });

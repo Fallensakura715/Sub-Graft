@@ -29,6 +29,7 @@ import { createPreview } from "./preview.js";
 import { createFields } from "./fields.js";
 import { createApp } from "./app.js";
 import { createClicks } from "./clicks.js";
+import { bindDropdowns, repositionDropdowns, dismissDropdowns } from "./dropdowns.js";
 
 export function useStudio() {
   const state = createStudioState();
@@ -266,7 +267,8 @@ export function useStudio() {
     entries.collapseEntryEditors();
     editor.bindCodeEditors();
     drag.bindDrag();
-    layout.renderInspector();
+    bindDropdowns($(".desktop-stage"));
+    layout.restoreScroll();
   });
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   const syncTheme = () => app.applyTheme();
@@ -277,6 +279,10 @@ export function useStudio() {
     change: fields.handleChange,
   };
   onMounted(() => {
+    window.addEventListener("scroll", repositionDropdowns, true);
+    window.addEventListener("resize", repositionDropdowns);
+    window.addEventListener("pointerdown", dismissDropdowns, true);
+    window.addEventListener("keydown", dismissDropdowns, true);
     for (const [name, handler] of Object.entries(handlers))
       $("#modal").addEventListener(name, handler);
     app.applyTheme();
@@ -284,6 +290,10 @@ export function useStudio() {
     app.updateLink();
   });
   onBeforeUnmount(() => {
+    window.removeEventListener("scroll", repositionDropdowns, true);
+    window.removeEventListener("resize", repositionDropdowns);
+    window.removeEventListener("pointerdown", dismissDropdowns, true);
+    window.removeEventListener("keydown", dismissDropdowns, true);
     systemTheme.removeEventListener("change", syncTheme);
     app.dispose();
     for (const [name, handler] of Object.entries(handlers))

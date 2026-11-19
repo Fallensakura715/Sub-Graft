@@ -194,7 +194,7 @@ export function createNetworkViews({
         "面板地址、Token 和客户端对应的 API 字段分别管理。",
       ) +
       layoutFeature.withInspector(
-        content + formsFeature.nativeExtensionPanel("panel", "面板"),
+        content + (p.enabled ? formsFeature.nativeExtensionPanel("panel", "面板") : ""),
       )
     );
   }

@@ -3,6 +3,7 @@ import {
   ruleTypeLabel,
   CLIENTS,
   fileTag,
+  configuredRuleSources,
 } from "../../shared/model.js";
 import { icon, esc } from "../helpers.js";
 
@@ -10,12 +11,14 @@ export function createRuleViews({
   forms: formsFeature,
   state,
   layout: layoutFeature,
-  repository: repositoryFeature,
 }) {
   function rulesView() {
     const c = formsFeature.cfg(),
       types = ruleTypesFor(state.project.client);
-    const tabs = "";
+    const sources = configuredRuleSources(c);
+    const sourceSummary = sources.length ? '<details class="configured-rulesets"><summary>已引用的规则集 <span class="count-pill">' + sources.length + '</span></summary><ul>' + sources.map(file =>
+      '<li><span title="' + esc(file.path || file.name) + '">' + esc(file.name || file.tag || file.path) + '</span><span class="badge">' + esc(file.ext) + '</span><a href="' + esc(file.url) + '" target="_blank" rel="noopener noreferrer">原文件</a></li>',
+    ).join("") + "</ul></details>" : "";
     const slot = (index) =>
       '<div class="insert-slot" data-rule-add-slot="' +
       index +
@@ -177,10 +180,10 @@ export function createRuleViews({
       layoutFeature.heading(
         "挑选规则，安排去向。",
         "从上到下匹配规则；每条规则可包含多个匹配值或规则集。",
+        formsFeature.button(icon("search") + "在线规则仓库", "browse-rules", "primary"),
       ) +
       layoutFeature.withInspector(
-        tabs +
-          ruleOptions +
+        ruleOptions + sourceSummary +
           '<div id="rules-list">' +
           cardsWithInsert +
           formsFeature.nativeExtensionPanel("rules", "分流规则") +

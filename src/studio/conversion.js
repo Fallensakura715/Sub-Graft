@@ -26,3 +26,17 @@ export function sourceStats(source, now = Date.now()) {
   const expiry = info.expire ? Math.ceil((info.expire * 1000 - now) / 86400000) : null;
   return { traffic: remaining === null ? "未提供流量信息" : `${bytes(remaining)} / ${bytes(info.total)}`, expiry: expiry === null ? "未提供到期时间" : expiry <= 0 ? "已到期" : `${expiry} 天后到期`, percent: remaining === null || !info.total ? null : Math.min(100, remaining / info.total * 100) };
 }
+
+export function sourceDates(source) {
+  const format = (value, fallback) => {
+    if (!value) return fallback;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? fallback : new Intl.DateTimeFormat("zh-CN", {
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).format(date);
+  };
+  return {
+    updated: format(source.updatedAt, "尚未更新"),
+    expires: format(Number(source.info?.expire) * 1000, "未提供"),
+  };
+}

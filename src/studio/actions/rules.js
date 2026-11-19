@@ -77,18 +77,7 @@ export function createRulesActions({
         break;
       }
       case "browse-rules":
-        state.page = "rules";
-        state.rulesTab = "repository";
-        layoutFeature.render();
-        break;
-      case "rules-tab":
-        state.rulesTab = el.dataset.tab;
-        layoutFeature.render();
-        if (state.rulesTab === "rules")
-          $("#rules-list")?.scrollIntoView({ block: "start" });
-        break;
-      case "scroll-rules":
-        $("#rules-list")?.scrollIntoView({ block: "start" });
+        repositoryFeature.openRulePicker();
         break;
       case "load-repo":
         await repositoryFeature.loadRepo();
@@ -126,8 +115,8 @@ export function createRulesActions({
         r.sources = [
           ...new Map([...r.sources, ...files].map((f) => [f.url, f])).values(),
         ];
-        state.selectedFiles.clear();
-        state.activeRuleId = null;
+        repositoryFeature.clearRulePicker();
+        $("#modal").close();
         sessionFeature.save();
         layoutFeature.render();
         sessionFeature.toast("已添加 " + files.length + " 个规则集。");
@@ -151,8 +140,6 @@ export function createRulesActions({
       "pick-rules",
       "confirm-rule-sources",
       "browse-rules",
-      "rules-tab",
-      "scroll-rules",
       "load-repo",
       "repo-folder",
       "add-files",

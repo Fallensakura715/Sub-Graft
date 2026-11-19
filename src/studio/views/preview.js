@@ -8,7 +8,6 @@ export function createPreviewViews({
   layout: layoutFeature,
 }) {
   function previewView() {
-    if (state.previewKind === "section") return sectionPreviewView();
     const c = formsFeature.cfg(),
       pull = sessionFeature.currentPullUrl(),
       base = state.project.publicBaseUrl || location.origin,
@@ -38,7 +37,7 @@ export function createPreviewViews({
             "preview-full",
             "primary",
             state.previewEditMode ? "disabled" : "",
-          ),
+        ) + formsFeature.button(icon("download") + "发布 / 导出", "export-open", ""),
       ) +
       layoutFeature.withInspector(
         '<section class="panel"><div class="panel-head"><h2>' +
@@ -121,101 +120,6 @@ export function createPreviewViews({
     );
   }
 
-  function sectionPreviewView() {
-    const format = CLIENTS[state.project.client].ext,
-      overridden =
-        formsFeature.cfg().sectionOverrides?.[state.previewSection] !==
-        undefined,
-      editingActions = state.sectionEditMode
-        ? formsFeature.button("取消", "cancel-section-edit", "small") +
-          formsFeature.button("保存", "save-section-edit", "small primary")
-        : formsFeature.button(
-            "编辑",
-            "begin-section-edit",
-            "small",
-            state.sectionPreviewResult?.errors?.length || !state.sectionDraft
-              ? "disabled"
-              : "",
-          ) +
-          formsFeature.button(
-            "复制",
-            "copy-section",
-            "small",
-            state.sectionDraft ? "" : "disabled",
-          ) +
-          formsFeature.button(
-            icon("download") + "下载",
-            "download-section",
-            "small",
-            state.sectionDraft ? "" : "disabled",
-          );
-    return (
-      layoutFeature.heading(
-        "本部分生成配置",
-        layoutFeature.sectionName(state.previewSection) +
-          " · 已包含当前模板配置",
-        (overridden
-          ? formsFeature.button(
-              "恢复表单配置",
-              "reset-section",
-              "",
-              state.sectionEditMode ? "disabled" : "",
-            )
-          : "") +
-          formsFeature.button(
-            "重新生成",
-            "refresh-section",
-            "",
-            state.sectionEditMode ? "disabled" : "",
-          ),
-      ) +
-      layoutFeature.withInspector(
-        '<section class="panel"><div class="panel-head"><h2>' +
-          CLIENTS[state.project.client].name +
-          " · " +
-          esc(layoutFeature.sectionName(state.previewSection)) +
-          '</h2><div class="row">' +
-          editingActions +
-          "</div></div>" +
-          (state.sectionPreviewResult?.errors?.length
-            ? '<div class="panel-body">' +
-              state.sectionPreviewResult.errors
-                .map(
-                  (message) =>
-                    '<div class="hint error">' + esc(message) + "</div>",
-                )
-                .join("") +
-              "</div>"
-            : "") +
-          (state.sectionPreviewResult?.warnings?.length
-            ? '<div class="panel-body">' +
-              state.sectionPreviewResult.warnings
-                .map(
-                  (message) =>
-                    '<div class="hint warn">' + esc(message) + "</div>",
-                )
-                .join("") +
-              "</div>"
-            : "") +
-          '<div class="panel-body section-code-body">' +
-          (state.sectionDraft
-            ? ""
-            : '<div class="empty">当前客户端没有此部分的原生配置。</div>') +
-          formsFeature.codeEditor(
-            state.sectionDraft,
-            format,
-            "section-preview",
-            'id="config-section-preview" placeholder="本部分暂无生成配置。"',
-            20,
-          ) +
-          (state.sectionEditMode || overridden
-            ? '<p class="section-note">保存后应用到本次会话的生成配置。可用“恢复表单配置”取消本部分的直接编辑。</p>'
-            : "") +
-          "</div></section>",
-      )
-    );
-  }
-
   function openSectionPreviewModal() {
     const format = CLIENTS[state.project.client].ext,
       overridden =
@@ -225,9 +129,9 @@ export function createPreviewViews({
       warnings = state.sectionPreviewResult?.warnings || [],
       actions = state.sectionEditMode
         ? formsFeature.button("取消", "cancel-section-edit") +
-          formsFeature.button("保存", "save-section-edit", "primary")
+          formsFeature.button("保存并关闭", "save-section-edit", "primary")
         : formsFeature.button(
-            "编辑",
+            "修改",
             "begin-section-edit",
             "primary",
             state.sectionDraft && !errors.length ? "" : "disabled",
@@ -284,5 +188,5 @@ export function createPreviewViews({
     );
   }
 
-  return { previewView, sectionPreviewView, openSectionPreviewModal };
+  return { previewView, openSectionPreviewModal };
 }

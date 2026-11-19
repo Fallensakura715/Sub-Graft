@@ -240,10 +240,9 @@ export function createFields({
     }
     if (el.id === "client-select") {
       state.project.client = el.value;
-      state.previewKind = "full";
       state.sectionEditMode = false;
       state.page =
-        (["rulesets", "catalog"].includes(state.page) || availableNavItems(state.project).some(([id]) => id === state.page))
+        availableNavItems(state.project).some(([id]) => id === state.page)
           ? state.page
           : "rules";
       if (state.appView === "config" && !formsFeature.cfg().templateId) {

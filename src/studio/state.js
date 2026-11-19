@@ -24,9 +24,7 @@ export function createStudioState() {
     pendingImport: null,
     pendingDnsServer: null,
     appView: "convert",
-    linkClient: "",
     page: "templates",
-    rulesTab: "rules",
     templateTab: "builtin",
     repoId: "",
     repoFiles: [],
@@ -52,15 +50,12 @@ export function createStudioState() {
     previewBaseline: "",
     previewEditBaselineEdited: false,
     previewVerified: "",
-    previewKind: "full",
     previewSection: "",
-    sectionReturnPage: "templates",
     sectionPreviewResult: null,
     sectionDraft: "",
     sectionBaseline: "",
     sectionEditMode: false,
   });
-  state.linkClient = "";
   if (state.project.preferences) {
     state.project.client = state.project.preferences.defaultClient;
     state.project.backend = state.project.preferences.defaultBackend;

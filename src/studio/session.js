@@ -100,14 +100,12 @@ export function createSession({
     state.compileSeq++;
     if (
       state.page === "preview" &&
-      state.previewKind === "full" &&
       !state.previewEdited
     )
       state.compileTimer = setTimeout(
         () => previewFeature.generatePreview("template", false),
         600,
       );
-    else layoutFeature.renderInspector();
   }
 
   return {

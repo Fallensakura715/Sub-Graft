@@ -30,10 +30,10 @@ export function createRepository({
     );
   }
 
-  function repoView(picking = false) {
+  function repoView() {
     return (
-      configuredSourcesView() +
-      '<section class="panel" id="repository"><div class="panel-head"><h2>在线规则仓库</h2><span class="badge">真实仓库文件</span></div><div class="panel-body"><div class="toolbar"><select id="repo-select" aria-label="选择规则仓库">' +
+      (state.activeRuleId ? configuredSourcesView() : "") +
+      '<section id="repository" class="compact-rulesets"><div class="panel-body"><div class="toolbar"><select id="repo-select" aria-label="选择规则仓库">' +
       formsFeature.options(
         REPOS.map((r) => [r.id, r.label]),
         state.repoId,
@@ -71,18 +71,11 @@ export function createRepository({
                 .rules.find((r) => r.id === state.activeRuleId) || {},
             ),
           ) +
-          "」。"
+          "」中使用。"
         : "选择多个文件后，创建一条包含多个规则集的规则。") +
       '</div></div><div id="repo-results">' +
       repoResults() +
       "</div>" +
-      (picking
-        ? ""
-        : '<div class="rule-summary"><span id="selected-count">已选 ' +
-          state.selectedFiles.size +
-          " 个文件</span>" +
-          formsFeature.button("添加选中规则集", "add-files", "primary") +
-          "</div>") +
       "</section>"
     );
   }
@@ -92,35 +85,35 @@ export function createRepository({
 
   function renderRulePicker() {
     layoutFeature.modal(
-      "选择规则集",
-      repoView(true),
+      state.activeRuleId ? "选择规则集" : "在线规则仓库",
+      repoView(),
       '<span id="selected-count">已选 ' +
         state.selectedFiles.size +
         " 个文件</span>" +
         formsFeature.button("取消", "close-modal") +
-        formsFeature.button("确认选择", "confirm-rule-sources", "primary"),
+        formsFeature.button(state.activeRuleId ? "确认选择" : "添加到规则", state.activeRuleId ? "confirm-rule-sources" : "add-files", "primary"),
       "rule-picker",
     );
   }
 
   function openRulePicker(id) {
     const rule = formsFeature.cfg().rules.find((rule) => rule.id === id);
-    if (!rule) return;
-    state.activeRuleId = id;
-    state.selectedFiles = new Set(rule.sources.map((file) => file.url));
+    if (id && !rule) return;
+    state.activeRuleId = id || null;
+    state.selectedFiles = new Set((rule?.sources || []).map((file) => file.url));
     state.selectionFiles = new Map(
       [
         ...configuredRuleSources(formsFeature.cfg()),
         ...state.repoFiles,
-        ...rule.sources,
+        ...(rule?.sources || []),
       ].map((file) => [file.url, file]),
     );
-    renderRulePicker();
+    if (!state.repoLoaded && !state.repoBusy) void loadRepo();
+    else renderRulePicker();
   }
 
   function refreshRepositoryView() {
     if (rulePickerIsOpen()) renderRulePicker();
-    else layoutFeature.render();
   }
 
   function clearRulePicker() {
@@ -227,7 +220,8 @@ export function createRepository({
   async function loadRepo() {
     state.repoBusy = true;
     state.repoError = "";
-    refreshRepositoryView();
+    if (!rulePickerIsOpen() && !$("#modal").open) renderRulePicker();
+    else refreshRepositoryView();
     try {
       const id = state.repoId,
         data = await sessionFeature.api(
@@ -253,8 +247,6 @@ export function createRepository({
     } finally {
       state.repoBusy = false;
       refreshRepositoryView();
-      if (!rulePickerIsOpen())
-        $("#repository")?.scrollIntoView({ block: "start" });
     }
   }
 

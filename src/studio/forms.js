@@ -16,13 +16,15 @@ export function createForms({ state, session: sessionFeature }) {
     /(?:-up|-down)$/.test(action)
       ? ""
       : '<button type="button" class="' +
-        cls +
+        cls + (/^(delete|remove)-/.test(action) ? " row-delete danger" : "") +
         '" data-action="' +
         action +
         '" ' +
-        attrs +
+        attrs + (/^(delete|remove)-/.test(action)
+          ? ' title="删除"' + (attrs.includes("aria-label=") ? "" : ' aria-label="删除条目"')
+          : "") +
         ">" +
-        (/^(delete|remove)-/.test(action) ? "删除" : label) +
+        (/^(delete|remove)-/.test(action) ? icon("trash") : label) +
         "</button>";
 
   const addChoices = {

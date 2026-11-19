@@ -73,7 +73,6 @@ export function createPreview({
     state.sectionEditMode = false;
     state.sectionPreviewResult = { errors: [], warnings: [], text: "" };
     state.sectionDraft = "";
-    layoutFeature.render();
     try {
       const result = await sessionFeature.api("/api/compile-section", {
         client,
@@ -89,7 +88,6 @@ export function createPreview({
       state.sectionPreviewResult = result;
       state.sectionDraft = result.text ?? "";
       state.sectionBaseline = state.sectionDraft;
-      layoutFeature.render();
       return result;
     } catch (error) {
       if (seq !== state.compileSeq) return null;
@@ -99,7 +97,6 @@ export function createPreview({
         text: "",
       };
       state.sectionDraft = "";
-      layoutFeature.render();
       return state.sectionPreviewResult;
     }
   }

@@ -58,7 +58,6 @@ export function createClicks({
       }
       state.appView = "config";
       state.page = nav.dataset.page;
-      if (state.page === "preview") state.previewKind = "full";
       layoutFeature.render();
       if (state.page === "preview") {
         if (state.previewEdited) previewFeature.updatePreview();

@@ -64,34 +64,23 @@ export function createPreviewActions({
       }
       case "preview-page":
       case "preview-template":
-        state.previewKind = "full";
         await previewFeature.generatePreview("template");
         break;
       case "preview-full":
-        state.previewKind = "full";
         await previewFeature.generatePreview("full");
         break;
       case "preview-section":
-        state.sectionReturnPage = state.page;
         state.previewSection = state.page;
-        state.previewKind = "section";
         state.sectionEditMode = false;
         {
           const result = await previewFeature.generateSectionPreview(
             state.previewSection,
           );
           if (result) {
-            state.sectionEditMode =
-              Boolean(state.sectionDraft) && !result.errors?.length;
             state.sectionBaseline = state.sectionDraft;
             previewViewsFeature.openSectionPreviewModal();
           }
         }
-        break;
-      case "back-section":
-        if (state.sectionEditMode) throw Error("请先保存或取消分区配置编辑");
-        state.page = state.sectionReturnPage;
-        layoutFeature.render();
         break;
       case "refresh-section":
         {
@@ -99,8 +88,6 @@ export function createPreviewActions({
             state.previewSection,
           );
           if (result) {
-            state.sectionEditMode =
-              Boolean(state.sectionDraft) && !result.errors?.length;
             state.sectionBaseline = state.sectionDraft;
             previewViewsFeature.openSectionPreviewModal();
           }
@@ -115,8 +102,6 @@ export function createPreviewActions({
             state.previewSection,
           );
           if (result) {
-            state.sectionEditMode =
-              Boolean(state.sectionDraft) && !result.errors?.length;
             state.sectionBaseline = state.sectionDraft;
             previewViewsFeature.openSectionPreviewModal();
           }
@@ -127,6 +112,7 @@ export function createPreviewActions({
         state.sectionBaseline = state.sectionDraft;
         state.sectionEditMode = true;
         previewViewsFeature.openSectionPreviewModal();
+        $("#config-section-preview")?.focus({ preventScroll: true });
         break;
       case "cancel-section-edit":
         state.sectionDraft = state.sectionBaseline;
@@ -314,7 +300,6 @@ export function createPreviewActions({
       "preview-template",
       "preview-full",
       "preview-section",
-      "back-section",
       "refresh-section",
       "reset-section",
       "begin-section-edit",

@@ -121,3 +121,129 @@ input:not([type=checkbox]),select,textarea{font-size:14px}
   .sidebar .nav{font-size:11px}
 }
 @media(prefers-reduced-motion:reduce){.tab-indicator{animation:none!important}}
+
+/* Compact navigation and conversion workspace */
+.app-topbar{height:42px}
+.app-topbar .glass-tabs{width:min(346px,100%);padding:3px;box-shadow:none}
+.app-topbar .app-tab{min-height:30px;padding:5px 9px;gap:5px;font-size:13px}
+.app-tab>.icon{width:15px;height:15px}
+.tab-indicator{top:3px;bottom:3px;left:3px;width:calc((100% - 14px)/3)}
+:root[data-theme="dark"] .glass-tabs{border-color:transparent;box-shadow:none}
+:root[data-theme="dark"] .glass-tabs .app-tab{background:transparent}
+.app-topbar .github-pill{display:grid;place-items:center;width:34px;height:34px;padding:0}
+.app-topbar .github-pill>.icon{width:18px;height:18px;margin:0}
+
+.convert-main{overflow:auto;gap:12px;padding-block:15px}
+.conversion-dock{display:grid;gap:11px;flex:none;margin-top:auto}
+.source-section{max-height:none;min-height:140px}
+.source-list{flex:1}
+.source-empty{min-height:80px}
+.source-bottom,.source-bottom .text-button{font-size:12px;color:var(--muted)}
+.source-row{grid-template-columns:minmax(0,1.2fr) minmax(130px,1fr) auto;gap:12px;min-height:64px;padding:9px 13px}
+.source-name strong{font-size:14px}
+.source-dates{display:flex;flex-wrap:wrap;gap:1px 12px}
+.source-row small{font-size:11px;color:var(--muted);margin-top:1px}
+.source-dates small.danger{color:var(--danger,#c74449)}
+.source-traffic{display:flex;align-items:center;gap:8px;color:inherit}
+.source-traffic strong{display:block;font-size:12px;font-weight:600}
+.traffic-ring{width:42px;height:42px;flex:none}
+.traffic-ring circle{fill:none;stroke:var(--line);stroke-width:4}
+.traffic-ring .traffic-value{stroke:var(--blue)}
+.traffic-ring text{fill:currentColor;font-size:11px;font-weight:650}
+.client-choice{min-width:0;min-height:43px;padding:6px 9px;font-size:13px}
+span.client-logo{width:27px;height:27px;overflow:hidden;border-radius:6px;background:none}
+.client-logo img{width:100%;height:100%;display:block;object-fit:cover}
+.client-logo.singbox img{object-fit:contain}
+.manage-row{min-height:19px;margin-top:-5px}
+.manage-row>span:empty{display:none}
+.manage-row>div{margin-left:auto}
+.link-actions>.import-button{padding-inline:12px;min-width:0}
+
+/* The same trigger and top-layer list are used for templates and form selects. */
+select[data-enhanced]{display:none!important}
+.select-trigger{width:100%;min-width:0;min-height:36px;justify-content:space-between;gap:8px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:7px 10px;font-size:14px;white-space:nowrap}
+.select-trigger>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.select-trigger>.icon{width:14px;height:14px;color:var(--muted)}
+input:not([type=checkbox]):focus,textarea:not(.code-editor):focus,.select-trigger:focus,.select-trigger[aria-expanded="true"]{outline:none;box-shadow:none;border-color:color-mix(in srgb,var(--blue) 55%,var(--line));background:color-mix(in srgb,var(--blue) 4%,var(--surface))}
+.studio-dropdown[popover]{position:fixed;inset:auto;margin:0;max-width:calc(100vw - 16px);overflow-y:auto;overscroll-behavior:contain;color:var(--ink);animation:none}
+.studio-dropdown .menu-option{display:flex;justify-content:flex-start;min-height:34px;width:100%;padding:6px 9px;gap:7px;font-size:13px;white-space:normal;text-align:left}
+.studio-dropdown .menu-option>span{flex:1;overflow-wrap:anywhere}
+.studio-dropdown .menu-option[aria-selected="true"],.studio-dropdown .menu-option[aria-checked="true"]{color:var(--blue);background:color-mix(in srgb,var(--blue) 9%,var(--surface));border-color:transparent}
+.studio-dropdown .menu-option:focus-visible{outline:0;background:color-mix(in srgb,var(--blue) 13%,var(--surface))}
+
+/* Configuration chrome and dense list typography, without changing row height. */
+.config-section-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;margin-bottom:12px}
+.config-section-head h1{font-size:19px;letter-spacing:0}
+.config-section-head .row{gap:6px;margin-left:auto}
+.config-section-head button{min-height:34px;padding:5px 10px;font-size:13px}
+.config-section-head button>.icon{width:15px;height:15px}
+.config-shell .sidebar .project{display:flex;align-items:center;min-width:0;gap:7px;padding:0 0 10px;margin:0 0 5px}
+.sidebar .project>span.client-logo{flex:none;margin:0}
+.sidebar .project .select-trigger{font-size:13px}
+.config-nav{display:grid;gap:3px}
+.sidebar .config-nav .nav{font-size:13px}
+.entry-card .entry-name{font-size:14px}
+.entry-card .entry-preview{font-size:13px}
+.entry-card .entry-name,.entry-card .entry-preview{line-height:1.25}
+.row-delete{padding-inline:6px;color:var(--danger,#bd3942)}
+.row-delete .icon{width:16px;height:16px}
+.entry-controls .row-delete{min-width:30px}
+button[data-action="remove-source"].row-delete{padding:2px;background:transparent}
+.configured-rulesets{margin:0 0 10px;border:1px solid var(--line);border-radius:7px;font-size:13px}
+.configured-rulesets summary{padding:6px 9px}
+.configured-rulesets ul{max-height:190px;margin:0;padding:0;list-style:none;overflow:auto}
+.configured-rulesets li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;padding:4px 9px;border-top:1px solid var(--line)}
+.configured-rulesets li>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.compact-rulesets .panel-body{padding:0 0 7px}
+.compact-rulesets .toolbar{gap:7px;flex-wrap:wrap}
+.compact-rulesets .toolbar .select-trigger{flex:1;min-width:min(160px,100%)}
+.compact-rulesets .file-list{padding:0}
+dialog[data-kind="rule-picker"] .file-row{padding-block:5px;min-height:35px;gap:8px}
+dialog[data-kind="rule-picker"] .file-row small{line-height:1.25;overflow-wrap:anywhere}
+dialog[data-kind="section-preview"][open],dialog[data-kind="conversion-preview"][open],dialog[data-kind="nodes"][open]{display:flex;flex-direction:column;max-height:calc(100dvh - 24px);overflow:hidden}
+dialog:is([data-kind="section-preview"],[data-kind="conversion-preview"],[data-kind="nodes"]) .modal-body{display:flex;flex-direction:column;gap:7px;flex:1;min-height:0;max-height:none;overflow:hidden}
+dialog:is([data-kind="section-preview"],[data-kind="conversion-preview"],[data-kind="nodes"]) .code-editor-wrap{display:flex;flex-direction:column;flex:1;min-height:0;margin:0}
+dialog:is([data-kind="section-preview"],[data-kind="conversion-preview"],[data-kind="nodes"]) .editor-surface{min-height:0;flex:1;overflow:hidden}
+dialog:is([data-kind="section-preview"],[data-kind="conversion-preview"],[data-kind="nodes"]) .code-editor{min-height:0;max-height:48dvh;resize:none;font-size:13px}
+dialog[data-kind="section-preview"] .editor-diagnostics:not([hidden]){max-height:62px;overflow:auto}
+dialog[data-kind="section-preview"] .modal-body>.hint{max-height:6rem;overflow:auto}
+dialog .modal-foot button{font-size:13px}
+
+@media(max-width:760px){
+  .app-topbar{height:auto;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto;gap:7px;padding:0}
+  .app-topbar .glass-tabs{grid-column:1;grid-row:1;width:100%}
+  .app-topbar .app-tab{padding-inline:3px;font-size:12px}
+  .app-topbar .github-pill{width:32px;height:32px}
+  .desktop-stage[data-view="config"]{height:100dvh;min-height:0;justify-content:flex-start;padding-bottom:8px}
+  .desktop-stage[data-view="config"] .app-frame{flex:1;min-height:0}
+  .desktop-stage[data-view="config"] .app-caption{display:none}
+  .config-shell{height:0;overflow:hidden}
+  .config-shell .main{height:0;min-height:0;overflow-y:auto;padding:14px}
+  .config-shell .sidebar{order:1;flex-direction:column;flex-wrap:nowrap;padding:5px 8px 4px;border:0;border-top:1px solid var(--line)}
+  .config-shell .sidebar .project{width:auto;align-self:stretch;padding:0 2px 4px;margin:0}
+  .sidebar .project .select-trigger{width:auto;min-width:145px;min-height:29px;padding-block:3px}
+  .config-nav{display:flex;overflow-x:auto;scrollbar-width:thin;gap:3px}
+  .sidebar .config-nav .nav{width:auto;min-width:44px;flex:1 0 0;flex-direction:column;justify-content:center;gap:3px;padding:5px 1px;font-size:10px}
+  .sidebar .config-nav .nav>.icon{width:17px;height:17px}
+  .config-section-head h1{font-size:17px}
+  .config-section-head button{font-size:12px;padding-inline:7px}
+  .convert-main{overflow:visible}
+  .source-list{max-height:330px;flex:auto}
+  .source-row{grid-template-columns:minmax(0,1fr) auto;gap:5px 8px}
+  .source-name{grid-column:1/-1}
+  .source-traffic{grid-column:1;grid-row:2}
+  .source-actions{grid-column:2;grid-row:2;align-self:center}
+  .source-traffic .traffic-ring{width:37px;height:37px}
+  .client-choices{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .client-choice:last-child{grid-column:auto}
+  .conversion-options{gap:11px}
+  .link-actions{flex-wrap:wrap;justify-content:flex-start}
+  .link-actions>.import-button{margin-left:auto}
+  .entry-card .entry-name{font-size:13px}
+  .entry-card .entry-preview{font-size:12px}
+  body:has(.desktop-stage[data-view="config"]) #toast{bottom:100px;pointer-events:none}
+}
+@media(max-width:360px){
+  .client-choice{gap:6px;padding-inline:6px}
+  .client-choice:last-child{grid-column:1/-1}
+}
