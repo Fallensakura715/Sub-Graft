@@ -11,6 +11,12 @@ export function createForms({ state, session: sessionFeature }) {
   const cfg = () => getConfig(state.project);
 
   const entryKey = (kind, id) => state.project.client + ":" + kind + ":" + id;
+  const currentTab = (group, fallback) => state.workspaceTabs.get(entryKey("tabs", group)) ?? fallback;
+  const tabs = (group, label, choices, active, actions = "") =>
+    '<div class="workspace-tabs" data-view-key="' + esc(group + ":" + active) + '"><div class="tabs" role="group" aria-label="' + esc(label) + '">' +
+    choices.map(([id, title]) => button(esc(title), "workspace-tab", "tab" + (active === id ? " active" : ""),
+      'data-group="' + esc(group) + '" data-tab="' + esc(id) + '" aria-pressed="' + (active === id) + '"')).join("") +
+    '</div>' + (actions ? '<div class="workspace-tab-actions">' + actions + '</div>' : '') + '</div>';
 
   const button = (label, action, cls = "", attrs = "") =>
     /(?:-up|-down)$/.test(action)
@@ -24,7 +30,7 @@ export function createForms({ state, session: sessionFeature }) {
           ? ' title="删除"' + (attrs.includes("aria-label=") ? "" : ' aria-label="删除条目"')
           : "") +
         ">" +
-        (/^(delete|remove)-/.test(action) ? icon("trash") : label) +
+        (action === "remove-source" ? icon("close") : /^(delete|remove)-/.test(action) ? icon("trash") : label) +
         "</button>";
 
   const addChoices = {
@@ -66,39 +72,24 @@ export function createForms({ state, session: sessionFeature }) {
     const choice = addChoices[action];
     const zoneAttrs = zone ? ' data-add-row-zone="' + esc(zone) + '"' : "";
     const indexAttr = zone ? ' data-insert-index="' + index + '"' : "";
+    const menuId = "add-options-" + encodeURIComponent(zone || action);
     return (
-      '<div class="entry-add-control"' +
+      '<div class="entry-add-control' + (choice ? ' has-add-options' : '') + '"' +
       zoneAttrs +
       ">" +
       button(
         icon("plus") + "<span>在此添加</span>",
         action,
         "entry-add-row",
-        attrs + indexAttr,
+        attrs + indexAttr + (choice ? ' aria-label="在此添加' + choice[0] + '"' : ''),
       ) +
       (choice
-        ? '<div class="entry-type-picker" role="group" aria-label="添加类型">' +
-          [
-            ["standard", choice[0]],
-            ["custom", "自定义配置"],
-            ["import", "导入片段"],
-          ]
-            .map(
-              ([type, label]) =>
-                '<button type="button" class="entry-type-option" data-entry-type="' +
-                type +
-                '" data-add-action="' +
-                action +
-                '" data-extension-key="' +
-                choice[1] +
-                '" aria-pressed="' +
-                (type === "standard") +
-                '">' +
-                esc(label) +
-                "</button>",
-            )
-            .join("") +
-          "</div>"
+        ? '<button type="button" class="entry-add-options dropdown-trigger" data-dropdown="' + menuId +
+          '" aria-haspopup="menu" aria-expanded="false" aria-label="更多添加选项" title="更多添加选项">' + icon("chevron") + '</button>' +
+          '<div id="' + menuId + '" class="popover studio-dropdown" popover="auto" role="menu">' +
+          [["custom", "自定义配置"], ["import", "导入片段"]].map(([type, label]) =>
+            button(label, action, "menu-option", 'role="menuitem" data-entry-type="' + type +
+              '" data-extension-key="' + choice[1] + '"' + indexAttr)).join("") + '</div>'
         : "") +
       "</div>"
     );
@@ -123,7 +114,7 @@ export function createForms({ state, session: sessionFeature }) {
     sessionFeature.setPath(cfg(), path, values.filter(Boolean).join(separator));
   }
 
-  function dnsTextServerList(path, label) {
+  function dnsTextServerList(path, label, { hideLabel = false } = {}) {
     const kind = dnsTextServerKind(path);
     const items = dnsTextServerValues(path);
     if (
@@ -188,9 +179,8 @@ export function createForms({ state, session: sessionFeature }) {
         '" placeholder="例如 https://1.1.1.1/dns-query"></label></div>',
     );
     return (
-      '<div class="field wide"><span>' +
-      esc(label) +
-      '</span><div class="dns-text-server-list">' +
+      '<div class="field wide">' + (hideLabel ? '' : '<span>' + esc(label) + '</span>') +
+      '<div class="dns-text-server-list" aria-label="' + esc(label) + '">' +
       rowsWithAddEntry(
         "add-dns-text-server",
         'data-path="' + path + '"',
@@ -337,7 +327,7 @@ export function createForms({ state, session: sessionFeature }) {
     );
   }
 
-  const newConfigFragment = (values = "", name = "自定义配置") => ({
+  const newConfigFragment = (values = "", name = "") => ({
     id: uid(),
     name,
     values,
@@ -374,17 +364,21 @@ export function createForms({ state, session: sessionFeature }) {
     if (kind === "dns.rules") {
       if (item.type === "custom")
         return firstLine(item.values) || "自定义 DNS 规则";
-      return item.type || firstLine(item.values) || "DNS 规则";
+      return firstLine(item.values) || item.type || "DNS 规则";
     }
     if (item.type === "ruleset") {
-      const source = item.sources?.find((file) => file.name || file.path);
-      return source?.name || source?.path || "规则集";
+      const source = item.sources?.[0];
+      return source?.name || source?.tag || source?.path || source?.url || "规则集";
     }
     if (item.type === "custom") return firstLine(item.values) || "自定义配置";
-    return item.type
-      ? ruleTypeLabel(item.type, state.project.client)
-      : firstLine(item.values) || "分流规则";
+    const native = item.nativeRule;
+    return firstLine(item.values) || firstLine(native?.value || native?.protocol || native?.clash_mode || native?.network || native?.raw) ||
+      (native?.ip_is_private ? "私有 IP" : item.type ? ruleTypeLabel(item.type, state.project.client) : "分流规则");
   }
+
+  const fragmentDisplayName = item => String(item?.name ?? "").trim() ||
+    firstLine(String(item?.values ?? "").split(/\r?\n/).filter(line => !/^\s*(?:\[[^\]]+\]\s*$|[#;])/.test(line)).join("\n")) ||
+    firstLine(item?.values) || "自定义配置";
 
   function configFragmentCard(
     item,
@@ -408,11 +402,7 @@ export function createForms({ state, session: sessionFeature }) {
         : state.project.client === "singbox"
           ? "json"
           : "conf";
-    const displayName =
-      summaryName ??
-      (String(item.name ?? "").trim() ||
-        firstLine(item.values) ||
-        "自定义配置");
+    const displayName = summaryName ?? fragmentDisplayName(item);
     return (
       '<article class="' +
       cardClass +
@@ -426,14 +416,14 @@ export function createForms({ state, session: sessionFeature }) {
       (state.expandedEntries.has(stateKey) ? "open" : "") +
       '><summary><span class="entry-name">' +
       esc(displayName) +
-      '</span></summary><div class="entry-editor"><label class="field"><span>条目名称</span><input ' +
+      '</span></summary><div class="entry-editor"><label class="field"><span>条目名称（选填）</span><input ' +
       nameAttrs +
       ' value="' +
       esc(item.name ?? "") +
       '"></label>' +
       extra +
       '<label class="field"><span>配置片段</span>' +
-      codeEditor(item.values, format, scope, editorAttrs, 6) +
+      codeEditor(item.values, format, scope, editorAttrs, 4) +
       '</label></div></details><div class="entry-controls">' +
       barControl +
       controls +
@@ -441,12 +431,12 @@ export function createForms({ state, session: sessionFeature }) {
     );
   }
 
-  function nativeExtensionPanel(key, title) {
+  function nativeExtensionPanel(key, title, include = () => true) {
     const c = cfg(),
       items = c.nativeExtensionEntries?.[key] || [],
       cards = items
         .map((item, index) =>
-          configFragmentCard(item, {
+          include(item) ? configFragmentCard(item, {
             attrs:
               'data-sort-zone="extensions:' +
               key +
@@ -475,7 +465,7 @@ export function createForms({ state, session: sessionFeature }) {
               'data-key="' + key + '" data-id="' + esc(item.id) + '"',
             ),
             barControl: entrySwitchControl("extensions:" + key, item, index),
-          }),
+          }) : "",
         )
         .join("");
     return cards
@@ -492,6 +482,8 @@ export function createForms({ state, session: sessionFeature }) {
   return {
     cfg,
     entryKey,
+    currentTab,
+    tabs,
     button,
     addChoices,
     addPositionKey,
@@ -517,6 +509,7 @@ export function createForms({ state, session: sessionFeature }) {
     entrySwitchControl,
     firstLine,
     ruleDisplayName,
+    fragmentDisplayName,
     configFragmentCard,
     nativeExtensionPanel,
   };

@@ -34,7 +34,7 @@ export function createRulesActions({
           );
           if (text === null) break;
           $("#modal").close();
-          entriesFeature.addRuleAt(i, "custom", text, "导入的配置");
+          entriesFeature.addRuleAt(i, "custom", text);
           break;
         }
         $("#modal").close();
@@ -107,7 +107,6 @@ export function createRulesActions({
           r = {
             ...newRule(),
             type: "ruleset",
-            name: files.length === 1 ? files[0].name : "规则集组合",
           };
           c.rules.push(r);
         }

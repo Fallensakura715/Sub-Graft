@@ -36,6 +36,7 @@ export function createNetworkActions({
         state.expandedEntries.add(
           formsFeature.entryKey("mitm.hostnames", state.pendingMitmHostIndex),
         );
+        sessionFeature.checkpoint();
         layoutFeature.render();
         break;
       case "delete-mitm-host": {
@@ -52,7 +53,7 @@ export function createNetworkActions({
           if (state.pendingMitmHost && i < state.pendingMitmHostIndex)
             state.pendingMitmHostIndex--;
         }
-        c.mitm.hostname = hosts.join("\n");
+        c.mitm.hostname = hosts.filter(Boolean).join("\n");
         sessionFeature.save();
         layoutFeature.render();
         break;

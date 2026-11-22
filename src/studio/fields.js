@@ -1,5 +1,5 @@
 import { $, availableNavItems } from "./helpers.js";
-import { lines } from "../shared/model.js";
+import { entryStateKey, lines } from "../shared/model.js";
 
 export function createFields({
   editor: editorFeature,
@@ -37,7 +37,10 @@ export function createFields({
           .nativeExtensionEntries[
             el.dataset.extensionKey
           ]?.find((item) => item.id === el.dataset.extensionId);
-        if (entry) entry.values = el.value;
+        if (entry) {
+          entry.values = el.value;
+          el.closest("details")?.querySelector(".entry-name")?.replaceChildren(formsFeature.fragmentDisplayName(entry));
+        }
         sessionFeature.save();
       } else if (el.dataset.editorScope === "rule") {
         const index = Number(el.dataset.ruleIndex);
@@ -69,10 +72,7 @@ export function createFields({
       if (entry) entry.name = el.value;
       const summary = el.closest("details")?.querySelector(".entry-name");
       if (summary)
-        summary.textContent =
-          el.value.trim() ||
-          formsFeature.firstLine(entry?.values) ||
-          "自定义配置";
+        summary.textContent = formsFeature.fragmentDisplayName(entry);
       sessionFeature.save();
       return;
     }
@@ -148,6 +148,29 @@ export function createFields({
     sessionFeature.setPath(target, p, value);
   }
 
+  function updateTextRow(el, kind, index, oldValue, value) {
+    const card = el.closest(".entry-card");
+    const details = card?.querySelector("details[data-entry-key]");
+    if (!details || oldValue === value) return;
+    const nextKey = formsFeature.entryKey(kind, value);
+    state.expandedEntries.delete(details.dataset.entryKey);
+    if (details.open) state.expandedEntries.add(nextKey);
+    details.dataset.entryKey = nextKey;
+    const toggle = card.querySelector("[data-entry-enable]");
+    if (toggle) {
+      const nextStateKey = entryStateKey(kind, value, index);
+      const config = formsFeature.cfg();
+      if (config.entryEnabled && Object.hasOwn(config.entryEnabled, toggle.dataset.entryEnable)) {
+        const oldKey = toggle.dataset.entryEnable;
+        config.entryEnabled[nextStateKey] = config.entryEnabled[oldKey];
+        delete config.entryEnabled[oldKey];
+      }
+      toggle.dataset.entryEnable = nextStateKey;
+    } else {
+      card.querySelector(".entry-controls")?.insertAdjacentHTML("afterbegin", formsFeature.entrySwitchControl(kind, value, index));
+    }
+  }
+
   function handleChange(event) {
     const el = event.target;
     if (app.change(event)) return;
@@ -176,23 +199,17 @@ export function createFields({
         (pendingIndex !== null && displayIndex > pendingIndex ? 1 : 0);
       const value = el.value.trim();
       if (value) {
+        const oldValue = isPending ? "" : values[index];
         if (isPending) values.splice(index, 0, value);
         else if (index === values.length) values.push(value);
         else if (index < values.length) values[index] = value;
         else return;
-        state.pendingDnsServer = null;
+        if (isPending) state.pendingDnsServer = null;
         formsFeature.setDnsTextServerValues(path, values);
-        if (isPending) {
-          state.expandedEntries.delete(
-            formsFeature.entryKey(
-              formsFeature.dnsTextServerKind(path),
-              displayIndex,
-            ),
-          );
-          state.expandedEntries.add(
-            formsFeature.entryKey(formsFeature.dnsTextServerKind(path), value),
-          );
-        }
+        updateTextRow(el, formsFeature.dnsTextServerKind(path), index, oldValue, value);
+        el.closest(".entry-card")?.setAttribute("data-entry-item", value);
+        const counter = [...document.querySelectorAll('[data-group="mihomo-resolver"]')].find(button => "dns." + button.dataset.tab === path);
+        if (counter) counter.textContent = counter.textContent.replace(/\d+$/, values.length);
         sessionFeature.save();
       } else if (!isPending && index < values.length) {
         el.value = values[index];
@@ -214,21 +231,17 @@ export function createFields({
         (pendingIndex !== null && displayIndex > pendingIndex ? 1 : 0);
       const value = el.value.trim();
       if (value) {
+        const oldValue = isPending ? "" : hosts[index];
         if (isPending) hosts.splice(index, 0, value);
         else if (index === hosts.length) hosts.push(value);
         else if (index < hosts.length) hosts[index] = value;
         else return;
-        state.pendingMitmHost = false;
-        state.pendingMitmHostIndex = null;
-        formsFeature.cfg().mitm.hostname = hosts.join("\n");
         if (isPending) {
-          state.expandedEntries.delete(
-            formsFeature.entryKey("mitm.hostnames", displayIndex),
-          );
-          state.expandedEntries.add(
-            formsFeature.entryKey("mitm.hostnames", value),
-          );
+          state.pendingMitmHost = false;
+          state.pendingMitmHostIndex = null;
         }
+        formsFeature.cfg().mitm.hostname = hosts.join("\n");
+        updateTextRow(el, "mitm.hostnames", index, oldValue, value);
         sessionFeature.save();
       } else if (!isPending && index < hosts.length) {
         el.value = hosts[index];
@@ -238,9 +251,10 @@ export function createFields({
       }
       return;
     }
-    if (el.id === "client-select") {
+    if (el.id === "client-select" || el.id === "mobile-client-select") {
       state.project.client = el.value;
       state.sectionEditMode = false;
+      state.committedPreview = undefined;
       state.page =
         availableNavItems(state.project).some(([id]) => id === state.page)
           ? state.page

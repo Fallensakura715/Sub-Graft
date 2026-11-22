@@ -27,18 +27,6 @@ export function createClicks({
       );
       return;
     }
-    const typeChoice = event.target.closest(
-      "[data-entry-type][data-add-action]",
-    );
-    if (typeChoice) {
-      typeChoice
-        .closest(".entry-type-picker")
-        ?.querySelectorAll("[data-entry-type]")
-        .forEach((option) =>
-          option.setAttribute("aria-pressed", String(option === typeChoice)),
-        );
-      return;
-    }
     const insert = event.target.closest("[data-insert-rule-button]");
     if (insert) {
       entriesFeature.chooseRuleTypeAt(
@@ -71,14 +59,9 @@ export function createClicks({
       c = formsFeature.cfg(),
       i = Number(el.dataset.index);
     try {
-      const entryType = el
-        .closest(".entry-add-control")
-        ?.querySelector('[data-entry-type][aria-pressed="true"]');
-      if (
-        entryType &&
-        ["custom", "import"].includes(entryType.dataset.entryType)
-      ) {
-        const imported = entryType.dataset.entryType === "import";
+      const { entryType, extensionKey } = el.dataset;
+      if (entryType === "custom" || entryType === "import") {
+        const imported = entryType === "import";
         const format = CLIENTS[state.project.client].ext;
         const text = imported
           ? await readUpload(
@@ -86,7 +69,7 @@ export function createClicks({
             )
           : "";
         if (text === null) return;
-        const name = imported ? "导入的配置" : "自定义配置";
+        const name = "";
         if (a === "add-dns-rule") {
           const rule = {
             ...formsFeature.newConfigFragment(text, name),
@@ -106,9 +89,9 @@ export function createClicks({
           layoutFeature.render();
         } else {
           const entries =
-            c.nativeExtensionEntries[entryType.dataset.extensionKey] || [];
+            c.nativeExtensionEntries[extensionKey] || [];
           entriesFeature.addNativeExtension(
-            entryType.dataset.extensionKey,
+            extensionKey,
             text,
             name,
             formsFeature.requestedAddIndex(el, entries.length, 0),

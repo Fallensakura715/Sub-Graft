@@ -1,5 +1,6 @@
 import { prepareMitmEntries, CLIENTS } from "../../shared/model.js";
-import { esc } from "../helpers.js";
+import { isRemoteFragment } from "../remote.js";
+import { esc, icon } from "../helpers.js";
 
 export function createMitmViews({
   forms: formsFeature,
@@ -23,30 +24,12 @@ export function createMitmViews({
         '<p class="muted">MITM 与 HTTPS 解密只会输出到支持该配置语法的客户端。</p>',
       );
     else {
-      const currentTab = ["rewrite", "hostnames", "certificate"].includes(
-        c.mitmTab,
-      )
-        ? c.mitmTab
-        : "rewrite";
-      const tabs =
-        '<div class="tabs mitm-tabs">' +
-        [
-          ["rewrite", "重写与本地配置"],
-          ["hostnames", "Hostnames"],
-          ["certificate", "CA 配置"],
-        ]
-          .map(
-            ([id, label]) =>
-              '<button type="button" class="tab ' +
-              (currentTab === id ? "active" : "") +
-              '" data-action="mitm-tab" data-tab="' +
-              id +
-              '">' +
-              label +
-              "</button>",
-          )
-          .join("") +
-        "</div>";
+      const currentTab = formsFeature.currentTab("mitm", c.mitmTab || "rewrite");
+      const remote = item => isRemoteFragment(item, "mitm");
+      const tabs = formsFeature.tabs("mitm", "MITM 与重写", [
+        ["rewrite", "本地重写"], ["remote", "远程模块"], ["hostnames", "主机名"], ["certificate", "CA 配置"],
+      ], currentTab, ["remote", "rewrite"].includes(currentTab) ?
+        formsFeature.button(icon("plus") + "添加", "add-extension", "primary", 'data-key="mitm"' + (currentTab === "remote" ? ' data-remote="true"' : '')) : "");
       const hosts = mitmHostValues();
       if (state.pendingMitmHost)
         hosts.splice(
@@ -132,8 +115,9 @@ export function createMitmViews({
             "</div>"
           : "") +
         (currentTab === "rewrite"
-          ? formsFeature.nativeExtensionPanel("mitm", "重写源与本地配置")
+          ? (formsFeature.nativeExtensionPanel("mitm", "本地重写", item => !remote(item)) || '<div class="empty">没有本地重写配置。</div>')
           : "") +
+        (currentTab === "remote" ? (formsFeature.nativeExtensionPanel("mitm", "远程模块", remote) || '<div class="empty">没有远程模块。点击右上角的「添加」录入原生配置片段。</div>') : "") +
         (currentTab === "certificate"
           ? '<div id="mitm-panels">' + certificatePanel() + "</div>"
           : "") +

@@ -9,10 +9,6 @@ export function createDnsActions({
 }) {
   async function handleAction(a, el, c, i) {
     switch (a) {
-      case "dns-tab":
-        c.dnsTab = el.dataset.tab;
-        layoutFeature.render();
-        break;
       case "add-dns-server":
         const dnsServerIndex = formsFeature.requestedAddIndex(
           el,
@@ -47,6 +43,7 @@ export function createDnsActions({
         state.expandedEntries.add(
           formsFeature.entryKey(formsFeature.dnsTextServerKind(path), index),
         );
+        sessionFeature.checkpoint();
         layoutFeature.render();
         break;
       }
@@ -134,7 +131,6 @@ export function createDnsActions({
   }
   return Object.fromEntries(
     [
-      "dns-tab",
       "add-dns-server",
       "delete-dns-server",
       "add-dns-text-server",

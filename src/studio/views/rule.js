@@ -6,6 +6,7 @@ import {
   configuredRuleSources,
 } from "../../shared/model.js";
 import { icon, esc } from "../helpers.js";
+import { isRemoteFragment } from "../remote.js";
 
 export function createRuleViews({
   forms: formsFeature,
@@ -15,20 +16,21 @@ export function createRuleViews({
   function rulesView() {
     const c = formsFeature.cfg(),
       types = ruleTypesFor(state.project.client);
-    const sources = configuredRuleSources(c);
-    const sourceSummary = sources.length ? '<details class="configured-rulesets"><summary>已引用的规则集 <span class="count-pill">' + sources.length + '</span></summary><ul>' + sources.map(file =>
-      '<li><span title="' + esc(file.path || file.name) + '">' + esc(file.name || file.tag || file.path) + '</span><span class="badge">' + esc(file.ext) + '</span><a href="' + esc(file.url) + '" target="_blank" rel="noopener noreferrer">原文件</a></li>',
-    ).join("") + "</ul></details>" : "";
-    const slot = (index) =>
-      '<div class="insert-slot" data-rule-add-slot="' +
-      index +
-      '"><button type="button" class="entry-add-row" data-insert-rule-button aria-label="' +
-      (index === formsFeature.cfg().rules.length
-        ? "在末尾"
-        : "在第 " + (index + 1) + " 条前") +
-      '添加规则">' +
-      icon("plus") +
-      "<span>在此添加</span></button></div>";
+    const active = formsFeature.currentTab("rules", "arrange");
+    const remote = item => isRemoteFragment(item, "rules");
+    const header = layoutFeature.heading("规则编排") + formsFeature.tabs("rules", "规则配置", [
+      ["arrange", "规则编排"], ["online", "在线规则集"],
+    ], active, active === "online" ? formsFeature.button(icon("plus") + "添加", "browse-rules", "primary") : "");
+    if (active === "online") {
+      const sources = configuredRuleSources(c);
+      const fragments = formsFeature.nativeExtensionPanel("rules", "远程规则", remote);
+      return header + layoutFeature.withInspector((sources.length ? '<ul class="configured-rulesets remote-list">' + sources.map(file =>
+        '<li data-motion-key="online:' + esc(file.url) + '"><strong title="' + esc(file.path || file.name) + '">' + esc(file.name || file.tag || file.path) + '</strong><span class="badge">' + esc(file.ext) + '</span>' +
+        (/^https?:\/\//i.test(file.url)
+          ? '<a class="ruleset-address" href="' + esc(file.url) + '" title="' + esc(file.url) + '" target="_blank" rel="noopener noreferrer">' + esc(file.url) + '</a>'
+          : '<small class="ruleset-address" title="' + esc(file.url) + '">' + esc(file.url) + '</small>') + '</li>',
+      ).join("") + '</ul>' : fragments ? '' : '<div class="empty">还没有在线规则集。点击右上角的「添加」，从仓库选择文件。</div>') + fragments);
+    }
     const cards = c.rules.map((r, i) =>
       r.type === "custom"
         ? formsFeature.configFragmentCard(r, {
@@ -127,11 +129,11 @@ export function createRuleViews({
                     .join("") +
                   "</div>"
                 : "") +
-              '<div class="chips">' +
+              (r.sources.length ? '<div class="chips">' +
               r.sources
                 .map(
                   (f, j) =>
-                    '<span class="chip">' +
+                    '<span class="chip" data-motion-key="chip:' + esc(r.id + ':' + f.url) + '">' +
                     esc(f.name || f.path) +
                     formsFeature.button(
                       "×",
@@ -146,7 +148,7 @@ export function createRuleViews({
                     "</span>",
                 )
                 .join("") +
-              "</div>"
+              "</div>" : "")
             : '<div class="rule-values">' +
               formsFeature.field("匹配值", "rules." + i + ".values", r.values, {
                 area: true,
@@ -158,7 +160,8 @@ export function createRuleViews({
     const insertAt = formsFeature.addPosition("rules", cards.length, 0);
     const cardsWithInsert =
       cards.slice(0, insertAt).join("") +
-      slot(insertAt) +
+      '<div class="insert-slot entry-add-control" data-rule-add-slot="' + insertAt + '"><button type="button" class="entry-add-row" data-insert-rule-button aria-label="在此添加规则">' +
+      icon("plus") + '<span>在此添加</span></button></div>' +
       cards.slice(insertAt).join("");
     const ruleOptions =
       '<div class="rule-settings-row">' +
@@ -177,16 +180,12 @@ export function createRuleViews({
         : "") +
       "</div>";
     return (
-      layoutFeature.heading(
-        "挑选规则，安排去向。",
-        "从上到下匹配规则；每条规则可包含多个匹配值或规则集。",
-        formsFeature.button(icon("search") + "在线规则仓库", "browse-rules", "primary"),
-      ) +
+      header +
       layoutFeature.withInspector(
-        ruleOptions + sourceSummary +
+        ruleOptions +
           '<div id="rules-list">' +
           cardsWithInsert +
-          formsFeature.nativeExtensionPanel("rules", "分流规则") +
+          formsFeature.nativeExtensionPanel("rules", "分流规则", item => !remote(item)) +
           "</div>" +
           (c.rules.length
             ? ""

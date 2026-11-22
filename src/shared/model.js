@@ -87,7 +87,7 @@ export function ruleTypesFor(client) {
 }
 export const newRule = () => ({
   id: uid(),
-  name: "新规则",
+  name: "",
   enabled: true,
   type: "domain_suffix",
   values: "",
@@ -152,8 +152,8 @@ export function prepareMitmEntries(config, client) {
       if (title) section = title[1].toLowerCase();
       if (section !== "rewrite_remote") return true;
       if (!title && raw.trim() && !/^\s*[#;]/.test(raw)) {
-        const name = raw.match(/(?:^|,)\s*tag\s*=\s*([^,]+)/i)?.[1]?.trim() || raw.split(",")[0].split("/").at(-1);
-        entries.push({ id: uid(), name: "源 · " + name, values: "[rewrite_remote]\n" + raw });
+        const name = raw.match(/(?:^|,)\s*tag\s*=\s*([^,]+)/i)?.[1]?.trim() || "";
+        entries.push({ id: uid(), name, values: "[rewrite_remote]\n" + raw });
       }
       return false;
     }).join("\n");
@@ -161,7 +161,7 @@ export function prepareMitmEntries(config, client) {
   for (const [key, section] of [["rewrite", client === "quantumultx" ? "rewrite_local" : client === "loon" ? "Rewrite" : "URL Rewrite"], ["script", "Script"]]) {
     const text = String(config.mitm?.[key] || "");
     for (const raw of text.split(/\r?\n/).filter(line => line.trim() && !/^\s*[#;]/.test(line)))
-      entries.push({ id: uid(), name: (key === "script" ? "脚本 · " : "本地 · ") + raw.trim().slice(0, 48), values: "[" + section + "]\n" + raw });
+      entries.push({ id: uid(), name: "", values: "[" + section + "]\n" + raw });
     if (config.mitm) config.mitm[key] = "";
   }
   config.nativeExtensionEntries ??= {};
@@ -397,6 +397,13 @@ export function templatesFor(id) {
     },
   ];
 }
+export function selectedTemplate(project) {
+  const { client, clients, customTemplates } = project;
+  const id = clients[client]?.templateId;
+  return templatesFor(client).find((template) => template.id === id) ??
+    customTemplates.find((template) => template.id === id && template.client === client);
+}
+
 export function applyTemplate(project, id) {
   const key = project.client,
     old = project.clients[key];
@@ -576,7 +583,8 @@ export function validateProject(p) {
           Array.isArray(p.clients[id].nativeExtensionEntries?.[key])
             ? p.clients[id].nativeExtensionEntries[key].map((item) => ({
                 id: String(item.id || uid()),
-                name: String(item.name || "自定义配置"),
+                name: String(item.name ?? ""),
+                ...(item.remote === true ? { remote: true } : {}),
                 values: String(item.values || ""),
               }))
             : [],
@@ -589,7 +597,7 @@ export function validateProject(p) {
     };
     for (const [key, values] of Object.entries(clean.clients[id].nativeExtensions)) {
       if (!String(values || "").trim()) continue;
-      (clean.clients[id].nativeExtensionEntries[key] ??= []).unshift({ id: uid(), name: "已有自定义配置", values: String(values) });
+      (clean.clients[id].nativeExtensionEntries[key] ??= []).unshift({ id: uid(), name: "", values: String(values) });
       clean.clients[id].nativeExtensions[key] = "";
     }
     prepareMitmEntries(clean.clients[id], id);

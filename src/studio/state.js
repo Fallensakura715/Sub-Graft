@@ -17,6 +17,7 @@ export function createStudioState() {
     viewMarkup: ref(""),
     viewVersion: ref(0),
     expandedEntries: new Set(),
+    workspaceTabs: new Map(),
     addRowPositions: new Map(),
     pendingMitmHost: false,
     pendingMitmHostIndex: null,

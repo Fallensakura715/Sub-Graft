@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {defaultClient,newRule,uid,fileTag,RULE_TYPES,prepareMitmEntries} from '../shared/model.js';
+import {defaultClient,newRule,uid,fileTag,prepareMitmEntries} from '../shared/model.js';
 import {parseIni} from './compiler.mjs';
 
 const defaultsDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../public/defaults');
@@ -39,9 +39,9 @@ function fromSingbox(mode,client){
   c.groups=base.outbounds.filter(o=>['selector','urltest'].includes(o.type)).map(o=>{const members=(o.outbounds||[]).map(tagAlias),includeNodes=!members.length||members.includes('PROXY');return {id:uid(),name:o.tag,type:o.type==='selector'?'select':'url-test',includeNodes,members:members.filter(x=>x!=='PROXY'),url:o.url||'https://www.gstatic.com/generate_204',interval:300,nativeObject:o,nativeTag:o.tag};});
   c.final=base.route.final;c.ruleDownload='🟣 Default';
   const providers=base.route.rule_set;
-  c.rules=base.route.rules.filter(r=>r.outbound).map((r,index)=>{
+  c.rules=base.route.rules.filter(r=>r.outbound).map(r=>{
    const type=routeType(r),sources=ruleSources(base,r,client),matcher=type?r[type]:null;
-   return {...newRule(),name:(Array.isArray(r.rule_set)?r.rule_set.join(' + '):r.rule_set)||r.domain?.join(', ')||r.domain_suffix?.map(x=>'*.'+x).join(', ')||r.protocol||r.clash_mode||r.network||'规则 '+(index+1),enabled:true,type:sources.length?'ruleset':type||'native',values:type?listValue(matcher):'',sources,policy:tagAlias(r.outbound),nativeRule:r};
+   return {...newRule(),enabled:true,type:sources.length?'ruleset':type||'native',values:type?listValue(matcher):'',sources,policy:tagAlias(r.outbound),nativeRule:r};
   });
   c.dns={servers:base.dns.servers.map(s=>({id:uid(),tag:s.tag,type:s.type,server:s.server||'',port:s.server_port||53,path:s.path||'/dns-query',detour:s.detour||'',resolver:s.domain_resolver||'',inet4:s.inet4_range||'',inet6:s.inet6_range||'',native:s})),rules:base.dns.rules.map(r=>{const type=routeType(r)||['query_type','rule_set','clash_mode'].find(k=>r[k]!==undefined)||'native',value=r[type]??r.domain??r.domain_suffix??r.rule_set??r.clash_mode;return {id:uid(),type,values:listValue(value)||(type==='native'?'原生规则':''),server:r.server||base.dns.final,action:r.action||'route',nativeRule:r};}),final:base.dns.final,strategy:base.dns.strategy,reverse:base.dns.reverse_mapping,cache:!base.dns.disable_cache,optimistic:base.dns.optimistic,dnsTab:'servers',nativeObject:base.dns};
   const mixed=base.inbounds.find(i=>i.type==='mixed'),tun=base.inbounds.find(i=>i.type==='tun');
@@ -51,12 +51,12 @@ function fromSingbox(mode,client){
  const c=defaultClient('mihomo');c.templateId=mode;c.templateName=modeName(mode);c.logLevel=base.log.level.level||base.log.level||'info';c.nativeSource='singbox';c.nodeWarnings=['sing-box 默认规则已转换为 Mihomo；sing-box 专属 DNS 与路由字段保留在“高级配置”中，不会静默伪装成 Mihomo 字段。'];
  c.groups=base.outbounds.filter(o=>['selector','urltest'].includes(o.type)).map(o=>({id:uid(),name:o.tag,type:o.type==='selector'?'select':'url-test',includeNodes:!o.outbounds?.length,members:(o.outbounds||[]).map(tagAlias),url:o.url||'https://www.gstatic.com/generate_204',interval:300}));
  c.final=tagAlias(base.route.final);
- c.rules=base.route.rules.filter(r=>r.outbound).map((r,index)=>{
+ c.rules=base.route.rules.filter(r=>r.outbound).map(r=>{
   const sources=ruleSources(base,r,'mihomo'),type=routeType(r);
-  if(sources.length)return {...newRule(),name:(Array.isArray(r.rule_set)?r.rule_set.join(' + '):r.rule_set)||'规则 '+(index+1),type:'ruleset',sources,policy:tagAlias(r.outbound),nativeRule:r};
-  if(type)return {...newRule(),name:r.domain?.join(', ')||r.domain_suffix?.map(x=>'*.'+x).join(', ')||r.protocol||'规则 '+(index+1),type,values:listValue(r[type]),policy:tagAlias(r.outbound),nativeRule:r};
-  if(r.ip_is_private)return {...newRule(),name:'私有 IP 直连',type:'ip_cidr',values:'10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16\nfc00::/7',policy:tagAlias(r.outbound),nativeRule:r};
-  return {...newRule(),name:r.protocol||r.clash_mode||'原生路由 '+(index+1),type:'native',values:'',policy:tagAlias(r.outbound),nativeRule:r};
+  if(sources.length)return {...newRule(),type:'ruleset',sources,policy:tagAlias(r.outbound),nativeRule:r};
+  if(type)return {...newRule(),type,values:listValue(r[type]),policy:tagAlias(r.outbound),nativeRule:r};
+  if(r.ip_is_private)return {...newRule(),type:'ip_cidr',values:'10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16\nfc00::/7',policy:tagAlias(r.outbound),nativeRule:r};
+  return {...newRule(),type:'native',values:'',policy:tagAlias(r.outbound),nativeRule:r};
  });
  const serverTags=base.dns.servers,localDns=serverTags.find(s=>s.type==='https'&&s.server==='223.5.5.5')?.server||'223.5.5.5';
  const remoteDns=serverTags.find(s=>s.type==='tls'&&s.server==='1.1.1.1')?.server||'1.1.1.1';
@@ -79,10 +79,10 @@ function fromIOS(mode,client){
  c.templateId=mode;c.templateName=modeName(mode);c.nativeIni=iosDefault;c.groups=groups;
  const remote=(sections.filter_remote||[]).map((raw,index)=>{const url=raw.split(',')[0].trim(),get=name=>raw.match(new RegExp('(?:^|,)\\s*'+name+'\\s*=\\s*([^,]+)'))?.[1]?.trim(),tag=get('tag')||'远程规则 '+(index+1),selectedPolicy=policy(get('force-policy')||'proxy');return {...newRule(),id:uid(),name:tag,type:'ruleset',enabled:get('enabled')!=='false',policy:selectedPolicy,sources:[{tag,name:tag,path:url,ext:/\.list(?:$|\?)/i.test(url)?'list':'list',url,iosNative:true,raw}]};});
  const local=[];
- for(const [index,raw] of (sections.filter_local||[]).filter(raw=>!/^final\s*,/i.test(raw)).entries()){
+ for(const raw of (sections.filter_local||[]).filter(raw=>!/^final\s*,/i.test(raw))){
   const parts=raw.split(',').map(x=>x.trim()),type=parts.shift().toLowerCase(),value=parts.shift()||'',target=policy(parts.shift()||'proxy'),mapped={host:'domain', 'host-suffix':'domain_suffix','host-keyword':'domain_keyword','ip-cidr':'ip_cidr','ip6-cidr':'ip_cidr',geoip:'geoip','user-agent':'user_agent','dest-port':'port'}[type],previous=local.at(-1);
   if(mapped&&previous?.type===mapped&&previous.policy===target){previous.values+='\n'+value;continue;}
-  local.push({...newRule(),name:mapped?target+' · '+RULE_TYPES[mapped]:value||'本地规则 '+(index+1),type:mapped||'native',values:value,policy:target,nativeRule:{raw,type,value,policy:target}});
+  local.push({...newRule(),type:mapped||'native',values:value,policy:target,nativeRule:{raw,type,value,policy:target}});
  }
  c.rules=[...remote,...local];c.final=policy(final);
  if(client==='quantumultx'){

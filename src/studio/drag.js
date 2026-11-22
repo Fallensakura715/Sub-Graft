@@ -58,6 +58,7 @@ export function createDrag({
   function bindDrag() {
     const root = $("#app"),
       selector = ".rule-card[data-rule-id], [data-sort-zone]";
+    root.onpointercancel?.();
     let active = null;
     const kindOf = (card) => card.dataset.sortZone || "rules";
     const peers = (card) =>
@@ -86,11 +87,9 @@ export function createDrag({
         : genericAdd
           ? genericAdd.closest("[data-add-row-zone]")
           : event.target.closest(selector);
-      if (
-        !card ||
-        (!add && !event.target.closest("summary, .server-title, .panel-head"))
-      )
-        return;
+      const header = add || card?.querySelector(":scope > details > summary");
+      if (!header?.contains(event.target) ||
+          (event.pointerType === "touch" && !event.target.closest(add ? ".entry-add-row > .icon" : ".entry-chevron"))) return;
       const kind = ruleAdd
         ? "rule-add"
         : genericAdd
@@ -124,27 +123,28 @@ export function createDrag({
       event.preventDefault();
       if (!active.started) {
         active.started = true;
-        const source =
-          active.kind === "rule-add" || active.kind.startsWith("add:")
-            ? active.card.querySelector(
-                ".entry-add-row, [data-insert-rule-button]",
-              )
-            : active.card;
-        const rect = source.getBoundingClientRect();
-        active.ghost = source.cloneNode(true);
-        active.ghost.classList.add("drag-ghost");
-        active.ghost.style.cssText =
-          "width:" +
-          rect.width +
-          "px;height:" +
-          rect.height +
-          "px;left:" +
-          rect.left +
-          "px;top:" +
-          rect.top +
-          "px";
-        document.body.append(active.ghost);
-        active.card.classList.add("dragging");
+        const { card } = active;
+        const rect = card.getBoundingClientRect();
+        const copy = card.cloneNode(true);
+        copy.removeAttribute("id");
+        copy.querySelectorAll("[popover]").forEach(menu => menu.remove());
+        copy.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
+        active.ghost = document.createElement("div");
+        active.ghost.className = "drag-ghost";
+        active.ghost.inert = true;
+        active.ghost.setAttribute("aria-hidden", "true");
+        active.ghost.append(copy);
+        Object.assign(active.ghost.style, {
+          width: `${rect.width}px`, height: `${rect.height}px`,
+          left: `${rect.left}px`, top: `${rect.top}px`,
+        });
+        // Keep the preview in the list's CSS scope without clipping it to the scroller.
+        card.parentElement.append(active.ghost);
+        if (active.ghost.showPopover) {
+          active.ghost.popover = "manual";
+          active.ghost.showPopover();
+        } else document.body.append(active.ghost);
+        card.classList.add("drag-placeholder");
         root.setPointerCapture(event.pointerId);
       }
       active.ghost.style.transform =
@@ -153,13 +153,10 @@ export function createDrag({
         "px," +
         (event.clientY - active.y) +
         "px)";
-      const hit = document.elementFromPoint(event.clientX, event.clientY);
-      const target = hit?.closest(
-        selector + ", [data-rule-add-slot], [data-add-row-zone]",
-      );
       const parent = active.card.parentElement;
-      if (!target || target === active.card || target.parentElement !== parent)
-        return;
+      let target = document.elementFromPoint(event.clientX, event.clientY);
+      while (target && target.parentElement !== parent) target = target.parentElement;
+      if (!target?.matches(selector + ", [data-rule-add-slot], [data-add-row-zone]") || target === active.card) return;
       if (
         active.kind === "rule-add" &&
         !target.matches(".rule-card[data-rule-id], [data-rule-add-slot]")
@@ -176,7 +173,7 @@ export function createDrag({
         !(active.kind === "rules" && target.hasAttribute("data-rule-add-slot"))
       )
         return;
-      const cards = [...parent.children],
+      const cards = [...parent.children].filter(card => card !== active.ghost),
         positions = new Map(
           cards.map((card) => [card, card.getBoundingClientRect().top]),
         );
@@ -214,6 +211,11 @@ export function createDrag({
       const drag = active;
       active = null;
       if (!drag.started) return;
+      drag.ghost.remove();
+      drag.card.classList.remove("drag-placeholder");
+      if (root.hasPointerCapture(drag.pointer))
+        root.releasePointerCapture(drag.pointer);
+      if (!drag.card.isConnected) return;
       const preceding = [...drag.card.parentElement.children].slice(
         0,
         [...drag.card.parentElement.children].indexOf(drag.card),
@@ -228,10 +230,6 @@ export function createDrag({
                   item.matches(selector) && kindOf(item) === drag.kind.slice(4),
               ).length
             : peers(drag.card).indexOf(drag.card);
-      drag.ghost.remove();
-      drag.card.classList.remove("dragging");
-      if (root.hasPointerCapture(drag.pointer))
-        root.releasePointerCapture(drag.pointer);
       const suppressDragClick = (event) => {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -261,7 +259,11 @@ export function createDrag({
           ? formsFeature.cfg().rules
           : sortableItems(drag.kind);
       if (items) {
-        reorder(items, drag.from, to);
+        if (drag.kind.startsWith("extensions:")) {
+          const visible = peers(drag.card).map(card => Number(card.dataset.sortIndex));
+          const ordered = visible.map(index => items[index]);
+          visible.sort((a, b) => a - b).forEach((index, i) => { items[index] = ordered[i]; });
+        } else reorder(items, drag.from, to);
         if (drag.kind === "mitm.hostnames") {
           state.pendingMitmHost = items.includes("");
           state.pendingMitmHostIndex = state.pendingMitmHost
@@ -279,7 +281,9 @@ export function createDrag({
       }
       layoutFeature.render();
     };
-    root.onpointerup = () => finish(false);
+    root.onpointerup = (event) => {
+      if (event.pointerId === active?.pointer) finish(false);
+    };
     root.onpointercancel = () => finish(true);
     root.onlostpointercapture = () => finish(true);
     root.onkeydown = (event) => {

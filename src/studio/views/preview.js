@@ -131,22 +131,16 @@ export function createPreviewViews({
         ? formsFeature.button("取消", "cancel-section-edit") +
           formsFeature.button("保存并关闭", "save-section-edit", "primary")
         : formsFeature.button(
+            "复制",
+            "copy-section",
+            "",
+            state.sectionDraft ? "" : "disabled",
+          ) +
+          formsFeature.button(
             "修改",
             "begin-section-edit",
             "primary",
             state.sectionDraft && !errors.length ? "" : "disabled",
-          ) +
-          formsFeature.button(
-            "复制",
-            "copy-section",
-            "small",
-            state.sectionDraft ? "" : "disabled",
-          ) +
-          formsFeature.button(
-            icon("download") + "下载",
-            "download-section",
-            "small",
-            state.sectionDraft ? "" : "disabled",
           ),
       body =
         errors
@@ -176,8 +170,7 @@ export function createPreviewViews({
             ? formsFeature.button("恢复表单配置", "reset-section")
             : "") +
           formsFeature.button("重新生成", "refresh-section") +
-          formsFeature.button("关闭", "close-modal") +
-          actions;
+          actions + formsFeature.button("关闭", "close-modal", "primary");
     layoutFeature.modal(
       CLIENTS[state.project.client].name +
         " · " +

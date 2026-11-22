@@ -1,5 +1,7 @@
 import { icon, esc, $ } from "./helpers.js";
 import { bindDropdowns } from "./dropdowns.js";
+import { captureEntryMotion, playEntryMotion } from "./entryMotion.js";
+import { selectedTemplate } from "../shared/model.js";
 
 export function createLayout({
   forms: formsFeature,
@@ -16,14 +18,21 @@ export function createLayout({
   app,
 }) {
   let scrollState;
+  let entryMotion;
   function render() {
     const main = $("#main-content"), list = $(".source-list"), sidebar = $(".sidebar");
+    entryMotion = captureEntryMotion(main);
     scrollState = main && {
       route: main.dataset.route, main: main.scrollTop, list: list?.scrollTop,
       sidebar: sidebar?.scrollTop, nav: $(".config-nav")?.scrollLeft, window: window.scrollY,
     };
     state.viewMarkup.value = app.shell(() => validationBanner() + pageContent());
     state.viewVersion.value++;
+  }
+
+  function animateRows() {
+    playEntryMotion($("#main-content"), entryMotion);
+    entryMotion = null;
   }
 
   function restoreScroll() {
@@ -104,10 +113,22 @@ export function createLayout({
     if (showSection) actions += formsFeature.button(
       icon("fileCode") + "查看本部分配置", "preview-section", "section-preview-button",
     );
+    if (state.appView === "config") actions += templateActions();
     return (
       '<header class="config-section-head"><h1>' + esc(showSection ? sectionName(state.page) : state.page === "preview" ? "完整配置" : title) +
       '</h1>' + (actions ? '<div class="row">' + actions + "</div>" : "") + '</header>'
     );
+  }
+
+  function templateActions() {
+    const template = selectedTemplate(state.project);
+    return '<button type="button" class="dropdown-trigger config-template-menu" data-dropdown="config-template-options" aria-haspopup="menu" aria-expanded="false">' +
+      icon("layers") + '模板' + icon("chevron") + '</button>' +
+      '<div id="config-template-options" popover="auto" class="popover studio-dropdown" role="menu"><div class="menu-label">' +
+      esc(template?.name || formsFeature.cfg().templateName) + '</div>' +
+      formsFeature.button(icon("plus") + '<span>保存为模板</span>', "save-template", "menu-option", 'role="menuitem"') +
+      formsFeature.button(icon("refresh") + '<span>恢复模板默认值</span>', "reset-template", "menu-option",
+        'role="menuitem"' + (template ? '' : ' disabled title="当前配置没有可恢复的模板"')) + '</div>';
   }
 
   function withInspector(content) {
@@ -186,7 +207,7 @@ export function createLayout({
       formsFeature.button(icon("close"), "close-modal", "ghost icon-button", 'aria-label="关闭" title="关闭"') +
       '</div><div class="modal-body">' +
       body +
-      '</div><div class="modal-foot">' +
+      '</div><div class="modal-toast" role="status" aria-live="polite" hidden></div><div class="modal-foot">' +
       footer +
       "</div>";
     if (!el.open) el.showModal();
@@ -205,6 +226,7 @@ export function createLayout({
   return {
     render,
     restoreScroll,
+    animateRows,
     validationSection,
     validationBanner,
     showValidationTarget,

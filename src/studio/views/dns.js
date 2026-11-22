@@ -11,83 +11,16 @@ export function createDnsViews({
       d = c.dns;
     let content;
     if (state.project.client === "singbox") {
-      content =
-        '<div class="tabs">' +
-        formsFeature.button(
-          "DNS 服务器",
-          "dns-tab",
-          "tab " + (c.dnsTab === "servers" ? "active" : ""),
-          'data-tab="servers"',
-        ) +
-        formsFeature.button(
-          "DNS 规则",
-          "dns-tab",
-          "tab " + (c.dnsTab === "rules" ? "active" : ""),
-          'data-tab="rules"',
-        ) +
-        "</div>" +
-        (c.dnsTab === "servers" ? singServers() : singDNSRules());
+      const active = formsFeature.currentTab("singbox-dns", c.dnsTab === "rules" ? "rules" : "servers");
+      content = formsFeature.tabs("singbox-dns", "DNS 配置", [["servers", "DNS 服务器"], ["rules", "DNS 规则"]], active) +
+        (active === "servers" ? singServers() : singDNSRules());
     } else if (state.project.client === "mihomo") {
-      content =
-        formsFeature.panel(
-          "Mihomo DNS",
-          formsFeature.toggle("启用 DNS", "dns.enabled", d.enabled) +
-            '<div class="fields">' +
-            formsFeature.field("监听地址", "dns.listen", d.listen, {
-              default: true,
-            }) +
-            formsFeature.field("解析模式", "dns.mode", d.mode, {
-              options: [
-                ["redir-host", "真实 IP · redir-host"],
-                ["fake-ip", "FakeIP"],
-              ],
-              rerender: true,
-            }) +
-            formsFeature.dnsTextServerList(
-              "dns.nameservers",
-              "上游解析器 · nameserver",
-            ) +
-            formsFeature.dnsTextServerList(
-              "dns.defaultNameservers",
-              "引导解析器 · default-nameserver",
-            ) +
-            formsFeature.dnsTextServerList(
-              "dns.proxyNameservers",
-              "代理节点域名解析",
-            ) +
-            formsFeature.dnsTextServerList("dns.fallback", "Fallback") +
-            "</div>" +
-            formsFeature.toggle(
-              "DNS 遵循路由规则",
-              "dns.respectRules",
-              d.respectRules,
-            ),
-        ) +
-        (d.mode === "fake-ip"
-          ? formsFeature.panel(
-              "FakeIP 地址与过滤",
-              '<div class="fields">' +
-                formsFeature.field("IPv4 地址段", "dns.fakeip", d.fakeip, {
-                  default: true,
-                }) +
-                formsFeature.field(
-                  "IPv6 地址段（可选）",
-                  "dns.fakeip6",
-                  d.fakeip6,
-                ) +
-                formsFeature.field(
-                  "FakeIP 过滤列表",
-                  "dns.fakeFilter",
-                  d.fakeFilter,
-                  {
-                    area: true,
-                    wide: true,
-                  },
-                ) +
-                "</div>",
-            )
-          : "") +
-        formsFeature.panel(
+      const active = formsFeature.currentTab("mihomo-dns", "general");
+      content = formsFeature.tabs("mihomo-dns", "Mihomo DNS 配置", [
+        ["general", "常规"], ["resolvers", "解析器"], ["policies", "域名策略"],
+      ], active);
+      if (active === "resolvers") content += mihomoResolvers();
+      else if (active === "policies") content += formsFeature.panel(
           "按域名指定解析器",
           formsFeature.rowsWithAddEntry(
             "add-dns-policy",
@@ -141,6 +74,25 @@ export function createDnsViews({
             0,
           ),
         );
+      else content += formsFeature.panel(
+        "基础设置",
+        '<div class="dns-toggles">' +
+          formsFeature.toggle("启用 DNS", "dns.enabled", d.enabled) +
+          formsFeature.toggle("DNS 遵循路由规则", "dns.respectRules", d.respectRules) +
+          '</div><div class="fields">' +
+          formsFeature.field("监听地址", "dns.listen", d.listen, { default: true }) +
+          formsFeature.field("解析模式", "dns.mode", d.mode, {
+            options: [["redir-host", "真实 IP · redir-host"], ["fake-ip", "FakeIP"]],
+            rerender: true,
+          }) + "</div>",
+      ) + (d.mode === "fake-ip" ? formsFeature.panel(
+        "FakeIP 地址与过滤",
+        '<div class="fields">' +
+          formsFeature.field("IPv4 地址段", "dns.fakeip", d.fakeip, { default: true }) +
+          formsFeature.field("IPv6 地址段（可选）", "dns.fakeip6", d.fakeip6) +
+          formsFeature.field("FakeIP 过滤列表", "dns.fakeFilter", d.fakeFilter, { area: true, wide: true }) +
+          "</div>",
+      ) : "");
     } else if (state.project.client === "loon") {
       content = formsFeature.panel(
         "Loon DNS",
@@ -208,6 +160,21 @@ export function createDnsViews({
         content + formsFeature.nativeExtensionPanel("dns", "DNS"),
       )
     );
+  }
+
+  function mihomoResolvers() {
+    const resolvers = [
+      ["nameservers", "上游解析器", "常规域名"],
+      ["defaultNameservers", "引导解析器", "DNS 服务器域名"],
+      ["proxyNameservers", "节点解析器", "代理节点域名"],
+      ["fallback", "备用解析器", "备用查询"],
+    ];
+    return '<div class="resolver-workspace"><div class="resolver-grid">' + resolvers.map(([key, title, purpose]) => {
+      const path = "dns." + key;
+      return '<section class="resolver-group" aria-labelledby="resolver-' + key + '"><header class="resolver-group-title"><h2 id="resolver-' + key + '">' + title +
+        '</h2><span class="resolver-count">' + formsFeature.dnsTextServerValues(path).length + '</span><small>' + purpose + '</small></header>' +
+        formsFeature.dnsTextServerList(path, title, { hideLabel: true }) + '</section>';
+    }).join('') + '</div></div>';
   }
 
   function singServers() {

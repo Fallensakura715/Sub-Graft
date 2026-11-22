@@ -29,6 +29,7 @@ export function createPreview({
       state.compileResult = { ...result, mode, client: key };
       state.previewDraft = result.text || "";
       state.previewEdited = false;
+      state.committedPreview = undefined;
       state.previewDirty = false;
       state.previewEditMode = false;
       state.previewBaseline = state.previewDraft;

@@ -320,11 +320,13 @@ test('saved section edits replace their native section in generated output and s
 
 test('adjacent Quantumult X static-resource rules share one ordered editable rule',()=>{
   const config=createPreset('quantumultx','realip');
-  const comics=config.rules.find(rule=>rule.name==='漫画静态资源 · 域名后缀');
+  const matches=config.rules.filter(rule=>rule.policy==='漫画静态资源'&&rule.type==='domain_suffix');
+  const [comics]=matches;
   assert.ok(comics);
+  assert.equal(comics.name,'');
   assert.ok(comics.values.includes('twmanga.com'));
   assert.ok(comics.values.includes('manhuagui.com'));
-  assert.equal(config.rules.filter(rule=>rule.name==='漫画静态资源 · 域名后缀').length,1);
+  assert.equal(matches.length,1);
   const result=compile(config,'quantumultx');
   assert.deepEqual(result.errors,[]);
   assert.ok(result.text.includes('host-suffix,twmanga.com,漫画静态资源'));

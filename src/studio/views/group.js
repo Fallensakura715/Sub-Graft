@@ -1,4 +1,5 @@
-import { esc } from "../helpers.js";
+import { esc, icon } from "../helpers.js";
+import { isRemoteFragment } from "../remote.js";
 
 export function createGroupViews({
   forms: formsFeature,
@@ -6,6 +7,14 @@ export function createGroupViews({
   layout: layoutFeature,
 }) {
   function groupsView() {
+    const active = formsFeature.currentTab("groups", "local");
+    const remote = item => isRemoteFragment(item, "groups");
+    const heading = layoutFeature.heading("策略组") + formsFeature.tabs("groups", "策略组配置", [
+      ["local", "策略组"], ["remote", "远程代理"],
+    ], active, active === "remote" ? formsFeature.button(icon("plus") + "添加", "add-extension", "primary", 'data-key="groups" data-remote="true"') : "");
+    if (active === "remote") return heading + layoutFeature.withInspector(
+      formsFeature.nativeExtensionPanel("groups", "远程代理", remote) || '<div class="empty">没有远程代理配置。点击右上角的「添加」录入原生配置片段。</div>',
+    );
     const c = formsFeature.cfg(),
       cards = c.groups.map(
         (g, i) =>
@@ -81,14 +90,11 @@ export function createGroupViews({
           "</div>",
       );
     return (
-      layoutFeature.heading(
-        "让节点有条理。",
-        "策略组顺序会传入输出配置，拖动或用上下按钮调整。",
-      ) +
+      heading +
       layoutFeature.withInspector(
         '<div id="groups-list">' +
           formsFeature.rowsWithAddEntry("add-group", "", "groups", cards, 0) +
-          formsFeature.nativeExtensionPanel("groups", "策略组与出站") +
+          formsFeature.nativeExtensionPanel("groups", "策略组与出站", item => !remote(item)) +
           "</div>",
       )
     );

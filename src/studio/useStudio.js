@@ -269,16 +269,20 @@ export function useStudio() {
     drag.bindDrag();
     bindDropdowns($(".desktop-stage"));
     layout.restoreScroll();
+    layout.animateRows();
   });
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   const syncTheme = () => app.applyTheme();
   systemTheme.addEventListener("change", syncTheme);
   const handlers = {
     click: clicks.handleClick,
-    input: fields.handleInput,
+    input: event => session.inEditGroup(event.target, () => fields.handleInput(event)),
     change: fields.handleChange,
   };
   onMounted(() => {
+    session.checkpoint();
+    window.addEventListener("keydown", session.undoKeydown);
+    window.addEventListener("focusout", session.endEditGroup);
     window.addEventListener("scroll", repositionDropdowns, true);
     window.addEventListener("resize", repositionDropdowns);
     window.addEventListener("pointerdown", dismissDropdowns, true);
@@ -290,6 +294,8 @@ export function useStudio() {
     app.updateLink();
   });
   onBeforeUnmount(() => {
+    window.removeEventListener("keydown", session.undoKeydown);
+    window.removeEventListener("focusout", session.endEditGroup);
     window.removeEventListener("scroll", repositionDropdowns, true);
     window.removeEventListener("resize", repositionDropdowns);
     window.removeEventListener("pointerdown", dismissDropdowns, true);

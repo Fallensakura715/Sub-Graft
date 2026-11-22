@@ -19,11 +19,11 @@ export function createCommonActions({
           format === "yaml" ? ".yaml,.yml,.txt" : "." + format + ",.txt",
         );
         if (text === null) break;
-        entriesFeature.addNativeExtension(el.dataset.key, text, "导入的配置");
+        entriesFeature.addNativeExtension(el.dataset.key, text, "", undefined, el.hasAttribute("data-remote"));
         break;
       }
       case "add-extension": {
-        entriesFeature.addNativeExtension(el.dataset.key);
+        entriesFeature.addNativeExtension(el.dataset.key, "", "", undefined, el.hasAttribute("data-remote"));
         break;
       }
       case "delete-extension":
@@ -36,10 +36,11 @@ export function createCommonActions({
         sessionFeature.save();
         layoutFeature.render();
         break;
-      case "mitm-tab":
-        c.mitmTab = el.dataset.tab;
-        sessionFeature.save();
+      case "workspace-tab":
+        state.workspaceTabs.set(formsFeature.entryKey("tabs", el.dataset.group), el.dataset.tab);
         layoutFeature.render();
+        requestAnimationFrame(() => [...document.querySelectorAll('[data-action="workspace-tab"][aria-pressed="true"]')]
+          .find(button => button.dataset.group === el.dataset.group)?.focus({ preventScroll: true }));
         break;
       case "focus-editor-diagnostic": {
         const editor = el
@@ -82,7 +83,7 @@ export function createCommonActions({
       "import-extension",
       "add-extension",
       "delete-extension",
-      "mitm-tab",
+      "workspace-tab",
       "focus-editor-diagnostic",
       "insert-field-completion",
       "close-modal",

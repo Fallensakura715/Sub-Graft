@@ -1,6 +1,5 @@
 import { $ } from "../helpers.js";
 import { CLIENTS, clone } from "../../shared/model.js";
-import { download } from "../backup.js";
 
 export function createPreviewActions({
   state,
@@ -57,6 +56,8 @@ export function createPreviewActions({
         state.previewDirty = false;
         state.previewEditMode = false;
         state.previewEditBaselineEdited = true;
+        state.committedPreview = state.compileResult;
+        sessionFeature.checkpoint();
         layoutFeature.render();
         previewFeature.updatePreview();
         sessionFeature.toast("配置修改已保存。");
@@ -150,20 +151,6 @@ export function createPreviewActions({
         if (!state.sectionDraft) throw Error("本部分没有可复制的配置");
         await navigator.clipboard.writeText(state.sectionDraft);
         sessionFeature.toast("本部分配置已复制。");
-        break;
-      case "download-section":
-        if (!state.sectionDraft) throw Error("本部分没有可下载的配置");
-        download(
-          state.project.client +
-            "-" +
-            state.previewSection +
-            "." +
-            CLIENTS[state.project.client].ext,
-          state.sectionDraft,
-          CLIENTS[state.project.client].ext === "json"
-            ? "application/json"
-            : "text/plain",
-        );
         break;
       case "publish-config": {
         if (state.previewEditMode) throw Error("请先保存或取消预览编辑");
@@ -306,7 +293,6 @@ export function createPreviewActions({
       "cancel-section-edit",
       "save-section-edit",
       "copy-section",
-      "download-section",
       "publish-config",
       "revoke-pull-link",
       "copy-subscription-url",

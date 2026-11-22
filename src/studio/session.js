@@ -1,5 +1,6 @@
-import { $ } from "./helpers.js";
+import { $, availableNavItems } from "./helpers.js";
 import { stripSecrets, applyTemplate } from "../shared/model.js";
+import { createEditHistory } from "./history.js";
 
 export function createSession({
   state,
@@ -7,14 +8,75 @@ export function createSession({
   preview: previewFeature,
   layout: layoutFeature,
 }) {
+  const history = createEditHistory();
+  let editTarget;
+  let toastElement;
+
+  function checkpoint() {
+    const { updatedAt, ...project } = state.project;
+    history.record({
+      project,
+      pendingDnsServer: state.pendingDnsServer,
+      pendingMitmHost: state.pendingMitmHost,
+      pendingMitmHostIndex: state.pendingMitmHostIndex,
+      preview: state.committedPreview,
+    }, editTarget);
+  }
+
+  function inEditGroup(target, fn) {
+    editTarget = target;
+    try { return fn(); } finally { editTarget = undefined; }
+  }
+
+  function undoKeydown(event) {
+    if (event.defaultPrevented || event.isComposing || event.repeat || event.shiftKey || event.altKey ||
+        !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+    // Let the browser handle undo inside text inputs and uncommitted dialogs.
+    if (event.target.closest?.('textarea:not([readonly]), input:not([readonly]):not([type="checkbox"]):not([type="radio"]), [contenteditable="true"]') || $("#modal")?.open) return;
+    const snapshot = history.undo();
+    if (!snapshot) return;
+    event.preventDefault();
+    const { preview, ...projectState } = snapshot;
+    const changedClient = state.project.client !== snapshot.project.client;
+    Object.assign(state, {
+      ...projectState,
+      committedPreview: preview,
+      previewDraft: preview?.text || "",
+      previewBaseline: preview?.text || "",
+      previewVerified: preview?.text || "",
+      previewEdited: Boolean(preview),
+      previewEditBaselineEdited: Boolean(preview),
+      previewEditMode: false,
+      previewDirty: false,
+    });
+    if (!availableNavItems(state.project).some(([id]) => id === state.page)) state.page = "rules";
+    if (changedClient) {
+      state.repoId = state.project.client === "singbox" ? "sing" : "meta";
+      state.repoLoaded = state.repoFolder = state.repoError = "";
+      state.repoFiles = state.repoFolders = [];
+    }
+    persist();
+    if (preview) state.compileResult = preview;
+    layoutFeature.render();
+    toast("已撤销上一步修改（Ctrl+Z / ⌘Z）");
+  }
+
   function toast(s) {
-    $("#toast").textContent = s;
-    $("#toast").hidden = false;
+    const target = $("#modal[open] .modal-toast") || $("#toast");
+    if (toastElement && toastElement !== target) toastElement.hidden = true;
+    toastElement = target;
+    target.hidden = false;
+    target.textContent = s;
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => ($("#toast").hidden = true), 4000);
+    state.toastTimer = setTimeout(() => (target.hidden = true), 4000);
   }
 
   function save() {
+    checkpoint();
+    persist();
+  }
+
+  function persist() {
     state.project.updatedAt = new Date().toISOString();
     try {
       localStorage.setItem(
@@ -78,8 +140,7 @@ export function createSession({
       (t) => t.id === id && t.client === client,
     );
     if (custom) {
-      applyTemplate(state.project, id);
-      return;
+      return applyTemplate(state.project, id);
     }
     const previous = formsFeature.cfg(),
       result = await api(
@@ -92,6 +153,31 @@ export function createSession({
     result.config.nodeWarnings = previous.nodeWarnings;
     state.project.clients[client] = result.config;
     return result.config;
+  }
+
+  async function resetTemplate(id) {
+    const client = state.project.client;
+    const { backendDefault } = formsFeature.cfg();
+    const config = await installTemplate(id);
+    config.backendDefault = backendDefault;
+    if (state.pendingDnsServer?.client === client) state.pendingDnsServer = null;
+    if (state.project.client === client) Object.assign(state, {
+      pendingMitmHost: false,
+      pendingMitmHostIndex: null,
+      committedPreview: undefined,
+      previewDraft: "",
+      previewBaseline: "",
+      previewVerified: "",
+      previewEdited: false,
+      previewEditMode: false,
+      previewEditBaselineEdited: false,
+      previewDirty: false,
+      sectionPreviewResult: null,
+      sectionDraft: "",
+      sectionBaseline: "",
+      sectionEditMode: false,
+    });
+    save();
   }
 
   function scheduleCompile() {
@@ -111,11 +197,16 @@ export function createSession({
   return {
     toast,
     save,
+    checkpoint,
+    inEditGroup,
+    undoKeydown,
+    endEditGroup: history.endGroup,
     setPath,
     api,
     currentPullUrl,
     currentPullToken,
     installTemplate,
+    resetTemplate,
     scheduleCompile,
   };
 }

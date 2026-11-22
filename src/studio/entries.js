@@ -1,11 +1,11 @@
 import {
   ruleTypeLabel,
   isEntryEnabled,
-  RULE_TYPES,
   newRule,
   ruleTypesFor,
 } from "../shared/model.js";
-import { esc } from "./helpers.js";
+import { esc, icon } from "./helpers.js";
+import { bindEntryDisclosure } from "./entryMotion.js";
 
 export function createEntries({
   forms: formsFeature,
@@ -109,7 +109,7 @@ export function createEntries({
           preview = item ? "MITM 主机名" : "填写要匹配的域名";
         } else if (kind.startsWith("dns.textServers:")) {
           name = item || "新 DNS 服务器";
-          preview = item ? "DNS 服务器地址" : "填写解析器地址";
+          preview = item ? "" : "填写解析器地址";
         } else {
           name = formsFeature.ruleDisplayName(item, kind);
           preview = item.domains + " → " + item.servers;
@@ -117,9 +117,8 @@ export function createEntries({
         details.innerHTML =
           '<summary><span class="entry-name">' +
           esc(name) +
-          '</span><span class="entry-preview">' +
-          esc(preview) +
-          "</span></summary>";
+          '</span>' + (preview ? '<span class="entry-preview">' + esc(preview) + '</span>' : '') +
+          "</summary>";
         const editor = document.createElement("div");
         editor.className = "entry-editor";
         const titleInput = header.querySelector("input.rule-title");
@@ -235,15 +234,16 @@ export function createEntries({
     });
     document.querySelectorAll("details[data-entry-key]").forEach((details) => {
       let edited = false;
+      if (details.parentElement.matches(".rule-card[data-rule-id], [data-sort-zone]"))
+        details.querySelector("summary").insertAdjacentHTML("afterbegin",
+          '<span class="entry-chevron" aria-hidden="true">' + icon("arrow") + '</span>');
       details.addEventListener("input", () => { edited = true; });
       details.addEventListener("change", () => { edited = true; });
-      details.addEventListener("toggle", () => {
-        if (!details.isConnected) return;
-        if (details.open) state.expandedEntries.add(details.dataset.entryKey);
-        else {
-          state.expandedEntries.delete(details.dataset.entryKey);
-          if (edited) layoutFeature.render();
-        }
+      bindEntryDisclosure(details, (expanded) => {
+        if (expanded) state.expandedEntries.add(details.dataset.entryKey);
+        else state.expandedEntries.delete(details.dataset.entryKey);
+      }, (expanded) => {
+        if (!expanded && edited) layoutFeature.render();
       });
     });
   }
@@ -270,10 +270,12 @@ export function createEntries({
   function addNativeExtension(
     key,
     values = "",
-    name = "自定义配置",
+    name = "",
     index = formsFeature.cfg().nativeExtensionEntries[key].length,
+    remote = false,
   ) {
     const entry = formsFeature.newConfigFragment(values, name);
+    if (remote) entry.remote = true;
     formsFeature
       .cfg()
       .nativeExtensionEntries[
@@ -284,7 +286,7 @@ export function createEntries({
     );
     sessionFeature.save();
     layoutFeature.render();
-    document
+    requestAnimationFrame(() => document
       .querySelector(
         'textarea[data-extension-key="' +
           key +
@@ -292,18 +294,14 @@ export function createEntries({
           entry.id +
           '"]',
       )
-      ?.focus();
+      ?.focus());
   }
 
   function addRuleAt(
     index,
     type = "domain_suffix",
     values = "",
-    name = type === "custom"
-      ? "自定义配置"
-      : type === "ruleset"
-        ? "新规则集"
-        : "新" + (RULE_TYPES[type] || "规则"),
+    name = "",
   ) {
     const rule = {
       ...newRule(),
