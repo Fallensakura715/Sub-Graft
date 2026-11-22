@@ -2,6 +2,18 @@ import { $, esc } from "./helpers.js";
 import { clone } from "../shared/model.js";
 import { download } from "./backup.js";
 
+export function compileMessages(result) {
+  const { errors = [], warnings = [] } = result || {};
+  if (!errors.length && !warnings.length) return "";
+  const notice = (message, severity, label) =>
+    '<li class="compile-notice ' + severity + '"><strong>' + label + '</strong><span>' + esc(message) + '</span></li>';
+  const messages = [
+    ...errors.map((message) => notice(message, "error", "错误")),
+    ...warnings.map((message) => notice(message, "warning", "提示")),
+  ].join("");
+  return '<ul class="compile-notices" aria-label="配置提示">' + messages + "</ul>";
+}
+
 export function createPreview({
   state,
   layout: layoutFeature,
@@ -114,15 +126,7 @@ export function createPreview({
       el.closest(".code-editor-wrap")
         .querySelector("[data-editor-status]")
         ?.replaceChildren("配置有效");
-    if (msg)
-      msg.innerHTML = [
-        ...(state.compileResult?.errors || []).map(
-          (s) => '<div class="hint error">' + esc(s) + "</div>",
-        ),
-        ...(state.compileResult?.warnings || []).map(
-          (s) => '<div class="hint warn">' + esc(s) + "</div>",
-        ),
-      ].join("");
+    if (msg) msg.innerHTML = compileMessages(state.compileResult);
   }
 
   function downloadConfig() {

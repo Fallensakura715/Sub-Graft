@@ -44,17 +44,9 @@ export function createCommonActions({
         break;
       case "focus-editor-diagnostic": {
         const editor = el
-            .closest(".code-editor-wrap")
-            ?.querySelector("[data-code-editor]"),
-          offset = Number(el.dataset.offset);
-        if (editor) {
-          editor.focus();
-          editor.setSelectionRange(offset, offset);
-          const line = editor.value.slice(0, offset).split(/\r?\n/).length;
-          editor.scrollTop =
-            (line - 1) *
-            parseFloat(getComputedStyle(editor).lineHeight || "20");
-        }
+          .closest(".code-editor-wrap")
+          ?.querySelector("[data-code-editor]");
+        editorFeature.jumpToEditorDiagnostic(editor);
         break;
       }
       case "insert-field-completion": {

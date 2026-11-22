@@ -291,7 +291,8 @@ export function createForms({ state, session: sessionFeature }) {
           : CLIENTS[state.project.client].ext;
     const previewLocked =
         (scope === "preview" && !state.previewEditMode) ||
-        (scope === "section-preview" && !state.sectionEditMode),
+        (scope === "section-preview" && !state.sectionEditMode) ||
+        scope === "conversion-preview",
       previewScope = scope === "preview";
     const lineCount = String(text || "").split(/\r?\n/).length;
     return (
@@ -322,7 +323,8 @@ export function createForms({ state, session: sessionFeature }) {
       "</div>" +
       (previewLocked
         ? ""
-        : '<div class="editor-actions"><span class="editor-status" data-editor-status>自动检查</span></div><div class="editor-diagnostics" data-editor-diagnostics hidden></div>') +
+        : '<div class="editor-actions"><span class="editor-status" data-editor-status role="status">自动检查</span>' +
+          button(icon("arrow"), "focus-editor-diagnostic", "ghost editor-jump", 'hidden title="定位错误" aria-label="定位错误"') + '</div>') +
       "</div>"
     );
   }

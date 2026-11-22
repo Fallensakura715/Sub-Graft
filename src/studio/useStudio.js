@@ -90,7 +90,7 @@ export function useStudio() {
   Object.assign(groupViews, createGroupViews({ forms, state, layout }));
   Object.assign(
     previewViews,
-    createPreviewViews({ state, forms, session, layout }),
+    createPreviewViews({ state, forms, layout }),
   );
   Object.assign(preview, createPreview({ state, layout, session, forms }));
   Object.assign(

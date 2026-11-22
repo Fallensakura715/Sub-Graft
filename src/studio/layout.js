@@ -21,10 +21,12 @@ export function createLayout({
   let entryMotion;
   function render() {
     const main = $("#main-content"), list = $(".source-list"), sidebar = $(".sidebar");
+    const editor = $("#config-preview");
     entryMotion = captureEntryMotion(main);
     scrollState = main && {
       route: main.dataset.route, main: main.scrollTop, list: list?.scrollTop,
       sidebar: sidebar?.scrollTop, nav: $(".config-nav")?.scrollLeft, window: window.scrollY,
+      editor: editor && { top: editor.scrollTop, left: editor.scrollLeft },
     };
     state.viewMarkup.value = app.shell(() => validationBanner() + pageContent());
     state.viewVersion.value++;
@@ -48,6 +50,7 @@ export function createLayout({
       const element = $(selector);
       if (element && offset !== undefined) element[axis] = offset;
     }
+    if (snapshot.editor) $("#config-preview")?.scrollTo(snapshot.editor);
     window.scrollTo({ top: snapshot.window, behavior: "instant" });
   }
 
@@ -122,8 +125,8 @@ export function createLayout({
 
   function templateActions() {
     const template = selectedTemplate(state.project);
-    return '<button type="button" class="dropdown-trigger config-template-menu" data-dropdown="config-template-options" aria-haspopup="menu" aria-expanded="false">' +
-      icon("layers") + '模板' + icon("chevron") + '</button>' +
+    return '<button type="button" class="dropdown-trigger config-template-menu" data-dropdown="config-template-options" aria-label="模板" title="模板" aria-haspopup="menu" aria-expanded="false">' +
+      icon("layers") + '<span>模板</span>' + icon("chevron") + '</button>' +
       '<div id="config-template-options" popover="auto" class="popover studio-dropdown" role="menu"><div class="menu-label">' +
       esc(template?.name || formsFeature.cfg().templateName) + '</div>' +
       formsFeature.button(icon("plus") + '<span>保存为模板</span>', "save-template", "menu-option", 'role="menuitem"') +
@@ -195,10 +198,13 @@ export function createLayout({
 
   function modal(title, body, footer, kind = "") {
     const el = $("#modal");
-    el.classList.toggle(
-      "wide-modal",
-      ["section-preview", "rule-picker", "conversion-preview", "nodes"].includes(kind),
-    );
+    const editorModal = ["section-preview", "conversion-preview", "nodes", "node-import"].includes(kind);
+    const previousEditor = editorModal && el.open && el.dataset.kind === kind
+      ? el.querySelector("[data-code-editor]")
+      : null;
+    const scroll = previousEditor && { top: previousEditor.scrollTop, left: previousEditor.scrollLeft };
+    el.classList.toggle("editor-modal", editorModal);
+    el.classList.toggle("wide-modal", editorModal || kind === "rule-picker");
     el.dataset.kind = kind;
     el.innerHTML =
       '<div class="panel-head"><h2>' +
@@ -220,6 +226,7 @@ export function createLayout({
       }
     };
     editorFeature.bindCodeEditors();
+    if (scroll) el.querySelector("[data-code-editor]")?.scrollTo(scroll);
     bindDropdowns(el);
   }
 

@@ -1,4 +1,4 @@
-import { $ } from "../helpers.js";
+import { $, esc } from "../helpers.js";
 import { CLIENTS, clone } from "../../shared/model.js";
 
 export function createPreviewActions({
@@ -10,12 +10,35 @@ export function createPreviewActions({
   editor: editorFeature,
   previewViews: previewViewsFeature,
 }) {
+  function openExportModal() {
+    const pull = sessionFeature.currentPullUrl();
+    const base = state.project.publicBaseUrl || location.origin;
+    layoutFeature.modal(
+      "发布 / 导出配置",
+      '<label class="field"><span>公开站点根地址</span><input id="public-base-url" value="' +
+        esc(base) +
+        '" placeholder="https://config.example.com"></label>' +
+        (pull
+          ? '<label class="field"><span>客户端拉取链接</span><input readonly value="' +
+            esc(pull) + '"></label><div class="row">' +
+            formsFeature.button("复制链接", "copy-subscription-url", "small") +
+            formsFeature.button("撤销链接", "revoke-pull-link", "small danger") + "</div>"
+          : ""),
+      formsFeature.button(pull ? "更新链接" : "发布拉取链接", "publish-config", "primary") +
+        formsFeature.button("生成基础模板", "export-template") +
+        formsFeature.button("下载完整配置", "export-full") +
+        formsFeature.button("加密备份项目", "export-encrypted"),
+      "config-export",
+    );
+  }
+
   async function handleAction(a, el, c, i) {
     switch (a) {
       case "begin-preview-edit":
         state.previewEditBaselineEdited = state.previewEdited;
         state.previewEditMode = true;
         layoutFeature.render();
+        requestAnimationFrame(() => $("#config-preview")?.focus({ preventScroll: true }));
         break;
       case "cancel-preview-edit":
         state.previewDraft = state.previewBaseline;
@@ -45,7 +68,6 @@ export function createPreviewActions({
         if (result.errors.length) {
           state.previewVerified = "";
           editorFeature.focusEditorError($("#config-preview"), result.errors);
-          sessionFeature.toast("配置检查失败，请修正后再保存。");
           break;
         }
         state.compileResult = { ...result, mode, client: key };
@@ -131,7 +153,6 @@ export function createPreviewActions({
           });
         if (result.errors.length) {
           editorFeature.focusEditorError(editor, result.errors);
-          sessionFeature.toast("配置检查失败，请修正后再保存。");
           break;
         }
         state.sectionDraft = editor?.value ?? state.sectionDraft;
@@ -191,7 +212,7 @@ export function createPreviewActions({
           "subscription-studio-link:" + state.project.client,
           published.url,
         );
-        layoutFeature.render();
+        openExportModal();
         sessionFeature.toast(
           token ? "订阅链接已更新。" : "已发布客户端拉取链接。",
         );
@@ -204,7 +225,7 @@ export function createPreviewActions({
         sessionStorage.removeItem(
           "subscription-studio-link:" + state.project.client,
         );
-        layoutFeature.render();
+        openExportModal();
         sessionFeature.toast("订阅链接已撤销。");
         break;
       }
@@ -214,14 +235,7 @@ export function createPreviewActions({
         sessionFeature.toast("订阅链接已复制。");
         break;
       case "export-open":
-        layoutFeature.modal(
-          "发布或导出配置",
-          "<p>发布后客户端可通过固定链接拉取配置。更新时沿用同一链接，撤销后客户端无法继续读取。</p>",
-          formsFeature.button("发布拉取链接", "publish-config", "primary") +
-            formsFeature.button("生成基础模板", "export-template") +
-            formsFeature.button("下载完整配置", "export-full") +
-            formsFeature.button("加密备份项目", "export-encrypted"),
-        );
+        openExportModal();
         break;
       case "export-template":
       case "export-full": {

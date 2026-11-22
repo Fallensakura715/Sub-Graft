@@ -76,12 +76,11 @@ export function createSubscriptionsActions({
               "node-import",
               'id="node-source" placeholder="粘贴当前客户端原生配置或节点列表"',
               14,
-            ) +
-              '<div class="row">' +
-              formsFeature.button("选择文件", "node-file") +
-              "</div>",
-            formsFeature.button("取消", "close-modal") +
+            ),
+            formsFeature.button("选择文件", "node-file") +
+              formsFeature.button("取消", "close-modal") +
               formsFeature.button("解析并导入", "parse-nodes", "primary"),
+            "node-import",
           );
         }
         break;

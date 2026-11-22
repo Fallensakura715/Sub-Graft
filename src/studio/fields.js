@@ -16,12 +16,7 @@ export function createFields({
     const el = event.target;
     if (app.input(event)) return;
     if (el.matches("[data-code-editor]")) {
-      editorFeature.updateEditorGutter(el);
-      const completionMenu = el
-        .closest(".code-editor-wrap")
-        ?.querySelector("[data-editor-completions]");
-      if (completionMenu && !completionMenu.hidden)
-        editorFeature.openEditorCompletions(el);
+      editorFeature.handleEditorInput(el, event);
       if (el.dataset.editorScope === "preview") {
         state.previewDraft = el.value;
         state.previewEdited = true;

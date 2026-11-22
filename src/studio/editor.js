@@ -1,140 +1,50 @@
 import { $ } from "./helpers.js";
+import { editorCompletion } from "./editor-completion.js";
 
-const completionFields = {
-  root: [
-    "log",
-    "dns",
-    "ntp",
-    "certificate",
-    "tls",
-    "inbounds",
-    "outbounds",
-    "route",
-    "experimental",
-  ],
-  "node-import": [
-    "type",
-    "tag",
-    "name",
-    "server",
-    "server_port",
-    "port",
-    "method",
-    "password",
-    "uuid",
-    "tls",
-    "transport",
-    "network",
-    "alterId",
-    "cipher",
-  ],
-  dns: [
-    "servers",
-    "rules",
-    "final",
-    "strategy",
-    "independent_cache",
-    "reverse_mapping",
-    "disable_expire",
-    "fakeip",
-  ],
-  route: [
-    "rules",
-    "rule_set",
-    "final",
-    "auto_detect_interface",
-    "default_domain_resolver",
-    "rule_set_download_detour",
-  ],
-  rules: [
-    "domain",
-    "domain_suffix",
-    "domain_keyword",
-    "ip_cidr",
-    "port",
-    "network",
-    "protocol",
-    "rule_set",
-    "action",
-    "outbound",
-    "server",
-    "invert",
-  ],
-  inbounds: [
-    "type",
-    "tag",
-    "listen",
-    "listen_port",
-    "address",
-    "auto_route",
-    "strict_route",
-    "stack",
-    "mtu",
-    "sniff",
-    "sniff_override_destination",
-    "tls",
-  ],
-  outbounds: [
-    "type",
-    "tag",
-    "server",
-    "server_port",
-    "detour",
-    "domain_resolver",
-    "bind_interface",
-    "bind_address",
-    "tls",
-    "interrupt_exist_connections",
-  ],
-};
+const indentUnit = "  ";
+const brackets = { "{": "}", "[": "]", "(": ")" };
+const pairs = { ...brackets, '"': '"' };
+const lineStartAt = (text, position) => position ? text.lastIndexOf("\n", position - 1) + 1 : 0;
 
-function editorContext(text, position) {
-  const stack = [];
-  let pendingKey = null;
-  for (let index = 0; index < position; index++) {
-    const character = text[index];
-    if (character === '"') {
-      let end = index + 1;
-      let escaped = false;
-      for (; end < position; end++) {
-        if (escaped) escaped = false;
-        else if (text[end] === "\\") escaped = true;
-        else if (text[end] === '"') break;
-      }
-      if (end < position) {
-        let next = end + 1;
-        while (/\s/.test(text[next] || "") && next < position) next++;
-        pendingKey = text[next] === ":" ? text.slice(index + 1, end) : null;
-        index = end;
-        continue;
-      }
-    }
-    if (character === "{" || character === "[") {
-      stack.push(pendingKey);
-      pendingKey = null;
-    } else if (character === "}" || character === "]") {
-      stack.pop();
-      pendingKey = null;
-    } else if (character === ",") pendingKey = null;
-    else if (!/\s|:/.test(character)) pendingKey = null;
+function newlineEdit(text, start, end, format) {
+  const lineStart = lineStartAt(text, start);
+  const before = text.slice(lineStart, start);
+  const after = /^[ \t]*([}\])])/.exec(text.slice(end));
+  const indent = /^[ \t]*/.exec(before)[0];
+  const content = before.slice(indent.length);
+  const yamlList = format === "yaml" && /^-[ \t]+/.exec(content);
+  if (yamlList && content.trim() === "-") {
+    const previousIndent = indent.replace(/(?: {1,2}|\t)$/, "");
+    return { start: lineStart, end, text: previousIndent };
   }
-  return stack.filter(Boolean).at(-1) || "root";
+  const significant = (format === "yaml" ? content.replace(/[ \t]+#.*$/, "") : content).trimEnd();
+  const close = format !== "conf" && brackets[significant.at(-1)];
+  const yamlBlock = format === "yaml" && /^[^#]*:(?:[ \t]+[|>][+-]?)?$/.test(significant);
+  let nextIndent = indent;
+  if (close || yamlBlock || (yamlList && /^-\s+[\w-]+:/.test(content))) nextIndent += indentUnit;
+  if (yamlList && yamlBlock) nextIndent += " ".repeat(yamlList[0].length);
+  if (yamlList && nextIndent === indent) nextIndent += "- ";
+  const newline = "\n" + nextIndent;
+  return close && after?.[1] === close
+    ? { start, end: end + after[0].length - 1, text: newline + "\n" + indent, cursor: start + newline.length }
+    : { start, end, text: newline };
 }
 
-function editorCompletionRange(editor) {
-  const text = editor.value;
-  const position = editor.selectionStart;
-  const before = text.slice(0, position);
-  const boundary = Math.max(before.lastIndexOf("{"), before.lastIndexOf(","));
-  const segment = before.slice(boundary + 1);
-  const spaces = segment.match(/^\s*/)[0].length;
-  const key = segment.slice(spaces);
-  if (key.includes(":")) return null;
-  if (key.startsWith('"'))
-    return { start: boundary + 1 + spaces, end: position, quoted: true };
-  if (/^[\w-]*$/.test(key))
-    return { start: boundary + 1 + spaces, end: position, quoted: false };
-  return null;
+function indentationEdit(text, start, end, outdent) {
+  const first = lineStartAt(text, start);
+  if (start === end && !outdent) {
+    const column = text.slice(first, start).replace(/\t/g, indentUnit).length;
+    return { start, end, text: " ".repeat(indentUnit.length - column % indentUnit.length) };
+  }
+  const last = lineStartAt(text, end > start ? end - 1 : end);
+  const lineEnd = text.indexOf("\n", last);
+  const blockEnd = lineEnd < 0 ? text.length : lineEnd;
+  const lines = text.slice(first, blockEnd).split("\n");
+  const changes = lines.map(line => outdent ? -(/^(?: {1,2}|\t)/.exec(line)?.[0].length || 0) : indentUnit.length);
+  const updated = lines.map((line, i) => outdent ? line.slice(-changes[i]) : indentUnit + line);
+  const cursor = Math.max(first, start + changes[0]);
+  const selectionEnd = end === start ? cursor : Math.max(cursor, end + changes.reduce((sum, change) => sum + change, 0));
+  return { start: first, end: blockEnd, text: updated.join("\n"), cursor, selectionEnd };
 }
 
 function editorDiagnostic(message, text) {
@@ -195,6 +105,8 @@ export function createEditorTools({
   setPreviewVerified,
 }) {
   const validationTimers = new WeakMap();
+  const editingCommand = new WeakSet();
+  const completionCanvas = document.createElement("canvas").getContext("2d");
 
   function updateEditorGutter(editor) {
     const gutter = editor
@@ -221,43 +133,39 @@ export function createEditorTools({
 
   function setEditorDiagnostics(editor, errors, success = "格式有效") {
     const wrapper = editor.closest(".code-editor-wrap");
-    const list = wrapper?.querySelector("[data-editor-diagnostics]");
     const status = wrapper?.querySelector("[data-editor-status]");
+    const jump = wrapper?.querySelector('[data-action="focus-editor-diagnostic"]');
+    const invalid = errors.length > 0;
     editor.editorDiagnostics = errors.map((message) =>
       editorDiagnostic(message, editor.value),
     );
-    editor.setAttribute("aria-invalid", String(errors.length > 0));
-    if (status)
-      status.textContent = errors.length
-        ? editor.editorDiagnostics[0].message
-        : success;
-    if (list) {
-      list.innerHTML = editor.editorDiagnostics
-        .map(
-          (item) =>
-            '<button type="button" class="editor-diagnostic" data-action="focus-editor-diagnostic" data-offset="' +
-            item.offset +
-            '"><b>' +
-            (item.line
-              ? "第 " +
-                item.line +
-                " 行" +
-                (item.column ? " · 第 " + item.column + " 列" : "")
-              : "格式错误") +
-            "</b><span>" +
-            esc(item.message) +
-            "</span></button>",
-        )
-        .join("");
-      list.hidden = errors.length === 0;
+    editor.setAttribute("aria-invalid", String(invalid));
+    editor.editorDiagnosticIndex = 0;
+    if (status) {
+      status.dataset.state = invalid ? "invalid" : "valid";
+      status.textContent = diagnosticStatus(editor) || success;
+      status.title = errors.join("\n");
+    }
+    if (jump) {
+      jump.hidden = !editor.editorDiagnostics.some(item => item.line);
+      jump.title = errors.length > 1 ? "定位下一处错误" : "定位错误";
     }
     updateEditorGutter(editor);
   }
 
-  function focusEditorError(editor, errors) {
-    if (!editor) return;
-    setEditorDiagnostics(editor, errors);
-    const diagnostic = editor.editorDiagnostics[0];
+  function diagnosticStatus(editor) {
+    const item = editor.editorDiagnostics?.[editor.editorDiagnosticIndex];
+    if (!item) return "";
+    const count = editor.editorDiagnostics.length;
+    const position = item.line ? "第 " + item.line + " 行" + (item.column ? " · 第 " + item.column + " 列" : "") + "  " : "";
+    return (count > 1 ? (editor.editorDiagnosticIndex + 1) + "/" + count + "  " : "") + position + item.message;
+  }
+
+  function jumpToEditorDiagnostic(editor, next = true) {
+    if (!editor?.editorDiagnostics?.length) return;
+    const diagnostic = editor.editorDiagnostics[editor.editorDiagnosticIndex];
+    const status = editor.closest(".code-editor-wrap")?.querySelector("[data-editor-status]");
+    if (status) status.textContent = diagnosticStatus(editor);
     editor.closest(".code-editor-wrap")?.scrollIntoView({ block: "start" });
     editor.focus({ preventScroll: true });
     if (diagnostic?.offset !== undefined) {
@@ -265,43 +173,74 @@ export function createEditorTools({
       const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 22;
       editor.scrollTop = Math.max(0, (diagnostic.line - 2) * lineHeight);
       const surface = editor.closest(".editor-surface");
-      if (surface)
+      if (surface && getComputedStyle(surface).overflowY === "auto")
         surface.scrollTop = Math.max(0, (diagnostic.line - 2) * lineHeight);
     }
+    if (next) editor.editorDiagnosticIndex = (editor.editorDiagnosticIndex + 1) % editor.editorDiagnostics.length;
   }
 
-  function openEditorCompletions(editor) {
-    const menu = editor
-      .closest(".code-editor-wrap")
-      ?.querySelector("[data-editor-completions]");
-    if (!menu || editor.readOnly || editor.dataset.format !== "json") return;
-    const range = editorCompletionRange(editor);
-    if (!range) {
+  function focusEditorError(editor, errors) {
+    if (!editor) return;
+    clearTimeout(validationTimers.get(editor));
+    validationTimers.delete(editor);
+    setEditorDiagnostics(editor, errors);
+    jumpToEditorDiagnostic(editor, false);
+  }
+
+  const completionMenu = editor => editor.closest(".editor-surface")?.querySelector("[data-editor-completions]");
+
+  function completionCandidates(editor) {
+    if (editor.readOnly || editor.selectionStart !== editor.selectionEnd) return {};
+    const range = editorCompletion(editor.value, editor.selectionStart, {
+      format: editor.dataset.format,
+      scope: editor.dataset.editorScope,
+      client: getProject().project.client,
+      section: editor.dataset.editorScope === "section-preview" ? getSection() : undefined,
+    });
+    const prefix = range?.prefix.toLowerCase();
+    const fields = typeof range?.fields === "string" ? range.fields.split(" ") : range?.fields;
+    return {
+      range,
+      items: fields?.filter(name => name.toLowerCase().startsWith(prefix)) || [],
+    };
+  }
+
+  function positionCompletions(editor, menu) {
+    const surface = menu.parentElement;
+    const surfaceRect = surface.getBoundingClientRect();
+    const editorRect = editor.getBoundingClientRect();
+    const style = getComputedStyle(editor);
+    const start = lineStartAt(editor.value, editor.selectionStart);
+    const line = editor.value.slice(0, start).split("\n").length - 1;
+    const lineHeight = parseFloat(style.lineHeight) || 20;
+    completionCanvas.font = style.fontSize + " " + style.fontFamily;
+    const column = editor.value.slice(start, editor.selectionStart).replace(/\t/g, indentUnit);
+    const x = editorRect.left - surfaceRect.left + surface.scrollLeft;
+    const y = editorRect.top - surfaceRect.top + surface.scrollTop;
+    const left = x + parseFloat(style.paddingLeft) + completionCanvas.measureText(column).width - editor.scrollLeft;
+    const top = y + parseFloat(style.paddingTop) + line * lineHeight - editor.scrollTop;
+    const bottom = Math.min(surface.clientHeight + surface.scrollTop, y + editor.clientHeight);
+    menu.style.maxHeight = "";
+    const spaceBelow = bottom - top - lineHeight;
+    const spaceAbove = top - surface.scrollTop;
+    const above = menu.offsetHeight > spaceBelow && spaceAbove > spaceBelow;
+    menu.style.maxHeight = Math.max(0, Math.min(220, above ? spaceAbove : spaceBelow)) + "px";
+    menu.style.left = Math.max(surface.scrollLeft, Math.min(left, surface.scrollLeft + surface.clientWidth - menu.offsetWidth)) + "px";
+    menu.style.top = (above ? top - menu.offsetHeight : top + lineHeight) + "px";
+  }
+
+  function openEditorCompletions(editor, manual = false) {
+    const menu = completionMenu(editor);
+    if (!menu) return;
+    const { range, items } = completionCandidates(editor);
+    if (!items.length || (!manual && !range.prefix && menu.hidden)) {
       menu.hidden = true;
       return;
     }
-    const scope = editor.dataset.editorScope;
-    const context =
-      scope === "node-import"
-        ? "node-import"
-        : scope === "dns-rule" || scope === "rule"
-          ? "rules"
-          : editorContext(editor.value, editor.selectionStart);
-    const fields =
-      completionFields[context] ||
-      (context === "experimental"
-        ? ["cache_file", "clash_api", "v2ray_api", "debug"]
-        : completionFields.root);
-    const partial = editor.value
-      .slice(range.start + (range.quoted ? 1 : 0), range.end)
-      .toLowerCase();
-    const menuItems = fields.filter((name) =>
-      name.toLowerCase().startsWith(partial),
-    );
-    menu.innerHTML = menuItems
+    menu.innerHTML = items
       .map(
         (name, index) =>
-          '<button type="button" class="completion-option" role="option" aria-selected="' +
+          '<button type="button" tabindex="-1" class="completion-option" role="option" aria-selected="' +
           !index +
           '" data-action="insert-field-completion" data-field="' +
           esc(name) +
@@ -310,29 +249,50 @@ export function createEditorTools({
           "</button>",
       )
       .join("");
-    menu.hidden = !menuItems.length;
+    menu.hidden = false;
     editor.dataset.completionIndex = "0";
+    positionCompletions(editor, menu);
   }
 
   function insertFieldCompletion(editor, name) {
-    const range = editorCompletionRange(editor);
-    if (!range) return;
-    let end = range.end;
-    if (range.quoted && editor.value[end] === '"') end++;
-    const insertion =
-      range.quoted || editor.dataset.format === "json"
-        ? '"' + name + '": '
-        : name + ": ";
-    editor
-      .closest(".code-editor-wrap")
-      .querySelector("[data-editor-completions]").hidden = true;
-    editor.focus();
-    editor.setRangeText(insertion, range.start, end, "end");
-    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    const { range, items } = completionCandidates(editor);
+    if (!items.includes(name)) return;
+    const menu = completionMenu(editor);
+    if (menu) menu.hidden = true;
+    replaceEditorText(editor, { ...range, text: range.insert(name) });
+  }
+
+  function replaceEditorText(editor, { start, end, text, cursor, selectionEnd = cursor }) {
+    if (editor.value.slice(start, end) === text) return;
+    editor.focus({ preventScroll: true });
+    editor.setSelectionRange(start, end);
+    editingCommand.add(editor);
+    try {
+      // Preserve the textarea's native undo history where supported.
+      if (!document.execCommand(text ? "insertText" : "delete", false, text)) {
+        editor.setRangeText(text, start, end, "end");
+        editor.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      if (cursor !== undefined) editor.setSelectionRange(cursor, selectionEnd);
+    } finally {
+      editingCommand.delete(editor);
+    }
+  }
+
+  function handleEditorInput(editor, event) {
+    editor.editorDiagnostics = [];
+    updateEditorGutter(editor);
+    if (editingCommand.has(editor) || event.isComposing) return;
+    if (["insertText", "insertCompositionText", "deleteContentBackward", "deleteContentForward"].includes(event.inputType)) {
+      openEditorCompletions(editor);
+    } else {
+      const menu = completionMenu(editor);
+      if (menu) menu.hidden = true;
+    }
   }
 
   function checkEditor(editor, { compilePreview = false } = {}) {
-    if (!editor) return;
+    if (!editor || editor.readOnly) return;
     const { project } = getProject();
     const scope = editor.dataset.editorScope;
     const status = editor
@@ -340,9 +300,17 @@ export function createEditorTools({
       ?.querySelector("[data-editor-status]");
     const text = editor.value;
     clearTimeout(validationTimers.get(editor));
-    if (status) status.textContent = "检查中…";
+    const jump = editor.closest(".code-editor-wrap")?.querySelector('[data-action="focus-editor-diagnostic"]');
+    editor.removeAttribute("aria-invalid");
+    if (jump) jump.hidden = true;
+    if (status) {
+      status.dataset.state = "pending";
+      status.textContent = "检查中…";
+      status.removeAttribute("title");
+    }
     const timer = setTimeout(async () => {
-      if (!editor.isConnected || editor.value !== text) return;
+      const current = () => editor.isConnected && editor.value === text && validationTimers.get(editor) === timer;
+      if (!current()) return;
       try {
         if (compilePreview && scope === "preview") {
           const result = await api("/api/compile", {
@@ -351,7 +319,7 @@ export function createEditorTools({
             mode: getCompileMode() || "template",
             configText: text,
           });
-          if (editor.value !== text || !editor.isConnected) return;
+          if (!current()) return;
           setPreviewVerified(result.errors.length ? "" : text);
           setEditorDiagnostics(editor, result.errors, "配置有效");
         } else {
@@ -361,11 +329,11 @@ export function createEditorTools({
             text,
             ...(scope === "section-preview" ? { section: getSection() } : {}),
           });
-          if (editor.value !== text || !editor.isConnected) return;
+          if (!current()) return;
           setEditorDiagnostics(editor, result.errors);
         }
       } catch (error) {
-        if (editor.isConnected && editor.value === text)
+        if (current())
           setEditorDiagnostics(editor, [error.message]);
       }
     }, 280);
@@ -376,7 +344,19 @@ export function createEditorTools({
     document.querySelectorAll("[data-code-editor]").forEach((editor) => {
       if (editor.dataset.editorBound) return;
       editor.dataset.editorBound = "true";
-      editor.addEventListener("scroll", () => updateEditorGutter(editor));
+      const gutter = editor.closest(".editor-surface")?.querySelector("[data-editor-gutter]");
+      if (gutter) editor.addEventListener("scroll", () => {
+        gutter.scrollTop = editor.scrollTop;
+      });
+      const menu = completionMenu(editor);
+      if (menu) {
+        menu.addEventListener("mousedown", event => event.preventDefault());
+        editor.addEventListener("blur", () => { menu.hidden = true; });
+        editor.addEventListener("pointerdown", () => { menu.hidden = true; });
+        editor.addEventListener("scroll", () => {
+          if (!menu.hidden) positionCompletions(editor, menu);
+        });
+      }
       if (!editor.readOnly)
         checkEditor(editor, {
           compilePreview: editor.dataset.editorScope === "preview",
@@ -386,16 +366,15 @@ export function createEditorTools({
 
   function handleEditorKeydown(event) {
     const editor = event.target;
-    if (!editor.matches("[data-code-editor]")) return;
-    const menu = editor
-      .closest(".code-editor-wrap")
-      ?.querySelector("[data-editor-completions]");
-    if (event.ctrlKey && event.code === "Space") {
+    if (!editor.matches("[data-code-editor]") || editor.readOnly || event.isComposing || event.defaultPrevented) return;
+    const menu = completionMenu(editor);
+    if (event.ctrlKey && !event.altKey && event.code === "Space") {
       event.preventDefault();
-      openEditorCompletions(editor);
+      openEditorCompletions(editor, true);
       return;
     }
-    if (!menu?.hidden) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (menu && !menu.hidden) {
       const items = [...menu.querySelectorAll("[data-field]")];
       let index = Number(editor.dataset.completionIndex || 0);
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -407,77 +386,73 @@ export function createEditorTools({
         items.forEach((item, position) =>
           item.setAttribute("aria-selected", position === index),
         );
+        const selected = items[index];
+        if (selected.offsetTop < menu.scrollTop) menu.scrollTop = selected.offsetTop;
+        else if (selected.offsetTop + selected.offsetHeight > menu.scrollTop + menu.clientHeight)
+          menu.scrollTop = selected.offsetTop + selected.offsetHeight - menu.clientHeight;
         return;
       }
-      if (event.key === "Enter" && items.length) {
+      if (!event.shiftKey && ["Enter", "Tab"].includes(event.key) && items[index]) {
         event.preventDefault();
         insertFieldCompletion(editor, items[index].dataset.field);
         return;
       }
       if (event.key === "Escape") {
+        event.preventDefault();
         menu.hidden = true;
         return;
       }
+      if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(event.key)) menu.hidden = true;
     }
-    const pairs = { "{": "}", "[": "]", "(": ")", '"': '"' };
-    const close = pairs[event.key];
-    if (
-      editor.readOnly ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey ||
-      event.isComposing
-    )
+    const { value, selectionStart: start, selectionEnd: end } = editor;
+    const { key } = event;
+    if (key === "Tab" || key === "Enter") {
+      event.preventDefault();
+      if (menu) menu.hidden = true;
+      replaceEditorText(editor, key === "Tab"
+        ? indentationEdit(value, start, end, event.shiftKey)
+        : newlineEdit(value, start, end, editor.dataset.format));
       return;
-    const start = editor.selectionStart;
-    const end = editor.selectionEnd;
+    }
+    const previous = value[start - 1];
+    const next = value[start];
     if (
-      event.key === "Backspace" &&
+      key === "Backspace" &&
       start === end &&
-      pairs[editor.value[start - 1]] &&
-      pairs[editor.value[start - 1]] === editor.value[start]
+      pairs[previous] && pairs[previous] === next
     ) {
       event.preventDefault();
-      editor.setRangeText("", start - 1, start + 1, "end");
-      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      if (menu) menu.hidden = true;
+      replaceEditorText(editor, { start: start - 1, end: start + 1, text: "" });
       return;
     }
-    if (event.key === "Tab") {
-      event.preventDefault();
-      editor.setRangeText("  ", start, end, "end");
-      editor.dispatchEvent(new Event("input", { bubbles: true }));
-      return;
+    if (key === "Backspace" && start === end) {
+      const indent = value.slice(lineStartAt(value, start), start);
+      if (/^ +$/.test(indent)) {
+        event.preventDefault();
+        replaceEditorText(editor, { start: start - (indent.length % indentUnit.length || indentUnit.length), end, text: "" });
+        return;
+      }
     }
-    if (
-      ["}", "]", ")"].includes(event.key) &&
-      editor.value[start] === event.key &&
-      start === end
-    ) {
+    const escapedQuote = key === '"' && /(?<!\\)(?:\\\\)*\\$/.test(value.slice(lineStartAt(value, start), start));
+    if (escapedQuote) return;
+    if (['}', ']', ')', '"'].includes(key) && next === key && start === end) {
       event.preventDefault();
+      if (menu) menu.hidden = true;
       editor.setSelectionRange(start + 1, start + 1);
       return;
     }
-    if (event.key === '"' && editor.value[start] === '"' && start === end) {
-      event.preventDefault();
-      editor.setSelectionRange(start + 1, start + 1);
-      openEditorCompletions(editor);
-      return;
-    }
-    if (!close) return;
+    const close = pairs[key];
+    if (!close || (start === end && next && !/[\s}\])",:]/.test(next))) return;
     event.preventDefault();
-    const selected = editor.value.slice(start, end);
-    editor.setRangeText(event.key + selected + close, start, end, "end");
-    if (start === end) editor.setSelectionRange(start + 1, start + 1);
-    else editor.setSelectionRange(start + 1, end + 1);
-    editor.dispatchEvent(new Event("input", { bubbles: true }));
-    if (event.key === "{" || event.key === '"') openEditorCompletions(editor);
+    replaceEditorText(editor, { start, end, text: key + value.slice(start, end) + close, cursor: start + 1, selectionEnd: end + 1 });
+    if (key === '"' || (key === "[" && editor.dataset.format === "conf")) openEditorCompletions(editor, true);
   }
 
   return {
-    updateEditorGutter,
-    setEditorDiagnostics,
     focusEditorError,
-    openEditorCompletions,
+    jumpToEditorDiagnostic,
+    handleEditorInput,
     insertFieldCompletion,
     bindCodeEditors,
     checkEditor,

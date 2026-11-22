@@ -163,10 +163,6 @@ input:not([type=checkbox]):focus,textarea:focus,input:not([type=checkbox]):focus
 .code-editor-wrap textarea.preview-editor[readonly]{cursor:default}
 .editor-actions{display:flex;align-items:center;gap:9px;min-height:30px;padding:4px 9px;border-top:1px solid var(--line);background:#fbfcfe}
 .editor-status{flex:1;min-width:0;overflow:hidden;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
-.editor-diagnostics{border-top:1px solid #f0d8da;background:#fff7f7}
-.editor-diagnostic{display:flex;width:100%;justify-content:flex-start;gap:12px;border:0;border-radius:0;padding:5px 10px;background:transparent;color:#a5303b;text-align:left;font:12px/1.5 Consolas,'Microsoft YaHei',monospace;white-space:normal}
-.editor-diagnostic:hover{background:#ffeded}
-.editor-diagnostic b{flex:none;font-weight:600}
 .editor-completions{position:absolute;z-index:4;left:45px;top:42px;display:flex;flex-direction:column;min-width:190px;max-width:min(340px,calc(100% - 54px));max-height:220px;overflow:auto;border:1px solid #cfdcea;border-radius:5px;background:#fff;box-shadow:0 8px 24px #203d6326}
 .editor-completions[hidden]{display:none}
 .completion-option{justify-content:flex-start;width:100%;min-height:27px;padding:4px 9px;border:0;border-radius:0;background:#fff;font:12px/1.5 Consolas,monospace}

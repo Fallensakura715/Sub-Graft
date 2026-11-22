@@ -16,6 +16,12 @@ export function createApp({ state, forms, layout, session, repository, actions, 
   let lastRoute = "", lastAppView = "convert", generatedUrl = "", linkTimer, linkSequence = 0, linkPending = false, linkError = "", linkFingerprint = "";
   const backendDefault = () => forms.cfg().backendDefault ?? !forms.cfg().templateId;
   const urlValue = () => { try { return backendDefault() ? buildBackendLink(state.project) : generatedUrl; } catch { return ""; } };
+  const linkPlaceholder = () => {
+    if (linkError) return linkError;
+    return state.project.subscriptions.some(s => s.url) || forms.cfg().nodes.length
+      ? ""
+      : "添加订阅后，链接会显示在这里";
+  };
   const close = () => $("#modal").close();
   const footer = (label, action, attrs = "") => button("取消", "close-modal") + button(label, action, "primary", attrs);
   const clientOptions = selected => forms.options(Object.entries(CLIENTS).map(([id, c]) => [id, c.name]), selected);
@@ -40,11 +46,34 @@ export function createApp({ state, forms, layout, session, repository, actions, 
     };
     return `${mode === "select" ? button("<span>后端默认</span>" + (backendDefault() ? icon("check") : ""), "backend-default", "menu-option", `role="menuitemradio" aria-checked="${backendDefault()}"`) + '<hr>' : ""}<div class="menu-label">内置模板</div>${templatesFor(state.project.client).map(t => option(t.id, t.name)).join("")}${custom.length ? `<div class="menu-label">我的模板</div>${custom.map(t => option(t.id, t.name)).join("")}` : ""}${mode === "select" ? `<hr>${button("新建空白模板", "new-blank-template", "menu-option", 'role="menuitem"')}${button("基于模板新建", "new-from-template", "menu-option", 'role="menuitem"')}` : ""}`;
   }
-  function sourceRow(s, i) {
+  function sourceCard(s, i) {
     const stats = sourceStats(s), count = s.nodeCounts?.[state.project.client];
     const { updated, expires } = sourceDates(s);
     const percent = stats.percent === null ? null : Math.floor(stats.percent);
-    return `<article class="source-row" data-motion-key="source:${esc(s.id)}"><div class="source-name"><strong>${esc(s.name)}</strong><div class="source-dates"><small>更新 ${esc(updated)}</small><small class="${stats.expiry === "已到期" ? "danger" : ""}">到期 ${esc(expires)}</small></div></div><div class="source-traffic"><svg class="traffic-ring" viewBox="0 0 44 44" role="img" aria-label="${percent === null ? "未知剩余流量" : `剩余流量 ${percent}%`}"><circle cx="22" cy="22" r="18"/>${percent === null ? "" : `<circle class="traffic-value" cx="22" cy="22" r="18" pathLength="100" stroke-dasharray="${percent} 100" transform="rotate(-90 22 22)"/>`}<text x="22" y="22" dy=".35em" text-anchor="middle" aria-hidden="true">${percent === null ? "–" : percent + "%"}</text></svg><div><strong>${esc(stats.traffic)}</strong><small>${count === undefined ? "节点数待更新" : count + " 个节点"}</small></div></div><div class="source-actions">${button(icon("edit"), "source-edit", "icon-button", `data-index="${i}" title="编辑订阅链接" aria-label="编辑 ${esc(s.name)}"`)}${button(icon("refresh"), "source-refresh", "icon-button", `data-index="${i}" title="更新订阅" aria-label="更新 ${esc(s.name)}"`)}<button class="icon-button dropdown-trigger" data-dropdown="source-menu-${i}" aria-haspopup="menu" aria-expanded="false" aria-label="更多订阅操作" title="更多操作">${icon("more")}</button><div id="source-menu-${i}" popover="auto" class="popover studio-dropdown" role="menu">${button("查看 / 编辑节点文件", "source-nodes", "menu-option", `data-index="${i}" role="menuitem"`)}${button("导出节点", "source-export", "menu-option", `data-index="${i}" role="menuitem"`)}${button(icon("trash") + "删除订阅", "source-delete", "menu-option danger", `data-index="${i}" role="menuitem"`)}</div></div></article>`;
+    return `<article class="source-card" data-motion-key="source:${esc(s.id)}">
+      <div class="source-card-head">
+        <h3 title="${esc(s.name)}">${esc(s.name)}</h3>
+        <div class="source-actions">
+          ${button(icon("edit"), "source-edit", "icon-button", `data-index="${i}" title="编辑订阅链接" aria-label="编辑 ${esc(s.name)}"`)}
+          ${button(icon("refresh"), "source-refresh", "icon-button", `data-index="${i}" title="更新订阅" aria-label="更新 ${esc(s.name)}"`)}
+          <button class="icon-button dropdown-trigger" data-dropdown="source-menu-${i}" aria-haspopup="menu" aria-expanded="false" aria-label="更多订阅操作" title="更多操作">${icon("more")}</button>
+          <div id="source-menu-${i}" popover="auto" class="popover studio-dropdown" role="menu">
+            ${button("查看 / 编辑节点文件", "source-nodes", "menu-option", `data-index="${i}" role="menuitem"`)}
+            ${button("导出节点", "source-export", "menu-option", `data-index="${i}" role="menuitem"`)}
+            ${button(icon("trash") + "删除订阅", "source-delete", "menu-option danger", `data-index="${i}" role="menuitem"`)}
+          </div>
+        </div>
+      </div>
+      <div class="source-traffic">
+        <svg class="traffic-ring" viewBox="0 0 44 44" role="img" aria-label="${percent === null ? "未知剩余流量" : `剩余流量 ${percent}%`}">
+          <circle cx="22" cy="22" r="18"/>
+          ${percent === null ? "" : `<circle class="traffic-value" cx="22" cy="22" r="18" pathLength="100" stroke-dasharray="${percent} 100" transform="rotate(-90 22 22)"/>`}
+          <text x="22" y="22" dy=".35em" text-anchor="middle" aria-hidden="true">${percent === null ? "–" : percent + "%"}</text>
+        </svg>
+        <div><strong>${esc(stats.traffic)}</strong><small>${count === undefined ? "节点数待更新" : count + " 个节点"}</small></div>
+      </div>
+      <div class="source-dates"><small>更新 ${esc(updated)}</small><small class="${stats.expiry === "已到期" ? "danger" : ""}">到期 ${esc(expires)}</small></div>
+    </article>`;
   }
   function convertView() {
     const c = forms.cfg(), url = urlValue(), sources = state.project.subscriptions;
@@ -59,10 +88,14 @@ export function createApp({ state, forms, layout, session, repository, actions, 
       "choose-backend", "menu-option", `data-url="${esc(b.url)}" role="menuitemradio" aria-checked="${b.url === state.project.backend}"`,
     )).join("");
     return `<h1 class="visually-hidden">订阅转换</h1>
-      <section class="source-section ${sources.length ? "" : "is-empty"}" aria-label="订阅源">
-        ${sources.length ? `<div class="section-heading"><h2>订阅源 <span class="count-pill">${sources.length}</span></h2><div class="row">${button(icon("refresh") + "全部更新", "source-refresh-all", "ghost small")}${button(icon("plus") + "添加订阅", "source-add", "small")}</div></div>
-        <div class="source-list">${sources.map(sourceRow).join("")}</div>
-        <div class="source-bottom"><span>${c.nodes.length} 个可用节点</span>${button(icon("code") + "节点文件", "all-nodes", "text-button")}${button("导入节点", "import-nodes", "text-button")}</div>` : `<div class="source-empty-well">${button(icon("plus") + "添加订阅", "source-add", "primary empty-source-action")}</div>`}
+      <section class="source-section" aria-labelledby="source-heading">
+        <div class="section-heading"><h2 id="source-heading">订阅源 <span class="count-pill">${sources.length}</span></h2>
+          ${sources.length ? `<div class="row">${button(icon("refresh") + "全部更新", "source-refresh-all", "ghost small")}${button(icon("plus") + "添加订阅", "source-add", "small")}</div>` : ""}
+        </div>
+        <div class="source-list ${sources.length ? "source-grid" : "source-empty-well"}">
+          ${sources.length ? sources.map(sourceCard).join("") : button(icon("plus") + "添加订阅", "source-add", "primary empty-source-action")}
+        </div>
+        <div class="source-bottom"><span>${c.nodes.length} 个可用节点</span>${button(icon("code") + "节点文件", "all-nodes", "text-button")}${button("导入节点", "import-nodes", "text-button")}</div>
       </section>
       <div class="conversion-dock">
         <section class="client-section"><div class="section-heading"><h2>目标客户端</h2></div><div class="client-choices" role="group" aria-label="目标客户端">${Object.entries(CLIENTS).map(([id, option]) => `<button class="client-choice ${client === id ? "selected" : ""}" data-action="switch-client" data-client="${id}" aria-pressed="${client === id}">${clientIcon(id)}<span>${option.name}</span></button>`).join("")}</div></section>
@@ -73,11 +106,9 @@ export function createApp({ state, forms, layout, session, repository, actions, 
             ${selector("template", "layers", "配置模板", templateName)}
             <div id="template-options" popover="auto" class="popover studio-dropdown" role="menu">${templateMenu()}<hr>${button("管理模板", "manage-templates", "menu-option", 'role="menuitem"')}</div>
             ${button(icon("edit") + "<span>编辑配置</span>", "edit-config", "conversion-tool")}
-            ${sources.length ? "" : `<button type="button" class="conversion-tool icon-button dropdown-trigger" data-dropdown="node-options" aria-label="节点操作" title="节点操作" aria-haspopup="menu" aria-expanded="false">${icon("more")}</button><div id="node-options" popover="auto" class="popover studio-dropdown" role="menu">${button("节点文件", "all-nodes", "menu-option", 'role="menuitem"')}${button("导入节点", "import-nodes", "menu-option", 'role="menuitem"')}</div>`}
           </div>
-          <span id="conversion-status" role="status">${esc(linkError || (linkPending ? "正在更新链接…" : ""))}</span>
         </section>
-        <section class="generated-section"><div class="generated-heading"><h2>${icon("link")}生成的订阅链接</h2></div><div class="generated-controls"><input id="generated-link" type="text" readonly aria-label="生成的订阅链接" value="${esc(url)}" placeholder="${linkPending ? "正在生成链接…" : "添加订阅后生成链接"}"><div class="link-actions">${button(icon("copy") + "复制", "link-copy", "", disabled)}${button(icon("qr"), "link-qr", "icon-button", `title="二维码" aria-label="显示订阅二维码" ${disabled}`)}${button(icon("eye"), "link-preview", "icon-button", `title="预览配置" aria-label="预览配置" ${sources.some(s => s.url) || c.nodes.length ? "" : "disabled"}`)}${button(`导入 ${CLIENTS[client].name}${icon("external")}`, "link-import", "primary import-button", disabled)}</div></div></section>
+        <section class="generated-section"><div class="generated-heading"><h2>${icon("link")}生成的订阅链接</h2></div><div class="generated-controls"><input id="generated-link" type="text" readonly aria-label="生成的订阅链接" value="${esc(url)}" placeholder="${esc(linkPlaceholder())}" title="${esc(linkError)}" aria-invalid="${Boolean(linkError)}"><div class="link-actions">${button(icon("copy") + "复制", "link-copy", "", disabled)}${button(icon("qr"), "link-qr", "icon-button", `title="二维码" aria-label="显示订阅二维码" ${disabled}`)}${button(icon("eye"), "link-preview", "icon-button", `title="预览配置" aria-label="预览配置" ${sources.some(s => s.url) || c.nodes.length ? "" : "disabled"}`)}${button(`导入 ${CLIENTS[client].name}${icon("external")}`, "link-import", "primary import-button", disabled)}</div></div></section>
       </div>`;
   }
   function settingsView() {
@@ -147,9 +178,13 @@ export function createApp({ state, forms, layout, session, repository, actions, 
   }
   function refreshLinkDom() {
     const url = urlValue(), input = $("#generated-link");
-    if (input) { input.value = url; input.placeholder = linkError || (linkPending ? "正在生成链接…" : "添加订阅后，链接会显示在这里"); }
+    if (input) {
+      input.value = url;
+      input.placeholder = linkPlaceholder();
+      input.title = linkError;
+      input.setAttribute("aria-invalid", String(Boolean(linkError)));
+    }
     for (const action of ["link-copy", "link-qr", "link-import"]) document.querySelectorAll(`[data-action="${action}"]`).forEach(el => el.disabled = !url || linkPending);
-    const status = $("#conversion-status"); if (status) status.textContent = linkError || (linkPending ? "正在更新链接…" : "");
   }
   function updateLink() {
     clearTimeout(linkTimer); linkError = "";
@@ -268,7 +303,7 @@ export function createApp({ state, forms, layout, session, repository, actions, 
         try {
           const d = await session.api("/api/conversion-preview", { client: state.project.client, backend: state.project.backend, urls: state.project.subscriptions.map(s => s.url).filter(Boolean), config: clone(c), backendDefault: backendDefault() });
           if (d.errors?.length) throw Error(d.errors.join("；"));
-          layout.modal(CLIENTS[state.project.client].name + " · 配置预览", forms.codeEditor(d.text, CLIENTS[state.project.client].ext, "conversion-preview", 'id="conversion-preview" readonly', 18), button("关闭", "close-modal") + button("复制链接", "link-copy", "primary", urlValue() ? "" : "disabled"), "conversion-preview");
+          layout.modal(CLIENTS[state.project.client].name + " · 配置预览", forms.codeEditor(d.text, CLIENTS[state.project.client].ext, "conversion-preview", 'id="conversion-preview"', 18), button("关闭", "close-modal") + button("复制链接", "link-copy", "primary", urlValue() ? "" : "disabled"), "conversion-preview");
         } finally { el.disabled = false; } break;
       }
       default: return false;
