@@ -56,7 +56,7 @@ test('MITM category switches remove prepared rewrite and script entries by secti
 });
 
 test('client catalog exposes independent FakeIP and RealIP templates without Surge',()=>{
-  assert.deepEqual(Object.keys(CLIENTS),clients);
+  assert.deepEqual(Object.keys(CLIENTS),[...clients,'xray']);
   for(const client of clients)for(const mode of ['fakeip','realip']){
     const config=createPreset(client,mode);
     assert.equal(config.templateId,mode);

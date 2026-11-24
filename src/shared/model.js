@@ -4,6 +4,7 @@ export const CLIENTS = {
   loon: { name: "Loon", ext: "conf", mitm: true },
   quantumultx: { name: "Quantumult X", ext: "conf", mitm: true, ruleSetNames: true },
   shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true },
+  xray: { name: "Xray", ext: "json", mitm: false },
 };
 export const REPOS = [
   {
@@ -53,11 +54,14 @@ export const RULE_TYPES = {
   domain_suffix: "域名后缀",
   domain: "域名",
   domain_keyword: "域名关键词",
+  domain_regex: "域名正则",
+  geosite: "GeoSite 分类",
   ip_cidr: "IP CIDR",
   port: "端口",
   process_name: "进程名称",
   network: "网络类型",
   protocol: "协议",
+  inbound_tag: "入站标签",
   clash_mode: "客户端模式",
   geoip: "GeoIP 国家代码",
   user_agent: "User-Agent",
@@ -65,25 +69,93 @@ export const RULE_TYPES = {
   custom: "自定义配置",
 };
 const ruleFields = {
-  ruleset: "RULE-SET", domain: "DOMAIN", domain_suffix: "DOMAIN-SUFFIX",
-  domain_keyword: "DOMAIN-KEYWORD", ip_cidr: "IP-CIDR", port: "DST-PORT",
-  process_name: "PROCESS-NAME", network: "NETWORK", protocol: "PROTOCOL",
-  clash_mode: "MODE", geoip: "GEOIP", user_agent: "USER-AGENT", native: "native",
+  ruleset: "RULE-SET",
+  domain: "DOMAIN",
+  domain_suffix: "DOMAIN-SUFFIX",
+  domain_keyword: "DOMAIN-KEYWORD",
+  domain_regex: "DOMAIN-REGEX",
+  geosite: "GEOSITE",
+  ip_cidr: "IP-CIDR",
+  port: "DST-PORT",
+  process_name: "PROCESS-NAME",
+  network: "NETWORK",
+  protocol: "PROTOCOL",
+  inbound_tag: "IN-NAME",
+  clash_mode: "MODE",
+  geoip: "GEOIP",
+  user_agent: "USER-AGENT",
+  native: "native",
 };
 export function ruleTypeLabel(type, client) {
   if (type === "custom") return "自定义 " + CLIENTS[client].ext.toUpperCase();
-  const qxFields = {domain:"host",domain_suffix:"host-suffix",domain_keyword:"host-keyword",ip_cidr:"ip-cidr / ip6-cidr",port:"dest-port",geoip:"geoip",user_agent:"user-agent",ruleset:"filter_remote"};
-  const field = client === "singbox" ? (type === "ruleset" ? "rule_set" : type)
-    : client === "quantumultx" ? qxFields[type] || ruleFields[type] : ruleFields[type];
+  const qxFields = {
+    domain: "host",
+    domain_suffix: "host-suffix",
+    domain_keyword: "host-keyword",
+    ip_cidr: "ip-cidr / ip6-cidr",
+    port: "dest-port",
+    geoip: "geoip",
+    user_agent: "user-agent",
+    ruleset: "filter_remote",
+  };
+  const xrayFields = {
+    domain: "full:",
+    domain_suffix: "domain",
+    domain_keyword: "keyword",
+    domain_regex: "regexp:",
+    geosite: "geosite:",
+    geoip: "geoip:",
+    ip_cidr: "ip",
+    port: "port",
+    network: "network",
+    protocol: "protocol",
+    inbound_tag: "inboundTag",
+  };
+  const field =
+    client === "singbox"
+      ? type === "ruleset"
+        ? "rule_set"
+        : type
+      : client === "xray"
+        ? xrayFields[type] || type
+        : client === "quantumultx"
+          ? qxFields[type] || ruleFields[type]
+          : ruleFields[type];
   return (field || type) + "（" + (RULE_TYPES[type] || type) + "）";
 }
 export function ruleTypesFor(client) {
-  const supported = ["ruleset", "domain_suffix", "domain", "domain_keyword", "ip_cidr", "port"];
-  if (["mihomo", "singbox"].includes(client)) supported.push("process_name", "network", "protocol");
+  if (client === "xray") {
+    return [
+      "domain_suffix",
+      "domain",
+      "domain_keyword",
+      "domain_regex",
+      "geosite",
+      "geoip",
+      "ip_cidr",
+      "port",
+      "network",
+      "protocol",
+      "inbound_tag",
+    ].map((type) => [type, ruleTypeLabel(type, client)]);
+  }
+  const supported = [
+    "ruleset",
+    "domain_suffix",
+    "domain",
+    "domain_keyword",
+    "ip_cidr",
+    "port",
+  ];
+  if (["mihomo", "singbox"].includes(client)) {
+    supported.push("domain_regex", "process_name", "network", "protocol");
+  }
+  if (client === "mihomo") supported.push("geosite");
   if (client === "singbox") supported.push("clash_mode");
   if (client !== "singbox") supported.push("geoip");
-  if (["loon", "shadowrocket", "quantumultx"].includes(client)) supported.push("user_agent");
-  return supported.map(type => [type, ruleTypeLabel(type, client)]);
+  if (["loon", "shadowrocket", "quantumultx"].includes(client))
+    supported.push("user_agent");
+  return supported.map((type) => [type, ruleTypeLabel(type, client)]);
 }
 export const newRule = () => ({
   id: uid(),
@@ -107,13 +179,14 @@ export function activeClientConfig(config) {
     .flatMap(rule => rule.sources || []).map(fileTag);
   c.rules = c.rules.filter(active("rules"));
   c.groups = c.groups.filter(active("groups"));
+  if (Array.isArray(c.balancers)) c.balancers = c.balancers.filter(active("balancers"));
   for (const kind of ["servers", "rules", "policies"])
-    if (Array.isArray(c.dns[kind])) c.dns[kind] = c.dns[kind].filter(active("dns." + kind));
+    if (Array.isArray(c.dns?.[kind])) c.dns[kind] = c.dns[kind].filter(active("dns." + kind));
   for (const key of Object.keys(c.nativeExtensionEntries || {}))
     c.nativeExtensionEntries[key] = c.nativeExtensionEntries[key].filter(active("extensions:" + key));
-  for (const path of ["dns.servers", "dns.nameservers", "dns.defaultNameservers", "dns.proxyNameservers", "dns.fallback"]) {
+  for (const path of ["dns.servers", "dns.nameservers", "dns.defaultNameservers", "dns.proxyNameservers", "dns.directNameservers", "dns.fallback"]) {
     const key = path.slice(4);
-    if (typeof c.dns[key] === "string") {
+    if (typeof c.dns?.[key] === "string") {
       const value = c.dns[key], separator = /,\s/.test(value) ? ", " : "\n";
       c.dns[key] = lines(value).filter(active("dns.textServers:" + path)).join(separator);
     }
@@ -131,8 +204,8 @@ export function activeClientConfig(config) {
         });
     }
   if (c.mitm) c.mitm.hostname = lines(c.mitm.hostname).filter((item, index) => isEntryEnabled(c, "mitm.hostnames", item, index)).join("\n");
-  for (const path of ["tun", "mixed"])
-    if (!isEntryEnabled(c, "inbound.entries", path)) c.inbound[path] = false;
+  for (const [entry, key] of [["tun", "tun"], ["mixed", "mixed"], ["socks", "socks"], ["http", "http"], ["dns", "dnsInbound"]])
+    if (c.inbound && key in c.inbound && !isEntryEnabled(c, "inbound.entries", entry)) c.inbound[key] = false;
   if (c.nativeBase?.route?.rule_set) {
     const retainedSources = new Set(c.rules.flatMap(rule => (rule.sources || []).map(fileTag)));
     const retainedDnsTags = new Set((c.dns.rules || []).flatMap(rule => rule.type === "rule_set" ? lines(rule.values) : rule.nativeRule?.rule_set || []));
@@ -196,6 +269,7 @@ export function defaultClient(id) {
       inbounds: "",
       panel: "",
       mitm: "",
+      general: "",
     },
     nativeExtensionEntries: {
       dns: [],
@@ -204,34 +278,240 @@ export function defaultClient(id) {
       inbounds: [],
       panel: [],
       mitm: [],
+      general: [],
     },
     nodes: [],
     nodeWarnings: [],
     dnsTab: "servers",
     mitmTab: "rewrite",
   };
+  if (id === "xray")
+    return {
+      ...base,
+      templateId: "realip",
+      templateName: "RealIP · Xray 客户端",
+      backendDefault: false,
+      logLevel: "warning",
+      groups: [],
+      balancers: [],
+      final: "PROXY",
+      rules: [
+        {
+          ...newRule(),
+          name: "私有 IP 直连",
+          type: "geoip",
+          values: "private",
+          policy: "DIRECT",
+        },
+      ],
+      routing: {
+        domainStrategy: "AsIs",
+      },
+      general: {
+        logAccess: "",
+        logError: "",
+        dnsLog: false,
+        maskAddress: "",
+        policyHandshake: 4,
+        policyConnIdle: 300,
+        policyUplinkOnly: 2,
+        policyDownlinkOnly: 5,
+        policyBufferSize: "",
+        observatoryEnabled: false,
+        observatoryMode: "observatory",
+        observatorySubjectSelector: "",
+        observatoryProbeUrl: "https://www.gstatic.com/generate_204",
+        observatoryProbeInterval: "1m",
+        observatoryConcurrency: false,
+        burstSamplingCount: 3,
+        burstTimeout: "5s",
+      },
+      dns: {
+        queryStrategy: "UseIP",
+        tag: "",
+        clientIp: "",
+        disableCache: false,
+        disableFallback: false,
+        disableFallbackIfMatch: false,
+        useSystemHosts: false,
+        enableParallelQuery: false,
+        serveStale: false,
+        serveExpiredTTL: "",
+        fakeDnsEnabled: false,
+        fakeDnsPool4: "198.18.0.0/15",
+        fakeDnsSize4: 65535,
+        fakeDnsPool6: "fc00::/18",
+        fakeDnsSize6: 65535,
+        hosts: "",
+        servers: [
+          {
+            id: uid(),
+            address: "1.1.1.1",
+            port: "",
+            queryStrategy: "",
+            domains: "",
+            expectIPs: "",
+            skipFallback: false,
+            finalQuery: false,
+          },
+          {
+            id: uid(),
+            address: "localhost",
+            port: "",
+            queryStrategy: "",
+            domains: "",
+            expectIPs: "",
+            skipFallback: false,
+            finalQuery: false,
+          },
+        ],
+      },
+      inbound: {
+        socks: true,
+        socksListen: "127.0.0.1",
+        socksPort: 10808,
+        socksAuth: "noauth",
+        socksUsername: "",
+        socksPassword: "",
+        socksUdp: true,
+        http: true,
+        httpListen: "127.0.0.1",
+        httpPort: 10809,
+        httpAllowTransparent: false,
+        httpUsername: "",
+        httpPassword: "",
+        tun: false,
+        tunName: "xray0",
+        tunMtu: 1500,
+        tunGateway: "",
+        tunDns: "",
+        tunAutoOutboundsInterface: "",
+        tunAutoSystemDns: false,
+        dnsInbound: false,
+        dnsListen: "127.0.0.1",
+        dnsPort: 1053,
+        dnsAddress: "1.1.1.1",
+        dnsTargetPort: 53,
+        dnsNetwork: "tcp,udp",
+        sniffEnabled: true,
+        sniffDestOverride: "http,tls,quic",
+        sniffRouteOnly: true,
+        sniffMetadataOnly: false,
+        sniffDomainsExcluded: "",
+      },
+      outbound: {
+        directDomainStrategy: "AsIs",
+        fragmentEnabled: false,
+        fragmentPackets: "tlshello",
+        fragmentLength: "100-200",
+        fragmentInterval: "10-20",
+        rejectResponse: "none",
+        muxEnabled: false,
+        muxConcurrency: 8,
+        xudpConcurrency: 16,
+        xudpProxyUDP443: "reject",
+      },
+      panel: {
+        enabled: false,
+        apiTag: "api",
+        listen: "127.0.0.1:10085",
+        services: "HandlerService\nLoggerService\nStatsService\nRoutingService",
+        statsEnabled: false,
+        statsInboundUplink: false,
+        statsInboundDownlink: false,
+        statsOutboundUplink: false,
+        statsOutboundDownlink: false,
+        metricsEnabled: false,
+        metricsTag: "metrics",
+        metricsListen: "127.0.0.1:11111",
+      },
+    };
   if (id === "mihomo")
     return {
       ...base,
+      general: {
+        mode: "rule",
+        findProcessMode: "strict",
+        unifiedDelay: true,
+        tcpConcurrent: false,
+        globalClientFingerprint: "",
+        globalUa: "",
+        interfaceName: "",
+        routingMark: "",
+        keepAliveIdle: "",
+        keepAliveInterval: "",
+        disableKeepAlive: false,
+        etagSupport: true,
+        storeSelected: true,
+        storeFakeIp: true,
+        geodataMode: false,
+        geodataLoader: "standard",
+        geositeMatcher: "succinct",
+        geoAutoUpdate: false,
+        geoUpdateInterval: 24,
+        geoxGeoip: "",
+        geoxGeosite: "",
+        geoxMmdb: "",
+        geoxAsn: "",
+        snifferEnable: false,
+        snifferParsePureIp: true,
+        snifferOverrideDestination: false,
+        snifferForceDnsMapping: true,
+        snifferHttpPorts: "80, 8080-8880",
+        snifferTlsPorts: "443, 8443",
+        snifferQuicPorts: "443, 8443",
+        snifferForceDomain: "",
+        snifferSkipDomain: "",
+        ntpEnable: false,
+        ntpServer: "time.apple.com",
+        ntpPort: 123,
+        ntpInterval: 30,
+        ntpWriteToSystem: false,
+        ntpDialerProxy: "",
+      },
       dns: {
         enabled: true,
         listen: "127.0.0.1:1053",
         mode: "redir-host",
+        ipv6: false,
+        preferH3: false,
+        useHosts: true,
+        useSystemHosts: true,
         fakeip: "198.18.0.1/16",
         fakeip6: "",
         fakeFilter: "*.lan\nlocalhost.ptlogin2.qq.com",
+        fakeFilterMode: "blacklist",
+        fakeIpTtl: "",
+        cacheAlgorithm: "lru",
         nameservers: "https://1.1.1.1/dns-query",
         defaultNameservers: "223.5.5.5\n1.1.1.1",
         proxyNameservers: "223.5.5.5",
+        directNameservers: "",
+        directNameserverFollowPolicy: false,
         fallback: "",
+        fallbackGeoip: true,
+        fallbackGeoipCode: "CN",
+        fallbackGeosite: "",
+        fallbackIpcidr: "",
+        fallbackDomain: "",
         respectRules: false,
         policies: [],
+        hosts: "",
       },
       inbound: {
         mixed: true,
         listen: "127.0.0.1",
         port: 7890,
+        httpPort: "",
+        socksPort: "",
+        redirPort: "",
+        tproxyPort: "",
         allowLan: false,
+        inboundTfo: false,
+        inboundMptcp: false,
+        lanAllowedIps: "",
+        lanDisallowedIps: "",
+        skipAuthPrefixes: "",
         username: "",
         password: "",
         tun: false,
@@ -240,13 +520,26 @@ export function defaultClient(id) {
         mtu: 1500,
         autoRoute: true,
         strictRoute: true,
+        autoDetectInterface: true,
+        autoRedirect: false,
+        dnsHijack: "any:53",
+        endpointIndependentNat: false,
+        gso: false,
+        routeExclude: "",
+        udpTimeout: "",
       },
       panel: {
         enabled: false,
         listen: "127.0.0.1:9090",
         ui: "ui",
+        uiName: "",
         url: "",
         secret: "",
+        tlsListen: "",
+        unix: "",
+        dohServer: "",
+        corsOrigins: "",
+        corsPrivateNetwork: false,
       },
     };
   if (id === "singbox")
@@ -254,6 +547,30 @@ export function defaultClient(id) {
       ...base,
       version: "1.15",
       ruleDownload: "PROXY",
+      general: {
+        logDisabled: false,
+        logOutput: "",
+        logTimestamp: true,
+        cachePath: "",
+        cacheId: "",
+        storeDns: false,
+        certStore: "",
+        ntpEnabled: false,
+        ntpServer: "time.apple.com",
+        ntpPort: 123,
+        ntpInterval: "30m",
+        ntpWriteToSystem: false,
+        ntpDetour: "",
+        ntpDomainResolver: "",
+      },
+      route: {
+        autoDetectInterface: true,
+        findProcess: false,
+        overrideAndroidVpn: false,
+        defaultDomainResolver: "",
+        defaultNetworkStrategy: "",
+        defaultInterface: "",
+      },
       dns: {
         servers: [
           {
@@ -286,6 +603,10 @@ export function defaultClient(id) {
         strategy: "prefer_ipv4",
         reverse: true,
         cache: true,
+        disableExpire: false,
+        optimistic: false,
+        cacheCapacity: "",
+        clientSubnet: "",
       },
       inbound: {
         mixed: true,
@@ -293,20 +614,36 @@ export function defaultClient(id) {
         port: 7890,
         username: "",
         password: "",
+        setSystemProxy: false,
+        tcpFastOpen: false,
+        tcpMultiPath: false,
+        udpFragment: false,
         tun: false,
         device: "",
         address: "172.18.0.1/30",
         mtu: 1500,
         autoRoute: true,
         strictRoute: true,
+        autoRedirect: false,
         dnsMode: "hijack",
+        routeExclude: "",
+        routeAddress: "",
+        udpTimeout: "",
+        udpMapping: false,
       },
       panel: {
         enabled: false,
         listen: "127.0.0.1:9090",
         ui: "ui",
         url: "",
+        downloadDetour: "",
+        defaultMode: "",
         secret: "",
+        corsOrigins: "",
+        corsPrivateNetwork: false,
+        v2rayApiEnabled: false,
+        v2rayListen: "127.0.0.1:10085",
+        v2rayStatsEnabled: true,
       },
     };
   const mitm = {
@@ -314,6 +651,7 @@ export function defaultClient(id) {
     hostname: "",
     p12: "",
     passphrase: "",
+    skipCertVerify: false,
     h2: true,
     rewrite: "",
     script: "",
@@ -321,6 +659,22 @@ export function defaultClient(id) {
   if (id === "loon")
     return {
       ...base,
+      general: {
+        allowWifiAccess: false,
+        wifiHttpPort: 7222,
+        wifiSocksPort: 7221,
+        allowUdpProxy: true,
+        disableStun: false,
+        enableDnsHijack: false,
+        proxyTestUrl: "http://connectivitycheck.gstatic.com/generate_204",
+        internetTestUrl: "http://connectivitycheck.gstatic.com/generate_204",
+        testTimeout: 5,
+        resourceParser: "",
+        ssidTrigger: "",
+        skipProxy: "",
+        bypassTun: "",
+        realIp: "",
+      },
       dns: {
         ipMode: "v4-only",
         servers: "223.5.5.5, 1.1.1.1",
@@ -335,11 +689,36 @@ export function defaultClient(id) {
   if (id === "quantumultx")
     return {
       ...base,
+      general: {
+        serverCheckUrl: "https://www.gstatic.com/generate_204",
+        serverCheckTimeout: "",
+        networkCheckUrl: "",
+        geoLocationChecker: "",
+        resourceParserUrl: "",
+        profileImgUrl: "",
+        serverCheckUserAgent: "",
+        dohUserAgent: "",
+        dnsRejectDomainBehavior: "loopback",
+        udpPolicyNotSupportedBehavior: "",
+        fallbackUdpPolicy: "",
+        icmpAutoReply: false,
+        runningModeTrigger: "",
+        dnsExclusionList: "",
+        excludedRoutes: "",
+        udpWhitelist: "",
+        udpDropList: "",
+        ssidSuspendedList: "",
+        enhancedCompatibilitySsidList: "",
+      },
       dns: {
         servers: "223.5.5.5\n1.1.1.1",
         doh: "https://1.1.1.1/dns-query",
+        doq: "",
         noSystem: false,
         noIpv6: true,
+        preferDoh3: false,
+        circumventIpv4: "",
+        circumventIpv6: "",
         policies: "",
       },
       inbound: {},
@@ -348,7 +727,34 @@ export function defaultClient(id) {
     };
   return {
     ...base,
-    dns: { servers: "223.5.5.5, 1.1.1.1", fallback: "", hosts: "" },
+    general: {
+      preferIpv6: false,
+      bypassSystem: true,
+      icmpAutoReply: true,
+      alwaysRejectUrlRewrite: false,
+      useLocalHostItemForProxy: false,
+      proxyTestUrl: "",
+      internetTestUrl: "",
+      testTimeout: "",
+      resourceTimeout: "",
+      autoUpdate: false,
+      updateUrl: "",
+      skipProxy: "",
+      bypassTun: "",
+      tunExcludedRoutes: "",
+      tunIncludedRoutes: "",
+      alwaysRealIp: "",
+      dnsHijack: "",
+      privateIpAnswer: "",
+    },
+    dns: {
+      servers: "223.5.5.5, 1.1.1.1",
+      fallback: "",
+      dnsFallbackSystem: false,
+      dnsDirectSystem: false,
+      dnsDirectFallbackProxy: false,
+      hosts: "",
+    },
     inbound: {},
     panel: {},
     mitm,
@@ -360,10 +766,14 @@ export function newProject() {
     name: "我的日常配置",
     client: "mihomo",
     uiOrder: Object.fromEntries(
-      Object.keys(CLIENTS).map((id) => [id, {
-        inboundEntries: ["mixed", "tun"],
-        mitmEntries: ["https", "rewrite", "script"],
-      }]),
+      Object.keys(CLIENTS).map((id) => [
+        id,
+        {
+          inboundEntries:
+            id === "xray" ? ["socks", "http", "tun", "dns"] : ["mixed", "tun"],
+          mitmEntries: ["https", "rewrite", "script"],
+        },
+      ]),
     ),
     clients: Object.fromEntries(
       Object.keys(CLIENTS).map((id) => [id, defaultClient(id)]),
@@ -376,6 +786,23 @@ export function newProject() {
   };
 }
 export function templatesFor(id) {
+  if (id === "xray")
+    return [
+      {
+        id: "realip",
+        name: "RealIP · Xray 客户端",
+        description: "本机 SOCKS 与 HTTP 入站，使用订阅节点出站与直连分流。",
+        icon: "route",
+        tags: ["SOCKS", "HTTP", "路由"],
+      },
+      {
+        id: "fakeip",
+        name: "FakeIP · Xray 客户端",
+        description: "启用 Xray FakeDNS 虚拟 IP 池与本机 DNS 入站。",
+        icon: "globe",
+        tags: ["FakeDNS", "SOCKS", "HTTP"],
+      },
+    ];
   return [
     {
       id: "fakeip",
@@ -417,7 +844,24 @@ export function applyTemplate(project, id) {
   c.nodeWarnings = old.nodeWarnings;
   c.templateId = id;
   c.templateName = custom?.name || t?.name || "自定义配置";
-  if (!custom && t) {
+  if (key === "xray" && !custom) {
+    if (id === "fakeip") {
+      c.dns.fakeDnsEnabled = true;
+      c.inbound.sniffDestOverride = "fakedns+others";
+      c.inbound.sniffRouteOnly = false;
+      c.inbound.dnsInbound = true;
+      c.rules.unshift({
+        ...newRule(),
+        name: "DNS 入站转发",
+        type: "inbound_tag",
+        values: "dns-in",
+        policy: "dns-out",
+      });
+    } else if (id === "custom") {
+      c.rules = [];
+    }
+  }
+  if (!custom && t && key !== "xray") {
     c.rules = [
       {
         ...newRule(),
@@ -468,8 +912,12 @@ export function stripSecrets(project) {
         if (/(?:["']?(?:token|secret|password|passphrase|p12|ca-p12|ca-passphrase)["']?\s*[:=])/i.test(entry.values)) entry.values = "";
     if (c.panel) c.panel.secret = "";
     if (c.inbound) {
-      c.inbound.password = "";
-      c.inbound.username = "";
+      if ("password" in c.inbound) c.inbound.password = "";
+      if ("username" in c.inbound) c.inbound.username = "";
+      if ("socksPassword" in c.inbound) c.inbound.socksPassword = "";
+      if ("socksUsername" in c.inbound) c.inbound.socksUsername = "";
+      if ("httpPassword" in c.inbound) c.inbound.httpPassword = "";
+      if ("httpUsername" in c.inbound) c.inbound.httpUsername = "";
     }
     if (c.mitm) {
       c.mitm.p12 = "";
@@ -564,24 +1012,36 @@ export function validateProject(p) {
     ? p.customTemplates
     : [];
   for (const id of Object.keys(CLIENTS)) {
+    const saved = p.clients[id];
+    if (id === "xray" && saved === undefined) continue;
     if (
-      !p.clients[id] ||
-      !Array.isArray(p.clients[id].rules) ||
-      !Array.isArray(p.clients[id].groups)
+      !saved ||
+      !Array.isArray(saved.rules) ||
+      !Array.isArray(saved.groups)
     )
       throw Error("缺少客户端配置：" + id);
+    const defaults = defaultClient(id);
     clean.clients[id] = {
-      ...defaultClient(id),
-      ...p.clients[id],
+      ...defaults,
+      ...saved,
+      ...(defaults.general ? { general: { ...defaults.general, ...(saved.general || {}) } } : {}),
+      ...(defaults.dns ? { dns: { ...defaults.dns, ...(saved.dns || {}) } } : {}),
+      ...(defaults.inbound ? { inbound: { ...defaults.inbound, ...(saved.inbound || {}) } } : {}),
+      ...(defaults.panel ? { panel: { ...defaults.panel, ...(saved.panel || {}) } } : {}),
+      ...(defaults.mitm ? { mitm: { ...defaults.mitm, ...(saved.mitm || {}) } } : {}),
+      ...(defaults.route ? { route: { ...defaults.route, ...(saved.route || {}) } } : {}),
+      ...(defaults.routing ? { routing: { ...defaults.routing, ...(saved.routing || {}) } } : {}),
+      ...(defaults.outbound ? { outbound: { ...defaults.outbound, ...(saved.outbound || {}) } } : {}),
+      ...(defaults.balancers ? { balancers: Array.isArray(saved.balancers) ? saved.balancers : [] } : {}),
       nativeExtensions: {
-        ...defaultClient(id).nativeExtensions,
-        ...p.clients[id].nativeExtensions,
+        ...defaults.nativeExtensions,
+        ...saved.nativeExtensions,
       },
       nativeExtensionEntries: Object.fromEntries(
-        Object.keys(defaultClient(id).nativeExtensionEntries).map((key) => [
+        Object.keys(defaults.nativeExtensionEntries).map((key) => [
           key,
-          Array.isArray(p.clients[id].nativeExtensionEntries?.[key])
-            ? p.clients[id].nativeExtensionEntries[key].map((item) => ({
+          Array.isArray(saved.nativeExtensionEntries?.[key])
+            ? saved.nativeExtensionEntries[key].map((item) => ({
                 id: String(item.id || uid()),
                 name: String(item.name ?? ""),
                 ...(item.remote === true ? { remote: true } : {}),
@@ -590,8 +1050,8 @@ export function validateProject(p) {
             : [],
         ]),
       ),
-      mitmTab: ["rewrite", "hostnames", "certificate"].includes(p.clients[id].mitmTab)
-        ? p.clients[id].mitmTab
+      mitmTab: ["rewrite", "hostnames", "certificate"].includes(saved.mitmTab)
+        ? saved.mitmTab
         : "rewrite",
       nodes: [],
     };

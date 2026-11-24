@@ -14,22 +14,75 @@ export function createRuleViews({
   layout: layoutFeature,
 }) {
   function rulesView() {
-    const c = formsFeature.cfg(),
-      types = ruleTypesFor(state.project.client);
-    const active = formsFeature.currentTab("rules", "arrange");
-    const remote = item => isRemoteFragment(item, "rules");
-    const header = layoutFeature.heading("规则编排") + formsFeature.tabs("rules", "规则配置", [
-      ["arrange", "规则编排"], ["online", "在线规则集"],
-    ], active, active === "online" ? formsFeature.button(icon("plus") + "添加", "browse-rules", "primary") : "");
+    const client = state.project.client,
+      c = formsFeature.cfg(),
+      types = ruleTypesFor(client);
+    const hasOnline = client !== "xray";
+    const active = hasOnline ? formsFeature.currentTab("rules", "arrange") : "arrange";
+    const remote = (item) => isRemoteFragment(item, "rules");
+    const header =
+      layoutFeature.heading("规则编排") +
+      (hasOnline
+        ? formsFeature.tabs(
+            "rules",
+            "规则配置",
+            [
+              ["arrange", "规则编排"],
+              ["online", "在线规则集"],
+            ],
+            active,
+            active === "online"
+              ? formsFeature.button(
+                  icon("plus") + "添加",
+                  "browse-rules",
+                  "primary",
+                )
+              : "",
+          )
+        : "");
     if (active === "online") {
       const sources = configuredRuleSources(c);
       const fragments = formsFeature.nativeExtensionPanel("rules", "远程规则", remote);
-      return header + layoutFeature.withInspector((sources.length ? '<ul class="configured-rulesets remote-list">' + sources.map(file =>
-        '<li data-motion-key="online:' + esc(file.url) + '"><strong title="' + esc(file.path || file.name) + '">' + esc(file.name || file.tag || file.path) + '</strong><span class="badge">' + esc(file.ext) + '</span>' +
-        (/^https?:\/\//i.test(file.url)
-          ? '<a class="ruleset-address" href="' + esc(file.url) + '" title="' + esc(file.url) + '" target="_blank" rel="noopener noreferrer">' + esc(file.url) + '</a>'
-          : '<small class="ruleset-address" title="' + esc(file.url) + '">' + esc(file.url) + '</small>') + '</li>',
-      ).join("") + '</ul>' : fragments ? '' : '<div class="empty">还没有在线规则集。点击右上角的「添加」，从仓库选择文件。</div>') + fragments);
+      return (
+        header +
+        layoutFeature.withInspector(
+          (sources.length
+            ? '<ul class="configured-rulesets remote-list">' +
+              sources
+                .map(
+                  (file) =>
+                    '<li data-motion-key="online:' +
+                    esc(file.url) +
+                    '"><strong title="' +
+                    esc(file.path || file.name) +
+                    '">' +
+                    esc(file.name || file.tag || file.path) +
+                    '</strong><span class="badge">' +
+                    esc(file.ext) +
+                    "</span>" +
+                    (/^https?:\/\//i.test(file.url)
+                      ? '<a class="ruleset-address" href="' +
+                        esc(file.url) +
+                        '" title="' +
+                        esc(file.url) +
+                        '" target="_blank" rel="noopener noreferrer">' +
+                        esc(file.url) +
+                        "</a>"
+                      : '<small class="ruleset-address" title="' +
+                        esc(file.url) +
+                        '">' +
+                        esc(file.url) +
+                        "</small>") +
+                    "</li>",
+                )
+                .join("") +
+              "</ul>"
+            : fragments
+              ? ""
+              : '<div class="empty">还没有在线规则集。点击右上角的「添加」，从仓库选择文件。</div>') +
+            fragments,
+        )
+      );
     }
     const cards = c.rules.map((r, i) =>
       r.type === "custom"
@@ -46,31 +99,12 @@ export function createRuleViews({
               r.enabled,
             ),
             actionsWidth: 168,
-            controls:
-              formsFeature.button(
-                "↑",
-                "rule-up",
-                "order-btn",
-                'data-id="' +
-                  r.id +
-                  '" aria-label="上移规则" ' +
-                  (i === 0 ? "disabled" : ""),
-              ) +
-              formsFeature.button(
-                "↓",
-                "rule-down",
-                "order-btn",
-                'data-id="' +
-                  r.id +
-                  '" aria-label="下移规则" ' +
-                  (i === c.rules.length - 1 ? "disabled" : ""),
-              ) +
-              formsFeature.button(
-                "删除",
-                "delete-rule",
-                "small ghost danger",
-                'data-id="' + r.id + '" aria-label="删除规则"',
-              ),
+            controls: formsFeature.button(
+              "删除",
+              "delete-rule",
+              "small ghost danger",
+              'data-id="' + r.id + '" aria-label="删除规则"',
+            ),
           })
         : '<article class="rule-card" data-rule-id="' +
           r.id +
@@ -96,13 +130,15 @@ export function createRuleViews({
             options: types.some(([type]) => type === r.type)
               ? types
               : [
-                  [r.type, ruleTypeLabel(r.type, state.project.client)],
+                  [r.type, ruleTypeLabel(r.type, client)],
                   ...types,
                 ],
             rerender: true,
+            dropdown: true,
           }) +
           formsFeature.field("目标策略", "rules." + i + ".policy", r.policy, {
             options: formsFeature.policies(),
+            dropdown: true,
           }) +
           (r.type === "ruleset"
             ? formsFeature.button(
@@ -114,7 +150,7 @@ export function createRuleViews({
             : "") +
           "</div>" +
           (r.type === "ruleset"
-            ? (CLIENTS[state.project.client].ruleSetNames
+            ? (CLIENTS[client].ruleSetNames
                 ? '<div class="fields ruleset-names">' +
                   r.sources
                     .map((file, j) =>
@@ -129,26 +165,30 @@ export function createRuleViews({
                     .join("") +
                   "</div>"
                 : "") +
-              (r.sources.length ? '<div class="chips">' +
-              r.sources
-                .map(
-                  (f, j) =>
-                    '<span class="chip" data-motion-key="chip:' + esc(r.id + ':' + f.url) + '">' +
-                    esc(f.name || f.path) +
-                    formsFeature.button(
-                      "×",
-                      "remove-source",
-                      "",
-                      'data-rule="' +
-                        r.id +
-                        '" data-index="' +
-                        j +
-                        '" aria-label="移除规则集"',
-                    ) +
-                    "</span>",
-                )
-                .join("") +
-              "</div>" : "")
+              (r.sources.length
+                ? '<div class="chips">' +
+                  r.sources
+                    .map(
+                      (f, j) =>
+                        '<span class="chip" data-motion-key="chip:' +
+                        esc(r.id + ":" + f.url) +
+                        '">' +
+                        esc(f.name || f.path) +
+                        formsFeature.button(
+                          "×",
+                          "remove-source",
+                          "",
+                          'data-rule="' +
+                            r.id +
+                            '" data-index="' +
+                            j +
+                            '" aria-label="移除规则集"',
+                        ) +
+                        "</span>",
+                    )
+                    .join("") +
+                  "</div>"
+                : "")
             : '<div class="rule-values">' +
               formsFeature.field("匹配值", "rules." + i + ".values", r.values, {
                 area: true,
@@ -160,36 +200,126 @@ export function createRuleViews({
     const insertAt = formsFeature.addPosition("rules", cards.length, 0);
     const cardsWithInsert =
       cards.slice(0, insertAt).join("") +
-      '<div class="insert-slot entry-add-control" data-rule-add-slot="' + insertAt + '"><button type="button" class="entry-add-row" data-insert-rule-button aria-label="在此添加规则">' +
-      icon("plus") + '<span>在此添加</span></button></div>' +
+      '<div class="insert-slot entry-add-control" data-rule-add-slot="' +
+      insertAt +
+      '"><button type="button" class="entry-add-row" data-insert-rule-button aria-label="在此添加规则">' +
+      icon("plus") +
+      "<span>在此添加</span></button></div>" +
       cards.slice(insertAt).join("");
     const ruleOptions =
       '<div class="rule-settings-row">' +
-      formsFeature.field("未命中以上规则", "final", c.final, {
-        options: formsFeature.policies(),
-      }) +
-      (state.project.client === "singbox"
+      formsFeature.field(
+        client === "xray" ? "默认出站 · final" : "未命中以上规则",
+        "final",
+        c.final,
+        {
+          options: formsFeature.policies(),
+          dropdown: true,
+        },
+      ) +
+      (client === "singbox"
         ? formsFeature.field(
             "规则集下载",
             "ruleDownload",
             c.ruleDownload || "PROXY",
             {
               options: formsFeature.policies().filter((x) => x !== "REJECT"),
+              dropdown: true,
+            },
+          )
+        : "") +
+      (client === "xray"
+        ? formsFeature.field(
+            "域名策略 · domainStrategy",
+            "routing.domainStrategy",
+            c.routing?.domainStrategy || "AsIs",
+            {
+              options: [
+                ["AsIs", "AsIs"],
+                ["IPIfNonMatch", "IPIfNonMatch"],
+                ["IPOnDemand", "IPOnDemand"],
+              ],
             },
           )
         : "") +
       "</div>";
+    const rt = c.route || {};
+    const singboxRouteOptions =
+      client === "singbox"
+        ? formsFeature.disclosure(
+            "singbox-route-options",
+            "路由全局选项 · route",
+            '<div class="fields">' +
+              formsFeature.field(
+                "默认域名解析器 · default_domain_resolver",
+                "route.defaultDomainResolver",
+                rt.defaultDomainResolver || "",
+                {
+                  options: [
+                    ["", "自动选择首个非 FakeIP 服务器"],
+                    ...(c.dns?.servers || [])
+                      .filter((s) => s.type !== "fakeip")
+                      .map((s) => s.tag),
+                  ],
+                  dropdown: true,
+                },
+              ) +
+              formsFeature.field(
+                "默认出站网卡 · default_interface",
+                "route.defaultInterface",
+                rt.defaultInterface,
+                { placeholder: "留空自动检测" },
+              ) +
+              formsFeature.field(
+                "默认网络策略 · default_network_strategy",
+                "route.defaultNetworkStrategy",
+                rt.defaultNetworkStrategy || "",
+                {
+                  options: [
+                    ["", "默认"],
+                    ["default", "default"],
+                    ["fallback", "fallback"],
+                    ["hybrid", "hybrid"],
+                  ],
+                  wide: true,
+                },
+              ) +
+              "</div>" +
+              formsFeature.toggle(
+                "自动检测网卡 · auto_detect_interface",
+                "route.autoDetectInterface",
+                rt.autoDetectInterface !== false,
+              ) +
+              formsFeature.toggle(
+                "匹配进程 · find_process",
+                "route.findProcess",
+                rt.findProcess,
+              ) +
+              formsFeature.toggle(
+                "覆盖 Android VPN · override_android_vpn",
+                "route.overrideAndroidVpn",
+                rt.overrideAndroidVpn,
+              ),
+          )
+        : "";
     return (
       header +
       layoutFeature.withInspector(
         ruleOptions +
+          singboxRouteOptions +
           '<div id="rules-list">' +
           cardsWithInsert +
-          formsFeature.nativeExtensionPanel("rules", "分流规则", item => !remote(item)) +
+          formsFeature.nativeExtensionPanel(
+            "rules",
+            "分流规则",
+            (item) => !remote(item),
+          ) +
           "</div>" +
           (c.rules.length
             ? ""
-            : '<div class="empty">没有分流规则。可通过“在此添加”创建规则，或从仓库选择规则集。</div>'),
+            : '<div class="empty">没有分流规则。可通过“在此添加”创建规则' +
+              (hasOnline ? "，或从仓库选择规则集" : "") +
+              "。</div>"),
       )
     );
   }

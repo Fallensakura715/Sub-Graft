@@ -8,6 +8,8 @@ import {compile,extractConfigSection,validateConfigSection,parseIni,parseNodes,c
 import {listRepository} from './repositories.mjs';
 import {REPOS,CLIENTS,activeClientConfig} from '../shared/model.js';
 import {createPreset,userDefaultSummary} from './presets.mjs';
+import {isObjectConfig} from '../shared/config-schema.js';
+import {clashToXray} from './xray.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..'),cache=new Map(),MAX=12*1024*1024;
 async function fetchText(url,options={}){
@@ -33,7 +35,7 @@ async function body(req){let text='',length=0;for await(const chunk of req){leng
 function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value));}
 async function compileRequest(data){
  const resolvedRules={};
- if(!['mihomo','singbox'].includes(data.client)){
+ if(!isObjectConfig(data.client)){
   const pending=sources(activeClientConfig(data.config)).filter(f=>!(data.client==='quantumultx'&&f.iosNative));
   await Promise.all(pending.map(async f=>{const safe=validRaw(f.url,!!f.iosNative),key='raw:'+safe,old=cache.get(key);if(old&&Date.now()-old.at<300000){resolvedRules[f.url]=old.value;return;}const value=await fetchText(safe);cache.set(key,{at:Date.now(),value});resolvedRules[f.url]=value;}));
  }
@@ -61,6 +63,8 @@ async function convert(data){
  if(data.client==='singbox'){
   try{nodes=parseNodes(await request('singbox'),'singbox');}
   catch{nodes=clashToSingbox(parseNodes(await request('clash'),'mihomo'));warnings.push('当前后端未返回原生 sing-box 节点，使用兼容适配器；不支持的协议会阻止导出。');}
+ }else if(data.client==='xray'){
+  nodes=clashToXray(parseNodes(await request('clash'),'mihomo'));
  }else nodes=parseNodes(await request(targets[data.client]),data.client);
  if(!nodes.length)throw Error('后端没有返回节点');return {nodes,warnings,subscriptionInfo};
 }
@@ -74,7 +78,7 @@ function validateConversion(data){
 }
 async function conversionPreview(data){
  validateConversion(data);
- if(data.backendDefault){
+ if(data.backendDefault&&data.client!=='xray'){
   if(!data.urls.length)throw Error('后端默认模式需要订阅链接，请先添加订阅或选择一个模板');
   const url=new URL(data.backend);url.pathname=url.pathname.replace(/\/$/,'')+'/sub';url.search='';
   const targets={mihomo:'clash',singbox:'singbox',loon:'loon',quantumultx:'quanx',shadowrocket:'surge'};
@@ -123,7 +127,7 @@ export function createServer({publishedPath=path.join(root,'.runtime','published
        try{const value=JSON.parse(String(data.text||''));if(!(Array.isArray(value)?value.every(item=>item&&typeof item==='object'&&!Array.isArray(item)):value&&typeof value==='object'&&!Array.isArray(value)))throw Error('JSON DNS 规则须为对象或对象数组');}catch(error){errors=[error.message];}
       }else if(data.scope==='fragment'){
        const text=String(data.text||'').trim();
-       try{if(!text)throw Error('配置片段不能为空');if(['mihomo','singbox'].includes(data.client)){const value=data.client==='singbox'?JSON.parse(text):YAML.parse(text);if(!value||typeof value!=='object'||Array.isArray(value))throw Error('配置片段必须是对象');}else validateConf(text);}catch(error){errors=[error.message];}
+       try{if(!text)throw Error('配置片段不能为空');if(isObjectConfig(data.client)){const value=data.client==='mihomo'?YAML.parse(text):JSON.parse(text);if(!value||typeof value!=='object'||Array.isArray(value))throw Error('配置片段必须是对象');}else validateConf(text);}catch(error){errors=[error.message];}
       }else errors=validateConfigText(data.client,String(data.text||'')).errors;
       return json(res,200,{errors});
      }
@@ -131,7 +135,11 @@ export function createServer({publishedPath=path.join(root,'.runtime','published
      if(url.pathname==='/api/compile-section')return json(res,200,await compileSectionRequest(data));
      if(url.pathname==='/api/conversion-preview')return json(res,200,await conversionPreview(data));
      if(url.pathname==='/api/conversion-link'){
-      validateConversion(data);if(!data.urls.length&&!data.config.nodes?.length)throw Error('请先添加订阅或导入节点');
+      validateConversion(data);if(!data.urls.length&&!data.config.nodes?.length&&data.client!=='xray')throw Error('请先添加订阅或导入节点');
+      if(!data.urls.length&&!data.config.nodes?.length&&data.client==='xray'){
+       const result=await compileRequest({client:data.client,config:data.config,mode:'full'});
+       if(result.errors.length)throw Error(result.errors.join('；'));
+      }
       const token=validToken(data.token)?data.token:randomBytes(24).toString('base64url'),base=publicBase(data.baseUrl,host),store=await published();
       store.set(token,{kind:'conversion',client:data.client,extension:CLIENTS[data.client].ext,backend:data.backend,urls:data.urls,config:data.config,updatedAt:new Date().toISOString()});await savePublished(publishedPath,store);
       return json(res,200,{url:base+'/s/'+token,token});

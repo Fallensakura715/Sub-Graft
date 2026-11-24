@@ -88,6 +88,11 @@ export function createMitmViews({
             m.enabled,
             "只匹配上方主机名单。",
           ) +
+            formsFeature.toggle(
+              "跳过服务端证书校验 · skip-server-cert-verify",
+              "mitm.skipCertVerify",
+              m.skipCertVerify,
+            ) +
             formsFeature.field(
               "PKCS#12 / p12 · Base64（可选）",
               "mitm.p12",

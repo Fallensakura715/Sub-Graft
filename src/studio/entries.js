@@ -63,13 +63,26 @@ export function createEntries({
             " · " +
             (item.includeNodes ? "全部订阅节点 + " : "") +
             item.members.join(", ");
-        } else if (kind === "dns.servers") {
-          name = String(item.tag || "").trim() || item.type || item.server;
+        } else if (kind === "balancers") {
+          name = String(item.tag || "").trim() || "负载均衡器";
           preview =
-            item.type +
+            (item.strategy || "random") +
             " · " +
-            (item.server || item.inet4 || "系统解析") +
-            (item.detour ? " → " + item.detour : "");
+            String(item.selector || "").replace(/\s+/g, ", ");
+        } else if (kind === "dns.servers") {
+          if (state.project.client === "xray") {
+            name = String(item.address || "").trim() || "DNS 服务器";
+            preview =
+              (item.port ? ":" + item.port + " · " : "") +
+              (item.domains ? item.domains.replace(/\s+/g, ", ") : item.queryStrategy || "默认策略");
+          } else {
+            name = String(item.tag || "").trim() || item.type || item.server;
+            preview =
+              item.type +
+              " · " +
+              (item.server || item.inet4 || "系统解析") +
+              (item.detour ? " → " + item.detour : "");
+          }
         } else if (kind === "dns.rules") {
           name = formsFeature.ruleDisplayName(item, kind);
           preview =
@@ -80,17 +93,22 @@ export function createEntries({
               ? ""
               : " → " + (item.action === "reject" ? "reject" : item.server));
         } else if (kind === "inbound.entries") {
-          name = item === "tun" ? "TUN 虚拟网卡" : "Mixed 入站";
-          preview =
-            item === "tun"
-              ? (formsFeature.cfg().inbound.tun ? "已启用" : "未启用") +
-                " · " +
-                formsFeature.cfg().inbound.device
-              : (formsFeature.cfg().inbound.mixed ? "已启用" : "未启用") +
-                " · " +
-                formsFeature.cfg().inbound.listen +
-                ":" +
-                formsFeature.cfg().inbound.port;
+          const i = formsFeature.cfg().inbound || {};
+          if (state.project.client === "xray") {
+            const labels = {
+              socks: ["SOCKS5 入站", (i.socks ? "已启用" : "未启用") + " · " + i.socksListen + ":" + i.socksPort],
+              http: ["HTTP 入站", (i.http ? "已启用" : "未启用") + " · " + i.httpListen + ":" + i.httpPort],
+              tun: ["TUN 虚拟网卡", (i.tun ? "已启用" : "未启用") + " · " + (i.tunName || "xray0")],
+              dns: ["本地 DNS 入站", (i.dnsInbound ? "已启用" : "未启用") + " · " + i.dnsListen + ":" + i.dnsPort],
+            };
+            [name, preview] = labels[item] || [item, ""];
+          } else {
+            name = item === "tun" ? "TUN 虚拟网卡" : "Mixed 入站";
+            preview =
+              item === "tun"
+                ? (i.tun ? "已启用" : "未启用") + " · " + (i.device || "自动设备")
+                : (i.mixed ? "已启用" : "未启用") + " · " + i.listen + ":" + i.port;
+          }
         } else if (kind === "mitm.entries") {
           name =
             { https: "HTTPS 解密", rewrite: "URL 重写", script: "脚本" }[
@@ -166,12 +184,16 @@ export function createEntries({
               "afterbegin",
               formsFeature.entrySwitchControl(kind, value, entryIndex),
             );
-        } else if (item && !controls.querySelector('[role="switch"]'))
+        } else if (
+          item &&
+          kind !== "inbound.entries" &&
+          !controls.querySelector('[role="switch"]')
+        )
           controls.insertAdjacentHTML(
             "afterbegin",
             formsFeature.entrySwitchControl(kind, item, index),
           );
-        if (["groups", "inbound.entries", "mitm.entries"].includes(kind))
+        if (["groups", "balancers", "inbound.entries", "mitm.entries"].includes(kind))
           editor.append(...card.querySelector(".panel-body").childNodes);
         else if (kind === "rules")
           editor.append(...card.querySelector(".rule-body").childNodes);
@@ -193,10 +215,22 @@ export function createEntries({
         if (
           ![
             "dns.enabled",
+            "dns.fakeDnsEnabled",
             "inbound.mixed",
             "inbound.tun",
+            "inbound.socks",
+            "inbound.http",
+            "inbound.dnsInbound",
+            "inbound.sniffEnabled",
             "panel.enabled",
+            "panel.v2rayApiEnabled",
+            "panel.metricsEnabled",
             "mitm.enabled",
+            "general.snifferEnable",
+            "general.ntpEnable",
+            "general.ntpEnabled",
+            "general.observatoryEnabled",
+            "outbound.muxEnabled",
           ].includes(input.dataset.bind)
         )
           return;
@@ -244,6 +278,14 @@ export function createEntries({
         else state.expandedEntries.delete(details.dataset.entryKey);
       }, (expanded) => {
         if (!expanded && edited) layoutFeature.render();
+      });
+    });
+    document.querySelectorAll("details[data-disclosure-key]").forEach((details) => {
+      if (details.dataset.disclosureBound) return;
+      details.dataset.disclosureBound = "true";
+      details.addEventListener("toggle", () => {
+        if (details.open) state.expandedEntries.add(details.dataset.disclosureKey);
+        else state.expandedEntries.delete(details.dataset.disclosureKey);
       });
     });
   }

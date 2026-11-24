@@ -35,6 +35,7 @@ export function createForms({ state, session: sessionFeature }) {
 
   const addChoices = {
     "add-group": ["策略组", "groups"],
+    "add-balancer": ["负载均衡", "groups"],
     "add-dns-server": ["DNS 服务器", "dns"],
     "add-dns-rule": ["DNS 规则", "dns"],
     "add-dns-policy": ["DNS 策略", "dns"],
@@ -212,48 +213,112 @@ export function createForms({ state, session: sessionFeature }) {
       })
       .join("");
 
-  const field = (label, path, value, extra = {}) =>
-    '<label class="field ' +
-    (extra.wide ? "wide" : "") +
-    '"><span>' +
-    esc(label) +
-    (extra.default ? '<b class="value-default">预填</b>' : "") +
-    "</span>" +
-    (extra.options
-      ? '<select data-bind="' +
-        path +
-        '" ' +
-        (extra.rerender ? "data-rerender" : "") +
-        ">" +
-        options(extra.options, value) +
-        "</select>"
-      : extra.area
-        ? '<textarea data-bind="' +
+  const field = (label, path, value, extra = {}) => {
+    if (
+      extra.options &&
+      !extra.dropdown &&
+      extra.options.length >= 2 &&
+      extra.options.length <= 5
+    ) {
+      const labelId = "cf-" + path.replace(/[^a-zA-Z0-9_-]/g, "_");
+      return (
+        '<div class="field choice-field ' +
+        (extra.wide ? "wide" : "") +
+        '" role="radiogroup" aria-labelledby="' +
+        labelId +
+        '"><span class="field-label" id="' +
+        labelId +
+        '">' +
+        esc(label) +
+        (extra.default ? '<b class="value-default">预填</b>' : "") +
+        '</span><div class="choice-group">' +
+        extra.options
+          .map((item) => {
+            const [option, text] = Array.isArray(item) ? item : [item, item];
+            const checked = String(value ?? "") === String(option);
+            return (
+              '<label class="choice-option"><input type="radio" name="' +
+              esc(path) +
+              '" data-bind="' +
+              esc(path) +
+              '" value="' +
+              esc(option) +
+              '"' +
+              (checked ? " checked" : "") +
+              (extra.rerender ? " data-rerender" : "") +
+              '><span class="choice-pill">' +
+              esc(text) +
+              "</span></label>"
+            );
+          })
+          .join("") +
+        "</div>" +
+        (extra.help ? "<small>" + esc(extra.help) + "</small>" : "") +
+        "</div>"
+      );
+    }
+    return (
+      '<label class="field ' +
+      (extra.wide ? "wide" : "") +
+      '"><span>' +
+      esc(label) +
+      (extra.default ? '<b class="value-default">预填</b>' : "") +
+      "</span>" +
+      (extra.options
+        ? '<select data-bind="' +
           path +
-          '" rows="' +
-          (extra.rows || 3) +
           '" ' +
-          (extra.sensitive ? "data-sensitive" : "") +
+          (extra.rerender ? "data-rerender" : "") +
           ">" +
-          esc(value) +
-          "</textarea>"
-        : '<input data-bind="' +
-          path +
-          '" type="' +
-          (extra.type || "text") +
-          '" value="' +
-          esc(value) +
-          '" ' +
-          (extra.type === "number" ? 'step="1"' : "") +
-          " " +
-          (extra.sensitive ? 'autocomplete="off" data-sensitive' : "") +
-          " " +
-          (extra.placeholder
-            ? 'placeholder="' + esc(extra.placeholder) + '"'
-            : "") +
-          ">") +
-    (extra.help ? "<small>" + esc(extra.help) + "</small>" : "") +
-    "</label>";
+          options(extra.options, value) +
+          "</select>"
+        : extra.area
+          ? '<textarea data-bind="' +
+            path +
+            '" rows="' +
+            (extra.rows || 3) +
+            '" ' +
+            (extra.sensitive ? "data-sensitive" : "") +
+            (extra.placeholder
+              ? ' placeholder="' + esc(extra.placeholder) + '"'
+              : "") +
+            ">" +
+            esc(value) +
+            "</textarea>"
+          : '<input data-bind="' +
+            path +
+            '" type="' +
+            (extra.type || "text") +
+            '" value="' +
+            esc(value) +
+            '" ' +
+            (extra.type === "number" ? 'step="1"' : "") +
+            " " +
+            (extra.sensitive ? 'autocomplete="off" data-sensitive' : "") +
+            " " +
+            (extra.placeholder
+              ? 'placeholder="' + esc(extra.placeholder) + '"'
+              : "") +
+            ">") +
+      (extra.help ? "<small>" + esc(extra.help) + "</small>" : "") +
+      "</label>"
+    );
+  };
+
+  const disclosure = (key, title, body) => {
+    const stateKey = entryKey("more", key);
+    return (
+      '<details class="more-options" data-disclosure-key="' +
+      esc(stateKey) +
+      '"' +
+      (state.expandedEntries.has(stateKey) ? " open" : "") +
+      '><summary><span>' +
+      esc(title) +
+      '</span></summary><div class="more-options-body">' +
+      body +
+      "</div></details>"
+    );
+  };
 
   const toggle = (label, path, value, help = "") =>
     '<div class="toggle-row"><div><h3>' +
@@ -277,11 +342,22 @@ export function createForms({ state, session: sessionFeature }) {
     body +
     "</div></section>";
 
-  const policies = () => [
-    ...cfg().groups.map((g) => g.name),
-    "DIRECT",
-    "REJECT",
-  ];
+  const policies = () => {
+    const c = cfg();
+    if (state.project.client === "xray") {
+      return [
+        ...new Set([
+          "PROXY",
+          ...(c.balancers || []).map((b) => b.tag).filter(Boolean),
+          ...(c.nodes || []).map((n) => n.tag).filter(Boolean),
+          "DIRECT",
+          "REJECT",
+          ...(c.inbound?.dnsInbound ? ["dns-out"] : []),
+        ]),
+      ];
+    }
+    return [...c.groups.map((g) => g.name), "DIRECT", "REJECT"];
+  };
 
   function codeEditor(text, format, scope, attrs = "", rows = 8) {
     if (format === "preview")
@@ -398,12 +474,7 @@ export function createForms({ state, session: sessionFeature }) {
       summaryName = null,
     },
   ) {
-    const format =
-      state.project.client === "mihomo"
-        ? "yaml"
-        : state.project.client === "singbox"
-          ? "json"
-          : "conf";
+    const format = CLIENTS[state.project.client].ext;
     const displayName = summaryName ?? fragmentDisplayName(item);
     return (
       '<article class="' +
@@ -502,6 +573,7 @@ export function createForms({ state, session: sessionFeature }) {
     uiEntryOrder,
     options,
     field,
+    disclosure,
     toggle,
     panel,
     policies,

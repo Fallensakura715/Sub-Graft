@@ -95,8 +95,8 @@ export function createSession({
     let p = obj;
     for (const key of keys.slice(0, -1)) {
       if (["__proto__", "constructor", "prototype"].includes(key)) return;
+      if (p[key] == null) p[key] = {};
       p = p[key];
-      if (p == null) return;
     }
     p[keys.at(-1)] = value;
   }

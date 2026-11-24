@@ -1,6 +1,6 @@
 # 订阅工坊
 
-订阅工坊使用结构化项目数据维护各客户端配置，再分别编译为 Mihomo、sing-box 1.15、Loon、Quantumult X 或 Shadowrocket 配置。默认模板来自 `public/defaults/` 中的 Mihomo 适配数据和用户提供的 Quantumult X 配置。
+订阅工坊使用结构化项目数据维护各客户端配置，再分别生成 Mihomo、sing-box 1.15、Loon、Quantumult X、Shadowrocket 和 Xray 客户端配置。现有模板源文件位于 `public/defaults/`。
 
 ## 启动
 
@@ -56,6 +56,9 @@ dist/                     构建产物（不提交）
 
 ## 配置边界
 
+- 各客户端的 DNS、分流规则、策略组/出站、入站、面板与常规设置均在对应栏目中直接可视化编辑，选项较少的参数以分段选择方式呈现。代码编辑器根据客户端、配置段与光标层级自动补全字段名、类型提示及可选值（按 Tab / Enter 接受，按 Ctrl+Space 手动触发）。
+- Xray 提供 RealIP 和 FakeIP 客户端模板，支持本机 SOCKS、HTTP、TUN 参数和原生出站 JSON 导入。订阅转换通过 SubConverter 的 Clash 节点接口适配 Xray 出站。遇到暂未适配的协议或参数时可导入原生出站。
+
 - 各客户端分别维护 DNS、分流、策略组、入站、面板及 MITM 字段。sing-box 的 DNS 服务器与 DNS 规则分开编辑。
 - Mihomo 和 sing-box 分别使用 MRS 与 SRS 规则文件；编译器不会只改扩展名伪装成另一种格式。iOS 客户端将可转换的规则展开为各自的原生语法。
 - Quantumult X 默认配置保留其远程规则、远程重写等未建模段落；转换到其他 iOS 客户端时，无法转换的语法会报错或显示警告。
@@ -64,6 +67,14 @@ dist/                     构建产物（不提交）
 - DNS、规则与策略组顺序可拖动调整。“选择规则集”在弹窗中管理当前规则的选择，确认后应用；在线仓库也会列出模板中已有的规则集。
 - 配置页面可填写客户端原生 YAML/JSON 片段；INI 客户端可填写原生配置段。高级扩展仅保留在当前页面会话中，不进入普通自动保存。
 - MITM 配置只输出到有相应原生能力的客户端。证书需要在客户端生成、安装并信任。
+
+## 字段来源
+
+- Mihomo 参考官方文档、核心的 YAML 字段定义和示例配置。[配置文档](https://wiki.metacubex.one/en/config/) · [示例配置](https://github.com/MetaCubeX/mihomo/blob/Meta/docs/config.yaml)
+- sing-box 使用官方 JSON Schema 的本地快照。[JSON Schema](https://sing-box.sagernet.org/schema.json)
+- Xray 参考官方客户端配置文档和 Xray-core 的配置定义。[配置文档](https://xtls.github.io/en/config/) · [核心字段](https://github.com/XTLS/Xray-core/tree/main/infra/conf)
+- Loon 和 Quantumult X 参考各自公开的配置示例。[Loon](https://github.com/Loon0x00/LoonExampleConfig/blob/master/example.conf) · [Quantumult X](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf)
+- Shadowrocket 参考公开配置样例，字段覆盖以样例为准。iOS 的重写和脚本表达式可按原生行编辑。[Shadowrocket 样例](https://github.com/Johnshall/Shadowrocket-ADBlock-Rules-Forever/tree/release)
 
 ## 备份与验证
 

@@ -116,7 +116,7 @@ export function createFields({
     }
     if (
       el.dataset.bind &&
-      !["checkbox"].includes(el.type) &&
+      !["checkbox", "radio"].includes(el.type) &&
       el.tagName !== "SELECT"
     ) {
       bindValue(el);
@@ -134,7 +134,9 @@ export function createFields({
       el.type === "checkbox"
         ? el.checked
         : el.type === "number"
-          ? Number(el.value)
+          ? el.value === ""
+            ? ""
+            : Number(el.value)
           : el.value;
     let p = el.dataset.bind;
     const target = p.startsWith("@") ? state.project : formsFeature.cfg();
@@ -292,7 +294,12 @@ export function createFields({
       if (el.hasAttribute("data-rerender")) {
         if (el.getAttribute("role") === "switch")
           setTimeout(layoutFeature.render, 200);
-        else layoutFeature.render();
+        else {
+          layoutFeature.render();
+          if (el.type === "radio") requestAnimationFrame(() =>
+            [...document.querySelectorAll('input[type="radio"][data-bind]:checked')]
+              .find(input => input.dataset.bind === el.dataset.bind)?.focus({ preventScroll: true }));
+        }
       }
       return;
     }

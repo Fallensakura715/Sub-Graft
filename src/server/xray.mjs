@@ -1,0 +1,464 @@
+import { lines } from "../shared/model.js";
+
+function parseHosts(text) {
+  const entries = {};
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^[#;]/.test(line)) continue;
+    const match = /^([^\s=:]+)\s*(?:=|:|\s+)\s*(.+)$/.exec(line);
+    if (!match) continue;
+    const [, host, target] = match;
+    const values = target.split(",").map((v) => v.trim()).filter(Boolean);
+    if (values.length === 1) entries[host] = values[0];
+    else if (values.length > 1) entries[host] = values;
+  }
+  return Object.keys(entries).length ? entries : null;
+}
+
+const optInt = (value) => {
+  if (value === "" || value === null || value === undefined) return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) && Number.isInteger(n) ? n : undefined;
+};
+
+export function xrayConfig(config, { customRules } = {}) {
+  const g = config.general || {};
+  const d = config.dns || {};
+  const i = config.inbound || {};
+  const o = config.outbound || {};
+  const p = config.panel || {};
+  const routing = config.routing || {};
+  const balancers = (config.balancers || [])
+    .filter((b) => String(b.tag || "").trim() && lines(b.selector).length)
+    .map((b) => ({
+      tag: b.tag.trim(),
+      selector: lines(b.selector),
+      strategy: { type: b.strategy || "random" },
+      ...(String(b.fallbackTag || "").trim() ? { fallbackTag: b.fallbackTag.trim() } : {}),
+    }));
+  const balancerTags = new Set(balancers.map((b) => b.tag));
+
+  const rawNodes = Array.isArray(config.nodes) ? config.nodes : [];
+  const nodes = rawNodes.map((node) => {
+    const item = structuredClone(node);
+    if (o.muxEnabled && !item.mux && !["freedom", "blackhole", "dns", "loopback"].includes(item.protocol)) {
+      item.mux = {
+        enabled: true,
+        concurrency: optInt(o.muxConcurrency) ?? 8,
+        ...(optInt(o.xudpConcurrency) !== undefined ? { xudpConcurrency: optInt(o.xudpConcurrency) } : {}),
+        ...(o.xudpProxyUDP443 ? { xudpProxyUDP443: o.xudpProxyUDP443 } : {}),
+      };
+    }
+    return item;
+  });
+
+  const directSettings = {};
+  if (o.directDomainStrategy && o.directDomainStrategy !== "AsIs") {
+    directSettings.domainStrategy = o.directDomainStrategy;
+  }
+  if (o.fragmentEnabled) {
+    directSettings.fragment = {
+      packets: o.fragmentPackets || "tlshello",
+      length: o.fragmentLength || "100-200",
+      interval: o.fragmentInterval || "10-20",
+    };
+  }
+  const direct = {
+    protocol: "freedom",
+    tag: "DIRECT",
+    ...(Object.keys(directSettings).length ? { settings: directSettings } : {}),
+  };
+  const reject = {
+    protocol: "blackhole",
+    tag: "REJECT",
+    ...(o.rejectResponse === "http" ? { settings: { response: { type: "http" } } } : {}),
+  };
+  const outbounds = [...nodes, direct, reject];
+
+  const needDnsOut = Boolean(i.dnsInbound) || (config.rules || []).some((r) => r.enabled && r.policy === "dns-out");
+  if (needDnsOut) outbounds.push({ tag: "dns-out", protocol: "dns" });
+
+  // Log
+  const log = {
+    loglevel: config.logLevel === "warn" ? "warning" : config.logLevel || "warning",
+    ...(g.logAccess ? { access: g.logAccess } : {}),
+    ...(g.logError ? { error: g.logError } : {}),
+    ...(g.dnsLog ? { dnsLog: true } : {}),
+    ...(g.maskAddress ? { maskAddress: g.maskAddress } : {}),
+  };
+
+  // DNS & FakeDNS
+  const dnsServers = (d.servers || [])
+    .filter((s) => String(s.address || "").trim())
+    .map((s) => {
+      const address = String(s.address).trim();
+      const port = optInt(s.port);
+      const domains = lines(s.domains);
+      const expectIPs = lines(s.expectIPs);
+      const simple =
+        port === undefined &&
+        !s.queryStrategy &&
+        !domains.length &&
+        !expectIPs.length &&
+        !s.skipFallback &&
+        !s.finalQuery;
+      if (simple) return address;
+      return {
+        address,
+        ...(port !== undefined ? { port } : {}),
+        ...(s.queryStrategy ? { queryStrategy: s.queryStrategy } : {}),
+        ...(domains.length ? { domains } : {}),
+        ...(expectIPs.length ? { expectIPs } : {}),
+        ...(s.skipFallback ? { skipFallback: true } : {}),
+        ...(s.finalQuery ? { finalQuery: true } : {}),
+      };
+    });
+  const fakeDns = Boolean(d.fakeDnsEnabled || config.xrayFakeDns);
+  if (fakeDns && !dnsServers.some((s) => s === "fakedns" || s?.address === "fakedns")) {
+    dnsServers.unshift("fakedns");
+  }
+  const hosts = parseHosts(d.hosts);
+  const dns = {
+    ...(hosts ? { hosts } : {}),
+    servers: dnsServers.length ? dnsServers : ["1.1.1.1", "localhost"],
+    queryStrategy: d.queryStrategy || "UseIP",
+    ...(d.tag ? { tag: d.tag } : {}),
+    ...(d.clientIp ? { clientIp: d.clientIp } : {}),
+    ...(d.disableCache ? { disableCache: true } : {}),
+    ...(d.disableFallback ? { disableFallback: true } : {}),
+    ...(d.disableFallbackIfMatch ? { disableFallbackIfMatch: true } : {}),
+    ...(d.useSystemHosts ? { useSystemHosts: true } : {}),
+    ...(d.enableParallelQuery ? { enableParallelQuery: true } : {}),
+    ...(d.serveStale
+      ? {
+          serveStale: true,
+          ...(optInt(d.serveExpiredTTL) !== undefined ? { serveExpiredTTL: optInt(d.serveExpiredTTL) } : {}),
+        }
+      : {}),
+  };
+
+  let fakedns;
+  if (fakeDns) {
+    fakedns = [];
+    if (d.fakeDnsPool4 || !d.fakeDnsPool6) {
+      fakedns.push({
+        ipPool: d.fakeDnsPool4 || "198.18.0.0/15",
+        poolSize: optInt(d.fakeDnsSize4) ?? 65535,
+      });
+    }
+    if (d.fakeDnsPool6) {
+      fakedns.push({
+        ipPool: d.fakeDnsPool6,
+        poolSize: optInt(d.fakeDnsSize6) ?? 65535,
+      });
+    }
+  }
+
+  // Sniffing
+  const sniffDest = lines(i.sniffDestOverride || (fakeDns ? "fakedns+others" : "http,tls,quic"));
+  const sniffExcluded = lines(i.sniffDomainsExcluded);
+  const sniffing = i.sniffEnabled
+    ? {
+        enabled: true,
+        destOverride: sniffDest.length ? sniffDest : ["http", "tls", "quic"],
+        ...(i.sniffRouteOnly ? { routeOnly: true } : {}),
+        ...(i.sniffMetadataOnly ? { metadataOnly: true } : {}),
+        ...(sniffExcluded.length ? { domainsExcluded: sniffExcluded } : {}),
+      }
+    : null;
+
+  // Inbounds
+  const inbounds = [];
+  if (i.socks) {
+    const accounts =
+      i.socksAuth === "password" && i.socksUsername
+        ? [{ user: i.socksUsername, pass: i.socksPassword || "" }]
+        : undefined;
+    inbounds.push({
+      tag: "socks-in",
+      listen: i.socksListen || "127.0.0.1",
+      port: optInt(i.socksPort) ?? 10808,
+      protocol: "socks",
+      settings: {
+        auth: i.socksAuth === "password" ? "password" : "noauth",
+        ...(accounts ? { accounts } : {}),
+        udp: i.socksUdp !== false,
+      },
+      ...(sniffing ? { sniffing } : {}),
+    });
+  }
+  if (i.http) {
+    const httpSettings = {};
+    if (i.httpUsername) {
+      httpSettings.accounts = [{ user: i.httpUsername, pass: i.httpPassword || "" }];
+    }
+    if (i.httpAllowTransparent) httpSettings.allowTransparent = true;
+    inbounds.push({
+      tag: "http-in",
+      listen: i.httpListen || "127.0.0.1",
+      port: optInt(i.httpPort) ?? 10809,
+      protocol: "http",
+      ...(Object.keys(httpSettings).length ? { settings: httpSettings } : {}),
+      ...(sniffing ? { sniffing } : {}),
+    });
+  }
+  if (i.tun) {
+    const gateway = lines(i.tunGateway);
+    const tunDns = lines(i.tunDns);
+    inbounds.push({
+      tag: "tun-in",
+      protocol: "tun",
+      settings: {
+        name: i.tunName || "xray0",
+        mtu: optInt(i.tunMtu) ?? 1500,
+        ...(gateway.length ? { gateway } : {}),
+        ...(tunDns.length ? { dns: tunDns } : {}),
+        ...(i.tunAutoOutboundsInterface ? { autoOutboundsInterface: i.tunAutoOutboundsInterface } : {}),
+        ...(i.tunAutoSystemDns ? { autoSystemDnsToGateway: true } : {}),
+      },
+      ...(sniffing ? { sniffing } : {}),
+    });
+  }
+  if (i.dnsInbound) {
+    inbounds.push({
+      tag: "dns-in",
+      listen: i.dnsListen || "127.0.0.1",
+      port: optInt(i.dnsPort) ?? 1053,
+      protocol: "tunnel",
+      settings: {
+        address: i.dnsAddress || "1.1.1.1",
+        port: optInt(i.dnsTargetPort) ?? 53,
+        network: i.dnsNetwork || "tcp,udp",
+      },
+    });
+  }
+
+  // Routing rules
+  const firstProxyTag = nodes[0]?.tag || balancers[0]?.tag || "DIRECT";
+  const resolveTarget = (policy) => {
+    if (balancerTags.has(policy)) return { balancerTag: policy };
+    if (policy === "PROXY") {
+      return balancerTags.has(firstProxyTag)
+        ? { balancerTag: firstProxyTag }
+        : { outboundTag: firstProxyTag };
+    }
+    return { outboundTag: policy };
+  };
+
+  const rules = [];
+  for (const r of (config.rules || []).filter((item) => item.enabled)) {
+    if (r.type === "custom" && customRules) {
+      rules.push(...customRules(r, "xray"));
+      continue;
+    }
+    const vals = lines(r.values);
+    if (!vals.length) continue;
+    const rule = { type: "field" };
+    if (r.type === "domain_suffix") {
+      rule.domain = vals.map((v) => (/^(?:domain|full|regexp|geosite|ext):/.test(v) ? v : "domain:" + v));
+    } else if (r.type === "domain") {
+      rule.domain = vals.map((v) => (/^(?:domain|full|regexp|geosite|ext):/.test(v) ? v : "full:" + v));
+    } else if (r.type === "domain_keyword") {
+      rule.domain = vals;
+    } else if (r.type === "domain_regex") {
+      rule.domain = vals.map((v) => (v.startsWith("regexp:") ? v : "regexp:" + v));
+    } else if (r.type === "geosite") {
+      rule.domain = vals.map((v) => (v.startsWith("geosite:") ? v : "geosite:" + v));
+    } else if (r.type === "geoip") {
+      rule.ip = vals.map((v) => (v.startsWith("geoip:") ? v : "geoip:" + v));
+    } else if (r.type === "ip_cidr") {
+      rule.ip = vals;
+    } else if (r.type === "port") {
+      rule.port = vals.join(",");
+    } else if (r.type === "network") {
+      rule.network = vals.join(",");
+    } else if (r.type === "protocol") {
+      rule.protocol = vals;
+    } else if (r.type === "inbound_tag") {
+      rule.inboundTag = vals;
+    } else continue;
+    Object.assign(rule, resolveTarget(r.policy));
+    rules.push(rule);
+  }
+
+  const finalPolicy = config.final || "PROXY";
+  if (balancerTags.has(finalPolicy)) {
+    rules.push({ type: "field", network: "tcp,udp", balancerTag: finalPolicy });
+  } else if (finalPolicy !== "PROXY" && finalPolicy !== outbounds[0]?.tag) {
+    rules.push({ type: "field", network: "tcp,udp", outboundTag: finalPolicy });
+  }
+
+  const result = {
+    log,
+    dns,
+    ...(fakedns ? { fakedns } : {}),
+    inbounds,
+    outbounds,
+    routing: {
+      domainStrategy: routing.domainStrategy || "AsIs",
+      rules,
+      ...(balancers.length ? { balancers } : {}),
+    },
+  };
+
+  // Policy & Stats
+  const level0 = {};
+  const hs = optInt(g.policyHandshake);
+  const idle = optInt(g.policyConnIdle);
+  const up = optInt(g.policyUplinkOnly);
+  const down = optInt(g.policyDownlinkOnly);
+  const buf = optInt(g.policyBufferSize);
+  if (hs !== undefined && hs !== 4) level0.handshake = hs;
+  if (idle !== undefined && idle !== 300) level0.connIdle = idle;
+  if (up !== undefined && up !== 2) level0.uplinkOnly = up;
+  if (down !== undefined && down !== 5) level0.downlinkOnly = down;
+  if (buf !== undefined) level0.bufferSize = buf;
+
+  const sysPolicy = {};
+  if (p.statsInboundUplink) sysPolicy.statsInboundUplink = true;
+  if (p.statsInboundDownlink) sysPolicy.statsInboundDownlink = true;
+  if (p.statsOutboundUplink) sysPolicy.statsOutboundUplink = true;
+  if (p.statsOutboundDownlink) sysPolicy.statsOutboundDownlink = true;
+
+  if (Object.keys(level0).length || Object.keys(sysPolicy).length) {
+    result.policy = {
+      ...(Object.keys(level0).length ? { levels: { 0: level0 } } : {}),
+      ...(Object.keys(sysPolicy).length ? { system: sysPolicy } : {}),
+    };
+  }
+  if (p.statsEnabled || Object.keys(sysPolicy).length) {
+    result.stats = {};
+  }
+  if (p.enabled) {
+    const services = lines(p.services);
+    result.api = {
+      tag: p.apiTag || "api",
+      ...(p.listen ? { listen: p.listen } : {}),
+      services: services.length ? services : ["HandlerService", "LoggerService", "StatsService"],
+    };
+  }
+  if (p.metricsEnabled) {
+    result.metrics = {
+      tag: p.metricsTag || "metrics",
+      ...(p.metricsListen ? { listen: p.metricsListen } : {}),
+    };
+  }
+
+  // Observatory
+  if (g.observatoryEnabled) {
+    const subjectSelector = lines(g.observatorySubjectSelector);
+    if (g.observatoryMode === "burstObservatory") {
+      result.burstObservatory = {
+        subjectSelector,
+        pingConfig: {
+          destination: g.observatoryProbeUrl || "https://www.gstatic.com/generate_204",
+          interval: g.observatoryProbeInterval || "1m",
+          samplingCount: optInt(g.burstSamplingCount) ?? 3,
+          ...(g.burstTimeout ? { timeout: g.burstTimeout } : {}),
+        },
+      };
+    } else {
+      result.observatory = {
+        subjectSelector,
+        probeURL: g.observatoryProbeUrl || "https://www.gstatic.com/generate_204",
+        probeInterval: g.observatoryProbeInterval || "1m",
+        ...(g.observatoryConcurrency ? { enableConcurrency: true } : {}),
+      };
+    }
+  }
+
+  return result;
+}
+
+export function isXrayNode(node) {
+  return node && typeof node.tag === "string" && node.tag.trim() &&
+    typeof node.protocol === "string" && node.protocol.trim() &&
+    !["freedom", "blackhole", "dns", "loopback"].includes(node.protocol);
+}
+
+export function parseXrayNodes(text) {
+  const config = JSON.parse(text);
+  const outbounds = Array.isArray(config) ? config : config?.outbounds ?? (config?.protocol ? [config] : []);
+  if (!Array.isArray(outbounds)) throw Error("Xray outbounds 须为数组");
+  const nodes = outbounds.filter(node => !["freedom", "blackhole", "dns", "loopback"].includes(node?.protocol));
+  if (!nodes.length || !nodes.every(isXrayNode)) throw Error("Xray 代理出站须填写 protocol 和唯一的 tag");
+  if (new Set(nodes.map(node => node.tag)).size !== nodes.length) throw Error("Xray 出站标签重复");
+  return nodes;
+}
+
+export function clashToXray(nodes) {
+  return nodes.map(node => {
+    const unsupported = parameter => { throw Error("节点「" + node.name + "」包含未适配的 Xray 参数 " + parameter + "，请导入原生出站 JSON"); };
+    const { name: tag, type, server: address } = node;
+    const port = +node.port;
+    const endpoint = { address, port };
+    if (!Number.isInteger(port) || port < 1 || port > 65535) unsupported("port");
+    for (const key of ["plugin", "smux", "dialer-proxy", "ech-opts", "udp-over-tcp", "h2-opts", "http-opts", "reality-opts.pqv"])
+      if (key === "reality-opts.pqv" ? node["reality-opts"]?.pqv : node[key]) unsupported(key);
+    let protocol = type, settings;
+    if (type === "vless" || type === "vmess") {
+      if (!node.uuid) unsupported("uuid");
+      if (type === "vmess" && +node.alterId) unsupported("alterId");
+      settings = { vnext: [{ ...endpoint, users: [{
+        id: node.uuid,
+        ...(type === "vless" ? { encryption: node.encryption || "none", ...(node.flow ? { flow: node.flow } : {}) }
+          : { security: node.cipher || "auto" }),
+      }] }] };
+    } else if (type === "trojan" || type === "ss") {
+      if (!node.password) unsupported("password");
+      if (type === "ss") {
+        if (!/^(?:aes-(?:128|256)-gcm|chacha20-(?:ietf-)?poly1305|xchacha20-ietf-poly1305|2022-blake3-(?:aes-(?:128|256)-gcm|chacha20-poly1305))$/.test(node.cipher || ""))
+          unsupported("cipher");
+        protocol = "shadowsocks";
+      }
+      settings = { servers: [{ ...endpoint, password: node.password, ...(type === "ss" ? { method: node.cipher } : {}) }] };
+    } else if (type === "socks5" || type === "http") {
+      protocol = type === "socks5" ? "socks" : type;
+      settings = { servers: [{ ...endpoint, ...(node.username ? { users: [{ user: node.username, pass: node.password || "" }] } : {}) }] };
+    } else if (type === "hysteria2") {
+      for (const key of ["obfs", "obfs-password", "up", "down", "ports", "hop-interval", "fingerprint"])
+        if (node[key]) unsupported(key);
+      if (!node.password) unsupported("password");
+      protocol = "hysteria";
+      settings = { ...endpoint, version: 2 };
+    } else unsupported(type);
+    const stream = {};
+    const reality = node["reality-opts"];
+    if (reality) {
+      if (!reality["public-key"] || !(node.servername || node.sni)) unsupported("reality-opts");
+      stream.security = "reality";
+      stream.realitySettings = {
+        serverName: node.servername || node.sni, password: reality["public-key"],
+        shortId: reality["short-id"] || "", fingerprint: node["client-fingerprint"] || "chrome",
+      };
+    } else if (node.tls || type === "trojan" || type === "hysteria2") {
+      stream.security = "tls";
+      stream.tlsSettings = {
+        serverName: node.servername || node.sni || address,
+        ...(node.alpn ? { alpn: node.alpn } : {}),
+        ...(node["skip-cert-verify"] ? { allowInsecure: true } : {}),
+        ...(node["client-fingerprint"] ? { fingerprint: node["client-fingerprint"] } : {}),
+      };
+    }
+    const network = node.network || "tcp";
+    if (type === "hysteria2") {
+      if (node.network || reality) unsupported(node.network || "reality-opts");
+      stream.network = "hysteria";
+      stream.hysteriaSettings = { version: 2, auth: node.password };
+    } else if (network === "ws") {
+      const ws = node["ws-opts"] || {};
+      if (ws["early-data-header-name"] && ws["early-data-header-name"].toLowerCase() !== "sec-websocket-protocol") unsupported("early-data-header-name");
+      const path = ws.path || "/";
+      stream.network = "ws";
+      stream.wsSettings = { path: ws["max-early-data"] ? path + (path.includes("?") ? "&" : "?") + "ed=" + ws["max-early-data"] : path,
+        ...(ws.headers ? { headers: ws.headers } : {}) };
+    } else if (network === "grpc") {
+      stream.network = "grpc";
+      stream.grpcSettings = { serviceName: node["grpc-opts"]?.["grpc-service-name"] || "" };
+    } else if (network === "xhttp") {
+      stream.network = "xhttp";
+      stream.xhttpSettings = node["xhttp-opts"] || {};
+    } else if (!["tcp", "raw"].includes(network)) unsupported(network);
+    return { tag, protocol, settings, ...(Object.keys(stream).length ? { streamSettings: stream } : {}) };
+  });
+}

@@ -2,6 +2,7 @@ import { CLIENTS } from "../shared/model.js";
 
 export const converterTargets = { mihomo: "clash", singbox: "singbox", loon: "loon", quantumultx: "quanx", shadowrocket: "surge" };
 export function buildBackendLink(project) {
+  if (project.client === "xray") return "";
   const sources = project.subscriptions.map(source => source.url?.trim()).filter(Boolean);
   if (!sources.length) return "";
   const url = new URL(project.backend);
@@ -15,7 +16,7 @@ export function buildBackendLink(project) {
   return url.toString();
 }
 export function buildImportUrl(url, client, name = "订阅工坊") {
-  if (!url || !CLIENTS[client]) return "";
+  if (!url || !CLIENTS[client] || client === "xray") return "";
   const encoded = encodeURIComponent(url), title = encodeURIComponent(name);
   return { mihomo: `clash://install-config?url=${encoded}&name=${title}`, singbox: `sing-box://import-remote-profile?url=${encoded}#${title}`, loon: `loon://import?sub=${encoded}`, quantumultx: `quantumult-x:///update-configuration?remote-resource=${encoded}`, shadowrocket: `sub://${btoa(unescape(encodeURIComponent(url)))}` }[client];
 }

@@ -4,7 +4,9 @@ import { CLIENTS, templatesFor, applyTemplate, clone, uid } from "../shared/mode
 import { download } from "./backup.js";
 import { buildBackendLink, buildImportUrl, sourceStats, sourceDates } from "./conversion.js";
 
-export const clientIcon = id => `<span class="client-logo ${id}"><img alt="" width="32" height="32" src="${import.meta.env.BASE_URL}client-icons/${id}.${id === "singbox" ? "svg" : "jpg"}"></span>`;
+export const clientIcon = id => id === "xray"
+  ? `<span class="client-logo xray" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l14 16"/><path d="M19 4L5 20"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/></svg></span>`
+  : `<span class="client-logo ${id}"><img alt="" width="32" height="32" src="${import.meta.env.BASE_URL}client-icons/${id}.${id === "singbox" ? "svg" : "jpg"}"></span>`;
 const LOCAL_BACKEND = "http://127.0.0.1:25500";
 const field = (label, id, value, attrs = "") => `<label class="field"><span>${label}</span><input id="${id}" value="${esc(value)}" ${attrs}></label>`;
 
@@ -14,11 +16,13 @@ export function createApp({ state, forms, layout, session, repository, actions, 
   const prefs = () => state.project.preferences ??= { defaultClient: "mihomo", defaultBackend: LOCAL_BACKEND, theme: "system", backends: [{ id: "local", name: "本地 SubConverter", url: LOCAL_BACKEND }] };
   const linkTokens = new Map();
   let lastRoute = "", lastAppView = "convert", generatedUrl = "", linkTimer, linkSequence = 0, linkPending = false, linkError = "", linkFingerprint = "";
-  const backendDefault = () => forms.cfg().backendDefault ?? !forms.cfg().templateId;
+  const backendDefault = () => state.project.client !== "xray" && (forms.cfg().backendDefault ?? !forms.cfg().templateId);
+  const hasNodes = (c = forms.cfg()) => Boolean(c.nodes.length || (state.project.client === "xray" &&
+    (c.sectionOverrides?.groups || c.nativeExtensionEntries?.groups?.some(e => e.values.trim()))));
   const urlValue = () => { try { return backendDefault() ? buildBackendLink(state.project) : generatedUrl; } catch { return ""; } };
   const linkPlaceholder = () => {
     if (linkError) return linkError;
-    return state.project.subscriptions.some(s => s.url) || forms.cfg().nodes.length
+    return state.project.subscriptions.some(s => s.url) || hasNodes()
       ? ""
       : "添加订阅后，链接会显示在这里";
   };
@@ -44,7 +48,10 @@ export function createApp({ state, forms, layout, session, repository, actions, 
       const selected = mode === "select" && !backendDefault() && c.templateId === id;
       return button(`<span>${esc(name)}</span>${selected ? icon("check") : ""}`, mode === "select" ? "choose-template" : "create-from-template", "menu-option", `data-id="${esc(id)}"${mode === "select" ? ` role="menuitemradio" aria-checked="${selected}"` : ""}`);
     };
-    return `${mode === "select" ? button("<span>后端默认</span>" + (backendDefault() ? icon("check") : ""), "backend-default", "menu-option", `role="menuitemradio" aria-checked="${backendDefault()}"`) + '<hr>' : ""}<div class="menu-label">内置模板</div>${templatesFor(state.project.client).map(t => option(t.id, t.name)).join("")}${custom.length ? `<div class="menu-label">我的模板</div>${custom.map(t => option(t.id, t.name)).join("")}` : ""}${mode === "select" ? `<hr>${button("新建空白模板", "new-blank-template", "menu-option", 'role="menuitem"')}${button("基于模板新建", "new-from-template", "menu-option", 'role="menuitem"')}` : ""}`;
+    const defaultOption = mode === "select" && state.project.client !== "xray"
+      ? button("<span>后端默认</span>" + (backendDefault() ? icon("check") : ""), "backend-default", "menu-option", `role="menuitemradio" aria-checked="${backendDefault()}"`) + "<hr>"
+      : "";
+    return `${defaultOption}<div class="menu-label">内置模板</div>${templatesFor(state.project.client).map(t => option(t.id, t.name)).join("")}${custom.length ? `<div class="menu-label">我的模板</div>${custom.map(t => option(t.id, t.name)).join("")}` : ""}${mode === "select" ? `<hr>${button("新建空白模板", "new-blank-template", "menu-option", 'role="menuitem"')}${button("基于模板新建", "new-from-template", "menu-option", 'role="menuitem"')}` : ""}`;
   }
   function sourceCard(s, i) {
     const stats = sourceStats(s), count = s.nodeCounts?.[state.project.client];
@@ -108,12 +115,12 @@ export function createApp({ state, forms, layout, session, repository, actions, 
             ${button(icon("edit") + "<span>编辑配置</span>", "edit-config", "conversion-tool")}
           </div>
         </section>
-        <section class="generated-section"><div class="generated-heading"><h2>${icon("link")}生成的订阅链接</h2></div><div class="generated-controls"><input id="generated-link" type="text" readonly aria-label="生成的订阅链接" value="${esc(url)}" placeholder="${esc(linkPlaceholder())}" title="${esc(linkError)}" aria-invalid="${Boolean(linkError)}"><div class="link-actions">${button(icon("copy") + "复制", "link-copy", "", disabled)}${button(icon("qr"), "link-qr", "icon-button", `title="二维码" aria-label="显示订阅二维码" ${disabled}`)}${button(icon("eye"), "link-preview", "icon-button", `title="预览配置" aria-label="预览配置" ${sources.some(s => s.url) || c.nodes.length ? "" : "disabled"}`)}${button(`导入 ${CLIENTS[client].name}${icon("external")}`, "link-import", "primary import-button", disabled)}</div></div></section>
+        <section class="generated-section"><div class="generated-heading"><h2>${icon("link")}生成的订阅链接</h2></div><div class="generated-controls"><input id="generated-link" type="text" readonly aria-label="生成的订阅链接" value="${esc(url)}" placeholder="${esc(linkPlaceholder())}" title="${esc(linkError)}" aria-invalid="${Boolean(linkError)}"><div class="link-actions">${button(icon("copy") + "复制", "link-copy", "", disabled)}${button(icon("qr"), "link-qr", "icon-button", `title="二维码" aria-label="显示订阅二维码" ${disabled}`)}${button(icon("eye"), "link-preview", "icon-button", `title="预览配置" aria-label="预览配置" ${sources.some(s => s.url) || hasNodes(c) ? "" : "disabled"}`)}${button(client === "xray" ? icon("download") + "下载 Xray 配置" : `导入 ${CLIENTS[client].name}${icon("external")}`, "link-import", "primary import-button", disabled)}</div></div></section>
       </div>`;
   }
   function settingsView() {
     const p = prefs();
-    return `<div class="settings-heading"><h1>偏好设置</h1><p>让下一次转换，从熟悉的配置开始。</p></div><div class="settings-stack"><section class="settings-card"><div class="settings-card-head">${icon("settings")}<h2>默认选项</h2></div><div class="fields"><label class="field"><span>默认客户端</span><select data-preference="defaultClient">${clientOptions(p.defaultClient)}</select></label><label class="field"><span>默认后端</span><select data-preference="defaultBackend">${forms.options(p.backends.map(b => [b.url, b.name]), p.defaultBackend)}</select></label></div><p class="section-note">下次打开时使用默认选项；当前客户端可在工作区切换。</p></section><section class="settings-card" id="backend-settings"><div class="settings-card-head">${icon("server")}<h2>转换后端</h2><span class="spacer"></span>${button(icon("plus") + "添加后端", "backend-modal", "small")}</div><div class="backend-list">${p.backends.map((b, i) => `<div class="backend-row" data-motion-key="backend:${esc(b.id)}"><span class="backend-dot">${icon("server")}</span><div><strong>${esc(b.name)}</strong><small>${esc(b.url)}</small></div>${b.url === p.defaultBackend ? '<span class="badge green">默认</span>' : ""}${button("测速", "backend-test", "small ghost", `data-index="${i}"`)}${button(icon("edit"), "backend-modal", "icon-button", `data-index="${i}" aria-label="编辑后端"`)}${button("删除", "backend-delete", "small ghost danger", `data-index="${i}" ${p.backends.length === 1 ? "disabled" : ""}`)}</div>`).join("")}</div></section><section class="settings-card"><div class="settings-card-head">${icon("moon")}<h2>外观主题</h2></div><div class="theme-choices" role="group" aria-label="主题">${[["light", "浅色"], ["dark", "深色"], ["system", "跟随系统"]].map(([id, name]) => button(`<span class="theme-preview ${id}"><i></i><i></i></span>${name}${p.theme === id ? icon("check") : ""}`, "set-theme", "theme-choice " + (p.theme === id ? "selected" : ""), `data-theme="${id}" aria-pressed="${p.theme === id}"`)).join("")}</div></section><section class="settings-card"><div class="settings-card-head">${icon("shield")}<h2>数据备份</h2></div><div class="row">${button(icon("download") + "普通备份", "export-project")}${button("加密备份", "export-encrypted")}${button("导入备份", "import-project")}</div><p class="section-note">普通备份排除订阅和节点凭据。加密备份保留完整数据，使用密码在本机加密。</p></section><section class="settings-card" id="template-settings"><div class="settings-card-head">${icon("layers")}<h2>配置列表</h2><span class="spacer"></span>${button(icon("plus") + "新建空白模板", "new-blank-template", "small")}</div><label class="field"><span>当前项目名称</span><input data-project-bind="name" value="${esc(state.project.name)}"></label><div class="config-list">${Object.entries(CLIENTS).map(([id, client]) => `<div class="config-list-row">${clientIcon(id)}<div><strong>${client.name}</strong><small>${esc(state.project.clients[id].templateId ? state.project.clients[id].templateName : "尚未创建配置")}</small></div>${button("编辑", "open-client-config", "small ghost", `data-client="${id}"`)}</div>`).join("")}</div><h3 class="settings-subtitle">我的模板</h3>${state.project.customTemplates.map(t => `<div class="saved-template-row" data-motion-key="template:${esc(t.id)}"><span>${icon("file")}${esc(t.name)}<small>${CLIENTS[t.client]?.name || t.client}</small></span>${button("使用", "use-saved-template", "small", `data-id="${esc(t.id)}" data-client="${t.client}"`)}${button("删除", "delete-saved-template", "small ghost danger", `data-id="${esc(t.id)}"`)}</div>`).join("") || '<p class="section-note">还没有个人模板。在配置页面编辑后，可以保存为模板。</p>'}</section><section class="settings-card"><div class="settings-card-head">${icon("code")}<h2>当前客户端编译选项</h2></div>${forms.field("日志级别", "logLevel", forms.cfg().logLevel, { options: ["debug", "info", "warn", "error"] })}${["mihomo", "shadowrocket"].includes(state.project.client) ? forms.toggle("IPv6", "ipv6", forms.cfg().ipv6) : ""}</section></div>`;
+    return `<div class="settings-heading"><h1>偏好设置</h1><p>让下一次转换，从熟悉的配置开始。</p></div><div class="settings-stack"><section class="settings-card"><div class="settings-card-head">${icon("settings")}<h2>默认选项</h2></div><div class="fields"><label class="field"><span>默认客户端</span><select data-preference="defaultClient">${clientOptions(p.defaultClient)}</select></label><label class="field"><span>默认后端</span><select data-preference="defaultBackend">${forms.options(p.backends.map(b => [b.url, b.name]), p.defaultBackend)}</select></label></div><p class="section-note">下次打开时使用默认选项；当前客户端可在工作区切换。</p></section><section class="settings-card" id="backend-settings"><div class="settings-card-head">${icon("server")}<h2>转换后端</h2><span class="spacer"></span>${button(icon("plus") + "添加后端", "backend-modal", "small")}</div><div class="backend-list">${p.backends.map((b, i) => `<div class="backend-row" data-motion-key="backend:${esc(b.id)}"><span class="backend-dot">${icon("server")}</span><div><strong>${esc(b.name)}</strong><small>${esc(b.url)}</small></div>${b.url === p.defaultBackend ? '<span class="badge green">默认</span>' : ""}${button("测速", "backend-test", "small ghost", `data-index="${i}"`)}${button(icon("edit"), "backend-modal", "icon-button", `data-index="${i}" aria-label="编辑后端"`)}${button("删除", "backend-delete", "small ghost danger", `data-index="${i}" ${p.backends.length === 1 ? "disabled" : ""}`)}</div>`).join("")}</div></section><section class="settings-card"><div class="settings-card-head">${icon("moon")}<h2>外观主题</h2></div><div class="theme-choices" role="group" aria-label="主题">${[["light", "浅色"], ["dark", "深色"], ["system", "跟随系统"]].map(([id, name]) => button(`<span class="theme-preview ${id}"><i></i><i></i></span>${name}${p.theme === id ? icon("check") : ""}`, "set-theme", "theme-choice " + (p.theme === id ? "selected" : ""), `data-theme="${id}" aria-pressed="${p.theme === id}"`)).join("")}</div></section><section class="settings-card"><div class="settings-card-head">${icon("shield")}<h2>数据备份</h2></div><div class="row">${button(icon("download") + "普通备份", "export-project")}${button("加密备份", "export-encrypted")}${button("导入备份", "import-project")}</div><p class="section-note">普通备份排除订阅和节点凭据。加密备份保留完整数据，使用密码在本机加密。</p></section><section class="settings-card" id="template-settings"><div class="settings-card-head">${icon("layers")}<h2>配置列表</h2><span class="spacer"></span>${button(icon("plus") + "新建空白模板", "new-blank-template", "small")}</div><label class="field"><span>当前项目名称</span><input data-project-bind="name" value="${esc(state.project.name)}"></label><div class="config-list">${Object.entries(CLIENTS).map(([id, client]) => `<div class="config-list-row">${clientIcon(id)}<div><strong>${client.name}</strong><small>${esc(state.project.clients[id].templateId ? state.project.clients[id].templateName : "尚未创建配置")}</small></div>${button("编辑", "open-client-config", "small ghost", `data-client="${id}"`)}</div>`).join("")}</div><h3 class="settings-subtitle">我的模板</h3>${state.project.customTemplates.map(t => `<div class="saved-template-row" data-motion-key="template:${esc(t.id)}"><span>${icon("file")}${esc(t.name)}<small>${CLIENTS[t.client]?.name || t.client}</small></span>${button("使用", "use-saved-template", "small", `data-id="${esc(t.id)}" data-client="${t.client}"`)}${button("删除", "delete-saved-template", "small ghost danger", `data-id="${esc(t.id)}"`)}</div>`).join("") || '<p class="section-note">还没有个人模板。在配置页面编辑后，可以保存为模板。</p>'}</section><section class="settings-card"><div class="settings-card-head">${icon("code")}<h2>当前客户端编译选项</h2></div>${forms.field("日志级别", "logLevel", ["mihomo", "xray"].includes(state.project.client) && forms.cfg().logLevel === "warn" ? "warning" : forms.cfg().logLevel, { options: state.project.client === "mihomo" ? ["debug", "info", "warning", "error", "silent"] : state.project.client === "xray" ? ["debug", "info", "warning", "error", "none"] : ["debug", "info", "warn", "error"] })}${["mihomo", "shadowrocket"].includes(state.project.client) ? forms.toggle("IPv6", "ipv6", forms.cfg().ipv6) : ""}</section></div>`;
   }
   function applyTheme() {
     const mode = prefs().theme;
@@ -170,7 +177,7 @@ export function createApp({ state, forms, layout, session, repository, actions, 
     } finally { el.disabled = false; el.classList.remove("is-loading"); }
   }
   function nodesText(nodes) {
-    return state.project.client === "mihomo" ? YAML.stringify({ proxies: nodes }) : state.project.client === "singbox" ? JSON.stringify({ outbounds: nodes }, null, 2) : nodes.map(n => typeof n === "string" ? n : n._native || n.raw || n.line || "").join("\n");
+    return state.project.client === "mihomo" ? YAML.stringify({ proxies: nodes }) : ["singbox", "xray"].includes(state.project.client) ? JSON.stringify({ outbounds: nodes }, null, 2) : nodes.map(n => typeof n === "string" ? n : n._native || n.raw || n.line || "").join("\n");
   }
   function openNodes(index) {
     const nodes = index === undefined ? forms.cfg().nodes : state.project.subscriptions[index].nodesByClient?.[state.project.client] || [];
@@ -193,7 +200,7 @@ export function createApp({ state, forms, layout, session, repository, actions, 
     const fingerprint = JSON.stringify({ ...payload, token: undefined });
     if (fingerprint === linkFingerprint && generatedUrl) { refreshLinkDom(); return; }
     const seq = ++linkSequence; generatedUrl = "";
-    if (!payload.urls.length && !payload.config.nodes.length) { linkPending = false; refreshLinkDom(); return; }
+    if (!payload.urls.length && !hasNodes(payload.config)) { linkPending = false; refreshLinkDom(); return; }
     linkPending = true; refreshLinkDom();
     linkTimer = setTimeout(async () => {
       try {
@@ -291,7 +298,19 @@ export function createApp({ state, forms, layout, session, repository, actions, 
       case "delete-saved-template": state.project.customTemplates = state.project.customTemplates.filter(t => t.id !== el.dataset.id); session.save(); layout.render(); break;
       case "set-theme": prefs().theme = el.dataset.theme; applyTheme(); session.save(); layout.render(); break;
       case "link-copy": await copyLink(); break;
-      case "link-import": { const url = urlValue(); if (!url) throw Error("请先生成订阅链接。"); location.href = buildImportUrl(url, state.project.client, state.project.name); break; }
+      case "link-import": {
+        const url = urlValue();
+        if (!url) throw Error("请先生成订阅链接。");
+        if (state.project.client === "xray") {
+          const result = await session.api("/api/conversion-preview", {
+            client: "xray", config: clone(c), backend: state.project.backend,
+            urls: state.project.subscriptions.map(source => source.url).filter(Boolean),
+          });
+          if (result.errors.length) throw Error(result.errors.join("；"));
+          download("xray.json", result.text, "application/json");
+        } else location.href = buildImportUrl(url, state.project.client, state.project.name);
+        break;
+      }
       case "link-qr": {
         const url = urlValue(); if (!url) throw Error("请先生成订阅链接。");
         const { default: qrcode } = await import("qrcode-generator"); const qr = qrcode(0, "M");

@@ -62,12 +62,7 @@ export function createSubscriptionsActions({
       }
       case "import-nodes":
         {
-          const format =
-            state.project.client === "mihomo"
-              ? "yaml"
-              : state.project.client === "singbox"
-                ? "json"
-                : "conf";
+          const format = CLIENTS[state.project.client].ext;
           layoutFeature.modal(
             "导入 " + CLIENTS[state.project.client].name + " 节点",
             formsFeature.codeEditor(

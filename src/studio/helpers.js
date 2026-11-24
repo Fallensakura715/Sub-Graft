@@ -28,6 +28,7 @@ export const navItems = [
   ["inbounds", "route", "TUN / 入站"],
   ["panel", "panelTop", "面板与 API"],
   ["mitm", "shield", "MITM 与重写"],
+  ["general", "settings", "常规设置"],
   ["preview", "fileCode", "配置预览"],
   ["settings", "settings", "项目设置"],
 ];
@@ -35,11 +36,12 @@ export const navItems = [
 export const cfg = (project) => project.clients[project.client];
 
 export function availableNavItems(project) {
+  const client = project.client;
   return navItems.filter(
     ([id]) =>
       !(
         ["inbounds", "panel"].includes(id) &&
-        !["mihomo", "singbox"].includes(project.client)
-      ) && !(id === "mitm" && !CLIENTS[project.client].mitm),
-  );
+        !["mihomo", "singbox", "xray"].includes(client)
+      ) && !(id === "mitm" && !CLIENTS[client].mitm),
+  ).map(item => client === "xray" && item[0] === "groups" ? ["groups", "network", "代理出站"] : item);
 }

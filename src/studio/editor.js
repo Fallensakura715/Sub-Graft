@@ -195,7 +195,7 @@ export function createEditorTools({
       format: editor.dataset.format,
       scope: editor.dataset.editorScope,
       client: getProject().project.client,
-      section: editor.dataset.editorScope === "section-preview" ? getSection() : undefined,
+      section: editor.dataset.editorScope === "section-preview" ? getSection() : editor.dataset.extensionKey,
     });
     const prefix = range?.prefix.toLowerCase();
     const fields = typeof range?.fields === "string" ? range.fields.split(" ") : range?.fields;
@@ -244,8 +244,12 @@ export function createEditorTools({
           !index +
           '" data-action="insert-field-completion" data-field="' +
           esc(name) +
-          '">' +
-          name +
+          '"><span class="completion-name">' +
+          esc(name) +
+          "</span>" +
+          (range.kinds?.[name]
+            ? '<span class="completion-kind">' + esc(range.kinds[name]) + "</span>"
+            : "") +
           "</button>",
       )
       .join("");

@@ -10,6 +10,7 @@ export function createDrag({
 }) {
   function sortableItems(kind) {
     if (kind === "groups") return formsFeature.cfg().groups;
+    if (kind === "balancers") return formsFeature.cfg().balancers;
     if (kind === "inbound.entries")
       return formsFeature.uiEntryOrder("inboundEntries");
     if (kind === "mitm.entries")

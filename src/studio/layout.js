@@ -12,6 +12,7 @@ export function createLayout({
   dnsViews: dnsViewsFeature,
   networkViews: networkViewsFeature,
   groupViews: groupViewsFeature,
+  generalViews: generalViewsFeature,
   previewViews: previewViewsFeature,
   editor: editorFeature,
   repository: repositoryFeature,
@@ -57,8 +58,8 @@ export function createLayout({
   function validationSection(message) {
     const error = String(message);
     if (/dns|解析器|解析策略|FakeIP|nameserver/i.test(error)) return "dns";
-    if (/策略组|成员不存在|循环引用/.test(error)) return "groups";
-    if (/入站|TUN|Mixed|监听地址/.test(error)) return "inbounds";
+    if (/策略组|成员不存在|循环引用|负载均衡|出站标签/.test(error)) return "groups";
+    if (/入站|TUN|Mixed|SOCKS|HTTP|监听地址|端口必须是/.test(error)) return "inbounds";
     if (/面板|API/.test(error)) return "panel";
     if (/MITM|证书|主机名|重写/.test(error)) return "mitm";
     if (/规则|兜底|下载策略|MRS|SRS|端口规则|匹配值/.test(error))
@@ -111,7 +112,7 @@ export function createLayout({
   }
 
   function heading(title, description, actions = "") {
-    const sections = ["rules", "dns", "groups", "inbounds", "panel", "mitm"];
+    const sections = ["rules", "dns", "groups", "inbounds", "panel", "mitm", "general"];
     const showSection = sections.includes(state.page);
     if (showSection) actions += formsFeature.button(
       icon("fileCode") + "查看本部分配置", "preview-section", "section-preview-button",
@@ -149,11 +150,12 @@ export function createLayout({
         subscriptions: "订阅与配置",
         rules: "分流规则",
         dns: "DNS",
-        groups: "策略组",
+        groups: state.project.client === "xray" ? "代理出站" : "策略组",
         inbounds: "TUN / 入站",
         panel: "面板与 API",
         mitm: "MITM 与重写",
         settings: "项目设置",
+        general: "常规设置",
       }[section] || "当前部分"
     );
   }
@@ -187,6 +189,8 @@ export function createLayout({
         return mitmViewsFeature.mitmView();
       case "groups":
         return groupViewsFeature.groupsView();
+      case "general":
+        return generalViewsFeature.generalView();
       case "subscriptions":
         return setupViewsFeature.subscriptionsView();
       case "preview":

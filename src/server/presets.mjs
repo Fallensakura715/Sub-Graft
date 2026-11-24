@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {defaultClient,newRule,uid,fileTag,prepareMitmEntries} from '../shared/model.js';
+import {defaultClient,newRule,uid,prepareMitmEntries,templatesFor} from '../shared/model.js';
 import {parseIni} from './compiler.mjs';
 
 const defaultsDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../public/defaults');
@@ -10,7 +10,7 @@ const [singboxDefault,iosDefault]=await Promise.all([
  readFile(path.join(defaultsDir,'ios-default.conf'),'utf8')
 ]);
 const tagAlias=tag=>tag==='🟢 DIRECT'?'DIRECT':tag==='🔴 REJECT'?'REJECT':tag;
-const routeType=rule=>['domain','domain_suffix','domain_keyword','ip_cidr','process_name','port','network','protocol','clash_mode'].find(k=>rule[k]!==undefined);
+const routeType=rule=>['domain','domain_suffix','domain_keyword','domain_regex','ip_cidr','process_name','port','network','protocol','clash_mode'].find(k=>rule[k]!==undefined);
 const listValue=v=>Array.isArray(v)?v.join('\n'):typeof v==='string'?v:'';
 const modeName=mode=>mode==='fakeip'?'FakeIP 分流':'RealIP 分流';
 function ruleSources(base,routeRule,client){
@@ -33,19 +33,25 @@ function fromSingbox(mode,client){
   for(const rule of base.dns.rules)if(rule.server===fake)rule.server=rule.clash_mode==='global'?'Remote-DNS':'Local-DNS';
  }
  if(client==='singbox'){
-  const c=defaultClient(client),groupNames=new Set(base.outbounds.filter(o=>['selector','urltest'].includes(o.type)).map(o=>o.tag));
-  const sourcePanel=base.experimental?.clash_api;if(sourcePanel){c.panel={...c.panel,listen:sourcePanel.external_controller||c.panel.listen,ui:sourcePanel.external_ui||c.panel.ui,url:sourcePanel.external_ui_download_url||c.panel.url,secret:''};sourcePanel.secret='';}
+  const c=defaultClient(client);
+  const sourcePanel=base.experimental?.clash_api;
+  if(sourcePanel){
+   c.panel={...c.panel,listen:sourcePanel.external_controller||c.panel.listen,ui:sourcePanel.external_ui||c.panel.ui,url:sourcePanel.external_ui_download_url||c.panel.url,downloadDetour:sourcePanel.external_ui_download_detour||'',defaultMode:sourcePanel.default_mode||'',secret:''};
+   sourcePanel.secret='';
+  }
+  c.logLevel=base.log?.level||'info';
+  c.general={...c.general,logDisabled:Boolean(base.log?.disabled),logOutput:base.log?.output||'',logTimestamp:base.log?.timestamp??true,cachePath:base.experimental?.cache_file?.path||'',cacheId:base.experimental?.cache_file?.cache_id||'',storeDns:Boolean(base.experimental?.cache_file?.store_dns)};
+  c.route={...c.route,autoDetectInterface:base.route?.auto_detect_interface??true,findProcess:Boolean(base.route?.find_process),overrideAndroidVpn:Boolean(base.route?.override_android_vpn),defaultDomainResolver:typeof base.route?.default_domain_resolver==='string'?base.route.default_domain_resolver:'',defaultNetworkStrategy:base.route?.default_network_strategy||'',defaultInterface:base.route?.default_interface||''};
   c.templateId=mode;c.templateName=modeName(mode);c.nativeBase=base;c.nativeRouteAnchors=[];let routePosition=0;for(const rule of base.route.rules){if(rule.outbound)routePosition++;else c.nativeRouteAnchors.push({after:routePosition,rule});}
-  c.groups=base.outbounds.filter(o=>['selector','urltest'].includes(o.type)).map(o=>{const members=(o.outbounds||[]).map(tagAlias),includeNodes=!members.length||members.includes('PROXY');return {id:uid(),name:o.tag,type:o.type==='selector'?'select':'url-test',includeNodes,members:members.filter(x=>x!=='PROXY'),url:o.url||'https://www.gstatic.com/generate_204',interval:300,nativeObject:o,nativeTag:o.tag};});
+  c.groups=base.outbounds.filter(o=>['selector','urltest'].includes(o.type)).map(o=>{const members=(o.outbounds||[]).map(tagAlias),includeNodes=!members.length||members.includes('PROXY');return {id:uid(),name:o.tag,type:o.type==='selector'?'select':'url-test',includeNodes,members:members.filter(x=>x!=='PROXY'),url:o.url||'https://www.gstatic.com/generate_204',interval:300,defaultMember:o.default||'',tolerance:o.tolerance??'',idleTimeout:o.idle_timeout||'',interruptExistConnections:Boolean(o.interrupt_exist_connections),nativeObject:o,nativeTag:o.tag};});
   c.final=base.route.final;c.ruleDownload='🟣 Default';
-  const providers=base.route.rule_set;
   c.rules=base.route.rules.filter(r=>r.outbound).map(r=>{
    const type=routeType(r),sources=ruleSources(base,r,client),matcher=type?r[type]:null;
    return {...newRule(),enabled:true,type:sources.length?'ruleset':type||'native',values:type?listValue(matcher):'',sources,policy:tagAlias(r.outbound),nativeRule:r};
   });
-  c.dns={servers:base.dns.servers.map(s=>({id:uid(),tag:s.tag,type:s.type,server:s.server||'',port:s.server_port||53,path:s.path||'/dns-query',detour:s.detour||'',resolver:s.domain_resolver||'',inet4:s.inet4_range||'',inet6:s.inet6_range||'',native:s})),rules:base.dns.rules.map(r=>{const type=routeType(r)||['query_type','rule_set','clash_mode'].find(k=>r[k]!==undefined)||'native',value=r[type]??r.domain??r.domain_suffix??r.rule_set??r.clash_mode;return {id:uid(),type,values:listValue(value)||(type==='native'?'原生规则':''),server:r.server||base.dns.final,action:r.action||'route',nativeRule:r};}),final:base.dns.final,strategy:base.dns.strategy,reverse:base.dns.reverse_mapping,cache:!base.dns.disable_cache,optimistic:base.dns.optimistic,dnsTab:'servers',nativeObject:base.dns};
+  c.dns={...c.dns,servers:base.dns.servers.map(s=>({id:uid(),tag:s.tag,type:s.type,server:s.server||'',port:s.server_port||53,path:s.path||'/dns-query',detour:s.detour||'',resolver:s.domain_resolver||'',inet4:s.inet4_range||'',inet6:s.inet6_range||'',native:s})),rules:base.dns.rules.map(r=>{const type=routeType(r)||['query_type','rule_set','clash_mode'].find(k=>r[k]!==undefined)||'native',value=r[type]??r.domain??r.domain_suffix??r.rule_set??r.clash_mode;return {id:uid(),type,values:listValue(value)||(type==='native'?'原生规则':''),server:r.server||base.dns.final,action:r.action||'route',strategy:r.strategy||'',disableCache:Boolean(r.disable_cache),nativeRule:r};}),final:base.dns.final,strategy:base.dns.strategy,reverse:Boolean(base.dns.reverse_mapping),cache:!base.dns.disable_cache,disableExpire:Boolean(base.dns.disable_expire),optimistic:Boolean(base.dns.optimistic),cacheCapacity:base.dns.cache_capacity??'',clientSubnet:base.dns.client_subnet||'',dnsTab:'servers',nativeObject:base.dns};
   const mixed=base.inbounds.find(i=>i.type==='mixed'),tun=base.inbounds.find(i=>i.type==='tun');
-  c.inbound={mixed:!!mixed,listen:mixed?.listen||'127.0.0.1',port:mixed?.listen_port||7890,username:'',password:'',tun:!!tun,device:tun?.interface_name||'',address:(tun?.address||[]).join('\n'),mtu:tun?.mtu||1500,autoRoute:tun?.auto_route??true,strictRoute:tun?.strict_route??false,dnsMode:tun?.dns_mode||'hijack',routeExclude:(tun?.route_exclude_address||[]).join('\n'),native:base.inbounds};
+  c.inbound={...c.inbound,mixed:!!mixed,listen:mixed?.listen||'127.0.0.1',port:mixed?.listen_port||7890,username:'',password:'',setSystemProxy:Boolean(mixed?.set_system_proxy),tcpFastOpen:Boolean(mixed?.tcp_fast_open),tcpMultiPath:Boolean(mixed?.tcp_multi_path),udpFragment:Boolean(mixed?.udp_fragment),tun:!!tun,device:tun?.interface_name||'',address:(tun?.address||[]).join('\n'),mtu:tun?.mtu||1500,autoRoute:tun?.auto_route??true,strictRoute:tun?.strict_route??false,autoRedirect:Boolean(tun?.auto_redirect),dnsMode:tun?.dns_mode||'hijack',routeExclude:(tun?.route_exclude_address||[]).join('\n'),routeAddress:(tun?.route_address||[]).join('\n'),udpTimeout:tun?.udp_timeout||'',udpMapping:Boolean(tun?.udp_mapping),native:base.inbounds};
   return c;
  }
  const c=defaultClient('mihomo');c.templateId=mode;c.templateName=modeName(mode);c.logLevel=base.log.level.level||base.log.level||'info';c.nativeSource='singbox';c.nodeWarnings=['sing-box 默认规则已转换为 Mihomo；sing-box 专属 DNS 与路由字段保留在“高级配置”中，不会静默伪装成 Mihomo 字段。'];
@@ -68,7 +74,15 @@ function fromSingbox(mode,client){
 function parsePolicy(line){
  const eq=line.indexOf('=');if(eq<1)return null;const type=line.slice(0,eq).trim(),parts=line.slice(eq+1).split(',').map(x=>x.trim()),name=parts.shift();if(!name)return null;
  const meta=parts.filter(x=>/^[\w-]+\s*=/.test(x)),members=parts.filter(x=>x&&!/^[\w-]+\s*=/.test(x));
- return {id:uid(),name,type:type==='url-latency-benchmark'?'url-test':type==='available'?'fallback':'select',members:members.map(x=>x==='direct'?'DIRECT':x==='reject'?'REJECT':x.toUpperCase()==='PROXY'?'PROXY':x),includeNodes:meta.some(x=>/resource-tag-regex|server-tag-regex/.test(x)),sourceMeta:meta,url:'https://www.gstatic.com/generate_204',interval:Number(meta.find(x=>x.startsWith('check-interval='))?.split('=')[1]||300),nativeQx:line};
+ return {id:uid(),name,type:type==='url-latency-benchmark'?'url-test':type==='available'?'fallback':type==='round-robin'?'load-balance':'select',members:members.map(x=>x==='direct'?'DIRECT':x==='reject'?'REJECT':x.toUpperCase()==='PROXY'?'PROXY':x),includeNodes:meta.some(x=>/resource-tag-regex|server-tag-regex/.test(x)),sourceMeta:meta,url:'https://www.gstatic.com/generate_204',interval:Number(meta.find(x=>x.startsWith('check-interval='))?.split('=')[1]||300),nativeQx:line};
+}
+function iniMap(entries=[]){
+ const map={};
+ for(const raw of entries){
+  const m=/^([^=]+?)\s*=\s*(.*)$/.exec(raw);
+  if(m)map[m[1].trim().toLowerCase()]=m[2].trim();
+ }
+ return map;
 }
 function fromIOS(mode,client){
  const sections=parseIni(iosDefault),c=defaultClient(client),groupLines=sections.policy||[],groups=groupLines.map(parsePolicy).filter(Boolean);
@@ -86,14 +100,16 @@ function fromIOS(mode,client){
  }
  c.rules=[...remote,...local];c.final=policy(final);
  if(client==='quantumultx'){
-  const d=sections.dns||[],servers=d.filter(x=>/^server\s*=/i.test(x)).map(x=>x.replace(/^server\s*=\s*/i,'').trim()).filter(Boolean),doh=d.find(x=>/^doh-server\s*=/i.test(x))?.replace(/^doh-server\s*=\s*/i,'').trim()||'';
-  c.dns={servers:servers.join('\n')||'223.5.5.5\n119.29.29.29',doh,noSystem:d.includes('no-system'),noIpv6:d.includes('no-ipv6'),policies:d.filter(x=>/^server\s*=.*\//i.test(x)).join('\n')};
+  const gen=iniMap(sections.general);
+  c.general={...c.general,serverCheckUrl:gen.server_check_url||c.general.serverCheckUrl,serverCheckTimeout:gen.server_check_timeout||'',networkCheckUrl:gen.network_check_url||'',geoLocationChecker:gen.geo_location_checker||'',resourceParserUrl:gen.resource_parser_url||'',profileImgUrl:gen.profile_img_url||'',excludedRoutes:gen.excluded_routes||'',dnsExclusionList:gen.dns_exclusion_list||'',udpDropList:gen.udp_drop_list||'',udpWhitelist:gen.udp_whitelist||'',runningModeTrigger:gen.running_mode_trigger||''};
+  const d=sections.dns||[],servers=d.filter(x=>/^server\s*=/i.test(x)&&!/\//.test(x)).map(x=>x.replace(/^server\s*=\s*/i,'').trim()).filter(Boolean),doh=d.find(x=>/^doh-server\s*=/i.test(x))?.replace(/^doh-server\s*=\s*/i,'').trim()||'',doq=d.find(x=>/^doq-server\s*=/i.test(x))?.replace(/^doq-server\s*=\s*/i,'').trim()||'';
+  c.dns={...c.dns,servers:servers.join('\n')||'223.5.5.5\n119.29.29.29',doh,doq,noSystem:d.includes('no-system'),noIpv6:d.includes('no-ipv6'),preferDoh3:d.includes('prefer-doh3'),policies:d.filter(x=>/^server\s*=.*\//i.test(x)).join('\n')};
   const mitm=(sections.mitm||[]),host=mitm.find(x=>/^hostname\s*=/i.test(x))?.replace(/^hostname\s*=\s*/i,'').trim()||'';
   c.mitm={...c.mitm,enabled:!!host,hostname:host,p12:mitm.find(x=>/^p12\s*=/i.test(x))?.split('=').slice(1).join('=').trim()||'',passphrase:mitm.find(x=>/^passphrase\s*=/i.test(x))?.split('=').slice(1).join('=').trim()||'',rewrite:(sections.rewrite_local||[]).join('\n')};
  }
  if(client==='loon'||client==='shadowrocket'){
   c.nativeIni='';
-  const d=sections.dns||[],servers=d.filter(x=>/^server\s*=/i.test(x)).map(x=>x.replace(/^server\s*=\s*/i,'').trim());
+  const d=sections.dns||[],servers=d.filter(x=>/^server\s*=/i.test(x)&&!/\//.test(x)).map(x=>x.replace(/^server\s*=\s*/i,'').trim());
   c.dns={...c.dns,servers:servers.join(', ')||'223.5.5.5, 1.1.1.1',doh:d.find(x=>/^doh-server\s*=/i.test(x))?.replace(/^doh-server\s*=\s*/i,'').split(',')[0].trim()||'',hosts:'',ipMode:'v4-only'};
   const mitm=(sections.mitm||[]),host=mitm.find(x=>/^hostname\s*=/i.test(x))?.replace(/^hostname\s*=\s*/i,'').trim()||'';
   c.mitm={...c.mitm,enabled:!!host,hostname:host,rewrite:(sections.rewrite_local||[]).join('\n')};
@@ -101,8 +117,22 @@ function fromIOS(mode,client){
  }
  return c;
 }
+function fromXray(mode){
+ const c=defaultClient('xray');
+ c.templateId=mode;
+ c.templateName=templatesFor('xray').find(template=>template.id===mode).name;
+ if(mode==='fakeip'){
+  c.dns.fakeDnsEnabled=true;
+  c.inbound.sniffDestOverride='fakedns+others';
+  c.inbound.sniffRouteOnly=false;
+  c.inbound.dnsInbound=true;
+  c.rules.unshift({...newRule(),name:'DNS 入站转发',type:'inbound_tag',values:'dns-in',policy:'dns-out'});
+ }
+ return c;
+}
 export function createPreset(client,mode){
  if(!['fakeip','realip'].includes(mode))throw Error('模板类型无效');
+ if(client==='xray')return fromXray(mode);
  if(client==='singbox'||client==='mihomo')return fromSingbox(mode,client);
  if(client==='quantumultx'||client==='loon'||client==='shadowrocket')return prepareMitmEntries(fromIOS(mode,client),client);
  throw Error('不支持的客户端');

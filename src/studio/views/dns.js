@@ -8,19 +8,39 @@ export function createDnsViews({
 }) {
   function dnsView() {
     const c = formsFeature.cfg(),
-      d = c.dns;
+      d = c.dns,
+      client = state.project.client;
     let content;
-    if (state.project.client === "singbox") {
-      const active = formsFeature.currentTab("singbox-dns", c.dnsTab === "rules" ? "rules" : "servers");
-      content = formsFeature.tabs("singbox-dns", "DNS 配置", [["servers", "DNS 服务器"], ["rules", "DNS 规则"]], active) +
-        (active === "servers" ? singServers() : singDNSRules());
-    } else if (state.project.client === "mihomo") {
+    if (client === "singbox") {
+      const active = formsFeature.currentTab(
+        "singbox-dns",
+        c.dnsTab === "rules" ? "rules" : "servers",
+      );
+      content =
+        formsFeature.tabs(
+          "singbox-dns",
+          "DNS 配置",
+          [
+            ["servers", "DNS 服务器"],
+            ["rules", "DNS 规则"],
+          ],
+          active,
+        ) + (active === "servers" ? singServers() : singDNSRules());
+    } else if (client === "mihomo") {
       const active = formsFeature.currentTab("mihomo-dns", "general");
-      content = formsFeature.tabs("mihomo-dns", "Mihomo DNS 配置", [
-        ["general", "常规"], ["resolvers", "解析器"], ["policies", "域名策略"],
-      ], active);
+      content = formsFeature.tabs(
+        "mihomo-dns",
+        "Mihomo DNS 配置",
+        [
+          ["general", "常规"],
+          ["resolvers", "解析器"],
+          ["policies", "域名策略"],
+        ],
+        active,
+      );
       if (active === "resolvers") content += mihomoResolvers();
-      else if (active === "policies") content += formsFeature.panel(
+      else if (active === "policies")
+        content += formsFeature.panel(
           "按域名指定解析器",
           formsFeature.rowsWithAddEntry(
             "add-dns-policy",
@@ -34,20 +54,10 @@ export function createDnsViews({
                 esc(formsFeature.ruleDisplayName(r, "dns.policies")) +
                 '</h3><div class="row">' +
                 formsFeature.button(
-                  "↑",
-                  "dns-row-up",
-                  "order-btn",
-                  'data-kind="dns.policies" data-index="' +
-                    i +
-                    '" aria-label="上移 DNS 策略"',
-                ) +
-                formsFeature.button(
-                  "↓",
-                  "dns-row-down",
-                  "order-btn",
-                  'data-kind="dns.policies" data-index="' +
-                    i +
-                    '" aria-label="下移 DNS 策略"',
+                  "删除",
+                  "delete-dns-policy",
+                  "small ghost danger",
+                  'data-index="' + i + '"',
                 ) +
                 '</div></div><div class="fields">' +
                 formsFeature.field(
@@ -62,38 +72,302 @@ export function createDnsViews({
                   r.servers,
                   { area: true },
                 ) +
-                "</div>" +
-                formsFeature.button(
-                  "删除",
-                  "delete-dns-policy",
-                  "small ghost danger",
-                  'data-index="' + i + '"',
-                ) +
-                "</div>",
+                "</div></div>",
             ),
             0,
           ),
         );
-      else content += formsFeature.panel(
-        "基础设置",
-        '<div class="dns-toggles">' +
-          formsFeature.toggle("启用 DNS", "dns.enabled", d.enabled) +
-          formsFeature.toggle("DNS 遵循路由规则", "dns.respectRules", d.respectRules) +
-          '</div><div class="fields">' +
-          formsFeature.field("监听地址", "dns.listen", d.listen, { default: true }) +
-          formsFeature.field("解析模式", "dns.mode", d.mode, {
-            options: [["redir-host", "真实 IP · redir-host"], ["fake-ip", "FakeIP"]],
-            rerender: true,
-          }) + "</div>",
-      ) + (d.mode === "fake-ip" ? formsFeature.panel(
-        "FakeIP 地址与过滤",
-        '<div class="fields">' +
-          formsFeature.field("IPv4 地址段", "dns.fakeip", d.fakeip, { default: true }) +
-          formsFeature.field("IPv6 地址段（可选）", "dns.fakeip6", d.fakeip6) +
-          formsFeature.field("FakeIP 过滤列表", "dns.fakeFilter", d.fakeFilter, { area: true, wide: true }) +
-          "</div>",
-      ) : "");
-    } else if (state.project.client === "loon") {
+      else
+        content +=
+          formsFeature.panel(
+            "基础设置",
+            formsFeature.toggle("启用 DNS", "dns.enabled", d.enabled) +
+              '<div class="fields">' +
+              formsFeature.field("监听地址 · listen", "dns.listen", d.listen, {
+                default: true,
+              }) +
+              formsFeature.field("解析模式 · enhanced-mode", "dns.mode", d.mode, {
+                options: [
+                  ["redir-host", "真实 IP"],
+                  ["fake-ip", "FakeIP"],
+                ],
+                rerender: true,
+              }) +
+              formsFeature.field(
+                "缓存算法 · cache-algorithm",
+                "dns.cacheAlgorithm",
+                d.cacheAlgorithm || "lru",
+                {
+                  options: [
+                    ["lru", "LRU"],
+                    ["arc", "ARC"],
+                  ],
+                },
+              ) +
+              "</div>" +
+              formsFeature.toggle(
+                "DNS 解析 IPv6 · dns.ipv6",
+                "dns.ipv6",
+                d.ipv6 ?? c.ipv6,
+              ) +
+              formsFeature.toggle(
+                "DNS 遵循路由规则 · respect-rules",
+                "dns.respectRules",
+                d.respectRules,
+              ) +
+              formsFeature.disclosure(
+                "mihomo-dns-more",
+                "更多解析选项",
+                formsFeature.toggle(
+                  "优先使用 HTTP/3 · prefer-h3",
+                  "dns.preferH3",
+                  d.preferH3,
+                ) +
+                  formsFeature.toggle(
+                    "启用自定义 Hosts · use-hosts",
+                    "dns.useHosts",
+                    d.useHosts !== false,
+                  ) +
+                  formsFeature.toggle(
+                    "读取系统 Hosts · use-system-hosts",
+                    "dns.useSystemHosts",
+                    d.useSystemHosts !== false,
+                  ) +
+                  formsFeature.toggle(
+                    "直连解析遵循策略 · direct-nameserver-follow-policy",
+                    "dns.directNameserverFollowPolicy",
+                    d.directNameserverFollowPolicy,
+                  ),
+              ),
+          ) +
+          (d.mode === "fake-ip"
+            ? formsFeature.panel(
+                "FakeIP 地址与过滤",
+                '<div class="fields">' +
+                  formsFeature.field(
+                    "IPv4 地址段 · fake-ip-range",
+                    "dns.fakeip",
+                    d.fakeip,
+                    { default: true },
+                  ) +
+                  formsFeature.field(
+                    "IPv6 地址段（可选）",
+                    "dns.fakeip6",
+                    d.fakeip6,
+                  ) +
+                  formsFeature.field(
+                    "过滤模式 · fake-ip-filter-mode",
+                    "dns.fakeFilterMode",
+                    d.fakeFilterMode || "blacklist",
+                    {
+                      options: [
+                        ["blacklist", "黑名单"],
+                        ["whitelist", "白名单"],
+                        ["rule", "规则模式"],
+                      ],
+                    },
+                  ) +
+                  formsFeature.field(
+                    "FakeIP TTL（秒）",
+                    "dns.fakeIpTtl",
+                    d.fakeIpTtl,
+                    { type: "number", placeholder: "默认 1" },
+                  ) +
+                  formsFeature.field(
+                    "FakeIP 过滤列表 · fake-ip-filter",
+                    "dns.fakeFilter",
+                    d.fakeFilter,
+                    { area: true, wide: true },
+                  ) +
+                  "</div>",
+              )
+            : "") +
+          formsFeature.panel(
+            "备用过滤与自定义 Hosts",
+            formsFeature.disclosure(
+              "mihomo-fallback-filter",
+              "Fallback 过滤规则 · fallback-filter",
+              formsFeature.toggle(
+                "按 GeoIP 判定是否走备用解析 · geoip",
+                "dns.fallbackGeoip",
+                d.fallbackGeoip !== false,
+              ) +
+                '<div class="fields">' +
+                formsFeature.field(
+                  "GeoIP 国家代码 · geoip-code",
+                  "dns.fallbackGeoipCode",
+                  d.fallbackGeoipCode || "CN",
+                ) +
+                formsFeature.field(
+                  "GeoSite 分类（每行一个）",
+                  "dns.fallbackGeosite",
+                  d.fallbackGeosite,
+                  { area: true, rows: 2, placeholder: "gfw" },
+                ) +
+                formsFeature.field(
+                  "IP CIDR（每行一个）",
+                  "dns.fallbackIpcidr",
+                  d.fallbackIpcidr,
+                  { area: true, rows: 2, placeholder: "240.0.0.0/4" },
+                ) +
+                formsFeature.field(
+                  "强制走备用域名（每行一个）",
+                  "dns.fallbackDomain",
+                  d.fallbackDomain,
+                  { area: true, rows: 2, placeholder: "+.google.com" },
+                ) +
+                "</div>",
+            ) +
+              '<div class="fields">' +
+              formsFeature.field(
+                "自定义 Hosts 映射 · hosts",
+                "dns.hosts",
+                d.hosts,
+                {
+                  area: true,
+                  rows: 2,
+                  wide: true,
+                  placeholder: "dns.google = 8.8.8.8",
+                  help: "每行一条，格式为 域名 = IP 或 域名: IP。",
+                },
+              ) +
+              "</div>",
+          );
+    } else if (client === "xray") {
+      const active = formsFeature.currentTab("xray-dns", "general");
+      content = formsFeature.tabs(
+        "xray-dns",
+        "Xray DNS 配置",
+        [
+          ["general", "常规与 FakeDNS"],
+          ["servers", "DNS 服务器"],
+          ["hosts", "Hosts 映射"],
+        ],
+        active,
+      );
+      if (active === "servers") content += xrayDnsServers();
+      else if (active === "hosts")
+        content += formsFeature.panel(
+          "静态 Hosts 映射 · dns.hosts",
+          formsFeature.field("域名映射（每行一条）", "dns.hosts", d.hosts, {
+            area: true,
+            rows: 5,
+            wide: true,
+            placeholder: "dns.google = 8.8.8.8\ndomain:example.com = 127.0.0.1",
+            help: "支持 domain:、full:、geosite: 等 Xray 域名语法，多个地址用逗号分隔。",
+          }),
+        );
+      else
+        content +=
+          formsFeature.panel(
+            "DNS 全局设置",
+            '<div class="fields">' +
+              formsFeature.field(
+                "查询策略 · queryStrategy",
+                "dns.queryStrategy",
+                d.queryStrategy || "UseIP",
+                {
+                  options: [
+                    ["UseIP", "双栈 · UseIP"],
+                    ["UseIPv4", "仅 IPv4"],
+                    ["UseIPv6", "仅 IPv6"],
+                  ],
+                  wide: true,
+                },
+              ) +
+              formsFeature.field("DNS 流量标签 · tag", "dns.tag", d.tag, {
+                placeholder: "例如 dns-query（可选）",
+              }) +
+              formsFeature.field(
+                "客户端子网 · clientIp",
+                "dns.clientIp",
+                d.clientIp,
+                { placeholder: "EDNS IP（可选）" },
+              ) +
+              "</div>" +
+              formsFeature.toggle(
+                "使用系统 Hosts · useSystemHosts",
+                "dns.useSystemHosts",
+                d.useSystemHosts,
+              ) +
+              formsFeature.toggle(
+                "禁用 DNS 缓存 · disableCache",
+                "dns.disableCache",
+                d.disableCache,
+              ) +
+              formsFeature.disclosure(
+                "xray-dns-more",
+                "回退与并发选项",
+                formsFeature.toggle(
+                  "禁用回退查询 · disableFallback",
+                  "dns.disableFallback",
+                  d.disableFallback,
+                ) +
+                  formsFeature.toggle(
+                    "匹配域名时禁用回退 · disableFallbackIfMatch",
+                    "dns.disableFallbackIfMatch",
+                    d.disableFallbackIfMatch,
+                  ) +
+                  formsFeature.toggle(
+                    "并发查询 · enableParallelQuery",
+                    "dns.enableParallelQuery",
+                    d.enableParallelQuery,
+                  ) +
+                  formsFeature.toggle(
+                    "允许过期缓存兜底 · serveStale",
+                    "dns.serveStale",
+                    d.serveStale,
+                  ) +
+                  (d.serveStale
+                    ? '<div class="fields">' +
+                      formsFeature.field(
+                        "过期保留时长（秒）· serveExpiredTTL",
+                        "dns.serveExpiredTTL",
+                        d.serveExpiredTTL,
+                        { type: "number", placeholder: "86400" },
+                      ) +
+                      "</div>"
+                    : ""),
+              ),
+          ) +
+          formsFeature.panel(
+            "FakeDNS 虚拟 IP 池 · fakedns",
+            formsFeature.toggle(
+              "启用 FakeDNS",
+              "dns.fakeDnsEnabled",
+              d.fakeDnsEnabled,
+              "自动将 fakedns 置于 DNS 服务器首位，配合入站流量嗅探还原真实域名。",
+            ) +
+              (d.fakeDnsEnabled
+                ? '<div class="fields">' +
+                  formsFeature.field(
+                    "IPv4 虚拟池 · ipPool",
+                    "dns.fakeDnsPool4",
+                    d.fakeDnsPool4 || "198.18.0.0/15",
+                    { default: true },
+                  ) +
+                  formsFeature.field(
+                    "IPv4 池大小 · poolSize",
+                    "dns.fakeDnsSize4",
+                    d.fakeDnsSize4 ?? 65535,
+                    { type: "number", default: true },
+                  ) +
+                  formsFeature.field(
+                    "IPv6 虚拟池（可选）",
+                    "dns.fakeDnsPool6",
+                    d.fakeDnsPool6,
+                    { placeholder: "fc00::/18" },
+                  ) +
+                  formsFeature.field(
+                    "IPv6 池大小",
+                    "dns.fakeDnsSize6",
+                    d.fakeDnsSize6 ?? 65535,
+                    { type: "number" },
+                  ) +
+                  "</div>"
+                : ""),
+          );
+    } else if (client === "loon") {
       content = formsFeature.panel(
         "Loon DNS",
         '<div class="fields">' +
@@ -115,20 +389,34 @@ export function createDnsViews({
           }) +
           "</div>",
       );
-    } else if (state.project.client === "quantumultx") {
+    } else if (client === "quantumultx") {
       content = formsFeature.panel(
         "Quantumult X · [dns]",
         '<div class="fields">' +
           formsFeature.dnsTextServerList("dns.servers", "server · 每行一个") +
           formsFeature.field("doh-server", "dns.doh", d.doh, { wide: true }) +
+          formsFeature.field("doq-server", "dns.doq", d.doq, { wide: true }) +
           formsFeature.field("原生 DNS 规则", "dns.policies", d.policies, {
             area: true,
             wide: true,
-            help: "例如 server = 223.5.5.5/*.example.cn",
+            help: "例如 server = /*.example.cn/223.5.5.5",
           }) +
+          formsFeature.field(
+            "过滤 IPv4 污染应答 · circumvent-ipv4-answer",
+            "dns.circumventIpv4",
+            d.circumventIpv4,
+            { placeholder: "127.0.0.1, 0.0.0.0" },
+          ) +
+          formsFeature.field(
+            "过滤 IPv6 污染应答 · circumvent-ipv6-answer",
+            "dns.circumventIpv6",
+            d.circumventIpv6,
+            { placeholder: "::1" },
+          ) +
           "</div>" +
-          formsFeature.toggle("忽略系统 DNS", "dns.noSystem", d.noSystem) +
-          formsFeature.toggle("不解析 IPv6", "dns.noIpv6", d.noIpv6),
+          formsFeature.toggle("忽略系统 DNS · no-system", "dns.noSystem", d.noSystem) +
+          formsFeature.toggle("不解析 IPv6 · no-ipv6", "dns.noIpv6", d.noIpv6) +
+          formsFeature.toggle("优先 DoH3 · prefer-doh3", "dns.preferDoh3", d.preferDoh3),
       );
     } else {
       content = formsFeature.panel(
@@ -139,21 +427,34 @@ export function createDnsViews({
             "fallback-dns-server",
             "dns.fallback",
             d.fallback,
-            {
-              wide: true,
-            },
+            { wide: true },
           ) +
           formsFeature.field("[Host] 域名映射", "dns.hosts", d.hosts, {
             area: true,
             wide: true,
           }) +
-          "</div>",
+          "</div>" +
+          formsFeature.toggle(
+            "回退到系统 DNS · dns-fallback-system",
+            "dns.dnsFallbackSystem",
+            d.dnsFallbackSystem,
+          ) +
+          formsFeature.toggle(
+            "直连使用系统 DNS · dns-direct-system",
+            "dns.dnsDirectSystem",
+            d.dnsDirectSystem,
+          ) +
+          formsFeature.toggle(
+            "直连解析失败回退代理 · dns-direct-fallback-proxy",
+            "dns.dnsDirectFallbackProxy",
+            d.dnsDirectFallbackProxy,
+          ),
       );
     }
     return (
       layoutFeature.heading(
         "DNS，各用各的语法。",
-        CLIENTS[state.project.client].name +
+        CLIENTS[client].name +
           " 的设置独立保存，不会套用其他客户端字段。",
       ) +
       layoutFeature.withInspector(
@@ -164,17 +465,111 @@ export function createDnsViews({
 
   function mihomoResolvers() {
     const resolvers = [
-      ["nameservers", "上游解析器", "常规域名"],
-      ["defaultNameservers", "引导解析器", "DNS 服务器域名"],
-      ["proxyNameservers", "节点解析器", "代理节点域名"],
-      ["fallback", "备用解析器", "备用查询"],
+      ["nameservers", "上游解析器", "nameserver · 常规域名"],
+      ["defaultNameservers", "引导解析器", "default-nameserver · 解析 DNS 域名"],
+      ["proxyNameservers", "节点解析器", "proxy-server-nameserver · 节点域名"],
+      ["directNameservers", "直连解析器", "direct-nameserver · 直连域名"],
+      ["fallback", "备用解析器", "fallback · 备用查询"],
     ];
-    return '<div class="resolver-workspace"><div class="resolver-grid">' + resolvers.map(([key, title, purpose]) => {
-      const path = "dns." + key;
-      return '<section class="resolver-group" aria-labelledby="resolver-' + key + '"><header class="resolver-group-title"><h2 id="resolver-' + key + '">' + title +
-        '</h2><span class="resolver-count">' + formsFeature.dnsTextServerValues(path).length + '</span><small>' + purpose + '</small></header>' +
-        formsFeature.dnsTextServerList(path, title, { hideLabel: true }) + '</section>';
-    }).join('') + '</div></div>';
+    return (
+      '<div class="resolver-workspace"><div class="resolver-grid">' +
+      resolvers
+        .map(([key, title, purpose]) => {
+          const path = "dns." + key;
+          return (
+            '<section class="resolver-group" aria-labelledby="resolver-' +
+            key +
+            '"><header class="resolver-group-title"><h2 id="resolver-' +
+            key +
+            '">' +
+            title +
+            '</h2><span class="resolver-count">' +
+            formsFeature.dnsTextServerValues(path).length +
+            "</span><small>" +
+            purpose +
+            "</small></header>" +
+            formsFeature.dnsTextServerList(path, title, { hideLabel: true }) +
+            "</section>"
+          );
+        })
+        .join("") +
+      "</div></div>"
+    );
+  }
+
+  function xrayDnsServers() {
+    const d = formsFeature.cfg().dns;
+    return formsFeature.panel(
+      "DNS 服务器 · dns.servers",
+      formsFeature.rowsWithAddEntry(
+        "add-dns-server",
+        "",
+        "dns.servers",
+        (d.servers || []).map((s, i) => {
+          const p = "dns.servers." + i + ".";
+          return (
+            '<div class="server-card" data-sort-zone="dns.servers" data-sort-index="' +
+            i +
+            '"><div class="row between server-title"><h3>' +
+            esc(String(s.address || "").trim() || "DNS 服务器") +
+            '</h3><div class="row">' +
+            formsFeature.button(
+              "删除",
+              "delete-dns-server",
+              "small ghost danger",
+              'data-index="' + i + '"',
+            ) +
+            '</div></div><div class="fields">' +
+            formsFeature.field("服务器地址 · address", p + "address", s.address, {
+              placeholder: "1.1.1.1 / https+local://... / localhost",
+            }) +
+            formsFeature.field("端口（可选）", p + "port", s.port, {
+              type: "number",
+              placeholder: "53",
+            }) +
+            formsFeature.field(
+              "独立查询策略 · queryStrategy",
+              p + "queryStrategy",
+              s.queryStrategy || "",
+              {
+                options: [
+                  ["", "继承默认"],
+                  ["UseIP", "UseIP"],
+                  ["UseIPv4", "UseIPv4"],
+                  ["UseIPv6", "UseIPv6"],
+                ],
+                wide: true,
+              },
+            ) +
+            formsFeature.field(
+              "优先匹配域名 · domains（每行一个）",
+              p + "domains",
+              s.domains,
+              { area: true, rows: 2, placeholder: "geosite:cn" },
+            ) +
+            formsFeature.field(
+              "期望返回 IP · expectIPs（每行一个）",
+              p + "expectIPs",
+              s.expectIPs,
+              { area: true, rows: 2, placeholder: "geoip:cn" },
+            ) +
+            "</div>" +
+            formsFeature.toggle(
+              "跳过回退 · skipFallback",
+              p + "skipFallback",
+              s.skipFallback,
+            ) +
+            formsFeature.toggle(
+              "最终查询 · finalQuery",
+              p + "finalQuery",
+              s.finalQuery,
+            ) +
+            "</div>"
+          );
+        }),
+        0,
+      ),
+    );
   }
 
   function singServers() {
@@ -195,22 +590,6 @@ export function createDnsViews({
               esc(String(s.tag || "").trim() || s.type || s.server) +
               '</h3><div class="row">' +
               formsFeature.button(
-                "↑",
-                "dns-row-up",
-                "order-btn",
-                'data-kind="dns.servers" data-index="' +
-                  i +
-                  '" aria-label="上移 DNS 服务器"',
-              ) +
-              formsFeature.button(
-                "↓",
-                "dns-row-down",
-                "order-btn",
-                'data-kind="dns.servers" data-index="' +
-                  i +
-                  '" aria-label="下移 DNS 服务器"',
-              ) +
-              formsFeature.button(
                 "删除",
                 "delete-dns-server",
                 "small ghost danger",
@@ -230,6 +609,7 @@ export function createDnsViews({
                   ["fakeip", "FakeIP"],
                 ],
                 rerender: true,
+                dropdown: true,
               }) +
               (s.type === "fakeip"
                 ? formsFeature.field("IPv4 地址段", p + "inet4", s.inet4, {
@@ -264,6 +644,7 @@ export function createDnsViews({
                             .policies()
                             .filter((x) => x !== "REJECT"),
                         ],
+                        dropdown: true,
                       },
                     ) +
                     formsFeature.field(
@@ -277,6 +658,7 @@ export function createDnsViews({
                             .filter((x) => x.id !== s.id && x.type !== "fakeip")
                             .map((x) => x.tag),
                         ],
+                        dropdown: true,
                       },
                     )) +
               "</div></div>"
@@ -290,18 +672,47 @@ export function createDnsViews({
         '<div class="fields">' +
           formsFeature.field("默认服务器 · final", "dns.final", d.final, {
             options: d.servers.map((s) => s.tag),
+            dropdown: true,
           }) +
+          formsFeature.field(
+            "客户端子网 · client_subnet",
+            "dns.clientSubnet",
+            d.clientSubnet,
+            { placeholder: "例如 1.0.1.0/24（可选）" },
+          ) +
           formsFeature.field(
             "解析策略 · strategy",
             "dns.strategy",
             d.strategy,
             {
-              options: ["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"],
+              options: [
+                ["prefer_ipv4", "优先 IPv4"],
+                ["prefer_ipv6", "优先 IPv6"],
+                ["ipv4_only", "仅 IPv4"],
+                ["ipv6_only", "仅 IPv6"],
+              ],
+              wide: true,
             },
+          ) +
+          formsFeature.field(
+            "缓存容量 · cache_capacity",
+            "dns.cacheCapacity",
+            d.cacheCapacity,
+            { type: "number", placeholder: "留空使用默认" },
           ) +
           "</div>" +
           formsFeature.toggle("DNS 缓存", "dns.cache", d.cache) +
-          formsFeature.toggle("反向映射", "dns.reverse", d.reverse),
+          formsFeature.toggle("反向映射 · reverse_mapping", "dns.reverse", d.reverse) +
+          formsFeature.toggle(
+            "乐观缓存 · optimistic",
+            "dns.optimistic",
+            d.optimistic,
+          ) +
+          formsFeature.toggle(
+            "禁用缓存过期 · disable_expire",
+            "dns.disableExpire",
+            d.disableExpire,
+          ),
       )
     );
   }
@@ -329,31 +740,12 @@ export function createDnsViews({
                 scope: "dns-rule",
                 summaryName: formsFeature.ruleDisplayName(r, "dns.rules"),
                 actionsWidth: 136,
-                controls:
-                  formsFeature.button(
-                    "↑",
-                    "dns-up",
-                    "order-btn",
-                    'data-index="' +
-                      i +
-                      '" aria-label="上移 DNS 规则" ' +
-                      (i === 0 ? "disabled" : ""),
-                  ) +
-                  formsFeature.button(
-                    "↓",
-                    "dns-down",
-                    "order-btn",
-                    'data-index="' +
-                      i +
-                      '" aria-label="下移 DNS 规则" ' +
-                      (i === d.rules.length - 1 ? "disabled" : ""),
-                  ) +
-                  formsFeature.button(
-                    "删除",
-                    "delete-dns-rule",
-                    "small ghost danger",
-                    'data-index="' + i + '"',
-                  ),
+                controls: formsFeature.button(
+                  "删除",
+                  "delete-dns-rule",
+                  "small ghost danger",
+                  'data-index="' + i + '"',
+                ),
               })
             : '<div class="server-card" data-dns-rule-id="' +
               r.id +
@@ -362,18 +754,6 @@ export function createDnsViews({
               '"><div class="row between server-title"><h3>' +
               esc(formsFeature.ruleDisplayName(r, "dns.rules")) +
               '</h3><div class="row">' +
-              formsFeature.button(
-                "↑",
-                "dns-up",
-                "small",
-                'data-index="' + i + '" aria-label="上移 DNS 规则"',
-              ) +
-              formsFeature.button(
-                "↓",
-                "dns-down",
-                "small",
-                'data-index="' + i + '" aria-label="下移 DNS 规则"',
-              ) +
               formsFeature.button(
                 "删除",
                 "delete-dns-rule",
@@ -387,10 +767,12 @@ export function createDnsViews({
                 r.type,
                 {
                   rerender: true,
+                  dropdown: true,
                   options: [
                     ["domain_suffix", "domain_suffix（域名后缀）"],
                     ["domain", "domain（完整域名）"],
                     ["domain_keyword", "domain_keyword（域名关键词）"],
+                    ["domain_regex", "domain_regex（域名正则）"],
                     ["query_type", "query_type（查询类型 A / AAAA）"],
                     ["rule_set", "rule_set（规则集标签）"],
                     ["clash_mode", "clash_mode（客户端模式）"],
@@ -408,7 +790,7 @@ export function createDnsViews({
                 r.action,
                 {
                   options: [
-                    ["route", "指定 DNS 服务器"],
+                    ["route", "指定服务器"],
                     ["reject", "拒绝"],
                   ],
                   rerender: true,
@@ -425,10 +807,31 @@ export function createDnsViews({
                     "目标 DNS 服务器",
                     "dns.rules." + i + ".server",
                     r.server,
-                    { options: d.servers.map((s) => s.tag) },
+                    { options: d.servers.map((s) => s.tag), dropdown: true },
                   )
                 : "") +
-              "</div></div>",
+              formsFeature.field(
+                "规则解析策略（可选）",
+                "dns.rules." + i + ".strategy",
+                r.strategy || "",
+                {
+                  options: [
+                    ["", "默认"],
+                    ["prefer_ipv4", "优先 IPv4"],
+                    ["prefer_ipv6", "优先 IPv6"],
+                    ["ipv4_only", "仅 IPv4"],
+                    ["ipv6_only", "仅 IPv6"],
+                  ],
+                  wide: true,
+                },
+              ) +
+              "</div>" +
+              formsFeature.toggle(
+                "此规则不缓存 · disable_cache",
+                "dns.rules." + i + ".disableCache",
+                r.disableCache,
+              ) +
+              "</div>",
         ),
         0,
       ) +

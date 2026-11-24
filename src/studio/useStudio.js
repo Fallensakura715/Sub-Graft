@@ -24,6 +24,7 @@ import { createDnsViews } from "./views/dns.js";
 import { createNetworkViews } from "./views/network.js";
 import { createMitmViews } from "./views/mitm.js";
 import { createGroupViews } from "./views/group.js";
+import { createGeneralViews } from "./views/general.js";
 import { createPreviewViews } from "./views/preview.js";
 import { createPreview } from "./preview.js";
 import { createFields } from "./fields.js";
@@ -46,6 +47,7 @@ export function useStudio() {
   const networkViews = {};
   const mitmViews = {};
   const groupViews = {};
+  const generalViews = {};
   const previewViews = {};
   const preview = {};
   const fields = {};
@@ -64,6 +66,7 @@ export function useStudio() {
       dnsViews,
       networkViews,
       groupViews,
+      generalViews,
       previewViews,
       editor,
       repository,
@@ -88,6 +91,7 @@ export function useStudio() {
   Object.assign(networkViews, createNetworkViews({ forms, state, layout }));
   Object.assign(mitmViews, createMitmViews({ forms, state, layout }));
   Object.assign(groupViews, createGroupViews({ forms, state, layout }));
+  Object.assign(generalViews, createGeneralViews({ forms, state, layout }));
   Object.assign(
     previewViews,
     createPreviewViews({ state, forms, layout }),

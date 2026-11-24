@@ -8,19 +8,43 @@ import {
   inferBehavior,
   activeClientConfig,
 } from "../shared/model.js";
+import { configSectionHasKey, isObjectConfig } from "../shared/config-schema.js";
+import { isXrayNode, parseXrayNodes, xrayConfig } from "./xray.mjs";
 const ruleMap = {
   domain: "DOMAIN",
   domain_suffix: "DOMAIN-SUFFIX",
   domain_keyword: "DOMAIN-KEYWORD",
+  domain_regex: "DOMAIN-REGEX",
+  geosite: "GEOSITE",
   ip_cidr: "IP-CIDR",
   port: "DST-PORT",
   process_name: "PROCESS-NAME",
   network: "NETWORK",
   protocol: "PROTOCOL",
+  inbound_tag: "IN-NAME",
   clash_mode: "MODE",
   geoip: "GEOIP",
   user_agent: "USER-AGENT",
 };
+const optInt = (value) => {
+  if (value === "" || value === null || value === undefined) return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) && Number.isInteger(n) ? n : undefined;
+};
+function parseHostsMap(text) {
+  const entries = {};
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const item = raw.trim();
+    if (!item || /^[#;]/.test(item)) continue;
+    const match = /^([^\s=:]+)\s*(?:=|:|\s+)\s*(.+)$/.exec(item);
+    if (!match) continue;
+    const [, host, target] = match;
+    const values = target.split(",").map((v) => v.trim()).filter(Boolean);
+    if (values.length === 1) entries[host] = values[0];
+    else if (values.length > 1) entries[host] = values;
+  }
+  return Object.keys(entries).length ? entries : null;
+}
 const line = (v, label = "字段") => {
   v = String(v ?? "");
   if (/[\r\n]/.test(v)) throw Error(label + "不能包含换行");
@@ -34,7 +58,7 @@ const atom = (v, label) => {
 const unique = (x) => [...new Set(x)];
 export function validateConfigText(client, text) {
   try {
-    if (["mihomo", "singbox"].includes(client)) {
+    if (isObjectConfig(client)) {
       const parsed = client === "mihomo" ? YAML.parse(text) : JSON.parse(text);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
         throw Error("完整配置的顶层必须是对象");
@@ -45,42 +69,16 @@ export function validateConfigText(client, text) {
   }
 }
 const fullConfigSections = new Set(["templates", "subscriptions", "settings", "preview"]);
-const objectSectionKeys = {
-    mihomo: {
-      dns: ["dns"],
-      rules: ["rule-providers", "rules"],
-      groups: ["proxies", "proxy-groups"],
-      inbounds: ["mixed-port", "port", "socks-port", "redir-port", "tproxy-port", "allow-lan", "bind-address", "authentication", "tun", "listeners"],
-      panel: ["external-controller", "secret", "external-ui", "external-ui-url"],
-      mitm: [],
-    },
-    singbox: {
-      dns: ["dns"],
-      rules: ["route"],
-      groups: ["outbounds"],
-      inbounds: ["inbounds"],
-      panel: ["experimental"],
-      mitm: [],
-    },
-  };
-const iniSectionNames = {
-    dns: ["dns", "general", "host"],
-    rules: ["rule", "remote rule", "filter_local", "filter_remote"],
-    groups: ["proxy", "proxy group", "policy", "server_local", "server_remote"],
-    mitm: ["rewrite", "url rewrite", "script", "mitm", "rewrite_local", "rewrite_remote"],
-    panel: [],
-  };
 function parseConfigSection(client, section, text) {
   const errors = validateConfigText(client, text).errors;
   if (errors.length) throw Error(errors[0]);
-  const parsed = client === "mihomo" ? YAML.parse(text) : client === "singbox" ? JSON.parse(text) : parseIni(text);
+  const parsed = client === "mihomo" ? YAML.parse(text) : isObjectConfig(client) ? JSON.parse(text) : parseIni(text);
   if (!fullConfigSections.has(section)) {
-    const allowed = objectSectionKeys[client]?.[section] || iniSectionNames[section] || [];
     for (const key of Object.keys(parsed))
-      if (!allowed.includes(client === "mihomo" || client === "singbox" ? key : key.toLowerCase()))
+      if (!configSectionHasKey(client, section, key))
         throw Error("此部分不包含配置字段：" + key);
   }
-  return ["mihomo", "singbox"].includes(client) ? deepMerge({}, parsed) : parsed;
+  return isObjectConfig(client) ? deepMerge({}, parsed) : parsed;
 }
 export function validateConfigSection(client, section, text) {
   try {
@@ -93,19 +91,14 @@ export function validateConfigSection(client, section, text) {
 export function extractConfigSection(result, client, section) {
   if (result.errors?.length || fullConfigSections.has(section)) return result;
   if (result.config) {
-    const keys = objectSectionKeys[client]?.[section];
-    if (!keys) return result;
-    if (!keys.length) return { ...result, config: {}, text: "" };
-    const config = Object.fromEntries(keys.filter(key => key in result.config).map(key => [key, result.config[key]]));
+    const config = Object.fromEntries(Object.entries(result.config).filter(([key]) => configSectionHasKey(client, section, key)));
     if (!Object.keys(config).length) return { ...result, config, text: "" };
     const text = client === "mihomo" ? YAML.stringify(config) : JSON.stringify(config, null, 2);
     return { ...result, config, text };
   }
-  const selected = new Set(iniSectionNames[section] || []);
-  if (!selected.size) return { ...result, text: "" };
   const sections = parseIni(result.text);
   const text = Object.entries(sections)
-    .filter(([name]) => selected.has(name.toLowerCase()))
+    .filter(([name]) => configSectionHasKey(client, section, name))
     .map(([name, values]) => (name ? "[" + name + "]\n" : "") + values.join("\n"))
     .join("\n\n");
   return { ...result, text: text ? text + "\n" : "" };
@@ -127,7 +120,7 @@ export function customRules(rule, client) {
   try {
     const text = String(rule.values || "").trim();
     if (!text) throw Error("请填写配置内容");
-    if (client === "singbox") {
+    if (CLIENTS[client].ext === "json") {
       const parsed = JSON.parse(text), items = Array.isArray(parsed) ? parsed : [parsed];
       if (!items.length || items.some(item => !item || typeof item !== "object" || Array.isArray(item)))
         throw Error("JSON 规则须为规则对象或对象数组");
@@ -160,20 +153,42 @@ export function validate(c, client, mode) {
   const errors = [],
     warnings = [];
   if (!c.templateId) errors.push("请先选择现成模板或创建自定义模板。");
-  if (mode === "full" && !c.nodes?.length)
+  if (mode === "full" && client !== "xray" && !c.nodes?.length)
     errors.push("完整配置需要先获取或导入节点。");
   const groups = c.groups.map((g) => g.name),
-    names = [...groups, "DIRECT", "REJECT"],
-    nodeNames = c.nodes.map((n) => n.name || n.tag);
+    balancerTags = (c.balancers || []).map((b) => String(b.tag || "").trim()),
+    nodeNames = c.nodes.map((n) => n.name || n.tag),
+    names =
+      client === "xray"
+        ? unique(["PROXY", "DIRECT", "REJECT", "dns-out", ...balancerTags.filter(Boolean), ...nodeNames.filter(Boolean)])
+        : [...groups, "DIRECT", "REJECT"];
   if (groups.some((x) => !x.trim()) || new Set(groups).size !== groups.length)
     errors.push("策略组名称不能为空或重复");
   if (groups.some((x) => ["DIRECT", "REJECT"].includes(x)))
     errors.push("DIRECT / REJECT 是保留策略");
   if (
     new Set(nodeNames).size !== nodeNames.length ||
-    nodeNames.some((n) => names.includes(n))
+    (client !== "xray" && nodeNames.some((n) => names.includes(n)))
   )
     errors.push("节点名称重复或与策略组冲突");
+  if (client === "xray") {
+    if (balancerTags.some((x) => !x) || new Set(balancerTags).size !== balancerTags.length)
+      errors.push("负载均衡器标签不能为空或重复");
+    for (const b of c.balancers || [])
+      if (!lines(b.selector).length) errors.push("负载均衡器 " + (b.tag || "未命名") + " 缺少出站前缀");
+    if (c.inbound?.socks) {
+      const sp = +c.inbound.socksPort;
+      if (!Number.isInteger(sp) || sp < 1 || sp > 65535) errors.push("SOCKS 端口必须是 1–65535");
+    }
+    if (c.inbound?.http) {
+      const hp = +c.inbound.httpPort;
+      if (!Number.isInteger(hp) || hp < 1 || hp > 65535) errors.push("HTTP 端口必须是 1–65535");
+    }
+    if (c.inbound?.dnsInbound) {
+      const dp = +c.inbound.dnsPort;
+      if (!Number.isInteger(dp) || dp < 1 || dp > 65535) errors.push("DNS 入站端口必须是 1–65535");
+    }
+  }
   if (!names.includes(c.final)) errors.push("兜底策略不存在：" + c.final);
   for (const g of c.groups)
     for (const m of g.members || [])
@@ -227,7 +242,7 @@ export function validate(c, client, mode) {
     }
     if (
       r.type === "port" &&
-      lines(r.values).some((x) => !/^\d+$/.test(x) || +x < 1 || +x > 65535)
+      lines(r.values).some((x) => !/^\d+(?:-\d+)?$/.test(x) || x.split("-").some((p) => +p < 1 || +p > 65535))
     )
       errors.push("端口规则每行填写一个 1–65535 的整数");
     if (r.type === "process_name" && !["mihomo", "singbox"].includes(client))
@@ -240,7 +255,16 @@ export function validate(c, client, mode) {
       +c.inbound.port > 65535)
   )
     errors.push("Mixed 端口必须是 1–65535");
-  if (c.panel?.enabled && !c.panel.secret)
+  if (client === "mihomo") {
+    for (const [k, label] of [["httpPort", "HTTP"], ["socksPort", "SOCKS5"], ["redirPort", "Redir"], ["tproxyPort", "TProxy"]]) {
+      const val = c.inbound?.[k];
+      if (val !== "" && val !== undefined && val !== null) {
+        const port = +val;
+        if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push(label + " 端口必须是 1–65535");
+      }
+    }
+  }
+  if (c.panel?.enabled && client !== "xray" && !c.panel.secret)
     warnings.push("面板 token 为空，请限制为本机访问或填写 token。");
   if (client === "singbox") {
     const tags = c.dns.servers.map((s) => s.tag);
@@ -283,7 +307,7 @@ export function validate(c, client, mode) {
     if (!c.mitm.p12 || !c.mitm.passphrase)
       warnings.push("MITM 证书未完整填写，请在客户端生成、配置并信任证书。");
   }
-  if (!["mihomo", "singbox"].includes(client) && sources(c).length)
+  if (!isObjectConfig(client) && sources(c).length)
     warnings.push(
       "在线规则集已按当前顺序展开到本地规则；更新仓库后请重新生成配置。",
     );
@@ -323,6 +347,7 @@ export function compile(
     let config, text;
     if (client === "mihomo") config = mihomoConfig(c);
     else if (client === "singbox") config = singboxConfig(c);
+    else if (client === "xray") config = xrayConfig(c, { customRules });
     else text = iniConfig(c, client, resolvedRules);
     if (config) {
       for (const fragment of [...Object.values(c.nativeExtensions || {}), ...Object.values(c.nativeExtensionEntries || {}).flat().map((entry) => entry.values)].filter(
@@ -345,9 +370,16 @@ export function compile(
         const extra = parseConfigSection(client, section, value);
         if (fullConfigSections.has(section)) config = extra;
         else {
-          for (const key of objectSectionKeys[client]?.[section] || []) delete config[key];
+          for (const key of Object.keys(config))
+            if (configSectionHasKey(client, section, key)) delete config[key];
           Object.assign(config, extra);
         }
+      }
+      if (client === "xray") {
+        const tags = (config.outbounds || []).map(node => node?.tag).filter(Boolean);
+        if (new Set(tags).size !== tags.length) throw Error("Xray 出站标签重复");
+        if (mode === "full" && !(config.outbounds || []).some(isXrayNode))
+          throw Error("完整配置需要先导入 Xray 节点或添加代理出站。");
       }
       if (
         client === "singbox" &&
@@ -368,8 +400,7 @@ export function compile(
       if (c.advanced.trim()) text = mergeIni(text, c.advanced);
       for (const [section, value] of Object.entries(c.sectionOverrides || {})) {
         const extra = parseConfigSection(client, section, value);
-        const selected = new Set(iniSectionNames[section] || []);
-        const sections = fullConfigSections.has(section) ? {} : Object.fromEntries(Object.entries(parseIni(text)).filter(([name]) => !selected.has(name.toLowerCase())));
+        const sections = fullConfigSections.has(section) ? {} : Object.fromEntries(Object.entries(parseIni(text)).filter(([name]) => !configSectionHasKey(client, section, name)));
         Object.assign(sections, extra);
         text = Object.entries(sections).map(([name, values]) => "[" + name + "]\n" + values.join("\n")).join("\n\n") + "\n";
       }
@@ -389,7 +420,8 @@ export function compile(
 function mihomo(c) {
   const d = c.dns,
     i = c.inbound,
-    p = c.panel;
+    p = c.panel,
+    g = c.general || {};
   const providers = Object.fromEntries(
     sources(c).map((f) => [
       f.tag,
@@ -428,41 +460,193 @@ function mihomo(c) {
         );
   }
   rules.push("MATCH," + c.final);
+  const logLevel = c.logLevel === "warn" ? "warning" : c.logLevel;
   const out = {
     "allow-lan": i.allowLan,
     "bind-address": i.listen,
-    mode: "rule",
-    "log-level": c.logLevel,
+    mode: g.mode || "rule",
+    "log-level": logLevel,
     ipv6: c.ipv6,
+    ...(g.findProcessMode && g.findProcessMode !== "strict"
+      ? { "find-process-mode": g.findProcessMode }
+      : {}),
+    ...(g.unifiedDelay ? { "unified-delay": true } : {}),
+    ...(g.tcpConcurrent ? { "tcp-concurrent": true } : {}),
+    ...(g.globalClientFingerprint
+      ? { "global-client-fingerprint": g.globalClientFingerprint }
+      : {}),
+    ...(g.globalUa ? { "global-ua": g.globalUa } : {}),
+    ...(g.interfaceName ? { "interface-name": g.interfaceName } : {}),
+    ...(optInt(g.routingMark) !== undefined
+      ? { "routing-mark": optInt(g.routingMark) }
+      : {}),
+    ...(optInt(g.keepAliveIdle) !== undefined
+      ? { "keep-alive-idle": optInt(g.keepAliveIdle) }
+      : {}),
+    ...(optInt(g.keepAliveInterval) !== undefined
+      ? { "keep-alive-interval": optInt(g.keepAliveInterval) }
+      : {}),
+    ...(g.disableKeepAlive ? { "disable-keep-alive": true } : {}),
+    ...(g.etagSupport === false ? { "etag-support": false } : {}),
+    ...(g.storeSelected || g.storeFakeIp
+      ? {
+          profile: {
+            "store-selected": Boolean(g.storeSelected),
+            "store-fake-ip": Boolean(g.storeFakeIp),
+          },
+        }
+      : {}),
+    ...(g.geodataMode ? { "geodata-mode": true } : {}),
+    ...(g.geodataLoader && g.geodataLoader !== "standard"
+      ? { "geodata-loader": g.geodataLoader }
+      : {}),
+    ...(g.geositeMatcher && g.geositeMatcher !== "succinct"
+      ? { "geosite-matcher": g.geositeMatcher }
+      : {}),
+    ...(g.geoAutoUpdate
+      ? {
+          "geo-auto-update": true,
+          "geo-update-interval": optInt(g.geoUpdateInterval) ?? 24,
+        }
+      : {}),
     dns: {
       enable: d.enabled,
       listen: d.listen,
-      ipv6: c.ipv6,
+      ipv6: d.ipv6 ?? c.ipv6,
+      ...(d.preferH3 ? { "prefer-h3": true } : {}),
+      ...(d.useHosts === false ? { "use-hosts": false } : {}),
+      ...(d.useSystemHosts === false ? { "use-system-hosts": false } : {}),
       "enhanced-mode": d.mode,
+      ...(d.cacheAlgorithm && d.cacheAlgorithm !== "lru"
+        ? { "cache-algorithm": d.cacheAlgorithm }
+        : {}),
       "default-nameserver": lines(d.defaultNameservers),
       nameserver: lines(d.nameservers),
       "proxy-server-nameserver": lines(d.proxyNameservers),
+      ...(lines(d.directNameservers).length
+        ? { "direct-nameserver": lines(d.directNameservers) }
+        : {}),
+      ...(d.directNameserverFollowPolicy
+        ? { "direct-nameserver-follow-policy": true }
+        : {}),
       "respect-rules": d.respectRules,
     },
     proxies: c.nodes.map(({ _native, ...n }) => n),
-    "proxy-groups": c.groups.map((g) => ({
-      name: g.name,
-      type: g.type,
-      proxies: members(g, c),
-      ...(g.type !== "select" ? { url: g.url, interval: +g.interval } : {}),
+    "proxy-groups": c.groups.map((grp) => ({
+      name: grp.name,
+      type: grp.type,
+      proxies: members(grp, c),
+      ...(grp.type !== "select"
+        ? {
+            url: grp.url,
+            interval: +grp.interval,
+            ...(grp.type === "url-test" && optInt(grp.tolerance) !== undefined
+              ? { tolerance: optInt(grp.tolerance) }
+              : {}),
+            ...(grp.type === "load-balance" && grp.strategy
+              ? { strategy: grp.strategy }
+              : {}),
+            ...(optInt(grp.timeout) !== undefined
+              ? { timeout: optInt(grp.timeout) }
+              : {}),
+            ...(grp.lazy === false ? { lazy: false } : {}),
+          }
+        : {}),
+      ...(grp.filter ? { filter: grp.filter } : {}),
+      ...(grp.excludeFilter ? { "exclude-filter": grp.excludeFilter } : {}),
+      ...(grp.hidden ? { hidden: true } : {}),
+      ...(grp.disableUdp ? { "disable-udp": true } : {}),
     })),
     "rule-providers": providers,
     rules,
   };
+  const geoxUrl = {
+    ...(g.geoxGeoip ? { geoip: g.geoxGeoip } : {}),
+    ...(g.geoxGeosite ? { geosite: g.geoxGeosite } : {}),
+    ...(g.geoxMmdb ? { mmdb: g.geoxMmdb } : {}),
+    ...(g.geoxAsn ? { asn: g.geoxAsn } : {}),
+  };
+  if (Object.keys(geoxUrl).length) out["geox-url"] = geoxUrl;
+  if (g.snifferEnable) {
+    const parsePorts = (raw) =>
+      lines(raw).map((token) => (/^\d+$/.test(token) ? Number(token) : token));
+    const sniff = {};
+    if (lines(g.snifferHttpPorts).length)
+      sniff.HTTP = { ports: parsePorts(g.snifferHttpPorts) };
+    if (lines(g.snifferTlsPorts).length)
+      sniff.TLS = { ports: parsePorts(g.snifferTlsPorts) };
+    if (lines(g.snifferQuicPorts).length)
+      sniff.QUIC = { ports: parsePorts(g.snifferQuicPorts) };
+    out.sniffer = {
+      enable: true,
+      "parse-pure-ip": g.snifferParsePureIp !== false,
+      "override-destination": Boolean(g.snifferOverrideDestination),
+      "force-dns-mapping": g.snifferForceDnsMapping !== false,
+      ...(Object.keys(sniff).length ? { sniff } : {}),
+      ...(lines(g.snifferForceDomain).length
+        ? { "force-domain": lines(g.snifferForceDomain) }
+        : {}),
+      ...(lines(g.snifferSkipDomain).length
+        ? { "skip-domain": lines(g.snifferSkipDomain) }
+        : {}),
+    };
+  }
+  if (g.ntpEnable) {
+    out.ntp = {
+      enable: true,
+      server: g.ntpServer || "time.apple.com",
+      port: optInt(g.ntpPort) ?? 123,
+      interval: optInt(g.ntpInterval) ?? 30,
+      ...(g.ntpWriteToSystem ? { "write-to-system": true } : {}),
+      ...(g.ntpDialerProxy ? { "dialer-proxy": g.ntpDialerProxy } : {}),
+    };
+  }
+  const hosts = parseHostsMap(d.hosts);
+  if (hosts) out.hosts = hosts;
   if (i.mixed) out["mixed-port"] = +i.port;
-  if (i.username && i.password)
+  if (optInt(i.httpPort) !== undefined) out.port = optInt(i.httpPort);
+  if (optInt(i.socksPort) !== undefined) out["socks-port"] = optInt(i.socksPort);
+  if (optInt(i.redirPort) !== undefined) out["redir-port"] = optInt(i.redirPort);
+  if (optInt(i.tproxyPort) !== undefined)
+    out["tproxy-port"] = optInt(i.tproxyPort);
+  if (i.inboundTfo) out["inbound-tfo"] = true;
+  if (i.inboundMptcp) out["inbound-mptcp"] = true;
+  if (i.allowLan) {
+    if (lines(i.lanAllowedIps).length)
+      out["lan-allowed-ips"] = lines(i.lanAllowedIps);
+    if (lines(i.lanDisallowedIps).length)
+      out["lan-disallowed-ips"] = lines(i.lanDisallowedIps);
+  }
+  if (i.username && i.password) {
     out.authentication = [i.username + ":" + i.password];
+    if (lines(i.skipAuthPrefixes).length)
+      out["skip-auth-prefixes"] = lines(i.skipAuthPrefixes);
+  }
   if (d.mode === "fake-ip") {
     out.dns["fake-ip-range"] = d.fakeip;
     if (d.fakeip6) out.dns["fake-ip-range6"] = d.fakeip6;
+    if (d.fakeFilterMode && d.fakeFilterMode !== "blacklist")
+      out.dns["fake-ip-filter-mode"] = d.fakeFilterMode;
+    if (optInt(d.fakeIpTtl) !== undefined)
+      out.dns["fake-ip-ttl"] = optInt(d.fakeIpTtl);
     out.dns["fake-ip-filter"] = lines(d.fakeFilter);
   }
-  if (lines(d.fallback).length) out.dns.fallback = lines(d.fallback);
+  if (lines(d.fallback).length) {
+    out.dns.fallback = lines(d.fallback);
+    const fbFilter = {};
+    if (d.fallbackGeoip === false) fbFilter.geoip = false;
+    else if (d.fallbackGeoipCode && d.fallbackGeoipCode !== "CN") {
+      fbFilter.geoip = true;
+      fbFilter["geoip-code"] = d.fallbackGeoipCode;
+    }
+    if (lines(d.fallbackGeosite).length)
+      fbFilter.geosite = lines(d.fallbackGeosite);
+    if (lines(d.fallbackIpcidr).length)
+      fbFilter.ipcidr = lines(d.fallbackIpcidr);
+    if (lines(d.fallbackDomain).length)
+      fbFilter.domain = lines(d.fallbackDomain);
+    if (Object.keys(fbFilter).length) out.dns["fallback-filter"] = fbFilter;
+  }
   if (d.policies.length)
     out.dns["nameserver-policy"] = Object.fromEntries(
       d.policies.flatMap((r) =>
@@ -477,14 +661,37 @@ function mihomo(c) {
       mtu: +i.mtu,
       "auto-route": i.autoRoute,
       "strict-route": i.strictRoute,
-      "auto-detect-interface": true,
-      "dns-hijack": ["any:53"],
+      "auto-detect-interface": i.autoDetectInterface !== false,
+      ...(i.autoRedirect ? { "auto-redirect": true } : {}),
+      "dns-hijack": lines(i.dnsHijack).length ? lines(i.dnsHijack) : ["any:53"],
+      ...(i.endpointIndependentNat
+        ? { "endpoint-independent-nat": true }
+        : {}),
+      ...(i.gso ? { gso: true } : {}),
+      ...(lines(i.routeExclude).length
+        ? { "route-exclude-address": lines(i.routeExclude) }
+        : {}),
+      ...(optInt(i.udpTimeout) !== undefined
+        ? { "udp-timeout": optInt(i.udpTimeout) }
+        : {}),
     };
   if (p.enabled) {
     out["external-controller"] = p.listen;
     out.secret = p.secret;
     if (p.ui) out["external-ui"] = p.ui;
+    if (p.uiName) out["external-ui-name"] = p.uiName;
     if (p.url) out["external-ui-url"] = p.url;
+    if (p.tlsListen) out["external-controller-tls"] = p.tlsListen;
+    if (p.unix) out["external-controller-unix"] = p.unix;
+    if (p.dohServer) out["external-doh-server"] = p.dohServer;
+    if (lines(p.corsOrigins).length || p.corsPrivateNetwork) {
+      out["external-controller-cors"] = {
+        ...(lines(p.corsOrigins).length
+          ? { "allow-origins": lines(p.corsOrigins) }
+          : {}),
+        ...(p.corsPrivateNetwork ? { "allow-private-network": true } : {}),
+      };
+    }
   }
   return out;
 }
@@ -773,6 +980,8 @@ function singboxConfig(c) {
     o.action = r.action || o.action || "route";
     if (o.action === "route") o.server = dnsRef(r.server || o.server);
     else delete o.server;
+    if (r.strategy) o.strategy = r.strategy;
+    if (r.disableCache) o.disable_cache = true;
     return o;
   });
   const enabledRouteRules = c.rules.filter((r) => r.enabled);
@@ -858,8 +1067,18 @@ function singboxConfig(c) {
         };
       }),
     ];
-  const out = base;
-  out.log = { ...(base.log || {}), level: c.logLevel };
+  const out = base,
+    gen = c.general || {},
+    rt = c.route || {};
+  out.log = {
+    ...(base.log || {}),
+    ...(gen.logDisabled ? { disabled: true } : {}),
+    level: c.logLevel,
+    ...(gen.logOutput ? { output: gen.logOutput } : {}),
+    ...(gen.logTimestamp !== undefined ? { timestamp: Boolean(gen.logTimestamp) } : {}),
+  };
+  if (!gen.logDisabled) delete out.log.disabled;
+  if (!gen.logOutput) delete out.log.output;
   out.dns = {
     ...(base.dns || {}),
     servers,
@@ -868,35 +1087,60 @@ function singboxConfig(c) {
     strategy: d.strategy,
     reverse_mapping: d.reverse,
     disable_cache: !d.cache,
+    ...(d.disableExpire ? { disable_expire: true } : {}),
+    ...(d.optimistic ? { optimistic: true } : {}),
+    ...(optInt(d.cacheCapacity) !== undefined ? { cache_capacity: optInt(d.cacheCapacity) } : {}),
+    ...(d.clientSubnet ? { client_subnet: d.clientSubnet } : {}),
   };
+  if (!d.disableExpire) delete out.dns.disable_expire;
+  if (!d.clientSubnet) delete out.dns.client_subnet;
+  if (optInt(d.cacheCapacity) === undefined) delete out.dns.cache_capacity;
+  if (gen.ntpEnabled) {
+    out.ntp = {
+      ...(base.ntp || {}),
+      enabled: true,
+      server: gen.ntpServer || "time.apple.com",
+      server_port: optInt(gen.ntpPort) ?? 123,
+      interval: gen.ntpInterval || "30m",
+      ...(gen.ntpWriteToSystem ? { write_to_system: true } : {}),
+      ...(gen.ntpDetour ? { detour: outboundRef(gen.ntpDetour) } : {}),
+      ...(gen.ntpDomainResolver ? { domain_resolver: dnsRef(gen.ntpDomainResolver) } : {}),
+    };
+  }
+  if (gen.certStore) {
+    out.certificate = { ...(base.certificate || {}), store: gen.certStore };
+  }
   const byNativeTag = new Map(c.groups.map((g) => [g.nativeTag || g.name, g]));
+  const buildGroupObj = (g, baseObj = {}) => {
+    const obj = {
+      ...structuredClone(baseObj),
+      type: g.type === "select" ? "selector" : "urltest",
+      tag: g.name,
+      outbounds: members(g, c).map(outboundRef),
+      ...(g.type === "select"
+        ? { ...(g.defaultMember ? { default: outboundRef(g.defaultMember) } : {}) }
+        : {
+            url: g.url,
+            interval: String(g.interval || 300) + "s",
+            ...(optInt(g.tolerance) !== undefined ? { tolerance: optInt(g.tolerance) } : {}),
+            ...(g.idleTimeout ? { idle_timeout: g.idleTimeout } : {}),
+          }),
+      ...(g.interruptExistConnections ? { interrupt_exist_connections: true } : {}),
+    };
+    return obj;
+  };
   const builtGroups = [];
   for (const original of nativeOutbounds) {
     if (groupTypes.has(original.type)) {
       const g = byNativeTag.get(original.tag);
       if (!g) continue;
-      builtGroups.push({
-        ...structuredClone(g.nativeObject || original),
-        type: g.type === "select" ? "selector" : "urltest",
-        tag: g.name,
-        outbounds: members(g, c).map(outboundRef),
-        ...(g.type === "select"
-          ? {}
-          : { url: g.url, interval: String(g.interval || 300) + "s" }),
-      });
+      builtGroups.push(buildGroupObj(g, g.nativeObject || original));
       byNativeTag.delete(original.tag);
     } else builtGroups.push(original);
   }
   for (const g of c.groups)
     if (byNativeTag.has(g.nativeTag || g.name))
-      builtGroups.push({
-        type: g.type === "select" ? "selector" : "urltest",
-        tag: g.name,
-        outbounds: members(g, c).map(outboundRef),
-        ...(g.type === "select"
-          ? {}
-          : { url: g.url, interval: String(g.interval || 300) + "s" }),
-      });
+      builtGroups.push(buildGroupObj(g));
   const knownTags = new Set(builtGroups.map((o) => o.tag));
   for (const n of c.nodes) {
     const item = structuredClone(n);
@@ -927,6 +1171,10 @@ function singboxConfig(c) {
       ...(i.username && i.password
         ? { users: [{ username: i.username, password: i.password }] }
         : { users: [] }),
+      ...(i.setSystemProxy ? { set_system_proxy: true } : {}),
+      ...(i.tcpFastOpen ? { tcp_fast_open: true } : {}),
+      ...(i.tcpMultiPath ? { tcp_multi_path: true } : {}),
+      ...(i.udpFragment ? { udp_fragment: true } : {}),
     });
   if (i.tun) {
     const tun = {
@@ -938,10 +1186,16 @@ function singboxConfig(c) {
       mtu: +i.mtu,
       auto_route: i.autoRoute,
       strict_route: i.strictRoute,
+      ...(i.autoRedirect ? { auto_redirect: true } : {}),
       dns_mode: i.dnsMode,
+      ...(i.udpTimeout ? { udp_timeout: i.udpTimeout } : {}),
+      ...(i.udpMapping ? { udp_mapping: true } : {}),
     };
     delete tun.stack;
-    if (i.routeExclude) tun.route_exclude_address = lines(i.routeExclude);
+    if (lines(i.routeExclude).length)
+      tun.route_exclude_address = lines(i.routeExclude);
+    if (lines(i.routeAddress).length)
+      tun.route_address = lines(i.routeAddress);
     nextInbounds.push(tun);
   }
   out.inbounds = nextInbounds;
@@ -950,17 +1204,29 @@ function singboxConfig(c) {
     rules: routeRules,
     rule_set: sets,
     final: outboundRef(c.final),
-    auto_detect_interface: base.route?.auto_detect_interface ?? true,
+    auto_detect_interface:
+      rt.autoDetectInterface ?? base.route?.auto_detect_interface ?? true,
+    ...(rt.findProcess ? { find_process: true } : {}),
+    ...(rt.overrideAndroidVpn ? { override_android_vpn: true } : {}),
+    ...(rt.defaultInterface ? { default_interface: rt.defaultInterface } : {}),
+    ...(rt.defaultNetworkStrategy
+      ? { default_network_strategy: rt.defaultNetworkStrategy }
+      : {}),
     default_domain_resolver:
+      (rt.defaultDomainResolver ? dnsRef(rt.defaultDomainResolver) : null) ||
       d.servers.find((s) => s.type !== "fakeip")?.tag ||
       base.route?.default_domain_resolver,
   };
+  if (!rt.findProcess && !base.route?.find_process) delete out.route.find_process;
   out.experimental = {
     ...(base.experimental || {}),
     cache_file: {
       ...(base.experimental?.cache_file || {}),
       enabled: d.cache,
+      ...(gen.cachePath ? { path: gen.cachePath } : {}),
+      ...(gen.cacheId ? { cache_id: gen.cacheId } : {}),
       store_fakeip: d.servers.some((s) => s.type === "fakeip"),
+      ...(gen.storeDns ? { store_dns: true } : {}),
     },
   };
   if (p.enabled)
@@ -970,8 +1236,24 @@ function singboxConfig(c) {
       secret: p.secret,
       ...(p.ui ? { external_ui: p.ui } : {}),
       ...(p.url ? { external_ui_download_url: p.url } : {}),
+      ...(p.downloadDetour
+        ? { external_ui_download_detour: outboundRef(p.downloadDetour) }
+        : {}),
+      ...(p.defaultMode ? { default_mode: p.defaultMode } : {}),
+      ...(lines(p.corsOrigins).length
+        ? { access_control_allow_origin: lines(p.corsOrigins) }
+        : {}),
+      ...(p.corsPrivateNetwork
+        ? { access_control_allow_private_network: true }
+        : {}),
     };
   else delete out.experimental.clash_api;
+  if (p.v2rayApiEnabled)
+    out.experimental.v2ray_api = {
+      listen: p.v2rayListen || "127.0.0.1:10085",
+      stats: { enabled: p.v2rayStatsEnabled !== false },
+    };
+  else delete out.experimental.v2ray_api;
   return out;
 }
 export function parseIni(text) {
@@ -1055,6 +1337,7 @@ function iniConfig(c, client, resolved) {
     s = {},
     d = c.dns,
     m = c.mitm,
+    gen = c.general || {},
     put = (k, v) =>
       (s[k] = v.filter((x) => x !== null && x !== undefined && x !== "")),
     policy = (x) =>
@@ -1077,7 +1360,9 @@ function iniConfig(c, client, resolved) {
           ? "static"
           : g.type === "fallback"
             ? "available"
-            : "url-latency-benchmark") +
+            : g.type === "load-balance"
+              ? "round-robin"
+              : "url-latency-benchmark") +
         "=" +
         atom(g.name, "组名") +
         (mem.length ? ", " + mem.join(", ") : "") +
@@ -1092,7 +1377,13 @@ function iniConfig(c, client, resolved) {
       mem.join(", ") +
       (g.type === "select"
         ? ""
-        : ", url=" + line(g.url) + ", interval=" + g.interval)
+        : ", url=" +
+          line(g.url) +
+          ", interval=" +
+          g.interval +
+          (g.type === "url-test" && optInt(g.tolerance) !== undefined
+            ? ", tolerance=" + optInt(g.tolerance)
+            : ""))
     );
   });
   const inline = [],
@@ -1119,8 +1410,9 @@ function iniConfig(c, client, resolved) {
             : value + ", tag=" + tag) : value);
           continue;
         }
-        if (resolved[f.url] === undefined)
+        if (resolved[f.url] === undefined) {
           throw Error("输出前需要加载规则集内容");
+        }
         const normalized = normalizeList(resolved[f.url]);
         const entries = q
           ? convertListToQX(normalized, target)
@@ -1168,13 +1460,56 @@ function iniConfig(c, client, resolved) {
       }
   }
   inline.push((q ? "final," : "FINAL,") + policy(c.final));
+  const csv = (v) => lines(v).join(", ");
   if (q) {
-    put("general", ["server_check_url = https://www.gstatic.com/generate_204"]);
+    put("general", [
+      "server_check_url = " + line(gen.serverCheckUrl || "https://www.gstatic.com/generate_204"),
+      optInt(gen.serverCheckTimeout) !== undefined
+        ? "server_check_timeout = " + optInt(gen.serverCheckTimeout)
+        : null,
+      gen.networkCheckUrl ? "network_check_url = " + line(gen.networkCheckUrl) : null,
+      gen.serverCheckUserAgent
+        ? "server_check_user_agent = " + line(gen.serverCheckUserAgent)
+        : null,
+      gen.dohUserAgent ? "doh_user_agent = " + line(gen.dohUserAgent) : null,
+      gen.geoLocationChecker
+        ? "geo_location_checker = " + line(gen.geoLocationChecker)
+        : null,
+      gen.resourceParserUrl
+        ? "resource_parser_url = " + line(gen.resourceParserUrl)
+        : null,
+      gen.profileImgUrl ? "profile_img_url = " + line(gen.profileImgUrl) : null,
+      gen.runningModeTrigger
+        ? "running_mode_trigger = " + line(gen.runningModeTrigger)
+        : null,
+      gen.dnsRejectDomainBehavior && gen.dnsRejectDomainBehavior !== "loopback"
+        ? "dns_reject_domain_behavior = " + line(gen.dnsRejectDomainBehavior)
+        : null,
+      gen.udpPolicyNotSupportedBehavior
+        ? "udp_policy_not_supported_behavior = " + line(gen.udpPolicyNotSupportedBehavior)
+        : null,
+      gen.fallbackUdpPolicy
+        ? "fallback_udp_policy = " + line(gen.fallbackUdpPolicy)
+        : null,
+      gen.icmpAutoReply ? "icmp_auto_reply = true" : null,
+      csv(gen.dnsExclusionList) ? "dns_exclusion_list = " + csv(gen.dnsExclusionList) : null,
+      csv(gen.excludedRoutes) ? "excluded_routes = " + csv(gen.excludedRoutes) : null,
+      gen.udpWhitelist ? "udp_whitelist = " + line(gen.udpWhitelist) : null,
+      gen.udpDropList ? "udp_drop_list = " + line(gen.udpDropList) : null,
+      gen.ssidSuspendedList ? "ssid_suspended_list = " + line(gen.ssidSuspendedList) : null,
+      gen.enhancedCompatibilitySsidList
+        ? "enhanced_compatibility_ssid_list = " + line(gen.enhancedCompatibilitySsidList)
+        : null,
+    ]);
     put("dns", [
       d.noSystem ? "no-system" : null,
       d.noIpv6 ? "no-ipv6" : null,
+      d.preferDoh3 ? "prefer-doh3" : null,
       ...lines(d.servers).map((x) => "server = " + line(x)),
       d.doh ? "doh-server = " + line(d.doh) : null,
+      d.doq ? "doq-server = " + line(d.doq) : null,
+      csv(d.circumventIpv4) ? "circumvent-ipv4-answer = " + csv(d.circumventIpv4) : null,
+      csv(d.circumventIpv6) ? "circumvent-ipv6-answer = " + csv(d.circumventIpv6) : null,
       ...String(d.policies || "")
         .split("\n")
         .map((x) => x.trim())
@@ -1189,6 +1524,7 @@ function iniConfig(c, client, resolved) {
       m.enabled || lines(m.hostname).length
         ? "hostname = " + (lines(m.hostname).join(", ") || "*.example.com")
         : null,
+      m.skipCertVerify ? "skip-server-cert-verify = true" : null,
       m.passphrase ? "passphrase = " + line(m.passphrase) : null,
       m.p12 ? "p12 = " + line(m.p12) : null,
     ]);
@@ -1203,9 +1539,56 @@ function iniConfig(c, client, resolved) {
     if (client === "loon") {
       if (d.doh) general.push("doh-server = " + line(d.doh));
       if (d.doq) general.push("doq-server = " + line(d.doq));
+      if (gen.allowUdpProxy === false) general.push("allow-udp-proxy = false");
+      if (gen.allowWifiAccess) {
+        general.push("allow-wifi-access = true");
+        if (optInt(gen.wifiHttpPort) !== undefined)
+          general.push("wifi-access-http-port = " + optInt(gen.wifiHttpPort));
+        if (optInt(gen.wifiSocksPort) !== undefined)
+          general.push("wifi-access-socket5-port = " + optInt(gen.wifiSocksPort));
+      }
+      if (gen.disableStun) general.push("disable-stun = true");
+      if (gen.enableDnsHijack) general.push("enable-dns-hijack = true");
+      if (gen.proxyTestUrl) general.push("proxy-test-url = " + line(gen.proxyTestUrl));
+      if (gen.internetTestUrl) general.push("internet-test-url = " + line(gen.internetTestUrl));
+      if (optInt(gen.testTimeout) !== undefined)
+        general.push("test-timeout = " + optInt(gen.testTimeout));
+      if (gen.resourceParser) general.push("resource-parser = " + line(gen.resourceParser));
+      if (gen.ssidTrigger) general.push("ssid-trigger = " + line(gen.ssidTrigger));
+      if (csv(gen.skipProxy)) general.push("skip-proxy = " + csv(gen.skipProxy));
+      if (csv(gen.bypassTun)) general.push("bypass-tun = " + csv(gen.bypassTun));
+      if (csv(gen.realIp)) general.push("real-ip = " + csv(gen.realIp));
     }
-    if (client === "shadowrocket" && d.fallback)
-      general.push("fallback-dns-server = " + line(d.fallback));
+    if (client === "shadowrocket") {
+      if (d.fallback) general.push("fallback-dns-server = " + line(d.fallback));
+      if (d.dnsFallbackSystem) general.push("dns-fallback-system = true");
+      if (d.dnsDirectSystem) general.push("dns-direct-system = true");
+      if (d.dnsDirectFallbackProxy) general.push("dns-direct-fallback-proxy = true");
+      if (gen.preferIpv6) general.push("prefer-ipv6 = true");
+      if (gen.bypassSystem === false) general.push("bypass-system = false");
+      if (gen.icmpAutoReply === false) general.push("icmp-auto-reply = false");
+      if (gen.alwaysRejectUrlRewrite) general.push("always-reject-url-rewrite = true");
+      if (gen.useLocalHostItemForProxy)
+        general.push("use-local-host-item-for-proxy = true");
+      if (gen.proxyTestUrl) general.push("proxy-test-url = " + line(gen.proxyTestUrl));
+      if (gen.internetTestUrl) general.push("internet-test-url = " + line(gen.internetTestUrl));
+      if (optInt(gen.testTimeout) !== undefined)
+        general.push("test-timeout = " + optInt(gen.testTimeout));
+      if (optInt(gen.resourceTimeout) !== undefined)
+        general.push("resource-timeout = " + optInt(gen.resourceTimeout));
+      if (gen.autoUpdate) general.push("auto-update = true");
+      if (gen.updateUrl) general.push("update-url = " + line(gen.updateUrl));
+      if (csv(gen.skipProxy)) general.push("skip-proxy = " + csv(gen.skipProxy));
+      if (csv(gen.bypassTun)) general.push("bypass-tun = " + csv(gen.bypassTun));
+      if (csv(gen.tunExcludedRoutes))
+        general.push("tun-excluded-routes = " + csv(gen.tunExcludedRoutes));
+      if (csv(gen.tunIncludedRoutes))
+        general.push("tun-included-routes = " + csv(gen.tunIncludedRoutes));
+      if (csv(gen.alwaysRealIp)) general.push("always-real-ip = " + csv(gen.alwaysRealIp));
+      if (csv(gen.dnsHijack)) general.push("dns-hijack = " + csv(gen.dnsHijack));
+      if (csv(gen.privateIpAnswer))
+        general.push("private-ip-answer = " + csv(gen.privateIpAnswer));
+    }
     put("General", general);
     put("Proxy", native);
     put("Proxy Group", groups);
@@ -1218,6 +1601,7 @@ function iniConfig(c, client, resolved) {
     if (m.enabled)
       put(client === "loon" ? "MitM" : "MITM", [
         client === "shadowrocket" ? "enable = true" : null,
+        m.skipCertVerify ? "skip-server-cert-verify = true" : null,
         m.p12 ? "ca-p12 = " + line(m.p12) : null,
         m.passphrase ? "ca-passphrase = " + line(m.passphrase) : null,
         "hostname = " + lines(m.hostname).join(", "),
@@ -1256,6 +1640,7 @@ export function convertListToQX(text, policy) {
     });
 }
 export function parseNodes(text, client) {
+  if (client === "xray") return parseXrayNodes(text);
   if (client === "mihomo") {
     const v = YAML.parse(text);
     const nodes = Array.isArray(v) ? v : v?.proxies;

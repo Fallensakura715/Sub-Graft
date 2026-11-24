@@ -9,17 +9,24 @@ export function createDnsActions({
 }) {
   async function handleAction(a, el, c, i) {
     switch (a) {
-      case "add-dns-server":
+      case "add-dns-server": {
         const dnsServerIndex = formsFeature.requestedAddIndex(
           el,
           c.dns.servers.length,
           0,
         );
-        const dnsServer = {
-          ...clone(defaultClient("singbox").dns.servers[0]),
-          id: uid(),
-          tag: "dns-" + (c.dns.servers.length + 1),
-        };
+        const dnsServer =
+          state.project.client === "xray"
+            ? {
+                ...clone(defaultClient("xray").dns.servers[0]),
+                id: uid(),
+                address: "1.1.1.1",
+              }
+            : {
+                ...clone(defaultClient("singbox").dns.servers[0]),
+                id: uid(),
+                tag: "dns-" + (c.dns.servers.length + 1),
+              };
         c.dns.servers.splice(dnsServerIndex, 0, dnsServer);
         state.expandedEntries.add(
           formsFeature.entryKey("dns.servers", dnsServer.id),
@@ -27,6 +34,7 @@ export function createDnsActions({
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
       case "delete-dns-server":
         c.dns.servers.splice(i, 1);
         sessionFeature.save();
