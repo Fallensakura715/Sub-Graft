@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   defaultClient,
   newRule,
+  newSingboxInbound,
   uid,
   prepareMitmEntries,
   templatesFor,
@@ -277,12 +278,61 @@ function fromSingbox(mode, client) {
       strictRoute: tun?.strict_route ?? false,
       autoRedirect: Boolean(tun?.auto_redirect),
       dnsMode: tun?.dns_mode || "hijack",
+      dnsAddress: listValue(tun?.dns_address),
       routeExclude: (tun?.route_exclude_address || []).join("\n"),
       routeAddress: (tun?.route_address || []).join("\n"),
       udpTimeout: tun?.udp_timeout || "",
       udpMapping: Boolean(tun?.udp_mapping),
       native: base.inbounds,
     };
+    c.inbounds = (base.inbounds || []).map((inb, idx) => {
+      const supported = ["mixed", "tun", "socks", "http", "direct", "redirect", "tproxy"];
+      if (!supported.includes(inb.type)) {
+        return {
+          ...newSingboxInbound("custom", idx + 1),
+          name: inb.tag || inb.type || "自定义入站",
+          values: JSON.stringify(inb, null, 2),
+        };
+      }
+      const item = {
+        ...newSingboxInbound(inb.type, idx + 1),
+        tag: inb.tag || inb.type + "-in",
+        enabled: true,
+        native: inb,
+      };
+      if (inb.type === "tun") {
+        Object.assign(item, {
+          device: inb.interface_name || "",
+          address: (inb.address || []).join("\n"),
+          mtu: inb.mtu || 1500,
+          autoRoute: inb.auto_route ?? true,
+          strictRoute: inb.strict_route ?? false,
+          autoRedirect: Boolean(inb.auto_redirect),
+          dnsMode: inb.dns_mode || "hijack",
+          dnsAddress: listValue(inb.dns_address),
+          routeExclude: (inb.route_exclude_address || []).join("\n"),
+          routeAddress: (inb.route_address || []).join("\n"),
+          udpTimeout: inb.udp_timeout || "",
+          udpMapping: Boolean(inb.udp_mapping),
+        });
+      } else {
+        Object.assign(item, {
+          listen: inb.listen || "127.0.0.1",
+          port: inb.listen_port ?? item.port,
+          username: "",
+          password: "",
+          setSystemProxy: Boolean(inb.set_system_proxy),
+          tcpFastOpen: Boolean(inb.tcp_fast_open),
+          tcpMultiPath: Boolean(inb.tcp_multi_path),
+          udpFragment: Boolean(inb.udp_fragment),
+          network: inb.network || "",
+          overrideAddress: inb.override_address || "",
+          overridePort: inb.override_port ?? "",
+          udpMapping: Boolean(inb.udp_mapping),
+        });
+      }
+      return item;
+    });
     return c;
   }
   const c = defaultClient("mihomo");

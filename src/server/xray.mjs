@@ -175,7 +175,7 @@ export function xrayConfig(config, { customRules } = {}) {
         ? [{ user: i.socksUsername, pass: i.socksPassword || "" }]
         : undefined;
     inbounds.push({
-      tag: "socks-in",
+      tag: String(i.socksTag || "socks-in").trim(),
       listen: i.socksListen || "127.0.0.1",
       port: optInt(i.socksPort) ?? 10808,
       protocol: "socks",
@@ -194,7 +194,7 @@ export function xrayConfig(config, { customRules } = {}) {
     }
     if (i.httpAllowTransparent) httpSettings.allowTransparent = true;
     inbounds.push({
-      tag: "http-in",
+      tag: String(i.httpTag || "http-in").trim(),
       listen: i.httpListen || "127.0.0.1",
       port: optInt(i.httpPort) ?? 10809,
       protocol: "http",
@@ -206,7 +206,7 @@ export function xrayConfig(config, { customRules } = {}) {
     const gateway = lines(i.tunGateway);
     const tunDns = lines(i.tunDns);
     inbounds.push({
-      tag: "tun-in",
+      tag: String(i.tunTag || "tun-in").trim(),
       protocol: "tun",
       settings: {
         name: i.tunName || "xray0",
@@ -221,7 +221,7 @@ export function xrayConfig(config, { customRules } = {}) {
   }
   if (i.dnsInbound) {
     inbounds.push({
-      tag: "dns-in",
+      tag: String(i.dnsTag || "dns-in").trim(),
       listen: i.dnsListen || "127.0.0.1",
       port: optInt(i.dnsPort) ?? 1053,
       protocol: "tunnel",
@@ -231,6 +231,57 @@ export function xrayConfig(config, { customRules } = {}) {
         network: i.dnsNetwork || "tcp,udp",
       },
     });
+  }
+  for (const item of config.extraInbounds || []) {
+    if (item.type === "custom") {
+      inbounds.push(JSON.parse(String(item.values || "").trim()));
+      continue;
+    }
+    const tag = String(item.tag || item.type + "-in").trim();
+    if (item.type === "socks") {
+      const accounts =
+        item.auth === "password" && item.username
+          ? [{ user: item.username, pass: item.password || "" }]
+          : undefined;
+      inbounds.push({
+        tag,
+        listen: item.listen || "127.0.0.1",
+        port: optInt(item.port) ?? 10818,
+        protocol: "socks",
+        settings: {
+          auth: item.auth === "password" ? "password" : "noauth",
+          ...(accounts ? { accounts } : {}),
+          udp: item.udp !== false,
+        },
+        ...(sniffing ? { sniffing } : {}),
+      });
+    } else if (item.type === "http") {
+      const httpSettings = {};
+      if (item.username)
+        httpSettings.accounts = [{ user: item.username, pass: item.password || "" }];
+      if (item.allowTransparent) httpSettings.allowTransparent = true;
+      inbounds.push({
+        tag,
+        listen: item.listen || "127.0.0.1",
+        port: optInt(item.port) ?? 10819,
+        protocol: "http",
+        ...(Object.keys(httpSettings).length ? { settings: httpSettings } : {}),
+        ...(sniffing ? { sniffing } : {}),
+      });
+    } else if (item.type === "tunnel") {
+      inbounds.push({
+        tag,
+        listen: item.listen || "127.0.0.1",
+        port: optInt(item.port) ?? 1054,
+        protocol: "tunnel",
+        settings: {
+          ...(item.address ? { address: item.address } : {}),
+          ...(optInt(item.targetPort) !== undefined ? { port: optInt(item.targetPort) } : {}),
+          network: item.network || "tcp,udp",
+          ...(item.followRedirect ? { followRedirect: true } : {}),
+        },
+      });
+    }
   }
 
   // Routing rules
