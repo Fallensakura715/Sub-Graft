@@ -1,11 +1,10 @@
-import { clone, uid, reorder, defaultClient } from "../../shared/model.js";
+import { clone, uid, defaultClient } from "../../shared/model.js";
 
 export function createDnsActions({
   state,
   layout: layoutFeature,
   forms: formsFeature,
   session: sessionFeature,
-  drag: dragFeature,
 }) {
   async function handleAction(a, el, c, i) {
     switch (a) {
@@ -65,11 +64,12 @@ export function createDnsActions({
             : null;
         if (pendingIndex === i) {
           state.pendingDnsServer = null;
-        } else
+        } else {
           values.splice(
             i - (pendingIndex !== null && i > pendingIndex ? 1 : 0),
             1,
           );
+        }
         formsFeature.setDnsTextServerValues(path, values);
         sessionFeature.save();
         layoutFeature.render();
@@ -95,29 +95,7 @@ export function createDnsActions({
         sessionFeature.save();
         layoutFeature.render();
         break;
-      case "dns-up":
-      case "dns-down":
-        reorder(c.dns.rules, i, i + (a === "dns-up" ? -1 : 1));
-        sessionFeature.save();
-        layoutFeature.render();
-        break;
-      case "dns-row-up":
-      case "dns-row-down": {
-        const kind = el.dataset.kind,
-          items = dragFeature.sortableItems(kind);
-        if (kind.startsWith("dns.textServers:")) {
-          const path = kind.slice("dns.textServers:".length);
-          reorder(items, i, i + (a === "dns-row-up" ? -1 : 1));
-          state.pendingDnsServer = items.includes("")
-            ? { client: state.project.client, path, index: items.indexOf("") }
-            : null;
-          formsFeature.setDnsTextServerValues(path, items);
-        } else if (items) reorder(items, i, i + (a === "dns-row-up" ? -1 : 1));
-        sessionFeature.save();
-        layoutFeature.render();
-        break;
-      }
-      case "add-dns-policy":
+      case "add-dns-policy": {
         const policy = { id: uid(), domains: "", servers: "223.5.5.5" };
         c.dns.policies.splice(
           formsFeature.requestedAddIndex(el, c.dns.policies.length, 0),
@@ -130,6 +108,7 @@ export function createDnsActions({
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
       case "delete-dns-policy":
         c.dns.policies.splice(i, 1);
         sessionFeature.save();
@@ -145,10 +124,6 @@ export function createDnsActions({
       "delete-dns-text-server",
       "add-dns-rule",
       "delete-dns-rule",
-      "dns-up",
-      "dns-down",
-      "dns-row-up",
-      "dns-row-down",
       "add-dns-policy",
       "delete-dns-policy",
     ].map((action) => [action, handleAction]),

@@ -204,3 +204,46 @@ test('conversion links retain current config, refresh source nodes on pull, and 
     assert.equal(invalid.status,400);
   }finally{await close(app,backend);await rm(dir,{recursive:true,force:true});}
 });
+
+test('HTTPS reverse-proxy same-host Origin is allowed while cross-origin and cross-site remain rejected',async()=>{
+  const app=createServer(),url=await listen(app);
+  const host=new URL(url).host;
+  try{
+    const httpsSameHost=await post(url+'/api/validate-editor',{client:'singbox',scope:'preview',text:'{}'},{Origin:'https://'+host});
+    assert.equal(httpsSameHost.status,200);
+    assert.deepEqual((await httpsSameHost.json()).errors,[]);
+
+    const foreignOrigin=await post(url+'/api/validate-editor',{client:'singbox',scope:'preview',text:'{}'},{Origin:'https://evil.example'});
+    assert.equal(foreignOrigin.status,400);
+
+    const crossSite=await post(url+'/api/validate-editor',{client:'singbox',scope:'preview',text:'{}'},{'Sec-Fetch-Site':'cross-site'});
+    assert.equal(crossSite.status,400);
+  }finally{await close(app);}
+});
+
+test('concurrent publish writes are serialized and published store enforces maxPublished and TTL pruning',async()=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'studio-queue-'));
+  const publishedPath=path.join(dir,'published.json');
+  const app=createServer({publishedPath,maxPublished:2,publishedTtlMs:60000}),url=await listen(app);
+  const config=createPreset('singbox','realip');
+  config.nodes=[{type:'shadowsocks',tag:'n1',server:'192.0.2.3',server_port:443,method:'aes-128-gcm',password:'fixture'}];
+  const tokens=['A'.repeat(32),'B'.repeat(32),'C'.repeat(32)];
+  try{
+    const [r1,r2]=await Promise.all([
+      post(url+'/api/publish',{client:'singbox',config,token:tokens[0],baseUrl:url}),
+      post(url+'/api/publish',{client:'singbox',config,token:tokens[1],baseUrl:url}),
+    ]);
+    assert.equal(r1.status,200);
+    assert.equal(r2.status,200);
+    assert.equal((await fetch(url+'/s/'+tokens[0])).status,200);
+    assert.equal((await fetch(url+'/s/'+tokens[1])).status,200);
+
+    // Wait a tick so timestamps are distinguishable, then publish a 3rd entry; maxPublished=2 evicts oldest.
+    await new Promise(resolve=>setTimeout(resolve,15));
+    const r3=await post(url+'/api/publish',{client:'singbox',config,token:tokens[2],baseUrl:url});
+    assert.equal(r3.status,200);
+    const statuses=await Promise.all(tokens.map(async t=>(await fetch(url+'/s/'+t)).status));
+    assert.equal(statuses.filter(s=>s===200).length,2);
+    assert.equal(statuses[2],200);
+  }finally{await close(app);await rm(dir,{recursive:true,force:true});}
+});

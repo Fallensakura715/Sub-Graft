@@ -1,5 +1,3 @@
-import { reorder } from "../../shared/model.js";
-
 export function createNetworkActions({
   state,
   layout: layoutFeature,
@@ -58,19 +56,6 @@ export function createNetworkActions({
         layoutFeature.render();
         break;
       }
-      case "mitm-host-up":
-      case "mitm-host-down": {
-        const hosts = dragFeature.sortableItems("mitm.hostnames");
-        reorder(hosts, i, i + (a === "mitm-host-up" ? -1 : 1));
-        state.pendingMitmHost = hosts.includes("");
-        state.pendingMitmHostIndex = state.pendingMitmHost
-          ? hosts.indexOf("")
-          : null;
-        c.mitm.hostname = hosts.filter(Boolean).join("\n");
-        sessionFeature.save();
-        layoutFeature.render();
-        break;
-      }
       case "generate-token":
         c.panel.secret = Array.from(
           crypto.getRandomValues(new Uint8Array(24)),
@@ -83,13 +68,8 @@ export function createNetworkActions({
     }
   }
   return Object.fromEntries(
-    [
-      "add-tun",
-      "add-mitm-host",
-      "delete-mitm-host",
-      "mitm-host-up",
-      "mitm-host-down",
-      "generate-token",
-    ].map((action) => [action, handleAction]),
+    ["add-tun", "add-mitm-host", "delete-mitm-host", "generate-token"].map(
+      (action) => [action, handleAction],
+    ),
   );
 }

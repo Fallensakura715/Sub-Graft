@@ -1,12 +1,11 @@
 <template>
   <div
-    :key="viewVersion"
     @click="click"
     @input="input"
     @change="change"
     @keydown="keydown"
   >
-    <StudioMarkup :markup="viewMarkup" />
+    <StudioMarkup :markup="viewMarkup" :version="viewVersion" />
   </div>
 </template>
 

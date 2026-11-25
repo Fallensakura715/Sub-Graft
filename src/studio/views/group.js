@@ -1,3 +1,4 @@
+import { isEntryEnabled } from "../../shared/model.js";
 import { esc, icon } from "../helpers.js";
 import { isRemoteFragment } from "../remote.js";
 
@@ -28,57 +29,68 @@ export function createGroupViews({
 
     if (active === "balancers") {
       const balancers = c.balancers || [];
-      const cards = balancers.map(
-        (b, i) =>
-          '<div class="sortable-card" data-sort-zone="balancers" data-sort-index="' +
-          i +
-          '">' +
-          formsFeature.panel(
-            esc(b.tag || "负载均衡器 " + (i + 1)),
+      const cards = balancers.map((b, i) =>
+        formsFeature.entryCard({
+          kind: "balancers",
+          id: b.id ?? i,
+          name: String(b.tag || "").trim() || "负载均衡器",
+          preview:
+            (b.strategy || "random") +
+            " · " +
+            String(b.selector || "").replace(/\s+/g, ", "),
+          cardClass: "sortable-card",
+          attrs:
+            'data-motion-key="balancer:' +
+            esc(b.id ?? i) +
+            '" data-sort-zone="balancers" data-sort-index="' +
+            i +
+            '"',
+          disabled: !isEntryEnabled(c, "balancers", b, i),
+          barControl: formsFeature.entrySwitchControl("balancers", b, i),
+          controls: formsFeature.button(
+            "删除",
+            "delete-balancer",
+            "small ghost danger",
+            'data-index="' + i + '"',
+          ),
+          editor:
             '<div class="fields">' +
-              formsFeature.field("标签 · tag", "balancers." + i + ".tag", b.tag, {
-                placeholder: "例如 balancer-proxy",
-              }) +
-              formsFeature.field(
-                "回退标签 · fallbackTag（可选）",
-                "balancers." + i + ".fallbackTag",
-                b.fallbackTag,
-                { placeholder: "全部不可用时的出站标签" },
-              ) +
-              formsFeature.field(
-                "调度策略 · strategy",
-                "balancers." + i + ".strategy",
-                b.strategy || "random",
-                {
-                  options: [
-                    ["random", "随机"],
-                    ["roundRobin", "轮询"],
-                    ["leastPing", "最低延迟"],
-                    ["leastLoad", "最低负载"],
-                  ],
-                  wide: true,
-                },
-              ) +
-              formsFeature.field(
-                "匹配出站前缀 · selector（每行一个）",
-                "balancers." + i + ".selector",
-                b.selector,
-                {
-                  area: true,
-                  rows: 2,
-                  wide: true,
-                  placeholder: "填写出站 tag 前缀，留空不生效",
-                },
-              ) +
-              "</div>",
-            formsFeature.button(
-              "删除",
-              "delete-balancer",
-              "small ghost danger",
-              'data-index="' + i + '"',
-            ),
-          ) +
-          "</div>",
+            formsFeature.field("标签 · tag", "balancers." + i + ".tag", b.tag, {
+              placeholder: "例如 balancer-proxy",
+            }) +
+            formsFeature.field(
+              "回退标签 · fallbackTag（可选）",
+              "balancers." + i + ".fallbackTag",
+              b.fallbackTag,
+              { placeholder: "全部不可用时的出站标签" },
+            ) +
+            formsFeature.field(
+              "调度策略 · strategy",
+              "balancers." + i + ".strategy",
+              b.strategy || "random",
+              {
+                options: [
+                  ["random", "随机"],
+                  ["roundRobin", "轮询"],
+                  ["leastPing", "最低延迟"],
+                  ["leastLoad", "最低负载"],
+                ],
+                inline: true,
+              },
+            ) +
+            formsFeature.field(
+              "匹配出站前缀 · selector（每行一个）",
+              "balancers." + i + ".selector",
+              b.selector,
+              {
+                area: true,
+                rows: 2,
+                wide: true,
+                placeholder: "填写出站 tag 前缀，留空不生效",
+              },
+            ) +
+            "</div>",
+        }),
       );
       return (
         heading +
@@ -115,9 +127,11 @@ export function createGroupViews({
           c.nodes
             .map(
               (node, index) =>
-                '<li class="xray-node-row">' +
+                '<li class="xray-node-row" data-motion-key="xray-node:' +
+                esc((node.tag || "node") + ":" + index) +
+                '">' +
                 icon("network") +
-                '<div><strong>' +
+                "<div><strong>" +
                 esc(node.tag || "未命名出站") +
                 "</strong><small>" +
                 esc(nodeSummary(node)) +
@@ -149,7 +163,7 @@ export function createGroupViews({
               ["UseIPv4", "UseIPv4"],
               ["UseIPv6", "UseIPv6"],
             ],
-            wide: true,
+            inline: true,
           },
         ) +
         "</div>" +
@@ -173,7 +187,7 @@ export function createGroupViews({
                       ["1-3", "1-3"],
                       ["1-5", "1-5"],
                     ],
-                    wide: true,
+                    inline: true,
                   },
                 ) +
                 formsFeature.field(
@@ -193,28 +207,21 @@ export function createGroupViews({
 
     const rejectPanel = formsFeature.panel(
       "拦截出站 · REJECT (blackhole)",
-      formsFeature.field(
-        "拦截响应类型 · response.type",
+      "",
+      formsFeature.choiceSlider(
         "outbound.rejectResponse",
         o.rejectResponse || "none",
-        {
-          options: [
-            ["none", "静默丢弃 · none"],
-            ["http", "返回 403 · http"],
-          ],
-          wide: true,
-        },
+        [
+          ["none", "静默丢弃 · none"],
+          ["http", "返回 403 · http"],
+        ],
+        { label: "拦截响应类型 · response.type" },
       ),
     );
 
     const muxPanel = formsFeature.panel(
       "Mux 多路复用 · mux",
-      formsFeature.toggle(
-        "为代理出站启用 Mux",
-        "outbound.muxEnabled",
-        o.muxEnabled,
-        "为未单独配置 mux 的代理节点统一附加多路复用参数（Vision/Reality 节点通常无需开启）。",
-      ) +
+      '<p class="section-note">为未单独配置 mux 的代理节点统一附加多路复用参数（Vision/Reality 节点通常无需开启）。</p>' +
         (o.muxEnabled
           ? '<div class="fields">' +
             formsFeature.field(
@@ -235,15 +242,16 @@ export function createGroupViews({
               o.xudpProxyUDP443 || "reject",
               {
                 options: [
-                  ["reject", "reject · 拒绝"],
-                  ["allow", "allow · 允许"],
-                  ["skip", "skip · 绕过"],
+                  ["reject", "拒绝 · reject"],
+                  ["allow", "允许 · allow"],
+                  ["skip", "绕过 · skip"],
                 ],
-                wide: true,
+                inline: true,
               },
             ) +
             "</div>"
           : ""),
+      formsFeature.panelSwitch("为代理出站启用 Mux", "outbound.muxEnabled", o.muxEnabled),
     );
 
     return (
@@ -323,7 +331,7 @@ export function createGroupViews({
                       ["round-robin", "轮询"],
                       ["sticky-sessions", "会话粘滞"],
                     ],
-                    wide: true,
+                    inline: true,
                   },
                 ) +
                 "</div>"
@@ -410,51 +418,60 @@ export function createGroupViews({
             "</div>";
         }
 
-        return (
-          '<div class="sortable-card" data-sort-zone="groups" data-sort-index="' +
-          i +
-          '">' +
-          formsFeature.panel(
-            esc(g.name),
+        return formsFeature.entryCard({
+          kind: "groups",
+          id: g.id ?? i,
+          name: String(g.name || "").trim() || g.type,
+          preview:
+            g.type +
+            " · " +
+            (g.includeNodes ? "全部订阅节点 + " : "") +
+            g.members.join(", "),
+          cardClass: "sortable-card",
+          attrs:
+            'data-motion-key="group:' +
+            esc(g.id ?? i) +
+            '" data-sort-zone="groups" data-sort-index="' +
+            i +
+            '"',
+          disabled: !isEntryEnabled(c, "groups", g, i),
+          barControl: formsFeature.entrySwitchControl("groups", g, i),
+          controls: formsFeature.button(
+            "删除",
+            "delete-group",
+            "small ghost danger",
+            'data-index="' + i + '"',
+          ),
+          editor:
             '<div class="fields">' +
-              formsFeature.field("策略组名称", p + "name", g.name, { wide: true }) +
-              formsFeature.field("组类型", p + "type", g.type, {
-                options: groupTypeOptions,
-                rerender: true,
-                wide: true,
-              }) +
-              "</div>" +
-              formsFeature.toggle(
-                "包含当前订阅全部节点",
-                p + "includeNodes",
-                g.includeNodes,
-              ) +
-              formsFeature.field(
-                "额外成员 · 每行一个",
-                p + "members",
-                g.members.join("\n"),
-                { area: true, help: "填写 DIRECT 或其他策略组名称。" },
-              ) +
-              (g.type !== "select"
-                ? '<div class="fields">' +
-                  formsFeature.field("测速 URL", p + "url", g.url) +
-                  formsFeature.field("测速间隔（秒）", p + "interval", g.interval, {
-                    type: "number",
-                  }) +
-                  "</div>"
-                : "") +
-              extra,
-            '<div class="row">' +
-              formsFeature.button(
-                "删除",
-                "delete-group",
-                "small ghost danger",
-                'data-index="' + i + '"',
-              ) +
-              "</div>",
-          ) +
-          "</div>"
-        );
+            formsFeature.field("策略组名称", p + "name", g.name, { wide: true }) +
+            formsFeature.field("组类型", p + "type", g.type, {
+              options: groupTypeOptions,
+              rerender: true,
+              inline: true,
+            }) +
+            "</div>" +
+            formsFeature.toggle(
+              "包含当前订阅全部节点",
+              p + "includeNodes",
+              g.includeNodes,
+            ) +
+            formsFeature.field(
+              "额外成员 · 每行一个",
+              p + "members",
+              g.members.join("\n"),
+              { area: true, help: "填写 DIRECT 或其他策略组名称。" },
+            ) +
+            (g.type !== "select"
+              ? '<div class="fields">' +
+                formsFeature.field("测速 URL", p + "url", g.url) +
+                formsFeature.field("测速间隔（秒）", p + "interval", g.interval, {
+                  type: "number",
+                }) +
+                "</div>"
+              : "") +
+            extra,
+        });
       });
     return (
       heading +

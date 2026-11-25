@@ -26,12 +26,7 @@ export function createGeneralViews({
       if (active === "sniffer") {
         content += formsFeature.panel(
           "域名嗅探 · sniffer",
-          formsFeature.toggle(
-            "启用域名嗅探",
-            "general.snifferEnable",
-            g.snifferEnable,
-            "从 TLS/HTTP/QUIC 流量中还原真实域名，提升分流与 FakeIP 准确性。",
-          ) +
+          '<p class="section-note">从 TLS/HTTP/QUIC 流量中还原真实域名，提升分流与 FakeIP 准确性。</p>' +
             (g.snifferEnable
               ? '<div class="dns-toggles">' +
                 formsFeature.toggle(
@@ -82,6 +77,7 @@ export function createGeneralViews({
                 ) +
                 "</div>"
               : ""),
+          formsFeature.panelSwitch("启用域名嗅探", "general.snifferEnable", g.snifferEnable),
         );
       } else if (active === "geo") {
         content +=
@@ -99,9 +95,10 @@ export function createGeneralViews({
                 g.geodataLoader || "standard",
                 {
                   options: [
-                    ["standard", "standard · 标准"],
-                    ["memconservative", "memconservative · 省内存"],
+                    ["standard", "标准 · standard"],
+                    ["memconservative", "省内存 · memconservative"],
                   ],
+                  inline: true,
                 },
               ) +
               formsFeature.field(
@@ -113,6 +110,7 @@ export function createGeneralViews({
                     ["succinct", "succinct"],
                     ["mph", "mph"],
                   ],
+                  inline: true,
                 },
               ) +
               "</div>" +
@@ -152,35 +150,35 @@ export function createGeneralViews({
           ) +
           formsFeature.panel(
             "NTP 时间同步 · ntp",
-            formsFeature.toggle("启用 NTP 同步", "general.ntpEnable", g.ntpEnable) +
-              (g.ntpEnable
-                ? '<div class="fields">' +
-                  formsFeature.field("NTP 服务器", "general.ntpServer", g.ntpServer, {
-                    default: true,
-                  }) +
-                  formsFeature.field("端口", "general.ntpPort", g.ntpPort ?? 123, {
-                    type: "number",
-                    default: true,
-                  }) +
-                  formsFeature.field(
-                    "同步间隔（分钟）",
-                    "general.ntpInterval",
-                    g.ntpInterval ?? 30,
-                    { type: "number" },
-                  ) +
-                  formsFeature.field(
-                    "出站代理 · dialer-proxy",
-                    "general.ntpDialerProxy",
-                    g.ntpDialerProxy,
-                    { placeholder: "留空直连" },
-                  ) +
-                  "</div>" +
-                  formsFeature.toggle(
-                    "写入系统时间 · write-to-system",
-                    "general.ntpWriteToSystem",
-                    g.ntpWriteToSystem,
-                  )
-                : ""),
+            g.ntpEnable
+              ? '<div class="fields">' +
+                formsFeature.field("NTP 服务器", "general.ntpServer", g.ntpServer, {
+                  default: true,
+                }) +
+                formsFeature.field("端口", "general.ntpPort", g.ntpPort ?? 123, {
+                  type: "number",
+                  default: true,
+                }) +
+                formsFeature.field(
+                  "同步间隔（分钟）",
+                  "general.ntpInterval",
+                  g.ntpInterval ?? 30,
+                  { type: "number" },
+                ) +
+                formsFeature.field(
+                  "出站代理 · dialer-proxy",
+                  "general.ntpDialerProxy",
+                  g.ntpDialerProxy,
+                  { placeholder: "留空直连" },
+                ) +
+                "</div>" +
+                formsFeature.toggle(
+                  "写入系统时间 · write-to-system",
+                  "general.ntpWriteToSystem",
+                  g.ntpWriteToSystem,
+                )
+              : "",
+            formsFeature.panelSwitch("启用 NTP 同步", "general.ntpEnable", g.ntpEnable),
           );
       } else {
         content +=
@@ -193,6 +191,7 @@ export function createGeneralViews({
                   ["global", "全局代理"],
                   ["direct", "全局直连"],
                 ],
+                inline: true,
               }) +
               formsFeature.field(
                 "进程匹配 · find-process-mode",
@@ -204,20 +203,26 @@ export function createGeneralViews({
                     ["always", "always"],
                     ["off", "off"],
                   ],
+                  inline: true,
                 },
               ) +
-              formsFeature.field("日志级别 · log-level", "logLevel", c.logLevel === "warn" ? "warning" : c.logLevel || "info", {
-                options: [
-                  ["debug", "debug"],
-                  ["info", "info"],
-                  ["warning", "warning"],
-                  ["error", "error"],
-                  ["silent", "silent"],
-                ],
-                wide: true,
-              }) +
+              formsFeature.field(
+                "日志级别 · log-level",
+                "logLevel",
+                c.logLevel === "warn" ? "warning" : c.logLevel || "info",
+                {
+                  options: [
+                    ["debug", "debug"],
+                    ["info", "info"],
+                    ["warning", "warning"],
+                    ["error", "error"],
+                    ["silent", "silent"],
+                  ],
+                  inline: true,
+                },
+              ) +
               "</div>" +
-              formsFeature.toggle("启用 IPv6", "ipv6", c.ipv6) +
+              formsFeature.toggle("启用 IPv6 · ipv6", "ipv6", c.ipv6) +
               formsFeature.toggle(
                 "统一延迟测速 · unified-delay",
                 "general.unifiedDelay",
@@ -349,58 +354,64 @@ export function createGeneralViews({
             ),
         ) +
         formsFeature.panel(
-          "根证书存储 · certificate",
-          formsFeature.field("证书来源 · store", "general.certStore", g.certStore || "", {
-            options: [
+          "根证书存储 · certificate.store",
+          "",
+          formsFeature.choiceSlider(
+            "general.certStore",
+            g.certStore || "",
+            [
               ["", "默认"],
               ["system", "system"],
               ["mozilla", "mozilla"],
               ["chrome", "chrome"],
               ["none", "none"],
             ],
-            wide: true,
-          }),
+            { label: "证书来源 · store" },
+          ),
         ) +
         formsFeature.panel(
           "NTP 时间同步 · ntp",
-          formsFeature.toggle("启用 NTP 同步", "general.ntpEnabled", g.ntpEnabled) +
-            (g.ntpEnabled
-              ? '<div class="fields">' +
-                formsFeature.field("服务器地址 · server", "general.ntpServer", g.ntpServer, {
-                  default: true,
-                }) +
-                formsFeature.field("端口 · server_port", "general.ntpPort", g.ntpPort ?? 123, {
-                  type: "number",
-                  default: true,
-                }) +
-                formsFeature.field("同步间隔 · interval", "general.ntpInterval", g.ntpInterval, {
-                  placeholder: "30m",
-                }) +
-                formsFeature.field("出站 · detour", "general.ntpDetour", g.ntpDetour, {
-                  options: [["", "默认"], ...formsFeature.policies().filter((x) => x !== "REJECT")],
+          g.ntpEnabled
+            ? '<div class="fields">' +
+              formsFeature.field("服务器地址 · server", "general.ntpServer", g.ntpServer, {
+                default: true,
+              }) +
+              formsFeature.field("端口 · server_port", "general.ntpPort", g.ntpPort ?? 123, {
+                type: "number",
+                default: true,
+              }) +
+              formsFeature.field("同步间隔 · interval", "general.ntpInterval", g.ntpInterval, {
+                placeholder: "30m",
+              }) +
+              formsFeature.field("出站 · detour", "general.ntpDetour", g.ntpDetour, {
+                options: [
+                  ["", "默认"],
+                  ...formsFeature.policies().filter((x) => x !== "REJECT"),
+                ],
+                dropdown: true,
+              }) +
+              formsFeature.field(
+                "域名解析器 · domain_resolver",
+                "general.ntpDomainResolver",
+                g.ntpDomainResolver,
+                {
+                  options: [
+                    ["", "使用路由默认"],
+                    ...(c.dns?.servers || [])
+                      .filter((s) => s.type !== "fakeip")
+                      .map((s) => s.tag),
+                  ],
                   dropdown: true,
-                }) +
-                formsFeature.field(
-                  "域名解析器 · domain_resolver",
-                  "general.ntpDomainResolver",
-                  g.ntpDomainResolver,
-                  {
-                    options: [
-                      ["", "使用路由默认"],
-                      ...(c.dns?.servers || [])
-                        .filter((s) => s.type !== "fakeip")
-                        .map((s) => s.tag),
-                    ],
-                    dropdown: true,
-                  },
-                ) +
-                "</div>" +
-                formsFeature.toggle(
-                  "同步写入系统时间 · write_to_system",
-                  "general.ntpWriteToSystem",
-                  g.ntpWriteToSystem,
-                )
-              : ""),
+                },
+              ) +
+              "</div>" +
+              formsFeature.toggle(
+                "同步写入系统时间 · write_to_system",
+                "general.ntpWriteToSystem",
+                g.ntpWriteToSystem,
+              )
+            : "",
+          formsFeature.panelSwitch("启用 NTP 同步", "general.ntpEnabled", g.ntpEnabled),
         );
     } else if (client === "xray") {
       content =
@@ -419,7 +430,7 @@ export function createGeneralViews({
                   ["error", "error"],
                   ["none", "none"],
                 ],
-                wide: true,
+                inline: true,
               },
             ) +
             formsFeature.field(
@@ -433,7 +444,7 @@ export function createGeneralViews({
                   ["half", "half"],
                   ["full", "full"],
                 ],
-                wide: true,
+                inline: true,
               },
             ) +
             formsFeature.field("访问日志路径 · access", "general.logAccess", g.logAccess, {
@@ -482,22 +493,22 @@ export function createGeneralViews({
         ) +
         formsFeature.panel(
           "节点连接观测 · observatory",
-          formsFeature.toggle(
-            "启用连接观测",
-            "general.observatoryEnabled",
-            g.observatoryEnabled,
-            "为 leastPing / leastLoad 负载均衡提供周期测速数据。",
-          ) +
+          '<p class="section-note">为 leastPing / leastLoad 负载均衡提供周期测速数据。</p>' +
             (g.observatoryEnabled
               ? '<div class="fields">' +
-                formsFeature.field("观测模式", "general.observatoryMode", g.observatoryMode || "observatory", {
-                  options: [
-                    ["observatory", "observatory · 标准探测"],
-                    ["burstObservatory", "burstObservatory · 突发测速"],
-                  ],
-                  rerender: true,
-                  wide: true,
-                }) +
+                formsFeature.field(
+                  "观测模式",
+                  "general.observatoryMode",
+                  g.observatoryMode || "observatory",
+                  {
+                    options: [
+                      ["observatory", "标准探测 · observatory"],
+                      ["burstObservatory", "突发测速 · burstObservatory"],
+                    ],
+                    rerender: true,
+                    inline: true,
+                  },
+                ) +
                 formsFeature.field(
                   "探测 URL",
                   "general.observatoryProbeUrl",
@@ -539,16 +550,32 @@ export function createGeneralViews({
                     )
                   : "")
               : ""),
+          formsFeature.panelSwitch(
+            "启用连接观测",
+            "general.observatoryEnabled",
+            g.observatoryEnabled,
+          ),
         );
     } else if (client === "loon") {
       content =
         formsFeature.panel(
           "网络与共享 · [General]",
-          formsFeature.toggle(
-            "允许 UDP 转发 · allow-udp-proxy",
-            "general.allowUdpProxy",
-            g.allowUdpProxy !== false,
-          ) +
+          '<div class="fields">' +
+            formsFeature.field(
+              "IP 模式 · ip-mode",
+              "dns.ipMode",
+              c.dns?.ipMode || "v4-only",
+              {
+                options: ["v4-only", "dual", "prefer-v4", "prefer-v6", "v6-only"],
+                inline: true,
+              },
+            ) +
+            "</div>" +
+            formsFeature.toggle(
+              "允许 UDP 转发 · allow-udp-proxy",
+              "general.allowUdpProxy",
+              g.allowUdpProxy !== false,
+            ) +
             formsFeature.toggle(
               "允许局域网共享 · allow-wifi-access",
               "general.allowWifiAccess",
@@ -621,10 +648,12 @@ export function createGeneralViews({
           "节点检测与资源 · [general]",
           '<div class="fields">' +
             formsFeature.field("节点测速地址 · server_check_url", "general.serverCheckUrl", g.serverCheckUrl) +
-            formsFeature.field("测速超时（毫秒）· server_check_timeout", "general.serverCheckTimeout", g.serverCheckTimeout, {
-              type: "number",
-              placeholder: "3000",
-            }) +
+            formsFeature.field(
+              "测速超时（毫秒）· server_check_timeout",
+              "general.serverCheckTimeout",
+              g.serverCheckTimeout,
+              { type: "number", placeholder: "3000" },
+            ) +
             formsFeature.field("网络检测地址 · network_check_url", "general.networkCheckUrl", g.networkCheckUrl) +
             formsFeature.field("节点归属地检测 · geo_location_checker", "general.geoLocationChecker", g.geoLocationChecker) +
             formsFeature.field("资源解析器 · resource_parser_url", "general.resourceParserUrl", g.resourceParserUrl) +
@@ -645,6 +674,7 @@ export function createGeneralViews({
                   ["loopback", "loopback"],
                   ["nxdomain", "nxdomain"],
                 ],
+                inline: true,
               },
             ) +
             formsFeature.field(
@@ -657,6 +687,7 @@ export function createGeneralViews({
                   ["DIRECT", "DIRECT"],
                   ["REJECT", "REJECT"],
                 ],
+                inline: true,
               },
             ) +
             formsFeature.field("UDP 回退策略 · fallback_udp_policy", "general.fallbackUdpPolicy", g.fallbackUdpPolicy) +

@@ -85,7 +85,6 @@ export function createPreviewActions({
         sessionFeature.toast("配置修改已保存。");
         break;
       }
-      case "preview-page":
       case "preview-template":
         await previewFeature.generatePreview("template");
         break;
@@ -297,7 +296,6 @@ export function createPreviewActions({
       "begin-preview-edit",
       "cancel-preview-edit",
       "save-preview-edit",
-      "preview-page",
       "preview-template",
       "preview-full",
       "preview-section",

@@ -18,7 +18,6 @@ import { createLayout } from "./layout.js";
 import { createEntries } from "./entries.js";
 import { createDrag } from "./drag.js";
 import { createRepository } from "./repository.js";
-import { createSetupViews } from "./views/setup.js";
 import { createRuleViews } from "./views/rule.js";
 import { createDnsViews } from "./views/dns.js";
 import { createNetworkViews } from "./views/network.js";
@@ -31,6 +30,7 @@ import { createFields } from "./fields.js";
 import { createApp } from "./app.js";
 import { createClicks } from "./clicks.js";
 import { bindDropdowns, repositionDropdowns, dismissDropdowns } from "./dropdowns.js";
+import { syncSlidingIndicators } from "./entryMotion.js";
 
 export function useStudio() {
   const state = createStudioState();
@@ -41,7 +41,6 @@ export function useStudio() {
   const entries = {};
   const drag = {};
   const repository = {};
-  const setupViews = {};
   const ruleViews = {};
   const dnsViews = {};
   const networkViews = {};
@@ -53,6 +52,7 @@ export function useStudio() {
   const fields = {};
   const clicks = {};
   const editor = {};
+
   Object.assign(forms, createForms({ state, session }));
   Object.assign(session, createSession({ state, forms, preview, layout }));
   Object.assign(
@@ -61,7 +61,6 @@ export function useStudio() {
       forms,
       state,
       mitmViews,
-      setupViews,
       ruleViews,
       dnsViews,
       networkViews,
@@ -75,27 +74,20 @@ export function useStudio() {
   );
   Object.assign(
     entries,
-    createEntries({ forms, drag, state, layout, session, repository }),
+    createEntries({ forms, state, layout, session, repository }),
   );
   Object.assign(drag, createDrag({ forms, mitmViews, state, layout, session }));
   Object.assign(
     repository,
     createRepository({ state, forms, layout, session }),
   );
-  Object.assign(setupViews, createSetupViews({ forms, state, layout }));
-  Object.assign(
-    ruleViews,
-    createRuleViews({ forms, state, layout, repository }),
-  );
+  Object.assign(ruleViews, createRuleViews({ forms, state, layout }));
   Object.assign(dnsViews, createDnsViews({ forms, state, layout }));
   Object.assign(networkViews, createNetworkViews({ forms, state, layout }));
   Object.assign(mitmViews, createMitmViews({ forms, state, layout }));
   Object.assign(groupViews, createGroupViews({ forms, state, layout }));
   Object.assign(generalViews, createGeneralViews({ forms, state, layout }));
-  Object.assign(
-    previewViews,
-    createPreviewViews({ state, forms, layout }),
-  );
+  Object.assign(previewViews, createPreviewViews({ state, forms, layout }));
   Object.assign(preview, createPreview({ state, layout, session, forms }));
   Object.assign(
     fields,
@@ -111,127 +103,33 @@ export function useStudio() {
       app,
     }),
   );
+
+  const actionDeps = {
+    state,
+    layout,
+    entries,
+    forms,
+    session,
+    preview,
+    editor,
+    repository,
+    drag,
+    mitmViews,
+    previewViews,
+  };
   const actions = Object.assign(
     {},
-    createCommonActions({
-      state,
-      layout,
-      entries,
-      forms,
-      session,
-      preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
-    }),
-    createPreviewActions({
-      state,
-      layout,
-      entries,
-      forms,
-      session,
-      preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
-    }),
-    createTemplatesActions({
-      state,
-      layout,
-      entries,
-      forms,
-      session,
-      preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
-    }),
-    createRulesActions({
-      state,
-      layout,
-      entries,
-      forms,
-      session,
-      preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
-    }),
-    createDnsActions({
-      state,
-      layout,
-      entries,
-      forms,
-      session,
-      preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
-    }),
-    createNetworkActions({
-      state,
-      layout,
-      entries,
-      forms,
-      session,
-      preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
-    }),
-    createGroupsActions({
-      state,
-      layout,
-      entries,
-      forms,
-      session,
-      preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
-    }),
-    createSubscriptionsActions({
-      state,
-      layout,
-      entries,
-      forms,
-      session,
-      preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
-    }),
-    createBackupActions({
-      state,
-      layout,
-      entries,
-      forms,
-      session,
-      preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
-    }),
+    createCommonActions(actionDeps),
+    createPreviewActions(actionDeps),
+    createTemplatesActions(actionDeps),
+    createRulesActions(actionDeps),
+    createDnsActions(actionDeps),
+    createNetworkActions(actionDeps),
+    createGroupsActions(actionDeps),
+    createSubscriptionsActions(actionDeps),
+    createBackupActions(actionDeps),
   );
-  Object.assign(app, createApp({ state, forms, layout, session, repository, actions, fields }));
+  Object.assign(app, createApp({ state, forms, layout, session, fields }));
   Object.assign(layout, { updateConversionLink: app.updateLink });
   Object.assign(
     clicks,
@@ -242,11 +140,6 @@ export function useStudio() {
       forms,
       session,
       preview,
-      editor,
-      repository,
-      drag,
-      mitmViews,
-      previewViews,
       actions,
       app,
     }),
@@ -267,28 +160,38 @@ export function useStudio() {
     }),
   );
 
+  const syncIndicatorsOnResize = () =>
+    syncSlidingIndicators($(".desktop-stage"), state.indicatorRects, { animate: false });
+
+  let disposeDrag = () => {};
+
   onUpdated(() => {
-    entries.collapseEntryEditors();
+    entries.bindDisclosures();
     editor.bindCodeEditors();
-    drag.bindDrag();
     bindDropdowns($(".desktop-stage"));
+    syncSlidingIndicators($(".desktop-stage"), state.indicatorRects);
     layout.restoreScroll();
     layout.animateRows();
   });
+
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   const syncTheme = () => app.applyTheme();
   systemTheme.addEventListener("change", syncTheme);
+
   const handlers = {
     click: clicks.handleClick,
-    input: event => session.inEditGroup(event.target, () => fields.handleInput(event)),
+    input: (event) => session.inEditGroup(event.target, () => fields.handleInput(event)),
     change: fields.handleChange,
   };
+
   onMounted(() => {
     session.checkpoint();
+    disposeDrag = drag.bindDrag();
     window.addEventListener("keydown", session.undoKeydown);
     window.addEventListener("focusout", session.endEditGroup);
     window.addEventListener("scroll", repositionDropdowns, true);
     window.addEventListener("resize", repositionDropdowns);
+    window.addEventListener("resize", syncIndicatorsOnResize);
     window.addEventListener("pointerdown", dismissDropdowns, true);
     window.addEventListener("keydown", dismissDropdowns, true);
     for (const [name, handler] of Object.entries(handlers))
@@ -297,11 +200,14 @@ export function useStudio() {
     layout.render();
     app.updateLink();
   });
+
   onBeforeUnmount(() => {
+    disposeDrag();
     window.removeEventListener("keydown", session.undoKeydown);
     window.removeEventListener("focusout", session.endEditGroup);
     window.removeEventListener("scroll", repositionDropdowns, true);
     window.removeEventListener("resize", repositionDropdowns);
+    window.removeEventListener("resize", syncIndicatorsOnResize);
     window.removeEventListener("pointerdown", dismissDropdowns, true);
     window.removeEventListener("keydown", dismissDropdowns, true);
     systemTheme.removeEventListener("change", syncTheme);
@@ -309,8 +215,10 @@ export function useStudio() {
     for (const [name, handler] of Object.entries(handlers))
       $("#modal")?.removeEventListener(name, handler);
     clearTimeout(state.toastTimer);
+    clearTimeout(state.toastHideTimer);
     clearTimeout(state.compileTimer);
   });
+
   return {
     viewMarkup: state.viewMarkup,
     viewVersion: state.viewVersion,

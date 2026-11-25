@@ -33,12 +33,15 @@ export function createRepository({
   function repoView() {
     return (
       (state.activeRuleId ? configuredSourcesView() : "") +
-      '<section id="repository" class="compact-rulesets"><div class="panel-body"><div class="toolbar"><select id="repo-select" aria-label="选择规则仓库">' +
-      formsFeature.options(
-        REPOS.map((r) => [r.id, r.label]),
-        state.repoId,
+      '<section id="repository" class="compact-rulesets"><div class="panel-body"><div class="toolbar">' +
+      formsFeature.selectWrap(
+        '<select id="repo-select" aria-label="选择规则仓库">' +
+          formsFeature.options(
+            REPOS.map((r) => [r.id, r.label]),
+            state.repoId,
+          ) +
+          "</select>",
       ) +
-      "</select>" +
       formsFeature.button(
         state.repoBusy ? "读取中…" : "读取仓库",
         "load-repo",
@@ -48,20 +51,24 @@ export function createRepository({
       repositoryLink() +
       '</div><div class="toolbar"><input id="repo-search" placeholder="搜索文件名或目录…" value="' +
       esc(state.repoSearch) +
-      '" aria-label="搜索规则集"><select id="repo-ext" aria-label="文件类型">' +
-      formsFeature.options(
-        [
-          ["compatible", "当前客户端兼容"],
-          ["all", "全部格式"],
-          ["mrs", ".mrs"],
-          ["srs", ".srs"],
-          ["list", ".list"],
-          ["json", ".json"],
-          ["yaml", ".yaml"],
-        ],
-        state.repoExt,
+      '" aria-label="搜索规则集">' +
+      formsFeature.selectWrap(
+        '<select id="repo-ext" aria-label="文件类型">' +
+          formsFeature.options(
+            [
+              ["compatible", "当前客户端兼容"],
+              ["all", "全部格式"],
+              ["mrs", ".mrs"],
+              ["srs", ".srs"],
+              ["list", ".list"],
+              ["json", ".json"],
+              ["yaml", ".yaml"],
+            ],
+            state.repoExt,
+          ) +
+          "</select>",
       ) +
-      '</select></div><div class="hint">' +
+      '</div><div class="hint">' +
       (state.activeRuleId
         ? "将选中的文件追加到「" +
           esc(

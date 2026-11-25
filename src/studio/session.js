@@ -49,7 +49,7 @@ export function createSession({
       previewEditMode: false,
       previewDirty: false,
     });
-    if (!availableNavItems(state.project).some(([id]) => id === state.page)) state.page = "rules";
+    if (!availableNavItems(state.project).some(([id]) => id === state.page)) state.page = "general";
     if (changedClient) {
       state.repoId = state.project.client === "singbox" ? "sing" : "meta";
       state.repoLoaded = state.repoFolder = state.repoError = "";
@@ -63,12 +63,27 @@ export function createSession({
 
   function toast(s) {
     const target = $("#modal[open] .modal-toast") || $("#toast");
-    if (toastElement && toastElement !== target) toastElement.hidden = true;
+    if (toastElement && toastElement !== target) {
+      toastElement.classList.remove("toast-leaving");
+      toastElement.hidden = true;
+    }
     toastElement = target;
+    target.classList.remove("toast-leaving");
     target.hidden = false;
     target.textContent = s;
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => (target.hidden = true), 4000);
+    clearTimeout(state.toastHideTimer);
+    state.toastTimer = setTimeout(() => {
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        target.hidden = true;
+        return;
+      }
+      target.classList.add("toast-leaving");
+      state.toastHideTimer = setTimeout(() => {
+        target.hidden = true;
+        target.classList.remove("toast-leaving");
+      }, 190);
+    }, 3800);
   }
 
   function save() {

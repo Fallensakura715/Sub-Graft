@@ -14,7 +14,6 @@ export function createFields({
 }) {
   function handleInput(event) {
     const el = event.target;
-    if (app.input(event)) return;
     if (el.matches("[data-code-editor]")) {
       editorFeature.handleEditorInput(el, event);
       if (el.dataset.editorScope === "preview") {
@@ -29,12 +28,14 @@ export function createFields({
       } else if (el.dataset.extensionKey) {
         const entry = formsFeature
           .cfg()
-          .nativeExtensionEntries[
-            el.dataset.extensionKey
-          ]?.find((item) => item.id === el.dataset.extensionId);
+          .nativeExtensionEntries[el.dataset.extensionKey]?.find(
+            (item) => item.id === el.dataset.extensionId,
+          );
         if (entry) {
           entry.values = el.value;
-          el.closest("details")?.querySelector(".entry-name")?.replaceChildren(formsFeature.fragmentDisplayName(entry));
+          el.closest("details")
+            ?.querySelector(".entry-name")
+            ?.replaceChildren(formsFeature.fragmentDisplayName(entry));
         }
         sessionFeature.save();
       } else if (el.dataset.editorScope === "rule") {
@@ -61,9 +62,9 @@ export function createFields({
     if (el.hasAttribute("data-extension-name")) {
       const entry = formsFeature
         .cfg()
-        .nativeExtensionEntries[
-          el.dataset.extensionKey
-        ]?.find((item) => item.id === el.dataset.extensionId);
+        .nativeExtensionEntries[el.dataset.extensionKey]?.find(
+          (item) => item.id === el.dataset.extensionId,
+        );
       if (entry) entry.name = el.value;
       const summary = el.closest("details")?.querySelector(".entry-name");
       if (summary)
@@ -72,41 +73,17 @@ export function createFields({
       return;
     }
     if (el.hasAttribute("data-dns-text-server-index")) {
-      const index = Number(el.dataset.dnsTextServerIndex);
       const value = el.value.trim();
       const row = el.closest(".dns-text-server");
-      const name = row?.querySelector(".entry-name, h3");
+      const name = row?.querySelector(".entry-name");
       if (name) name.textContent = value || "新 DNS 服务器";
-      row
-        ?.querySelector('[data-action="dns-row-up"]')
-        ?.toggleAttribute("disabled", index === 0 || !value);
-      row
-        ?.querySelector('[data-action="dns-row-down"]')
-        ?.toggleAttribute(
-          "disabled",
-          index ===
-            row.parentElement.querySelectorAll(".dns-text-server").length - 1 ||
-            !value,
-        );
       return;
     }
     if (el.hasAttribute("data-mitm-host-index")) {
-      const index = Number(el.dataset.mitmHostIndex);
       const value = el.value.trim();
       const row = el.closest(".mitm-host-card");
-      const name = row?.querySelector(".entry-name, h3");
+      const name = row?.querySelector(".entry-name");
       if (name) name.textContent = value || "新主机名";
-      row
-        ?.querySelector('[data-action="mitm-host-up"]')
-        ?.toggleAttribute("disabled", index === 0 || !value);
-      row
-        ?.querySelector('[data-action="mitm-host-down"]')
-        ?.toggleAttribute(
-          "disabled",
-          index ===
-            row.parentElement.querySelectorAll(".mitm-host-card").length - 1 ||
-            !value,
-        );
       return;
     }
     if (el.id === "repo-search") {
@@ -157,14 +134,22 @@ export function createFields({
     if (toggle) {
       const nextStateKey = entryStateKey(kind, value, index);
       const config = formsFeature.cfg();
-      if (config.entryEnabled && Object.hasOwn(config.entryEnabled, toggle.dataset.entryEnable)) {
+      if (
+        config.entryEnabled &&
+        Object.hasOwn(config.entryEnabled, toggle.dataset.entryEnable)
+      ) {
         const oldKey = toggle.dataset.entryEnable;
         config.entryEnabled[nextStateKey] = config.entryEnabled[oldKey];
         delete config.entryEnabled[oldKey];
       }
       toggle.dataset.entryEnable = nextStateKey;
     } else {
-      card.querySelector(".entry-controls")?.insertAdjacentHTML("afterbegin", formsFeature.entrySwitchControl(kind, value, index));
+      card
+        .querySelector(".entry-controls")
+        ?.insertAdjacentHTML(
+          "afterbegin",
+          formsFeature.entrySwitchControl(kind, value, index),
+        );
     }
   }
 
@@ -203,10 +188,24 @@ export function createFields({
         else return;
         if (isPending) state.pendingDnsServer = null;
         formsFeature.setDnsTextServerValues(path, values);
-        updateTextRow(el, formsFeature.dnsTextServerKind(path), index, oldValue, value);
-        el.closest(".entry-card")?.setAttribute("data-entry-item", value);
-        const counter = [...document.querySelectorAll('[data-group="mihomo-resolver"]')].find(button => "dns." + button.dataset.tab === path);
-        if (counter) counter.textContent = counter.textContent.replace(/\d+$/, values.length);
+        updateTextRow(
+          el,
+          formsFeature.dnsTextServerKind(path),
+          index,
+          oldValue,
+          value,
+        );
+        const card = el.closest(".entry-card");
+        card?.setAttribute("data-entry-item", value);
+        card?.querySelector(".entry-preview")?.remove();
+        const counter =
+          el.closest?.(".resolver-group")?.querySelector(".resolver-count") ||
+          (typeof document !== "undefined"
+            ? [...document.querySelectorAll(".resolver-group[data-resolver-path]")]
+                .find((group) => group.dataset.resolverPath === path)
+                ?.querySelector(".resolver-count")
+            : null);
+        if (counter) counter.textContent = String(values.length);
         sessionFeature.save();
       } else if (!isPending && index < values.length) {
         el.value = values[index];
@@ -239,6 +238,8 @@ export function createFields({
         }
         formsFeature.cfg().mitm.hostname = hosts.join("\n");
         updateTextRow(el, "mitm.hostnames", index, oldValue, value);
+        const hostPreview = el.closest(".entry-card")?.querySelector(".entry-preview");
+        if (hostPreview) hostPreview.textContent = "MITM 主机名";
         sessionFeature.save();
       } else if (!isPending && index < hosts.length) {
         el.value = hosts[index];
@@ -252,10 +253,9 @@ export function createFields({
       state.project.client = el.value;
       state.sectionEditMode = false;
       state.committedPreview = undefined;
-      state.page =
-        availableNavItems(state.project).some(([id]) => id === state.page)
-          ? state.page
-          : "rules";
+      state.page = availableNavItems(state.project).some(([id]) => id === state.page)
+        ? state.page
+        : "general";
       if (state.appView === "config" && !formsFeature.cfg().templateId) {
         formsFeature.cfg().templateId = "custom";
         formsFeature.cfg().templateName = "自定义配置";
@@ -291,16 +291,7 @@ export function createFields({
           !el.checked,
         );
       sessionFeature.save();
-      if (el.hasAttribute("data-rerender")) {
-        if (el.getAttribute("role") === "switch")
-          setTimeout(layoutFeature.render, 200);
-        else {
-          layoutFeature.render();
-          if (el.type === "radio") requestAnimationFrame(() =>
-            [...document.querySelectorAll('input[type="radio"][data-bind]:checked')]
-              .find(input => input.dataset.bind === el.dataset.bind)?.focus({ preventScroll: true }));
-        }
-      }
+      if (el.hasAttribute("data-rerender")) layoutFeature.render();
       return;
     }
     if (el.id === "repo-select") {

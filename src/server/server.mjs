@@ -1,170 +1,513 @@
 import http from 'node:http';
 import path from 'node:path';
-import {randomBytes} from 'node:crypto';
-import {fileURLToPath} from 'node:url';
-import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import YAML from 'yaml';
-import {compile,extractConfigSection,validateConfigSection,parseIni,parseNodes,clashToSingbox,sources,validateConfigText,validateConf,customRules} from './compiler.mjs';
-import {listRepository} from './repositories.mjs';
-import {REPOS,CLIENTS,activeClientConfig} from '../shared/model.js';
-import {createPreset,userDefaultSummary} from './presets.mjs';
-import {isObjectConfig} from '../shared/config-schema.js';
-import {clashToXray} from './xray.mjs';
+import {
+  compile,
+  extractConfigSection,
+  validateConfigSection,
+  parseNodes,
+  clashToSingbox,
+  sources,
+  validateConfigText,
+  validateConf,
+  customRules,
+} from './compiler.mjs';
+import { listRepository } from './repositories.mjs';
+import { REPOS, CLIENTS, activeClientConfig } from '../shared/model.js';
+import { createPreset, userDefaultSummary } from './presets.mjs';
+import { isObjectConfig } from '../shared/config-schema.js';
+import { clashToXray } from './xray.mjs';
 
-const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..'),cache=new Map(),MAX=12*1024*1024;
-async function fetchText(url,options={}){
- const {onResponse,...fetchOptions}=options;
- const response=await fetch(url,{signal:AbortSignal.timeout(35000),...fetchOptions});
- onResponse?.(response);
- if(!response.ok)throw Error('远端返回 HTTP '+response.status);
- if(+(response.headers.get('content-length')||0)>MAX)throw Error('远端文件超过 12 MB');
- const chunks=[];let size=0;
- for await(const chunk of response.body){size+=chunk.length;if(size>MAX)throw Error('远端文件超过 12 MB');chunks.push(chunk);}
- return Buffer.concat(chunks).toString('utf8');
-}
-function validRaw(url,iosNative=false){
- const u=new URL(url);
- if(u.protocol!=='https:'||u.username||u.password||u.port)throw Error('规则集地址须为 HTTPS');
- if(iosNative&&['raw.githubusercontent.com','ddgksf2013.top'].includes(u.hostname))return u.toString();
- if(u.hostname!=='raw.githubusercontent.com')throw Error('仅允许已配置 GitHub 仓库中的原始规则地址');
- const ok=REPOS.some(r=>u.pathname.startsWith('/'+r.owner+'/'+r.repo+'/'+r.branch+'/'+r.prefix));
- if(!ok)throw Error('规则集不属于已配置仓库');
- return u.toString();
-}
-async function body(req){let text='',length=0;for await(const chunk of req){length+=chunk.length;if(length>MAX)throw Error('请求超过 12 MB');text+=chunk;}return JSON.parse(text||'{}');}
-function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value));}
-async function compileRequest(data){
- const resolvedRules={};
- if(!isObjectConfig(data.client)){
-  const pending=sources(activeClientConfig(data.config)).filter(f=>!(data.client==='quantumultx'&&f.iosNative));
-  await Promise.all(pending.map(async f=>{const safe=validRaw(f.url,!!f.iosNative),key='raw:'+safe,old=cache.get(key);if(old&&Date.now()-old.at<300000){resolvedRules[f.url]=old.value;return;}const value=await fetchText(safe);cache.set(key,{at:Date.now(),value});resolvedRules[f.url]=value;}));
- }
- const result=compile(data.config,data.client,{mode:data.mode||'template',resolvedRules});
- if(data.configText!==undefined){
-  const checked=validateConfigText(data.client,String(data.configText));
-  result.errors=[...result.errors,...checked.errors];
-  if(!result.errors.length)result.text=String(data.configText).trimEnd()+'\n';
- }
- return result;
-}
-async function compileSectionRequest(data){
- const result=await compileRequest({...data,mode:data.config?.nodes?.length?'full':'template'});
- return extractConfigSection(result,data.client,String(data.section||''));
-}
-async function convert(data){
- if(!CLIENTS[data.client])throw Error('未知客户端');
- const backend=new URL(data.backend||'http://127.0.0.1:25500');
- if(!['http:','https:'].includes(backend.protocol)||backend.username||backend.password)throw Error('后端地址必须是 HTTP(S)');
- if(!Array.isArray(data.urls)||!data.urls.length)throw Error('请先添加订阅地址');
- for(const value of data.urls)if(!['http:','https:'].includes(new URL(value).protocol))throw Error('订阅地址必须是 HTTP(S)');
- const targets={mihomo:'clash',singbox:'singbox',loon:'loon',quantumultx:'quanx',shadowrocket:'surge'};
- async function request(target){const url=new URL(backend.toString());url.pathname=url.pathname.replace(/\/$/,'')+'/sub';url.search='';url.searchParams.set('target',target);url.searchParams.set('url',data.urls.join('|'));url.searchParams.set('list','true');url.searchParams.set('emoji','false');if(target==='surge')url.searchParams.set('ver','4');return fetchText(url,{onResponse(response){const raw=response.headers.get('subscription-userinfo');if(raw){const info={};for(const part of raw.split(';')){const [key,value]=part.trim().split('=');if(['upload','download','total','expire'].includes(key)&&Number.isFinite(Number(value)))info[key]=Number(value);}subscriptionInfo=[info];}}});}
- let nodes,warnings=[],subscriptionInfo=[];
- if(data.client==='singbox'){
-  try{nodes=parseNodes(await request('singbox'),'singbox');}
-  catch{nodes=clashToSingbox(parseNodes(await request('clash'),'mihomo'));warnings.push('当前后端未返回原生 sing-box 节点，使用兼容适配器；不支持的协议会阻止导出。');}
- }else if(data.client==='xray'){
-  nodes=clashToXray(parseNodes(await request('clash'),'mihomo'));
- }else nodes=parseNodes(await request(targets[data.client]),data.client);
- if(!nodes.length)throw Error('后端没有返回节点');return {nodes,warnings,subscriptionInfo};
-}
-function validateConversion(data){
- if(!CLIENTS[data.client])throw Error('未知客户端');
- const backend=new URL(data.backend||'http://127.0.0.1:25500');
- if(!['http:','https:'].includes(backend.protocol)||backend.username||backend.password)throw Error('后端地址必须是 HTTP(S)');
- if(!Array.isArray(data.urls))throw Error('订阅链接必须是列表');
- for(const value of data.urls)if(!['http:','https:'].includes(new URL(value).protocol))throw Error('订阅地址必须是 HTTP(S)');
- if(!data.config||typeof data.config!=='object')throw Error('缺少客户端配置');
-}
-async function conversionPreview(data){
- validateConversion(data);
- if(data.backendDefault&&data.client!=='xray'){
-  if(!data.urls.length)throw Error('后端默认模式需要订阅链接，请先添加订阅或选择一个模板');
-  const url=new URL(data.backend);url.pathname=url.pathname.replace(/\/$/,'')+'/sub';url.search='';
-  const targets={mihomo:'clash',singbox:'singbox',loon:'loon',quantumultx:'quanx',shadowrocket:'surge'};
-  url.searchParams.set('target',targets[data.client]);url.searchParams.set('url',data.urls.join('|'));url.searchParams.set('emoji','true');
-  if(data.client==='shadowrocket')url.searchParams.set('ver','4');
-  return {text:await fetchText(url),extension:CLIENTS[data.client].ext,errors:[]};
- }
- const config=structuredClone(data.config);
- if(data.urls.length){const result=await convert(data);config.nodes=result.nodes;config.nodeWarnings=result.warnings;}
- return compileRequest({client:data.client,config,mode:'full'});
-}
-function validToken(value){return typeof value==='string'&&/^[A-Za-z0-9_-]{32}$/.test(value);}
-async function loadPublished(file){try{const data=JSON.parse(await readFile(file,'utf8'));return new Map(Array.isArray(data)?data:[]);}catch(error){if(error.code==='ENOENT')return new Map();throw error;}}
-async function savePublished(file,store){await mkdir(path.dirname(file),{recursive:true});const temp=file+'.'+randomBytes(6).toString('hex')+'.tmp';await writeFile(temp,JSON.stringify([...store]),{encoding:'utf8',mode:0o600});await rename(temp,file);}
-function publicBase(value,host){const base=new URL(value||'http://'+host);if(!['http:','https:'].includes(base.protocol)||base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw Error('公开基础地址填写站点根地址，例如 https://config.example.com');return base.origin;}
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const MAX = 12 * 1024 * 1024;
+const CACHE_TTL_MS = 300000;
+const MAX_CACHE_ENTRIES = 200;
+const DEFAULT_MAX_PUBLISHED = 500;
+const DEFAULT_PUBLISHED_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const cache = new Map();
 
-export function createServer({publishedPath=path.join(root,'.runtime','published.json')}={}){
- let publishedPromise;
- const published=()=>publishedPromise??=loadPublished(publishedPath);
- return http.createServer(async(req,res)=>{
-  try{
-   const host=req.headers.host||'127.0.0.1',url=new URL(req.url,'http://'+host);
-   const profile=url.pathname.match(/^\/s\/([A-Za-z0-9_-]{32})$/);
-   if(profile&&req.method==='GET'){
-    const entry=(await published()).get(profile[1]);if(!entry)return json(res,404,{error:'订阅链接不存在或已撤销'});
-    let text=entry.text;if(entry.kind==='conversion'){const result=await conversionPreview(entry);if(result.errors.length)throw Error(result.errors.join('；'));text=result.text;}
-    const type=entry.extension==='json'?'application/json':entry.extension==='yaml'?'application/yaml':'text/plain';
-    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store, max-age=0','Access-Control-Allow-Origin':'*','X-Content-Type-Options':'nosniff','Content-Disposition':'inline'});res.end(text);return;
-   }
-   if(url.pathname.startsWith('/api/')){
-    if(req.headers.origin&&req.headers.origin!=='http://'+host)throw Error('拒绝跨站请求');
-    if(req.headers['sec-fetch-site']==='cross-site')throw Error('拒绝跨站请求');
-    if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true,name:'Subscription Studio'});
-    if(req.method==='GET'&&url.pathname==='/api/rules')return json(res,200,await listRepository(url.searchParams.get('repo'),url.searchParams.has('folder')?url.searchParams.get('folder'):undefined));
-    if(req.method==='GET'&&url.pathname==='/api/default-template'){const client=url.searchParams.get('client'),mode=url.searchParams.get('mode');if(!CLIENTS[client])throw Error('未知客户端');return json(res,200,{config:createPreset(client,mode),summary:userDefaultSummary()});}
-    if(req.method==='POST'){
-     if(!String(req.headers['content-type']).startsWith('application/json'))throw Error('仅接受 JSON 请求');
-     const data=await body(req);
-     if(url.pathname==='/api/validate-editor'){
-      if(!CLIENTS[data.client])throw Error('未知客户端');
-      let errors=[];
-      if(data.scope==='section-preview')errors=validateConfigSection(data.client,String(data.section||''),String(data.text||'')).errors;
-      else if(data.scope==='rule'){
-       try{customRules({name:'自定义配置',values:String(data.text||'')},data.client);}catch(error){errors=[error.message];}
-      }else if(data.scope==='dns-rule'){
-       try{const value=JSON.parse(String(data.text||''));if(!(Array.isArray(value)?value.every(item=>item&&typeof item==='object'&&!Array.isArray(item)):value&&typeof value==='object'&&!Array.isArray(value)))throw Error('JSON DNS 规则须为对象或对象数组');}catch(error){errors=[error.message];}
-      }else if(data.scope==='fragment'){
-       const text=String(data.text||'').trim();
-       try{if(!text)throw Error('配置片段不能为空');if(isObjectConfig(data.client)){const value=data.client==='mihomo'?YAML.parse(text):JSON.parse(text);if(!value||typeof value!=='object'||Array.isArray(value))throw Error('配置片段必须是对象');}else validateConf(text);}catch(error){errors=[error.message];}
-      }else errors=validateConfigText(data.client,String(data.text||'')).errors;
-      return json(res,200,{errors});
-     }
-     if(url.pathname==='/api/compile')return json(res,200,await compileRequest(data));
-     if(url.pathname==='/api/compile-section')return json(res,200,await compileSectionRequest(data));
-     if(url.pathname==='/api/conversion-preview')return json(res,200,await conversionPreview(data));
-     if(url.pathname==='/api/conversion-link'){
-      validateConversion(data);if(!data.urls.length&&!data.config.nodes?.length&&data.client!=='xray')throw Error('请先添加订阅或导入节点');
-      if(!data.urls.length&&!data.config.nodes?.length&&data.client==='xray'){
-       const result=await compileRequest({client:data.client,config:data.config,mode:'full'});
-       if(result.errors.length)throw Error(result.errors.join('；'));
-      }
-      const token=validToken(data.token)?data.token:randomBytes(24).toString('base64url'),base=publicBase(data.baseUrl,host),store=await published();
-      store.set(token,{kind:'conversion',client:data.client,extension:CLIENTS[data.client].ext,backend:data.backend,urls:data.urls,config:data.config,updatedAt:new Date().toISOString()});await savePublished(publishedPath,store);
-      return json(res,200,{url:base+'/s/'+token,token});
-     }
-     if(url.pathname==='/api/convert')return json(res,200,await convert(data));
-     if(url.pathname==='/api/parse-nodes')return json(res,200,{nodes:parseNodes(data.text,data.client),warnings:[]});
-     if(url.pathname==='/api/backend-check'){const backend=new URL(data.backend);backend.pathname=backend.pathname.replace(/\/$/,'')+'/version';return json(res,200,{version:(await fetchText(backend)).slice(0,300)});}
-     if(url.pathname==='/api/publish'){
-      const result=await compileRequest({...data,mode:'full'});if(result.errors.length)throw Error('配置无法发布：'+result.errors.join('；'));
-      const token=validToken(data.token)?data.token:randomBytes(24).toString('base64url'),base=publicBase(data.baseUrl,host),store=await published();
-      store.set(token,{client:data.client,extension:result.extension,text:result.text,updatedAt:new Date().toISOString()});await savePublished(publishedPath,store);
-      return json(res,200,{url:base+'/s/'+token,updatedAt:store.get(token).updatedAt});
-     }
-     if(url.pathname==='/api/publish/revoke'){
-      if(!validToken(data.token))throw Error('订阅令牌无效');const store=await published();const removed=store.delete(data.token);if(removed)await savePublished(publishedPath,store);return json(res,200,{revoked:removed});
-     }
+function getCached(key) {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.at >= CACHE_TTL_MS) {
+    cache.delete(key);
+    return null;
+  }
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry.value;
+}
+
+function setCached(key, value) {
+  const now = Date.now();
+  for (const [k, v] of cache) {
+    if (now - v.at >= CACHE_TTL_MS) cache.delete(k);
+  }
+  cache.delete(key);
+  cache.set(key, { at: now, value });
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    cache.delete(cache.keys().next().value);
+  }
+}
+
+async function fetchText(url, options = {}) {
+  const { onResponse, ...fetchOptions } = options;
+  const response = await fetch(url, { signal: AbortSignal.timeout(35000), ...fetchOptions });
+  onResponse?.(response);
+  if (!response.ok) throw Error('远端返回 HTTP ' + response.status);
+  if (+(response.headers.get('content-length') || 0) > MAX) throw Error('远端文件超过 12 MB');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > MAX) throw Error('远端文件超过 12 MB');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function validRaw(url, iosNative = false) {
+  const u = new URL(url);
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) throw Error('规则集地址须为 HTTPS');
+  if (iosNative && ['raw.githubusercontent.com', 'ddgksf2013.top'].includes(u.hostname)) return u.toString();
+  if (u.hostname !== 'raw.githubusercontent.com') throw Error('仅允许已配置 GitHub 仓库中的原始规则地址');
+  const ok = REPOS.some((r) => u.pathname.startsWith('/' + r.owner + '/' + r.repo + '/' + r.branch + '/' + r.prefix));
+  if (!ok) throw Error('规则集不属于已配置仓库');
+  return u.toString();
+}
+
+async function body(req) {
+  let text = '', length = 0;
+  for await (const chunk of req) {
+    length += chunk.length;
+    if (length > MAX) throw Error('请求超过 12 MB');
+    text += chunk;
+  }
+  return JSON.parse(text || '{}');
+}
+
+function json(res, status, value) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(JSON.stringify(value));
+}
+
+async function compileRequest(data) {
+  const resolvedRules = {};
+  if (!isObjectConfig(data.client)) {
+    const pending = sources(activeClientConfig(data.config)).filter(
+      (f) => !(data.client === 'quantumultx' && f.iosNative),
+    );
+    await Promise.all(
+      pending.map(async (f) => {
+        const safe = validRaw(f.url, !!f.iosNative);
+        const key = 'raw:' + safe;
+        const cached = getCached(key);
+        if (cached !== null) {
+          resolvedRules[f.url] = cached;
+          return;
+        }
+        const value = await fetchText(safe);
+        setCached(key, value);
+        resolvedRules[f.url] = value;
+      }),
+    );
+  }
+  const result = compile(data.config, data.client, { mode: data.mode || 'template', resolvedRules });
+  if (data.configText !== undefined) {
+    const checked = validateConfigText(data.client, String(data.configText));
+    result.errors = [...result.errors, ...checked.errors];
+    if (!result.errors.length) result.text = String(data.configText).trimEnd() + '\n';
+  }
+  return result;
+}
+
+async function compileSectionRequest(data) {
+  const result = await compileRequest({ ...data, mode: data.config?.nodes?.length ? 'full' : 'template' });
+  return extractConfigSection(result, data.client, String(data.section || ''));
+}
+
+async function convert(data) {
+  if (!CLIENTS[data.client]) throw Error('未知客户端');
+  const backend = new URL(data.backend || 'http://127.0.0.1:25500');
+  if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password) {
+    throw Error('后端地址必须是 HTTP(S)');
+  }
+  if (!Array.isArray(data.urls) || !data.urls.length) throw Error('请先添加订阅地址');
+  for (const value of data.urls) {
+    if (!['http:', 'https:'].includes(new URL(value).protocol)) throw Error('订阅地址必须是 HTTP(S)');
+  }
+  const targets = { mihomo: 'clash', singbox: 'singbox', loon: 'loon', quantumultx: 'quanx', shadowrocket: 'surge' };
+  let nodes, warnings = [], subscriptionInfo = [];
+  async function request(target) {
+    const url = new URL(backend.toString());
+    url.pathname = url.pathname.replace(/\/$/, '') + '/sub';
+    url.search = '';
+    url.searchParams.set('target', target);
+    url.searchParams.set('url', data.urls.join('|'));
+    url.searchParams.set('list', 'true');
+    url.searchParams.set('emoji', 'false');
+    if (target === 'surge') url.searchParams.set('ver', '4');
+    return fetchText(url, {
+      onResponse(response) {
+        const raw = response.headers.get('subscription-userinfo');
+        if (raw) {
+          const info = {};
+          for (const part of raw.split(';')) {
+            const [key, value] = part.trim().split('=');
+            if (['upload', 'download', 'total', 'expire'].includes(key) && Number.isFinite(Number(value))) {
+              info[key] = Number(value);
+            }
+          }
+          subscriptionInfo = [info];
+        }
+      },
+    });
+  }
+  if (data.client === 'singbox') {
+    try {
+      nodes = parseNodes(await request('singbox'), 'singbox');
+    } catch {
+      nodes = clashToSingbox(parseNodes(await request('clash'), 'mihomo'));
+      warnings.push('当前后端未返回原生 sing-box 节点，使用兼容适配器；不支持的协议会阻止导出。');
     }
-    return json(res,404,{error:'接口不存在'});
-   }
-   if(!['GET','HEAD'].includes(req.method))return json(res,405,{error:'不支持该请求'});
-   const rel=url.pathname==='/'?'index.html':decodeURIComponent(url.pathname).replace(/^\//,'');
-   const staticRoot=path.join(root,'dist'),file=path.resolve(staticRoot,rel);if(!file.startsWith(staticRoot+path.sep))return json(res,403,{error:'无效路径'});
-   const types={'.html':'text/html','.css':'text/css','.js':'text/javascript','.json':'application/json','.svg':'image/svg+xml'};
-   const content=await readFile(file);res.writeHead(200,{'Content-Type':(types[path.extname(file)]||'application/octet-stream')+'; charset=utf-8','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});res.end(req.method==='HEAD'?undefined:content);
-  }catch(error){json(res,error.code==='ENOENT'?404:400,{error:error.code==='ENOENT'?'文件不存在':error.message});}
- });
+  } else if (data.client === 'xray') {
+    nodes = clashToXray(parseNodes(await request('clash'), 'mihomo'));
+  } else {
+    nodes = parseNodes(await request(targets[data.client]), data.client);
+  }
+  if (!nodes.length) throw Error('后端没有返回节点');
+  return { nodes, warnings, subscriptionInfo };
 }
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){const port=Number(process.env.PORT||3210),host=process.env.HOST||'127.0.0.1';createServer().listen(port,host,()=>console.log('Subscription Studio: http://'+host+':'+port));}
+
+function validateConversion(data) {
+  if (!CLIENTS[data.client]) throw Error('未知客户端');
+  const backend = new URL(data.backend || 'http://127.0.0.1:25500');
+  if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password) {
+    throw Error('后端地址必须是 HTTP(S)');
+  }
+  if (!Array.isArray(data.urls)) throw Error('订阅链接必须是列表');
+  for (const value of data.urls) {
+    if (!['http:', 'https:'].includes(new URL(value).protocol)) throw Error('订阅地址必须是 HTTP(S)');
+  }
+  if (!data.config || typeof data.config !== 'object') throw Error('缺少客户端配置');
+}
+
+async function conversionPreview(data) {
+  validateConversion(data);
+  if (data.backendDefault && data.client !== 'xray') {
+    if (!data.urls.length) throw Error('后端默认模式需要订阅链接，请先添加订阅或选择一个模板');
+    const url = new URL(data.backend);
+    url.pathname = url.pathname.replace(/\/$/, '') + '/sub';
+    url.search = '';
+    const targets = { mihomo: 'clash', singbox: 'singbox', loon: 'loon', quantumultx: 'quanx', shadowrocket: 'surge' };
+    url.searchParams.set('target', targets[data.client]);
+    url.searchParams.set('url', data.urls.join('|'));
+    url.searchParams.set('emoji', 'true');
+    if (data.client === 'shadowrocket') url.searchParams.set('ver', '4');
+    return { text: await fetchText(url), extension: CLIENTS[data.client].ext, errors: [] };
+  }
+  const config = structuredClone(data.config);
+  if (data.urls.length) {
+    const result = await convert(data);
+    config.nodes = result.nodes;
+    config.nodeWarnings = result.warnings;
+  }
+  return compileRequest({ client: data.client, config, mode: 'full' });
+}
+
+function validToken(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{32}$/.test(value);
+}
+
+async function loadPublished(file) {
+  try {
+    const data = JSON.parse(await readFile(file, 'utf8'));
+    return new Map(Array.isArray(data) ? data : []);
+  } catch (error) {
+    if (error.code === 'ENOENT') return new Map();
+    throw error;
+  }
+}
+
+async function savePublished(file, snapshot) {
+  await mkdir(path.dirname(file), { recursive: true });
+  const temp = file + '.' + randomBytes(6).toString('hex') + '.tmp';
+  await writeFile(temp, snapshot, { encoding: 'utf8', mode: 0o600 });
+  await rename(temp, file);
+}
+
+function isEntryExpired(entry, ttlMs, now) {
+  if (!ttlMs || ttlMs <= 0) return false;
+  const ts = Date.parse(entry?.updatedAt || '');
+  return Number.isFinite(ts) && now - ts > ttlMs;
+}
+
+function prunePublished(store, { maxPublished, publishedTtlMs, keepToken } = {}) {
+  const now = Date.now();
+  let changed = false;
+  if (publishedTtlMs > 0) {
+    for (const [token, entry] of store) {
+      if (token !== keepToken && isEntryExpired(entry, publishedTtlMs, now)) {
+        store.delete(token);
+        changed = true;
+      }
+    }
+  }
+  if (maxPublished > 0 && store.size > maxPublished) {
+    const ordered = [...store.entries()]
+      .filter(([token]) => token !== keepToken)
+      .sort((a, b) => (Date.parse(a[1]?.updatedAt || '') || 0) - (Date.parse(b[1]?.updatedAt || '') || 0));
+    const excess = store.size - maxPublished;
+    for (let idx = 0; idx < excess && idx < ordered.length; idx++) {
+      store.delete(ordered[idx][0]);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function publicBase(value, host, scheme = 'http') {
+  const base = new URL(value || scheme + '://' + host);
+  if (
+    !['http:', 'https:'].includes(base.protocol) ||
+    base.username ||
+    base.password ||
+    base.pathname !== '/' ||
+    base.search ||
+    base.hash
+  ) {
+    throw Error('公开基础地址填写站点根地址，例如 https://config.example.com');
+  }
+  return base.origin;
+}
+
+export function createServer({
+  publishedPath = path.join(root, '.runtime', 'published.json'),
+  maxPublished = DEFAULT_MAX_PUBLISHED,
+  publishedTtlMs = DEFAULT_PUBLISHED_TTL_MS,
+} = {}) {
+  let publishedPromise;
+  let saveQueue = Promise.resolve();
+  const published = () => (publishedPromise ??= loadPublished(publishedPath));
+  const enqueueSave = (store) => {
+    const snapshot = JSON.stringify([...store]);
+    saveQueue = saveQueue.catch(() => {}).then(() => savePublished(publishedPath, snapshot));
+    return saveQueue;
+  };
+
+  return http.createServer(async (req, res) => {
+    try {
+      const host = req.headers.host || '127.0.0.1';
+      const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+      const scheme = forwardedProto === 'https' ? 'https' : 'http';
+      const url = new URL(req.url, scheme + '://' + host);
+
+      const profile = url.pathname.match(/^\/s\/([A-Za-z0-9_-]{32})$/);
+      if (profile && req.method === 'GET') {
+        const store = await published();
+        const entry = store.get(profile[1]);
+        if (!entry) return json(res, 404, { error: '订阅链接不存在或已撤销' });
+        if (isEntryExpired(entry, publishedTtlMs, Date.now())) {
+          store.delete(profile[1]);
+          await enqueueSave(store);
+          return json(res, 404, { error: '订阅链接不存在或已撤销' });
+        }
+        let text = entry.text;
+        if (entry.kind === 'conversion') {
+          const result = await conversionPreview(entry);
+          if (result.errors.length) throw Error(result.errors.join('；'));
+          text = result.text;
+        }
+        const type = entry.extension === 'json' ? 'application/json' : entry.extension === 'yaml' ? 'application/yaml' : 'text/plain';
+        res.writeHead(200, {
+          'Content-Type': type + '; charset=utf-8',
+          'Cache-Control': 'no-store, max-age=0',
+          'Access-Control-Allow-Origin': '*',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Disposition': 'inline',
+        });
+        res.end(text);
+        return;
+      }
+
+      if (url.pathname.startsWith('/api/')) {
+        const origin = req.headers.origin;
+        if (origin && origin !== 'http://' + host && origin !== 'https://' + host) throw Error('拒绝跨站请求');
+        if (req.headers['sec-fetch-site'] === 'cross-site') throw Error('拒绝跨站请求');
+
+        if (req.method === 'GET' && url.pathname === '/api/health') {
+          return json(res, 200, { ok: true, name: 'Subscription Studio' });
+        }
+        if (req.method === 'GET' && url.pathname === '/api/rules') {
+          return json(
+            res,
+            200,
+            await listRepository(
+              url.searchParams.get('repo'),
+              url.searchParams.has('folder') ? url.searchParams.get('folder') : undefined,
+            ),
+          );
+        }
+        if (req.method === 'GET' && url.pathname === '/api/default-template') {
+          const client = url.searchParams.get('client');
+          const mode = url.searchParams.get('mode');
+          if (!CLIENTS[client]) throw Error('未知客户端');
+          return json(res, 200, { config: createPreset(client, mode), summary: userDefaultSummary() });
+        }
+        if (req.method === 'POST') {
+          if (!String(req.headers['content-type']).startsWith('application/json')) throw Error('仅接受 JSON 请求');
+          const data = await body(req);
+
+          if (url.pathname === '/api/validate-editor') {
+            if (!CLIENTS[data.client]) throw Error('未知客户端');
+            let errors = [];
+            if (data.scope === 'section-preview') {
+              errors = validateConfigSection(data.client, String(data.section || ''), String(data.text || '')).errors;
+            } else if (data.scope === 'rule') {
+              try {
+                customRules({ name: '自定义配置', values: String(data.text || '') }, data.client);
+              } catch (error) {
+                errors = [error.message];
+              }
+            } else if (data.scope === 'dns-rule') {
+              try {
+                const value = JSON.parse(String(data.text || ''));
+                if (
+                  !(Array.isArray(value)
+                    ? value.every((item) => item && typeof item === 'object' && !Array.isArray(item))
+                    : value && typeof value === 'object' && !Array.isArray(value))
+                ) {
+                  throw Error('JSON DNS 规则须为对象或对象数组');
+                }
+              } catch (error) {
+                errors = [error.message];
+              }
+            } else if (data.scope === 'fragment') {
+              const text = String(data.text || '').trim();
+              try {
+                if (!text) throw Error('配置片段不能为空');
+                if (isObjectConfig(data.client)) {
+                  const value = data.client === 'mihomo' ? YAML.parse(text) : JSON.parse(text);
+                  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('配置片段必须是对象');
+                } else {
+                  validateConf(text);
+                }
+              } catch (error) {
+                errors = [error.message];
+              }
+            } else {
+              errors = validateConfigText(data.client, String(data.text || '')).errors;
+            }
+            return json(res, 200, { errors });
+          }
+
+          if (url.pathname === '/api/compile') return json(res, 200, await compileRequest(data));
+          if (url.pathname === '/api/compile-section') return json(res, 200, await compileSectionRequest(data));
+          if (url.pathname === '/api/conversion-preview') return json(res, 200, await conversionPreview(data));
+
+          if (url.pathname === '/api/conversion-link') {
+            validateConversion(data);
+            if (!data.urls.length && !data.config.nodes?.length && data.client !== 'xray') {
+              throw Error('请先添加订阅或导入节点');
+            }
+            if (!data.urls.length && !data.config.nodes?.length && data.client === 'xray') {
+              const result = await compileRequest({ client: data.client, config: data.config, mode: 'full' });
+              if (result.errors.length) throw Error(result.errors.join('；'));
+            }
+            const token = validToken(data.token) ? data.token : randomBytes(24).toString('base64url');
+            const base = publicBase(data.baseUrl, host, scheme);
+            const store = await published();
+            store.set(token, {
+              kind: 'conversion',
+              client: data.client,
+              extension: CLIENTS[data.client].ext,
+              backend: data.backend,
+              urls: data.urls,
+              config: data.config,
+              updatedAt: new Date().toISOString(),
+            });
+            prunePublished(store, { maxPublished, publishedTtlMs, keepToken: token });
+            await enqueueSave(store);
+            return json(res, 200, { url: base + '/s/' + token, token });
+          }
+
+          if (url.pathname === '/api/convert') return json(res, 200, await convert(data));
+          if (url.pathname === '/api/parse-nodes') {
+            return json(res, 200, { nodes: parseNodes(data.text, data.client), warnings: [] });
+          }
+          if (url.pathname === '/api/backend-check') {
+            const backend = new URL(data.backend);
+            backend.pathname = backend.pathname.replace(/\/$/, '') + '/version';
+            return json(res, 200, { version: (await fetchText(backend)).slice(0, 300) });
+          }
+          if (url.pathname === '/api/publish') {
+            const result = await compileRequest({ ...data, mode: 'full' });
+            if (result.errors.length) throw Error('配置无法发布：' + result.errors.join('；'));
+            const token = validToken(data.token) ? data.token : randomBytes(24).toString('base64url');
+            const base = publicBase(data.baseUrl, host, scheme);
+            const store = await published();
+            const updatedAt = new Date().toISOString();
+            store.set(token, {
+              client: data.client,
+              extension: result.extension,
+              text: result.text,
+              updatedAt,
+            });
+            prunePublished(store, { maxPublished, publishedTtlMs, keepToken: token });
+            await enqueueSave(store);
+            return json(res, 200, { url: base + '/s/' + token, updatedAt });
+          }
+          if (url.pathname === '/api/publish/revoke') {
+            if (!validToken(data.token)) throw Error('订阅令牌无效');
+            const store = await published();
+            const removed = store.delete(data.token);
+            if (removed) await enqueueSave(store);
+            return json(res, 200, { revoked: removed });
+          }
+        }
+        return json(res, 404, { error: '接口不存在' });
+      }
+
+      if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: '不支持该请求' });
+      const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname).replace(/^\//, '');
+      const staticRoot = path.join(root, 'dist');
+      const file = path.resolve(staticRoot, rel);
+      if (!file.startsWith(staticRoot + path.sep)) return json(res, 403, { error: '无效路径' });
+      const types = {
+        '.html': 'text/html; charset=utf-8',
+        '.css': 'text/css; charset=utf-8',
+        '.js': 'text/javascript; charset=utf-8',
+        '.json': 'application/json; charset=utf-8',
+        '.svg': 'image/svg+xml',
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+      };
+      const content = await readFile(file);
+      res.writeHead(200, {
+        'Content-Type': types[path.extname(file)] || 'application/octet-stream',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy':
+          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      });
+      res.end(req.method === 'HEAD' ? undefined : content);
+    } catch (error) {
+      json(res, error.code === 'ENOENT' ? 404 : 400, {
+        error: error.code === 'ENOENT' ? '文件不存在' : error.message,
+      });
+    }
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT || 3210);
+  const host = process.env.HOST || '127.0.0.1';
+  createServer().listen(port, host, () => console.log('Subscription Studio: http://' + host + ':' + port));
+}

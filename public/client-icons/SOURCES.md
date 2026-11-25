@@ -1,6 +1,7 @@
 # 客户端图标来源
 
-- Mihomo：MetaCubeX 官方文档的标志，`https://wiki.metacubex.one/assets/images.jpeg`。
+- Mihomo：Clash 官方经典猫头标志（`docs/logo.png`）。
+- Xray：GitHub Project X（`XTLS`）官方标志（`https://github.com/XTLS` / `https://xtls.github.io/logo-light.svg`）。
 - sing-box：SagerNet 官方文档的标志，`https://sing-box.sagernet.org/assets/icon.svg`。
 - Loon（1373567447）、Quantumult X（1443988620）、Shadowrocket（932747118）：Apple App Store 对应应用的 `artworkUrl100`。
 

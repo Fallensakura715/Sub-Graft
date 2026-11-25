@@ -1,4 +1,4 @@
-import { prepareMitmEntries, CLIENTS } from "../../shared/model.js";
+import { prepareMitmEntries, CLIENTS, isEntryEnabled } from "../../shared/model.js";
 import { isRemoteFragment } from "../remote.js";
 import { esc, icon } from "../helpers.js";
 
@@ -25,11 +25,26 @@ export function createMitmViews({
       );
     else {
       const currentTab = formsFeature.currentTab("mitm", c.mitmTab || "rewrite");
-      const remote = item => isRemoteFragment(item, "mitm");
-      const tabs = formsFeature.tabs("mitm", "MITM 与重写", [
-        ["rewrite", "本地重写"], ["remote", "远程模块"], ["hostnames", "主机名"], ["certificate", "CA 配置"],
-      ], currentTab, ["remote", "rewrite"].includes(currentTab) ?
-        formsFeature.button(icon("plus") + "添加", "add-extension", "primary", 'data-key="mitm"' + (currentTab === "remote" ? ' data-remote="true"' : '')) : "");
+      const remote = (item) => isRemoteFragment(item, "mitm");
+      const tabs = formsFeature.tabs(
+        "mitm",
+        "MITM 与重写",
+        [
+          ["rewrite", "本地重写"],
+          ["remote", "远程模块"],
+          ["hostnames", "主机名"],
+          ["certificate", "CA 配置"],
+        ],
+        currentTab,
+        ["remote", "rewrite"].includes(currentTab)
+          ? formsFeature.button(
+              icon("plus") + "添加",
+              "add-extension",
+              "primary",
+              'data-key="mitm"' + (currentTab === "remote" ? ' data-remote="true"' : ""),
+            )
+          : "",
+      );
       const hosts = mitmHostValues();
       if (state.pendingMitmHost)
         hosts.splice(
@@ -40,54 +55,45 @@ export function createMitmViews({
           0,
           "",
         );
-      const hostRows = hosts.map(
-        (hostname, index) =>
-          '<div class="server-card mitm-host-card" data-sort-zone="mitm.hostnames" data-sort-index="' +
-          index +
-          '"><div class="row between server-title">' +
-          formsFeature.sortHandle("mitm.hostnames", index, " MITM 主机名") +
-          "<h3>" +
-          esc(hostname || "新主机名") +
-          '</h3><div class="row">' +
-          formsFeature.button(
-            "↑",
-            "mitm-host-up",
-            "order-btn",
-            'data-index="' +
-              index +
-              '" aria-label="上移主机名" ' +
-              (index === 0 || !hostname ? "disabled" : ""),
-          ) +
-          formsFeature.button(
-            "↓",
-            "mitm-host-down",
-            "order-btn",
-            'data-index="' +
-              index +
-              '" aria-label="下移主机名" ' +
-              (index === hosts.length - 1 || !hostname ? "disabled" : ""),
-          ) +
-          formsFeature.button(
+      const hostRows = hosts.map((hostname, index) => {
+        const enabled = hostname
+          ? isEntryEnabled(c, "mitm.hostnames", hostname, index)
+          : true;
+        return formsFeature.entryCard({
+          kind: "mitm.hostnames",
+          id: hostname || index,
+          name: hostname || "新主机名",
+          preview: hostname ? "MITM 主机名" : "填写要匹配的域名",
+          cardClass: "server-card mitm-host-card",
+          attrs:
+            'data-motion-key="mitm-host:' +
+            esc(hostname || "pending-" + index) +
+            '" data-sort-zone="mitm.hostnames" data-sort-index="' +
+            index +
+            '"',
+          disabled: !enabled,
+          actionsWidth: hostname ? 80 : 44,
+          barControl: hostname
+            ? formsFeature.entrySwitchControl("mitm.hostnames", hostname, index)
+            : "",
+          controls: formsFeature.button(
             "删除",
             "delete-mitm-host",
             "small ghost danger",
             'data-index="' + index + '"',
-          ) +
-          '</div></div><label class="field"><span>主机名</span><input data-mitm-host-index="' +
-          index +
-          '" value="' +
-          esc(hostname) +
-          '" placeholder="例如 *.example.com"></label></div>',
-      );
+          ),
+          editor:
+            '<label class="field"><span>主机名</span><input data-mitm-host-index="' +
+            index +
+            '" value="' +
+            esc(hostname) +
+            '" placeholder="例如 *.example.com"></label>',
+        });
+      });
       const certificatePanel = () =>
         formsFeature.panel(
           "HTTPS 解密",
-          formsFeature.toggle(
-            "启用 MITM",
-            "mitm.enabled",
-            m.enabled,
-            "只匹配上方主机名单。",
-          ) +
+          '<p class="section-note">只匹配上方主机名单。</p>' +
             formsFeature.toggle(
               "跳过服务端证书校验 · skip-server-cert-verify",
               "mitm.skipCertVerify",
@@ -104,6 +110,7 @@ export function createMitmViews({
               sensitive: true,
             }) +
             '<p class="sensitive">证书私钥不会写入本地自动保存。发布完整配置时会包含当前填入的证书。</p>',
+          formsFeature.panelSwitch("启用 MITM", "mitm.enabled", m.enabled),
         );
       content =
         tabs +
@@ -120,9 +127,13 @@ export function createMitmViews({
             "</div>"
           : "") +
         (currentTab === "rewrite"
-          ? (formsFeature.nativeExtensionPanel("mitm", "本地重写", item => !remote(item)) || '<div class="empty">没有本地重写配置。</div>')
+          ? formsFeature.nativeExtensionPanel("mitm", "本地重写", (item) => !remote(item)) ||
+            '<div class="empty">没有本地重写配置。</div>'
           : "") +
-        (currentTab === "remote" ? (formsFeature.nativeExtensionPanel("mitm", "远程模块", remote) || '<div class="empty">没有远程模块。点击右上角的「添加」录入原生配置片段。</div>') : "") +
+        (currentTab === "remote"
+          ? formsFeature.nativeExtensionPanel("mitm", "远程模块", remote) ||
+            '<div class="empty">没有远程模块。点击右上角的「添加」录入原生配置片段。</div>'
+          : "") +
         (currentTab === "certificate"
           ? '<div id="mitm-panels">' + certificatePanel() + "</div>"
           : "") +

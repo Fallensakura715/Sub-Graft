@@ -1,4 +1,4 @@
-import { clone, uid, reorder, defaultClient } from "../../shared/model.js";
+import { clone, uid, defaultClient } from "../../shared/model.js";
 
 export function createGroupsActions({
   state,
@@ -25,12 +25,6 @@ export function createGroupsActions({
         layoutFeature.render();
         break;
       }
-      case "group-up":
-      case "group-down":
-        reorder(c.groups, i, i + (a === "group-up" ? -1 : 1));
-        sessionFeature.save();
-        layoutFeature.render();
-        break;
       case "delete-group":
         c.groups.splice(i, 1);
         sessionFeature.save();
@@ -67,8 +61,6 @@ export function createGroupsActions({
   return Object.fromEntries(
     [
       "add-group",
-      "group-up",
-      "group-down",
       "delete-group",
       "add-balancer",
       "delete-balancer",

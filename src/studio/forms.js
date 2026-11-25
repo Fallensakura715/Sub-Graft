@@ -10,28 +10,99 @@ import {
 export function createForms({ state, session: sessionFeature }) {
   const cfg = () => getConfig(state.project);
 
-  const entryKey = (kind, id) => state.project.client + ":" + kind + ":" + id;
-  const currentTab = (group, fallback) => state.workspaceTabs.get(entryKey("tabs", group)) ?? fallback;
-  const tabs = (group, label, choices, active, actions = "") =>
-    '<div class="workspace-tabs" data-view-key="' + esc(group + ":" + active) + '"><div class="tabs" role="group" aria-label="' + esc(label) + '">' +
-    choices.map(([id, title]) => button(esc(title), "workspace-tab", "tab" + (active === id ? " active" : ""),
-      'data-group="' + esc(group) + '" data-tab="' + esc(id) + '" aria-pressed="' + (active === id) + '"')).join("") +
-    '</div>' + (actions ? '<div class="workspace-tab-actions">' + actions + '</div>' : '') + '</div>';
+  function splitFieldLabel(text) {
+    const str = String(text ?? "");
+    const match = str.match(
+      /^(.*?)\s*·\s*([A-Za-z\[(][A-Za-z0-9._\-\s&/()\[\]]*?)(（[^）]*）)?$/,
+    );
+    if (
+      !match ||
+      !match[1].trim() ||
+      !/[A-Za-z]/.test(match[2]) ||
+      (!/[一-鿿]/.test(match[1] + (match[3] || "")) && !/^[a-z\[]/.test(match[2]))
+    )
+      return null;
+    return {
+      main: match[1].trim(),
+      key: match[2].trim(),
+      tail: match[3] || "",
+    };
+  }
 
-  const button = (label, action, cls = "", attrs = "") =>
-    /(?:-up|-down)$/.test(action)
-      ? ""
-      : '<button type="button" class="' +
-        cls + (/^(delete|remove)-/.test(action) ? " row-delete danger" : "") +
-        '" data-action="' +
-        action +
-        '" ' +
-        attrs + (/^(delete|remove)-/.test(action)
-          ? ' title="删除"' + (attrs.includes("aria-label=") ? "" : ' aria-label="删除条目"')
-          : "") +
-        ">" +
-        (action === "remove-source" ? icon("close") : /^(delete|remove)-/.test(action) ? icon("trash") : label) +
-        "</button>";
+  function formatLabel(text) {
+    const parts = splitFieldLabel(text);
+    if (!parts) return esc(text);
+    return (
+      esc(parts.main + parts.tail) +
+      ' <span class="label-key">' +
+      esc(parts.key) +
+      "</span>"
+    );
+  }
+
+  function plainLabel(text) {
+    const parts = splitFieldLabel(text);
+    if (!parts) return String(text ?? "");
+    return parts.main + parts.tail + " " + parts.key;
+  }
+
+  const entryKey = (kind, id) => state.project.client + ":" + kind + ":" + id;
+  const currentTab = (group, fallback) =>
+    state.workspaceTabs.get(entryKey("tabs", group)) ?? fallback;
+
+  const tabs = (group, label, choices, active, actions = "") =>
+    '<div class="workspace-tabs" data-view-key="' +
+    esc(group + ":" + active) +
+    '"><div class="tabs" data-tab-group="' +
+    esc(state.project.client + ":" + group) +
+    '" role="group" aria-label="' +
+    esc(label) +
+    '"><span class="tabs-indicator" aria-hidden="true"></span>' +
+    choices
+      .map(([id, title]) =>
+        button(
+          formatLabel(title),
+          "workspace-tab",
+          "tab" + (active === id ? " active" : ""),
+          'data-key="tab:' +
+            esc(group + ":" + id) +
+            '" data-group="' +
+            esc(group) +
+            '" data-tab="' +
+            esc(id) +
+            '" aria-pressed="' +
+            (active === id) +
+            '"',
+        ),
+      )
+      .join("") +
+    "</div>" +
+    (actions ? '<div class="workspace-tab-actions">' + actions + "</div>" : "") +
+    "</div>";
+
+  const button = (label, action, cls = "", attrs = "") => {
+    const isDelete = /^(delete|remove)-/.test(action);
+    return (
+      '<button type="button" class="' +
+      cls +
+      (isDelete ? " row-delete danger" : "") +
+      '" data-action="' +
+      action +
+      '" ' +
+      attrs +
+      (isDelete
+        ? ' title="删除"' +
+          (attrs.includes("aria-label=") ? "" : ' aria-label="删除条目"')
+        : "") +
+      ">" +
+      (action === "remove-source"
+        ? icon("close")
+        : isDelete
+          ? icon("trash")
+          : label) +
+      "</button>"
+    );
+  };
 
   const addChoices = {
     "add-group": ["策略组", "groups"],
@@ -75,28 +146,48 @@ export function createForms({ state, session: sessionFeature }) {
     const indexAttr = zone ? ' data-insert-index="' + index + '"' : "";
     const menuId = "add-options-" + encodeURIComponent(zone || action);
     return (
-      '<div class="entry-add-control' + (choice ? ' has-add-options' : '') + '"' +
+      '<div class="entry-add-control' +
+      (choice ? " has-add-options" : "") +
+      '"' +
       zoneAttrs +
       ">" +
       button(
         icon("plus") + "<span>在此添加</span>",
         action,
         "entry-add-row",
-        attrs + indexAttr + (choice ? ' aria-label="在此添加' + choice[0] + '"' : ''),
+        attrs + indexAttr + (choice ? ' aria-label="在此添加' + choice[0] + '"' : ""),
       ) +
       (choice
-        ? '<button type="button" class="entry-add-options dropdown-trigger" data-dropdown="' + menuId +
-          '" aria-haspopup="menu" aria-expanded="false" aria-label="更多添加选项" title="更多添加选项">' + icon("chevron") + '</button>' +
-          '<div id="' + menuId + '" class="popover studio-dropdown" popover="auto" role="menu">' +
-          [["custom", "自定义配置"], ["import", "导入片段"]].map(([type, label]) =>
-            button(label, action, "menu-option", 'role="menuitem" data-entry-type="' + type +
-              '" data-extension-key="' + choice[1] + '"' + indexAttr)).join("") + '</div>'
+        ? '<button type="button" class="entry-add-options dropdown-trigger" data-dropdown="' +
+          menuId +
+          '" aria-haspopup="menu" aria-expanded="false" aria-label="更多添加选项" title="更多添加选项">' +
+          icon("chevron") +
+          '</button><div id="' +
+          menuId +
+          '" class="popover studio-dropdown" popover="auto" role="menu">' +
+          [
+            ["custom", "自定义配置"],
+            ["import", "导入片段"],
+          ]
+            .map(([type, label]) =>
+              button(
+                label,
+                action,
+                "menu-option",
+                'role="menuitem" data-entry-type="' +
+                  type +
+                  '" data-extension-key="' +
+                  choice[1] +
+                  '"' +
+                  indexAttr,
+              ),
+            )
+            .join("") +
+          "</div>"
         : "") +
       "</div>"
     );
   };
-
-  const sortHandle = () => "";
 
   const dnsTextServerKind = (path) => "dns.textServers:" + path;
 
@@ -115,76 +206,105 @@ export function createForms({ state, session: sessionFeature }) {
     sessionFeature.setPath(cfg(), path, values.filter(Boolean).join(separator));
   }
 
+  function entryCard({
+    kind,
+    id,
+    name,
+    preview = "",
+    editor,
+    controls = "",
+    barControl = "",
+    cardClass = "server-card",
+    attrs = "",
+    disabled = false,
+    actionsWidth = 80,
+  }) {
+    const stateKey = entryKey(kind, id);
+    return (
+      '<article class="' +
+      cardClass +
+      " entry-card" +
+      (disabled ? " entry-disabled" : "") +
+      '" data-actions-width="' +
+      actionsWidth +
+      '" ' +
+      attrs +
+      '><details data-entry-key="' +
+      esc(stateKey) +
+      '"' +
+      (state.expandedEntries.has(stateKey) ? " open" : "") +
+      '><summary><span class="entry-chevron" aria-hidden="true">' +
+      icon("arrow") +
+      '</span><span class="entry-name">' +
+      esc(name) +
+      "</span>" +
+      (preview ? '<span class="entry-preview">' + esc(preview) + "</span>" : "") +
+      '</summary><div class="entry-editor">' +
+      editor +
+      '</div></details><div class="entry-controls">' +
+      barControl +
+      controls +
+      "</div></article>"
+    );
+  }
+
   function dnsTextServerList(path, label, { hideLabel = false } = {}) {
     const kind = dnsTextServerKind(path);
     const items = dnsTextServerValues(path);
-    if (
+    const pendingIndex =
       state.pendingDnsServer?.client === state.project.client &&
       state.pendingDnsServer.path === path
-    )
-      items.splice(
-        Math.max(
-          0,
-          Math.min(items.length, state.pendingDnsServer.index ?? items.length),
-        ),
-        0,
-        "",
-      );
-    const rows = items.map(
-      (value, index) =>
-        '<div class="server-card dns-text-server" data-sort-zone="' +
-        kind +
-        '" data-sort-index="' +
-        index +
-        '" data-entry-item="' +
-        esc(value) +
-        '"><div class="row between server-title">' +
-        sortHandle(kind, index, " DNS 服务器") +
-        "<h3>" +
-        esc(value || "新 DNS 服务器") +
-        '</h3><div class="row">' +
-        button(
-          "↑",
-          "dns-row-up",
-          "order-btn",
-          'data-kind="' +
-            kind +
-            '" data-index="' +
-            index +
-            '" aria-label="上移 DNS 服务器" ' +
-            (index === 0 || !value ? "disabled" : ""),
-        ) +
-        button(
-          "↓",
-          "dns-row-down",
-          "order-btn",
-          'data-kind="' +
-            kind +
-            '" data-index="' +
-            index +
-            '" aria-label="下移 DNS 服务器" ' +
-            (index === items.length - 1 || !value ? "disabled" : ""),
-        ) +
-        button(
+        ? Math.max(0, Math.min(items.length, state.pendingDnsServer.index ?? items.length))
+        : null;
+    if (pendingIndex !== null) items.splice(pendingIndex, 0, "");
+    const rawValues = dnsTextServerValues(path);
+    const rows = items.map((value, index) => {
+      const entryIndex = value ? rawValues.indexOf(value) : index;
+      const enabled = value ? isEntryEnabled(cfg(), kind, value, entryIndex) : true;
+      return entryCard({
+        kind,
+        id: value || index,
+        name: value || "新 DNS 服务器",
+        preview: value ? "" : "填写解析器地址",
+        cardClass: "server-card dns-text-server",
+        attrs:
+          'data-motion-key="dns-text:' +
+          esc(path + ":" + (value || "pending-" + index)) +
+          '" data-sort-zone="' +
+          esc(kind) +
+          '" data-sort-index="' +
+          index +
+          '" data-entry-item="' +
+          esc(value) +
+          '"',
+        disabled: !enabled,
+        actionsWidth: value ? 80 : 44,
+        barControl: value ? entrySwitchControl(kind, value, entryIndex) : "",
+        controls: button(
           "删除",
           "delete-dns-text-server",
           "small ghost danger",
-          'data-path="' + path + '" data-index="' + index + '"',
-        ) +
-        '</div></div><label class="field"><span>服务器地址</span><input data-dns-text-server-index="' +
-        index +
-        '" data-dns-path="' +
-        path +
-        '" value="' +
-        esc(value) +
-        '" placeholder="例如 https://1.1.1.1/dns-query"></label></div>',
-    );
+          'data-path="' + esc(path) + '" data-index="' + index + '"',
+        ),
+        editor:
+          '<label class="field"><span>服务器地址</span><input data-dns-text-server-index="' +
+          index +
+          '" data-dns-path="' +
+          esc(path) +
+          '" value="' +
+          esc(value) +
+          '" placeholder="例如 https://1.1.1.1/dns-query"></label>',
+      });
+    });
     return (
-      '<div class="field wide">' + (hideLabel ? '' : '<span>' + esc(label) + '</span>') +
-      '<div class="dns-text-server-list" aria-label="' + esc(label) + '">' +
+      '<div class="field wide">' +
+      (hideLabel ? "" : "<span>" + esc(label) + "</span>") +
+      '<div class="dns-text-server-list" aria-label="' +
+      esc(label) +
+      '">' +
       rowsWithAddEntry(
         "add-dns-text-server",
-        'data-path="' + path + '"',
+        'data-path="' + esc(path) + '"',
         kind,
         rows,
         0,
@@ -213,6 +333,44 @@ export function createForms({ state, session: sessionFeature }) {
       })
       .join("");
 
+  const selectWrap = (selectHtml) =>
+    '<span class="select-wrap" data-key="select-wrap">' + selectHtml + "</span>";
+
+  const choiceSlider = (
+    path,
+    value,
+    choiceOptions,
+    { rerender = false, label = "", compact = false } = {},
+  ) =>
+    '<div class="choice-group' +
+    (compact ? " choice-compact" : "") +
+    '" data-choice-key="' +
+    esc(state.project.client + ":" + path) +
+    '"' +
+    (label ? ' role="radiogroup" aria-label="' + esc(plainLabel(label)) + '"' : "") +
+    '><span class="choice-indicator" aria-hidden="true"></span>' +
+    choiceOptions
+      .map((item) => {
+        const [option, text] = Array.isArray(item) ? item : [item, item];
+        const checked = String(value ?? "") === String(option);
+        return (
+          '<label class="choice-option"><input type="radio" name="' +
+          esc(path) +
+          '" data-bind="' +
+          esc(path) +
+          '" value="' +
+          esc(option) +
+          '"' +
+          (checked ? " checked" : "") +
+          (rerender ? " data-rerender" : "") +
+          '><span class="choice-pill">' +
+          formatLabel(text) +
+          "</span></label>"
+        );
+      })
+      .join("") +
+    "</div>";
+
   const field = (label, path, value, extra = {}) => {
     if (
       extra.options &&
@@ -221,38 +379,21 @@ export function createForms({ state, session: sessionFeature }) {
       extra.options.length <= 5
     ) {
       const labelId = "cf-" + path.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const isInline = Boolean(extra.inline);
+      const isWide = extra.wide ?? isInline;
       return (
-        '<div class="field choice-field ' +
-        (extra.wide ? "wide" : "") +
+        '<div class="field choice-field' +
+        (isInline ? " choice-inline" : "") +
+        (isWide ? " wide" : "") +
         '" role="radiogroup" aria-labelledby="' +
         labelId +
         '"><span class="field-label" id="' +
         labelId +
         '">' +
-        esc(label) +
+        formatLabel(label) +
         (extra.default ? '<b class="value-default">预填</b>' : "") +
-        '</span><div class="choice-group">' +
-        extra.options
-          .map((item) => {
-            const [option, text] = Array.isArray(item) ? item : [item, item];
-            const checked = String(value ?? "") === String(option);
-            return (
-              '<label class="choice-option"><input type="radio" name="' +
-              esc(path) +
-              '" data-bind="' +
-              esc(path) +
-              '" value="' +
-              esc(option) +
-              '"' +
-              (checked ? " checked" : "") +
-              (extra.rerender ? " data-rerender" : "") +
-              '><span class="choice-pill">' +
-              esc(text) +
-              "</span></label>"
-            );
-          })
-          .join("") +
-        "</div>" +
+        "</span>" +
+        choiceSlider(path, value, extra.options, { rerender: extra.rerender }) +
         (extra.help ? "<small>" + esc(extra.help) + "</small>" : "") +
         "</div>"
       );
@@ -261,17 +402,19 @@ export function createForms({ state, session: sessionFeature }) {
       '<label class="field ' +
       (extra.wide ? "wide" : "") +
       '"><span>' +
-      esc(label) +
+      formatLabel(label) +
       (extra.default ? '<b class="value-default">预填</b>' : "") +
       "</span>" +
       (extra.options
-        ? '<select data-bind="' +
-          path +
-          '" ' +
-          (extra.rerender ? "data-rerender" : "") +
-          ">" +
-          options(extra.options, value) +
-          "</select>"
+        ? selectWrap(
+            '<select data-bind="' +
+              path +
+              '" ' +
+              (extra.rerender ? "data-rerender" : "") +
+              ">" +
+              options(extra.options, value) +
+              "</select>",
+          )
         : extra.area
           ? '<textarea data-bind="' +
             path +
@@ -313,34 +456,43 @@ export function createForms({ state, session: sessionFeature }) {
       '"' +
       (state.expandedEntries.has(stateKey) ? " open" : "") +
       '><summary><span>' +
-      esc(title) +
+      formatLabel(title) +
       '</span></summary><div class="more-options-body">' +
       body +
       "</div></details>"
     );
   };
 
-  const toggle = (label, path, value, help = "") =>
-    '<div class="toggle-row"><div><h3>' +
-    esc(label) +
-    "</h3>" +
-    (help ? '<p class="section-note">' + esc(help) + "</p>" : "") +
-    '</div><label class="toggle rule-switch"><input type="checkbox" role="switch" data-bind="' +
-    path +
+  const panelSwitch = (label, path, value) =>
+    '<label class="rule-switch" title="' +
+    esc(plainLabel(label)) +
+    '"><input type="checkbox" role="switch" data-bind="' +
+    esc(path) +
     '" data-rerender ' +
     (value ? "checked" : "") +
     ' aria-label="' +
-    esc(label) +
-    '"><span aria-hidden="true"></span></label></div>';
+    esc(plainLabel(label)) +
+    '"><span aria-hidden="true"></span></label>';
 
-  const panel = (title, body, action = "") =>
-    '<section class="panel"><div class="panel-head"><h2>' +
-    title +
+  const toggle = (label, path, value, help = "") =>
+    '<div class="toggle-row"><div><h3>' +
+    formatLabel(label) +
+    "</h3>" +
+    (help ? '<p class="section-note">' + esc(help) + "</p>" : "") +
+    "</div>" +
+    panelSwitch(label, path, value) +
+    "</div>";
+
+  const panel = (title, body, action = "", { rawTitle = false } = {}) =>
+    '<section class="panel"><div class="panel-head' +
+    (body ? "" : " panel-head-only") +
+    '"><h2>' +
+    (rawTitle ? esc(title) : formatLabel(title)) +
     "</h2>" +
     action +
-    '</div><div class="panel-body">' +
-    body +
-    "</div></section>";
+    "</div>" +
+    (body ? '<div class="panel-body">' + body + "</div>" : "") +
+    "</section>";
 
   const policies = () => {
     const c = cfg();
@@ -400,7 +552,13 @@ export function createForms({ state, session: sessionFeature }) {
       (previewLocked
         ? ""
         : '<div class="editor-actions"><span class="editor-status" data-editor-status role="status">自动检查</span>' +
-          button(icon("arrow"), "focus-editor-diagnostic", "ghost editor-jump", 'hidden title="定位错误" aria-label="定位错误"') + '</div>') +
+          button(
+            icon("arrow"),
+            "focus-editor-diagnostic",
+            "ghost editor-jump",
+            'hidden title="定位错误" aria-label="定位错误"',
+          ) +
+          "</div>") +
       "</div>"
     );
   }
@@ -450,13 +608,33 @@ export function createForms({ state, session: sessionFeature }) {
     }
     if (item.type === "custom") return firstLine(item.values) || "自定义配置";
     const native = item.nativeRule;
-    return firstLine(item.values) || firstLine(native?.value || native?.protocol || native?.clash_mode || native?.network || native?.raw) ||
-      (native?.ip_is_private ? "私有 IP" : item.type ? ruleTypeLabel(item.type, state.project.client) : "分流规则");
+    return (
+      firstLine(item.values) ||
+      firstLine(
+        native?.value ||
+          native?.protocol ||
+          native?.clash_mode ||
+          native?.network ||
+          native?.raw,
+      ) ||
+      (native?.ip_is_private
+        ? "私有 IP"
+        : item.type
+          ? ruleTypeLabel(item.type, state.project.client)
+          : "分流规则")
+    );
   }
 
-  const fragmentDisplayName = item => String(item?.name ?? "").trim() ||
-    firstLine(String(item?.values ?? "").split(/\r?\n/).filter(line => !/^\s*(?:\[[^\]]+\]\s*$|[#;])/.test(line)).join("\n")) ||
-    firstLine(item?.values) || "自定义配置";
+  const fragmentDisplayName = (item) =>
+    String(item?.name ?? "").trim() ||
+    firstLine(
+      String(item?.values ?? "")
+        .split(/\r?\n/)
+        .filter((line) => !/^\s*(?:\[[^\]]+\]\s*$|[#;])/.test(line))
+        .join("\n"),
+    ) ||
+    firstLine(item?.values) ||
+    "自定义配置";
 
   function configFragmentCard(
     item,
@@ -470,8 +648,9 @@ export function createForms({ state, session: sessionFeature }) {
       controls,
       extra = "",
       barControl = "",
-      actionsWidth = 64,
+      actionsWidth = 80,
       summaryName = null,
+      disabled = false,
     },
   ) {
     const format = CLIENTS[state.project.client].ext;
@@ -479,15 +658,19 @@ export function createForms({ state, session: sessionFeature }) {
     return (
       '<article class="' +
       cardClass +
-      ' entry-card custom-entry-card" data-actions-width="' +
+      " entry-card custom-entry-card" +
+      (disabled ? " entry-disabled" : "") +
+      '" data-actions-width="' +
       actionsWidth +
       '" ' +
       attrs +
       '><details class="custom-config" data-entry-key="' +
-      stateKey +
+      esc(stateKey) +
       '" ' +
       (state.expandedEntries.has(stateKey) ? "open" : "") +
-      '><summary><span class="entry-name">' +
+      '><summary><span class="entry-chevron" aria-hidden="true">' +
+      icon("arrow") +
+      '</span><span class="entry-name">' +
       esc(displayName) +
       '</span></summary><div class="entry-editor"><label class="field"><span>条目名称（选填）</span><input ' +
       nameAttrs +
@@ -508,8 +691,10 @@ export function createForms({ state, session: sessionFeature }) {
     const c = cfg(),
       items = c.nativeExtensionEntries?.[key] || [],
       cards = items
-        .map((item, index) =>
-          include(item) ? configFragmentCard(item, {
+        .map((item, index) => {
+          if (!include(item)) return "";
+          const enabled = isEntryEnabled(c, "extensions:" + key, item, index);
+          return configFragmentCard(item, {
             attrs:
               'data-sort-zone="extensions:' +
               key +
@@ -531,6 +716,7 @@ export function createForms({ state, session: sessionFeature }) {
               '" data-extension-id="' +
               esc(item.id) +
               '"',
+            disabled: !enabled,
             controls: button(
               "删除",
               "delete-extension",
@@ -538,8 +724,8 @@ export function createForms({ state, session: sessionFeature }) {
               'data-key="' + key + '" data-id="' + esc(item.id) + '"',
             ),
             barControl: entrySwitchControl("extensions:" + key, item, index),
-          }) : "",
-        )
+          });
+        })
         .join("");
     return cards
       ? '<div class="inline-custom-entries" data-sort-zone-list="extensions:' +
@@ -554,6 +740,8 @@ export function createForms({ state, session: sessionFeature }) {
 
   return {
     cfg,
+    formatLabel,
+    plainLabel,
     entryKey,
     currentTab,
     tabs,
@@ -565,15 +753,18 @@ export function createForms({ state, session: sessionFeature }) {
     moveToInsertionIndex,
     rowsWithAddEntry,
     addEntryRow,
-    sortHandle,
     dnsTextServerKind,
     dnsTextServerValues,
     setDnsTextServerValues,
     dnsTextServerList,
+    entryCard,
     uiEntryOrder,
     options,
+    selectWrap,
+    choiceSlider,
     field,
     disclosure,
+    panelSwitch,
     toggle,
     panel,
     policies,

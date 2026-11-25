@@ -1,4 +1,3 @@
-import { $ } from "./helpers.js";
 import { CLIENTS } from "../shared/model.js";
 import { readUpload } from "./backup.js";
 
@@ -13,18 +12,19 @@ export function createClicks({
   app,
 }) {
   async function handleClick(event) {
-    try { if (await app.click(event)) return; } catch (error) { sessionFeature.toast(error.message); return; }
+    try {
+      if (await app.click(event)) return;
+    } catch (error) {
+      sessionFeature.toast(error.message);
+      return;
+    }
     const validationJump = event.target.closest("[data-validation-section]");
     if (validationJump) {
-      state.appView = "config";
-      state.page = validationJump.dataset.validationSection;
-      layoutFeature.render();
-      requestAnimationFrame(() =>
-        $("#validation-errors")?.scrollIntoView({
-          block: "start",
-          behavior: "smooth",
-        }),
-      );
+      if (state.sectionEditMode) {
+        sessionFeature.toast("请先保存或取消分区配置编辑。");
+        return;
+      }
+      layoutFeature.jumpToValidationSection(validationJump.dataset.validationSection);
       return;
     }
     const insert = event.target.closest("[data-insert-rule-button]");
@@ -88,8 +88,7 @@ export function createClicks({
           sessionFeature.save();
           layoutFeature.render();
         } else {
-          const entries =
-            c.nativeExtensionEntries[extensionKey] || [];
+          const entries = c.nativeExtensionEntries[extensionKey] || [];
           entriesFeature.addNativeExtension(
             extensionKey,
             text,

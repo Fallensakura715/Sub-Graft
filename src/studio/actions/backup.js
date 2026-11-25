@@ -69,7 +69,7 @@ export function createBackupActions({
         }
         state.project = validateProject(imported);
         state.appView = "convert";
-        state.page = "templates";
+        state.page = "general";
         state.compileResult = null;
         sessionFeature.save();
         layoutFeature.render();
@@ -89,7 +89,7 @@ export function createBackupActions({
         state.pendingImport = null;
         $("#modal").close();
         state.appView = "convert";
-        state.page = "templates";
+        state.page = "general";
         state.compileResult = null;
         sessionFeature.save();
         layoutFeature.render();

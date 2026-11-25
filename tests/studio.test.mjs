@@ -125,3 +125,143 @@ test('unnamed rules display real fields without assigning a name', async () => {
   assert.equal(forms.ruleDisplayName({ ...rule, name:'Manual title' }), 'Manual title');
   assert.equal(forms.ruleDisplayName({ ...rule, type:'ruleset', sources:[{ tag:'geosite-test' }] }), 'geosite-test');
 });
+
+test('field labels strip middle dots before English keys and general nav tab comes first for every client', async () => {
+  const { createForms } = await import('../src/studio/forms.js');
+  const { availableNavItems } = await import('../src/studio/helpers.js');
+  const { CLIENTS, newProject } = await import('../src/shared/model.js');
+  const forms = createForms({ state:createStudioState(), session:{} });
+  assert.equal(forms.formatLabel('日志级别 · log-level'), '日志级别 <span class="label-key">log-level</span>');
+  assert.equal(forms.formatLabel('匹配出站前缀 · selector（每行一个）'), '匹配出站前缀（每行一个） <span class="label-key">selector</span>');
+  assert.equal(forms.formatLabel('TCP Fast Open · tcp_fast_open'), 'TCP Fast Open <span class="label-key">tcp_fast_open</span>');
+  assert.equal(forms.formatLabel('域名匹配 · 每行一个'), '域名匹配 · 每行一个');
+  assert.equal(forms.formatLabel('DoH · HTTPS'), 'DoH · HTTPS');
+  assert.equal(forms.plainLabel('启用 IPv6 · ipv6'), '启用 IPv6 ipv6');
+
+  const project = newProject();
+  for (const client of Object.keys(CLIENTS)) {
+    project.client = client;
+    const configNav = availableNavItems(project).filter(([id]) => id !== 'preview');
+    assert.equal(configNav[0][0], 'general', `${client} should place general tab first`);
+    assert.equal(configNav.some(([id]) => ['templates', 'settings'].includes(id)), false);
+  }
+});
+
+test('validationSection routes convert and general errors accurately and jumpToValidationSection switches view', async () => {
+  const { createLayout } = await import('../src/studio/layout.js');
+  const state = createStudioState();
+  state.appView = 'config';
+  state.page = 'rules';
+  let rendered = 0;
+  const layout = createLayout({
+    forms: { cfg: () => state.project.clients[state.project.client] },
+    state,
+    app: { shell: () => { rendered++; return ''; } },
+  });
+  assert.equal(layout.validationSection('完整配置需要先获取或导入节点。'), 'convert');
+  assert.equal(layout.validationSection('请先选择现成模板或创建自定义模板。'), 'convert');
+  assert.equal(layout.validationSection('日志级别无效'), 'general');
+  assert.equal(layout.validationSection('NTP 服务器地址无效'), 'general');
+  assert.equal(layout.validationSection('DNS 默认服务器不存在'), 'dns');
+  assert.equal(layout.validationSection('策略组循环引用：PROXY'), 'groups');
+
+  const prevGlobal = { doc: globalThis.document, win: globalThis.window, raf: globalThis.requestAnimationFrame };
+  globalThis.document = { querySelector: () => null };
+  globalThis.window = { scrollY: 0 };
+  globalThis.requestAnimationFrame = () => 0;
+  try {
+    layout.jumpToValidationSection('convert');
+    assert.equal(state.appView, 'convert');
+    assert.equal(rendered, 1);
+
+    layout.jumpToValidationSection('general');
+    assert.equal(state.appView, 'config');
+    assert.equal(state.page, 'general');
+    assert.equal(rendered, 2);
+  } finally {
+    globalThis.document = prevGlobal.doc;
+    globalThis.window = prevGlobal.win;
+    globalThis.requestAnimationFrame = prevGlobal.raf;
+  }
+});
+
+test('saving a custom template stays on the current config page and Mihomo resolver count updates live', async () => {
+  const { createTemplatesActions } = await import('../src/studio/actions/templates.js');
+  const { createFields } = await import('../src/studio/fields.js');
+  const { createForms } = await import('../src/studio/forms.js');
+  const state = createStudioState();
+  state.appView = 'config';
+  state.page = 'dns';
+  let saved = 0, rendered = 0, closed = false, toasted = '';
+  const forms = createForms({ state, session: { setPath(obj, p, v) { const ks = p.split('.'); let cur = obj; for (const k of ks.slice(0, -1)) cur = cur[k]; cur[ks.at(-1)] = v; } } });
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    querySelector(sel) {
+      if (sel === '#template-name') return { value: '我的分流模板' };
+      if (sel === '#modal') return { close() { closed = true; } };
+      return null;
+    },
+  };
+  try {
+    const actions = createTemplatesActions({
+      state,
+      forms,
+      layout: { render() { rendered++; } },
+      session: { save() { saved++; }, toast(msg) { toasted = msg; } },
+    });
+    await actions['save-template-confirm']('save-template-confirm', {}, forms.cfg());
+    assert.equal(closed, true);
+    assert.equal(saved, 1);
+    assert.equal(rendered, 1);
+    assert.equal(state.appView, 'config');
+    assert.equal(state.page, 'dns');
+    assert.equal(state.project.customTemplates.length, 1);
+    assert.match(toasted, /我的分流模板/);
+
+    // Verify Mihomo resolver counter updates immediately on change
+    const counter = { textContent: '1' };
+    const fakeInput = {
+      value: 'https://8.8.8.8/dns-query',
+      dataset: { dnsTextServerIndex: '0', dnsPath: 'dns.nameservers' },
+      hasAttribute: (attr) => attr === 'data-dns-text-server-index',
+      closest(sel) {
+        if (sel === '.resolver-group') return { querySelector: (s) => (s === '.resolver-count' ? counter : null) };
+        if (sel === '.entry-card') return { querySelector: () => null, setAttribute() {} };
+        return null;
+      },
+    };
+    state.pendingDnsServer = { client: 'mihomo', path: 'dns.nameservers', index: 0 };
+    const fields = createFields({
+      state,
+      forms,
+      session: { save() { saved++; }, setPath() {} },
+      layout: { render() { rendered++; } },
+      app: { change: () => false },
+    });
+    fields.handleChange({ target: fakeInput });
+    assert.equal(counter.textContent, '2');
+
+    // Verify data-rerender switch renders synchronously without setTimeout
+    let rerenderedSync = false;
+    const switchEl = {
+      type: 'checkbox',
+      checked: true,
+      dataset: { bind: 'ipv6' },
+      getAttribute: (attr) => (attr === 'role' ? 'switch' : null),
+      hasAttribute: (attr) => attr === 'data-rerender',
+      closest: () => null,
+    };
+    const fields2 = createFields({
+      state,
+      forms,
+      session: { save() {}, setPath(obj, p, v) { obj[p] = v; } },
+      layout: { render() { rerenderedSync = true; } },
+      app: { change: () => false },
+    });
+    fields2.handleChange({ target: switchEl });
+    assert.equal(rerenderedSync, true);
+    assert.equal(forms.cfg().ipv6, true);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

@@ -4,6 +4,7 @@ import {
   CLIENTS,
   fileTag,
   configuredRuleSources,
+  isEntryEnabled,
 } from "../../shared/model.js";
 import { icon, esc } from "../helpers.js";
 import { isRemoteFragment } from "../remote.js";
@@ -53,13 +54,13 @@ export function createRuleViews({
                   (file) =>
                     '<li data-motion-key="online:' +
                     esc(file.url) +
-                    '"><strong title="' +
+                    '"><span class="badge ruleset-ext">' +
+                    esc(file.ext) +
+                    '</span><strong class="ruleset-name" title="' +
                     esc(file.path || file.name) +
                     '">' +
                     esc(file.name || file.tag || file.path) +
-                    '</strong><span class="badge">' +
-                    esc(file.ext) +
-                    "</span>" +
+                    "</strong>" +
                     (/^https?:\/\//i.test(file.url)
                       ? '<a class="ruleset-address" href="' +
                         esc(file.url) +
@@ -84,55 +85,62 @@ export function createRuleViews({
         )
       );
     }
-    const cards = c.rules.map((r, i) =>
-      r.type === "custom"
-        ? formsFeature.configFragmentCard(r, {
-            cardClass: "rule-card",
-            attrs: 'data-rule-id="' + r.id + '"',
-            stateKey: formsFeature.entryKey("rules", r.id),
-            nameAttrs: 'data-bind="rules.' + i + '.name"',
-            editorAttrs: 'data-rule-index="' + i + '"',
-            scope: "rule",
-            summaryName: formsFeature.ruleDisplayName(r),
-            barControl: formsFeature.ruleSwitchControl(
-              "rules." + i + ".enabled",
-              r.enabled,
-            ),
-            actionsWidth: 168,
-            controls: formsFeature.button(
-              "删除",
-              "delete-rule",
-              "small ghost danger",
-              'data-id="' + r.id + '" aria-label="删除规则"',
-            ),
-          })
-        : '<article class="rule-card" data-rule-id="' +
-          r.id +
-          '"><div class="rule-top"><span class="rule-index">' +
-          String(i + 1).padStart(2, "0") +
-          '</span><h3 class="rule-title">' +
-          esc(formsFeature.ruleDisplayName(r)) +
-          '</h3><input type="checkbox" data-bind="rules.' +
-          i +
-          '.enabled" aria-label="启用规则" ' +
-          (r.enabled ? "checked" : "") +
-          ">" +
-          formsFeature.button(
-            "×",
+    const cards = c.rules.map((r, i) => {
+      const enabled = isEntryEnabled(c, "rules", r, i);
+      if (r.type === "custom") {
+        return formsFeature.configFragmentCard(r, {
+          cardClass: "rule-card",
+          attrs: 'data-rule-id="' + esc(r.id) + '"',
+          stateKey: formsFeature.entryKey("rules", r.id),
+          nameAttrs: 'data-bind="rules.' + i + '.name"',
+          editorAttrs: 'data-rule-index="' + i + '"',
+          scope: "rule",
+          summaryName: formsFeature.ruleDisplayName(r),
+          disabled: !enabled,
+          barControl: formsFeature.ruleSwitchControl("rules." + i + ".enabled", r.enabled),
+          actionsWidth: 80,
+          controls: formsFeature.button(
+            "删除",
             "delete-rule",
-            "ghost small danger",
-            'data-id="' + r.id + '" aria-label="删除规则"',
-          ) +
-          '</div><div class="rule-body"><div class="fields' +
+            "small ghost danger",
+            'data-id="' + esc(r.id) + '" aria-label="删除规则"',
+          ),
+        });
+      }
+      const value =
+        r.type === "ruleset"
+          ? r.sources.map((f) => f.name || f.path).join(", ")
+          : r.values || JSON.stringify(r.nativeRule || {});
+      const preview =
+        ruleTypeLabel(r.type, client) +
+        " · " +
+        value.replace(/\s+/g, " ") +
+        " → " +
+        r.policy +
+        (enabled ? "" : " · 已停用");
+      return formsFeature.entryCard({
+        kind: "rules",
+        id: r.id,
+        name: formsFeature.ruleDisplayName(r),
+        preview,
+        cardClass: "rule-card",
+        attrs: 'data-rule-id="' + esc(r.id) + '"',
+        disabled: !enabled,
+        barControl: formsFeature.ruleSwitchControl("rules." + i + ".enabled", r.enabled),
+        controls: formsFeature.button(
+          "×",
+          "delete-rule",
+          "ghost small danger",
+          'data-id="' + esc(r.id) + '" aria-label="删除规则"',
+        ),
+        editor:
+          '<div class="fields' +
           (r.type === "ruleset" ? " ruleset-fields" : "") +
           '">' +
           formsFeature.field("匹配类型", "rules." + i + ".type", r.type, {
             options: types.some(([type]) => type === r.type)
               ? types
-              : [
-                  [r.type, ruleTypeLabel(r.type, client)],
-                  ...types,
-                ],
+              : [[r.type, ruleTypeLabel(r.type, client)], ...types],
             rerender: true,
             dropdown: true,
           }) +
@@ -145,7 +153,7 @@ export function createRuleViews({
                 "选择规则集",
                 "pick-rules",
                 "rule-source-picker",
-                'data-id="' + r.id + '"',
+                'data-id="' + esc(r.id) + '"',
               )
             : "") +
           "</div>" +
@@ -179,7 +187,7 @@ export function createRuleViews({
                           "remove-source",
                           "",
                           'data-rule="' +
-                            r.id +
+                            esc(r.id) +
                             '" data-index="' +
                             j +
                             '" aria-label="移除规则集"',
@@ -194,9 +202,9 @@ export function createRuleViews({
                 area: true,
                 rows: 2,
               }) +
-              "</div>") +
-          "</div></article>",
-    );
+              "</div>"),
+      });
+    });
     const insertAt = formsFeature.addPosition("rules", cards.length, 0);
     const cardsWithInsert =
       cards.slice(0, insertAt).join("") +
@@ -281,7 +289,7 @@ export function createRuleViews({
                     ["fallback", "fallback"],
                     ["hybrid", "hybrid"],
                   ],
-                  wide: true,
+                  inline: true,
                 },
               ) +
               "</div>" +

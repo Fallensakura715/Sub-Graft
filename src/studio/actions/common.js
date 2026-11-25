@@ -1,6 +1,4 @@
 import { $ } from "../helpers.js";
-import { CLIENTS } from "../../shared/model.js";
-import { readUpload } from "../backup.js";
 
 export function createCommonActions({
   state,
@@ -11,21 +9,17 @@ export function createCommonActions({
   editor: editorFeature,
   repository: repositoryFeature,
 }) {
-  async function handleAction(a, el, c, i) {
+  async function handleAction(a, el, c) {
     switch (a) {
-      case "import-extension": {
-        const format = CLIENTS[state.project.client].ext;
-        const text = await readUpload(
-          format === "yaml" ? ".yaml,.yml,.txt" : "." + format + ",.txt",
+      case "add-extension":
+        entriesFeature.addNativeExtension(
+          el.dataset.key,
+          "",
+          "",
+          undefined,
+          el.hasAttribute("data-remote"),
         );
-        if (text === null) break;
-        entriesFeature.addNativeExtension(el.dataset.key, text, "", undefined, el.hasAttribute("data-remote"));
         break;
-      }
-      case "add-extension": {
-        entriesFeature.addNativeExtension(el.dataset.key, "", "", undefined, el.hasAttribute("data-remote"));
-        break;
-      }
       case "delete-extension":
         c.nativeExtensionEntries[el.dataset.key] = c.nativeExtensionEntries[
           el.dataset.key
@@ -37,10 +31,11 @@ export function createCommonActions({
         layoutFeature.render();
         break;
       case "workspace-tab":
-        state.workspaceTabs.set(formsFeature.entryKey("tabs", el.dataset.group), el.dataset.tab);
+        state.workspaceTabs.set(
+          formsFeature.entryKey("tabs", el.dataset.group),
+          el.dataset.tab,
+        );
         layoutFeature.render();
-        requestAnimationFrame(() => [...document.querySelectorAll('[data-action="workspace-tab"][aria-pressed="true"]')]
-          .find(button => button.dataset.group === el.dataset.group)?.focus({ preventScroll: true }));
         break;
       case "focus-editor-diagnostic": {
         const editor = el
@@ -53,8 +48,7 @@ export function createCommonActions({
         const editor = el
           .closest(".code-editor-wrap")
           ?.querySelector("[data-code-editor]");
-        if (editor)
-          editorFeature.insertFieldCompletion(editor, el.dataset.field);
+        if (editor) editorFeature.insertFieldCompletion(editor, el.dataset.field);
         break;
       }
       case "close-modal":
@@ -72,7 +66,6 @@ export function createCommonActions({
   }
   return Object.fromEntries(
     [
-      "import-extension",
       "add-extension",
       "delete-extension",
       "workspace-tab",

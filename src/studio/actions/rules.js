@@ -2,7 +2,6 @@ import { $ } from "../helpers.js";
 import {
   CLIENTS,
   clone,
-  reorder,
   fileTag,
   configuredRuleSources,
   compatible,
@@ -19,12 +18,6 @@ export function createRulesActions({
 }) {
   async function handleAction(a, el, c, i) {
     switch (a) {
-      case "add-rule":
-        entriesFeature.addRuleAt(c.rules.length);
-        break;
-      case "insert-rule":
-        entriesFeature.chooseRuleTypeAt(i);
-        break;
       case "confirm-add-rule": {
         const type = $("#new-rule-type")?.value || "domain_suffix";
         if (type === "import") {
@@ -46,14 +39,6 @@ export function createRulesActions({
         sessionFeature.save();
         layoutFeature.render();
         break;
-      case "rule-up":
-      case "rule-down": {
-        const from = c.rules.findIndex((r) => r.id === el.dataset.id);
-        reorder(c.rules, from, from + (a === "rule-up" ? -1 : 1));
-        sessionFeature.save();
-        layoutFeature.render();
-        break;
-      }
       case "pick-rules":
         repositoryFeature.openRulePicker(el.dataset.id);
         break;
@@ -130,12 +115,8 @@ export function createRulesActions({
   }
   return Object.fromEntries(
     [
-      "add-rule",
-      "insert-rule",
       "confirm-add-rule",
       "delete-rule",
-      "rule-up",
-      "rule-down",
       "pick-rules",
       "confirm-rule-sources",
       "browse-rules",

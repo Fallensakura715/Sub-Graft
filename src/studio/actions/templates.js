@@ -1,7 +1,6 @@
 import { $, esc } from "../helpers.js";
 import {
   CLIENTS,
-  applyTemplate,
   uid,
   publicTemplate,
   selectedTemplate,
@@ -13,68 +12,25 @@ export function createTemplatesActions({
   forms: formsFeature,
   session: sessionFeature,
 }) {
-  async function handleAction(a, el, c, i) {
+  async function handleAction(a, el, c) {
     switch (a) {
-      case "template-tab":
-        state.templateTab = el.dataset.tab;
-        layoutFeature.render();
-        break;
-      case "use-template":
-        if (c.templateId) {
-          layoutFeature.modal(
-            "替换当前客户端模板",
-            "<p>会替换 " +
-              CLIENTS[state.project.client].name +
-              " 的 DNS、规则与策略组。其他客户端配置不受影响。</p>",
-            formsFeature.button("取消", "close-modal") +
-              formsFeature.button(
-                "使用此模板",
-                "confirm-template",
-                "primary",
-                'data-id="' + el.dataset.id + '"',
-              ),
-          );
-        } else {
-          await sessionFeature.installTemplate(el.dataset.id);
-          formsFeature.cfg().backendDefault = false;
-          state.appView = "config";
-          state.page = "rules";
-          sessionFeature.save();
-          layoutFeature.render();
-        }
-        break;
-      case "confirm-template":
-        await sessionFeature.installTemplate(el.dataset.id);
-        formsFeature.cfg().backendDefault = false;
-        $("#modal").close();
-        state.appView = "config";
-        state.page = "rules";
-        sessionFeature.save();
-        layoutFeature.render();
-        break;
-      case "use-custom-template":
-        applyTemplate(state.project, "custom");
-        formsFeature.cfg().backendDefault = false;
-        state.appView = "config";
-        state.page = "rules";
-        sessionFeature.save();
-        layoutFeature.render();
-        break;
-      case "rules-page":
-        state.appView = "config";
-        state.page = "rules";
-        layoutFeature.render();
-        break;
       case "reset-template": {
         const template = selectedTemplate(state.project);
         if (!template) break;
         layoutFeature.modal(
           "恢复模板默认值",
-          "<p>将 <strong>" + esc(CLIENTS[state.project.client].name) +
-            "</strong> 恢复为「<strong>" + esc(template.name) +
+          "<p>将 <strong>" +
+            esc(CLIENTS[state.project.client].name) +
+            "</strong> 恢复为「<strong>" +
+            esc(template.name) +
             "</strong>」的默认配置。规则、DNS、策略组等修改会被替换；订阅、节点和其他客户端的配置会保留。</p>",
           formsFeature.button("取消", "close-modal") +
-            formsFeature.button("确认恢复", "confirm-reset-template", "primary", 'data-id="' + esc(template.id) + '"'),
+            formsFeature.button(
+              "确认恢复",
+              "confirm-reset-template",
+              "primary",
+              'data-id="' + esc(template.id) + '"',
+            ),
           "reset-template",
         );
         break;
@@ -121,23 +77,15 @@ export function createTemplatesActions({
           config: publicTemplate(c),
         });
         $("#modal").close();
-        state.templateTab = "custom";
-        state.appView = "settings";
-        state.page = "templates";
         sessionFeature.save();
         layoutFeature.render();
-        sessionFeature.toast("自定义模板已保存。");
+        sessionFeature.toast("已保存自定义模板「" + name + "」。");
         break;
       }
     }
   }
   return Object.fromEntries(
     [
-      "template-tab",
-      "use-template",
-      "confirm-template",
-      "use-custom-template",
-      "rules-page",
       "reset-template",
       "confirm-reset-template",
       "save-template",
