@@ -93,26 +93,35 @@ export function createMitmViews({
       const certificatePanel = () =>
         formsFeature.panel(
           "HTTPS 解密",
-          '<p class="section-note">只匹配上方主机名单。</p>' +
-            formsFeature.toggle(
-              "跳过服务端证书校验 · skip-server-cert-verify",
-              "mitm.skipCertVerify",
-              m.skipCertVerify,
-            ) +
-            (["loon", "shadowrocket"].includes(state.project.client)
-              ? formsFeature.toggle("启用 HTTP/2 解密 · h2", "mitm.h2", m.h2)
-              : "") +
-            formsFeature.field(
-              "PKCS#12 / p12 · Base64（可选）",
-              "mitm.p12",
-              m.p12,
-              { area: true, sensitive: true },
-            ) +
-            formsFeature.field("证书密码", "mitm.passphrase", m.passphrase, {
-              type: "password",
-              sensitive: true,
-            }) +
-            '<p class="sensitive">证书私钥不会写入本地自动保存。发布完整配置时会包含当前填入的证书。</p>',
+          m.enabled
+            ? formsFeature.toggle(
+                "跳过服务端证书校验 · skip-server-cert-verify",
+                "mitm.skipCertVerify",
+                m.skipCertVerify,
+              ) +
+              (["loon", "shadowrocket"].includes(state.project.client)
+                ? formsFeature.toggle("启用 HTTP/2 解密 · h2", "mitm.h2", m.h2)
+                : "") +
+              '<div class="fields">' +
+              formsFeature.field(
+                "PKCS#12 / p12 · Base64（可选）",
+                "mitm.p12",
+                m.p12,
+                {
+                  area: true,
+                  wide: true,
+                  sensitive: true,
+                  placeholder: "仅当前会话保留，发布完整配置会包含；只解密「主机名」标签页中的域名",
+                },
+              ) +
+              formsFeature.field("证书密码", "mitm.passphrase", m.passphrase, {
+                type: "password",
+                wide: true,
+                sensitive: true,
+                placeholder: "证书私钥密码（仅当前会话保留）",
+              }) +
+              "</div>"
+            : '<p class="section-note">已关闭 MITM HTTPS 解密；开启后可配置证书与解密选项。</p>',
           formsFeature.panelSwitch("启用 MITM", "mitm.enabled", m.enabled),
         );
       content =

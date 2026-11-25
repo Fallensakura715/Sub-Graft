@@ -32,9 +32,11 @@ export function createPreview({
     if (out)
       out.value = "正在生成 " + (mode === "full" ? "完整配置" : "模板") + "…";
     try {
+      const configPayload = clone(state.project.clients[key]);
+      if (!configPayload.templateId) configPayload.templateId = "custom";
       const result = await sessionFeature.api("/api/compile", {
         client: key,
-        config: clone(state.project.clients[key]),
+        config: configPayload,
         mode,
       });
       if (seq !== state.compileSeq || key !== state.project.client) return null;
@@ -85,9 +87,11 @@ export function createPreview({
     state.sectionPreviewResult = { errors: [], warnings: [], text: "" };
     state.sectionDraft = "";
     try {
+      const configPayload = clone(formsFeature.cfg());
+      if (!configPayload.templateId) configPayload.templateId = "custom";
       const result = await sessionFeature.api("/api/compile-section", {
         client,
-        config: clone(formsFeature.cfg()),
+        config: configPayload,
         section,
       });
       if (

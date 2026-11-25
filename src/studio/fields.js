@@ -37,6 +37,7 @@ export function createFields({
             ?.querySelector(".entry-name")
             ?.replaceChildren(formsFeature.fragmentDisplayName(entry));
         }
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
       } else if (el.dataset.editorScope === "rule") {
         const index = Number(el.dataset.ruleIndex);
@@ -48,10 +49,12 @@ export function createFields({
               formsFeature.ruleDisplayName(formsFeature.cfg().rules[index]),
             );
         }
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
       } else if (el.dataset.bind) {
         bindValue(el);
         entriesFeature.refreshRuleLabel(el);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
       }
       editorFeature.checkEditor(el, {
@@ -69,6 +72,7 @@ export function createFields({
       const summary = el.closest("details")?.querySelector(".entry-name");
       if (summary)
         summary.textContent = formsFeature.fragmentDisplayName(entry);
+      sessionFeature.markConfigCustom?.();
       sessionFeature.save();
       return;
     }
@@ -98,6 +102,7 @@ export function createFields({
     ) {
       bindValue(el);
       entriesFeature.refreshRuleLabel(el);
+      sessionFeature.markConfigCustom?.();
       sessionFeature.save();
     }
     if (el.dataset.projectBind) {
@@ -109,12 +114,20 @@ export function createFields({
   function bindValue(el) {
     let value =
       el.type === "checkbox"
-        ? el.checked
+        ? el.hasAttribute?.("data-invert")
+          ? !el.checked
+          : el.checked
         : el.type === "number"
           ? el.value === ""
             ? ""
             : Number(el.value)
           : el.value;
+    if (
+      el.dataset?.omitValue !== undefined &&
+      String(value) === el.dataset.omitValue
+    ) {
+      value = "";
+    }
     let p = el.dataset.bind;
     const target = p.startsWith("@") ? state.project : formsFeature.cfg();
     if (p.startsWith("@")) p = p.slice(1);
@@ -163,6 +176,7 @@ export function createFields({
         "entry-disabled",
         !el.checked,
       );
+      sessionFeature.markConfigCustom?.();
       sessionFeature.save();
       return;
     }
@@ -206,6 +220,7 @@ export function createFields({
                 ?.querySelector(".resolver-count")
             : null);
         if (counter) counter.textContent = String(values.length);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
       } else if (!isPending && index < values.length) {
         el.value = values[index];
@@ -240,6 +255,7 @@ export function createFields({
         updateTextRow(el, "mitm.hostnames", index, oldValue, value);
         const hostPreview = el.closest(".entry-card")?.querySelector(".entry-preview");
         if (hostPreview) hostPreview.textContent = "MITM 主机名";
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
       } else if (!isPending && index < hosts.length) {
         el.value = hosts[index];
@@ -250,17 +266,17 @@ export function createFields({
       return;
     }
     if (el.id === "client-select" || el.id === "mobile-client-select") {
+      if (state.previewEditMode) {
+        sessionFeature.toast("请先保存或取消完整配置编辑。");
+        layoutFeature.render();
+        return;
+      }
       state.project.client = el.value;
       state.sectionEditMode = false;
       state.committedPreview = undefined;
       state.page = availableNavItems(state.project).some(([id]) => id === state.page)
         ? state.page
         : "general";
-      if (state.appView === "config" && !formsFeature.cfg().templateId) {
-        formsFeature.cfg().templateId = "custom";
-        formsFeature.cfg().templateName = "自定义配置";
-        formsFeature.cfg().backendDefault = false;
-      }
       state.repoError = "";
       state.compileResult = null;
       state.previewDraft = "";
@@ -290,6 +306,7 @@ export function createFields({
           "entry-disabled",
           !el.checked,
         );
+      sessionFeature.markConfigCustom?.();
       sessionFeature.save();
       if (el.hasAttribute("data-rerender")) layoutFeature.render();
       return;

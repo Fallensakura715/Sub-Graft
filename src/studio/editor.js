@@ -155,6 +155,7 @@ export function createEditorTools({
       ?.querySelector("[data-editor-gutter]");
     if (!gutter) return;
     const count = editor.value.split(/\r?\n/).length;
+    gutter.dataset.digits = String(Math.min(6, Math.max(2, String(count).length)));
     const errorLines = new Set(
       (editor.editorDiagnostics || [])
         .filter((item) => item.line)

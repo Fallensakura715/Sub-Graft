@@ -19,10 +19,38 @@ function bindAnimatedDetails(details, bodySelector, collapsingClass, onToggle, o
     const expanded = !currentlyExpanded;
     onToggle?.(expanded);
 
-    const from = details.getBoundingClientRect().height;
+    const wasVisible = details.open;
+    const liveRect = wasVisible ? body.getBoundingClientRect() : null;
+    const liveCs = wasVisible ? getComputedStyle(body) : null;
+    const fromState = wasVisible
+      ? {
+          height: `${liveRect.height}px`,
+          paddingTop: liveCs.paddingTop,
+          paddingBottom: liveCs.paddingBottom,
+          borderTopWidth: liveCs.borderTopWidth,
+          opacity: Number(liveCs.opacity) || 1,
+          overflow: "hidden",
+        }
+      : {
+          height: "0px",
+          paddingTop: "0px",
+          paddingBottom: "0px",
+          borderTopWidth: "0px",
+          opacity: 0,
+          overflow: "hidden",
+        };
+
     motion?.cancel();
     details.classList.toggle(collapsingClass, !expanded);
     body.inert = !expanded;
+
+    const finish = () => {
+      motion = null;
+      details.open = expanded;
+      details.classList.remove(collapsingClass);
+      if (details.isConnected) onSettled?.(expanded);
+    };
+
     if (expanded) {
       details.open = true;
       for (const group of details.querySelectorAll(".choice-group[data-choice-key]")) {
@@ -33,34 +61,47 @@ function bindAnimatedDetails(details, bodySelector, collapsingClass, onToggle, o
         }
       }
     }
-    const to = expanded
-      ? details.getBoundingClientRect().height
-      : summary.getBoundingClientRect().height;
-    const finish = () => {
-      details.open = expanded;
-      details.classList.remove(collapsingClass);
-      if (details.isConnected) onSettled?.(expanded);
-    };
-    if (reducedMotion() || Math.abs(to - from) < 1) {
+
+    if (reducedMotion()) {
       finish();
       return;
     }
+
+    let toState;
     if (expanded) {
-      body.animate(
-        [
-          { opacity: 0, transform: "translateY(-4px)" },
-          { opacity: 1, transform: "none" },
-        ],
-        { duration: 190, easing: "cubic-bezier(.22,1,.36,1)" },
-      );
+      const targetCs = getComputedStyle(body);
+      const targetH = body.getBoundingClientRect().height;
+      if (Math.abs(targetH - parseFloat(fromState.height)) < 1) {
+        finish();
+        return;
+      }
+      toState = {
+        height: `${targetH}px`,
+        paddingTop: targetCs.paddingTop,
+        paddingBottom: targetCs.paddingBottom,
+        borderTopWidth: targetCs.borderTopWidth,
+        opacity: 1,
+        overflow: "hidden",
+      };
+    } else {
+      if (parseFloat(fromState.height) < 1) {
+        finish();
+        return;
+      }
+      toState = {
+        height: "0px",
+        paddingTop: "0px",
+        paddingBottom: "0px",
+        borderTopWidth: "0px",
+        opacity: 0,
+        overflow: "hidden",
+      };
     }
-    motion = details.animate(
-      [
-        { height: `${from}px`, overflow: "hidden" },
-        { height: `${to}px`, overflow: "hidden" },
-      ],
-      { duration: 200, easing: "cubic-bezier(.22,1,.36,1)" },
-    );
+
+    motion = body.animate([fromState, toState], {
+      duration: 210,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    });
     motion.onfinish = finish;
   });
 }
@@ -174,33 +215,81 @@ export function syncSlidingIndicators(root, indicatorRects, { animate = true } =
 
 function visibleRows(root) {
   const rows = new Map();
-  const clip = root.getBoundingClientRect();
+  const rootClip = root.getBoundingClientRect();
   for (const element of root.querySelectorAll(selector)) {
     const key = element.dataset.motionKey || element.firstElementChild?.dataset.entryKey;
     if (!key) continue;
     const rect = element.getBoundingClientRect();
-    if (!rect.height || !rect.width || rect.bottom <= clip.top || rect.top >= clip.bottom) continue;
-    const list = element.closest(".source-list");
-    if (
-      list &&
-      (rect.bottom <= list.getBoundingClientRect().top ||
-        rect.top >= list.getBoundingClientRect().bottom)
-    )
+    if (!rect.height || !rect.width || rect.bottom <= rootClip.top || rect.top >= rootClip.bottom)
       continue;
+    const list = element.closest(".source-list");
+    const listClip = list?.getBoundingClientRect();
+    if (listClip && (rect.bottom <= listClip.top || rect.top >= listClip.bottom)) continue;
     let occurrence = 0;
     while (rows.has(key + "/" + occurrence)) occurrence++;
-    rows.set(key + "/" + occurrence, { element, rect });
+    rows.set(key + "/" + occurrence, {
+      element,
+      rect,
+      clip: listClip || rootClip,
+    });
   }
   return rows;
 }
 
+function cloneWithLiveValues(element) {
+  const ghost = element.cloneNode(true);
+  const srcInputs = element.querySelectorAll("input, textarea, select");
+  const dstInputs = ghost.querySelectorAll("input, textarea, select");
+  srcInputs.forEach((src, idx) => {
+    const dst = dstInputs[idx];
+    if (!dst) return;
+    if (src instanceof HTMLInputElement && (src.type === "checkbox" || src.type === "radio")) {
+      dst.checked = src.checked;
+    } else if ("value" in dst) {
+      dst.value = src.value;
+    }
+  });
+  ghost.querySelectorAll("[id], [popover]").forEach((node) => {
+    node.removeAttribute("id");
+    if (node.hasAttribute("popover")) node.remove();
+  });
+  ghost.removeAttribute("id");
+  ghost.removeAttribute("data-motion-key");
+  ghost.inert = true;
+  ghost.setAttribute("aria-hidden", "true");
+  return ghost;
+}
+
 export function captureEntryMotion(root) {
   if (!root || reducedMotion()) return null;
-  return { route: root.dataset.route, key: viewKey(root), rows: visibleRows(root) };
+  const appView = root.closest(".desktop-stage")?.dataset.view || "";
+  return {
+    route: root.dataset.route,
+    appView,
+    key: viewKey(root),
+    rows: visibleRows(root),
+  };
 }
 
 export function playEntryMotion(root, previous) {
   if (!root || !previous || reducedMotion()) return;
+  const nextAppView = root.closest(".desktop-stage")?.dataset.view || "";
+  if (previous.appView !== nextAppView && nextAppView === "config") {
+    const sidebar = root.closest(".config-shell")?.querySelector(":scope > .sidebar");
+    if (sidebar) {
+      const mobile = matchMedia("(max-width: 760px)").matches;
+      sidebar.animate(
+        [
+          {
+            opacity: 0,
+            transform: mobile ? "translate3d(0, 14px, 0)" : "translate3d(-16px, 0, 0)",
+          },
+          { opacity: 1, transform: "translate3d(0, 0, 0)" },
+        ],
+        { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+    }
+  }
   if (previous.route !== root.dataset.route) {
     root.animate(
       [
@@ -228,39 +317,67 @@ export function playEntryMotion(root, previous) {
   const removed = [...previous.rows].filter(([key]) => !rows.has(key));
   const added = [...rows].filter(([key]) => !previous.rows.has(key));
   if (!removed.length && !added.length) return;
-  const timing = { duration: 180, easing: "cubic-bezier(.22,1,.36,1)" };
+  const timing = { duration: 220, easing: "cubic-bezier(.22,1,.36,1)" };
   for (const [, { element }] of added)
-    element.animate([{ opacity: 0, translate: "0 -6px" }, { opacity: 1, translate: "0 0" }], timing);
+    element.animate(
+      [
+        { opacity: 0, transform: "translate3d(0, -6px, 0)" },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ],
+      timing,
+    );
   for (const [key, { element, rect }] of rows) {
     const old = previous.rows.get(key)?.rect;
     if (old && Math.abs(old.top - rect.top) > 1)
-      element.animate([{ translate: `0 ${old.top - rect.top}px` }, { translate: "0 0" }], timing);
+      element.animate(
+        [
+          { transform: `translate3d(0, ${(old.top - rect.top).toFixed(2)}px, 0)` },
+          { transform: "translate3d(0, 0, 0)" },
+        ],
+        timing,
+      );
   }
-  for (const [, { element, rect }] of removed) {
-    const ghost = element.cloneNode(true);
-    ghost.querySelectorAll("[id], [popover]").forEach((node) => {
-      node.removeAttribute("id");
-      if (node.hasAttribute("popover")) node.remove();
+  for (const [, { element, rect, clip }] of removed) {
+    const layer = document.createElement("div");
+    layer.className = "entry-leave-layer";
+    Object.assign(layer.style, {
+      top: `${clip.top}px`,
+      left: `${clip.left}px`,
+      width: `${clip.width}px`,
+      height: `${clip.height}px`,
     });
-    ghost.removeAttribute("id");
-    ghost.removeAttribute("data-motion-key");
-    ghost.inert = true;
-    ghost.setAttribute("aria-hidden", "true");
+    const ghost = cloneWithLiveValues(element);
     ghost.classList.add("entry-leaving");
     Object.assign(ghost.style, {
-      top: `${rect.top}px`,
-      left: `${rect.left}px`,
+      top: `${rect.top - clip.top}px`,
+      left: `${rect.left - clip.left}px`,
       width: `${rect.width}px`,
       height: `${rect.height}px`,
     });
-    document.body.append(ghost);
-    const animation = ghost.animate(
-      [{ opacity: 0.75 }, { opacity: 0, translate: "0 -6px" }],
-      timing,
-    );
+    layer.append(ghost);
+    document.body.append(layer);
+    const isExpanded = rect.height > 72;
+    const keyframes = isExpanded
+      ? [
+          {
+            opacity: 1,
+            clipPath: "inset(0 0 0% 0 round 8px)",
+            transform: "translate3d(0, 0, 0) scale(1)",
+          },
+          {
+            opacity: 0,
+            clipPath: "inset(0 0 100% 0 round 8px)",
+            transform: "translate3d(0, -4px, 0) scale(0.988)",
+          },
+        ]
+      : [
+          { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+          { opacity: 0, transform: "translate3d(0, -6px, 0) scale(0.97)" },
+        ];
+    const animation = ghost.animate(keyframes, timing);
     animation.finished.then(
-      () => ghost.remove(),
-      () => ghost.remove(),
+      () => layer.remove(),
+      () => layer.remove(),
     );
   }
 }

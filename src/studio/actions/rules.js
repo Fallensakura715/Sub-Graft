@@ -36,7 +36,9 @@ export function createRulesActions({
       }
       case "delete-rule":
         state.renamingRuleIds.delete(el.dataset.id);
+        state.expandedEntries.delete(state.project.client + ":rules:" + el.dataset.id);
         c.rules = c.rules.filter((r) => r.id !== el.dataset.id);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;

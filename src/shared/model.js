@@ -477,7 +477,7 @@ export function defaultClient(id) {
     },
     nodes: [],
     nodeWarnings: [],
-    dnsTab: "servers",
+    dnsTab: "general",
     mitmTab: "rewrite",
   };
   if (id === "xray")

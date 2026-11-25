@@ -296,7 +296,7 @@ export function createNetworkViews({
           default: true,
         }) +
         formsFeature.field("绑定出站 · proxy（可选）", p + "proxy", item.proxy, {
-          options: [["", "走默认分流规则"], ...formsFeature.policies()],
+          options: [["", "走分流规则"], ...formsFeature.policies()],
           dropdown: true,
         }) +
         (item.type === "tunnel"
@@ -1030,26 +1030,30 @@ export function createNetworkViews({
               formsFeature.field("监听地址", "panel.listen", p.listen, {
                 default: true,
               }) +
-              '<div class="field"><span>访问 Token / secret</span><div class="inline-input"><input type="password" data-bind="panel.secret" value="' +
+              '<div class="field"><span>' +
+              formsFeature.formatLabel("访问 Token · secret") +
+              '</span><div class="inline-input"><input type="password" data-bind="panel.secret" value="' +
               esc(p.secret) +
-              '" autocomplete="off" aria-label="面板 Token">' +
+              '" placeholder="仅当前会话保留，完整配置会包含" autocomplete="off" aria-label="面板 Token">' +
               formsFeature.button("生成", "generate-token", "soft-primary token-gen-button") +
-              "</div><small>不会写入浏览器持久存储；完整配置会包含。</small></div>" +
+              "</div></div>" +
               formsFeature.field("面板目录 · external-ui", "panel.ui", p.ui, {
                 default: true,
               }) +
               formsFeature.field("面板下载地址（可选）", "panel.url", p.url, {
-                help: "填写你信任的面板压缩包地址。",
+                placeholder: "填写你信任的面板压缩包地址",
               }) +
               (sg
                 ? formsFeature.field(
                     "面板下载出站 · external_ui_download_detour",
                     "panel.downloadDetour",
-                    p.downloadDetour,
+                    p.downloadDetour === "DIRECT" ? "" : p.downloadDetour || "",
                     {
                       options: [
-                        ["", "默认"],
-                        ...formsFeature.policies().filter((x) => x !== "REJECT"),
+                        ["", "DIRECT"],
+                        ...formsFeature
+                          .policies()
+                          .filter((x) => !["REJECT", "DIRECT"].includes(x)),
                       ],
                       dropdown: true,
                     },
@@ -1060,12 +1064,12 @@ export function createNetworkViews({
                     p.defaultMode || "",
                     {
                       options: [
-                        ["", "默认"],
                         ["rule", "rule"],
                         ["global", "global"],
                         ["direct", "direct"],
                       ],
                       inline: true,
+                      omitValue: "rule",
                     },
                   )
                 : formsFeature.field(

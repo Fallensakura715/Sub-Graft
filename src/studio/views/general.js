@@ -261,7 +261,7 @@ export function createGeneralViews({
                 g.globalClientFingerprint || "",
                 {
                   options: [
-                    ["", "默认（不指定）"],
+                    ["none", "none"],
                     ["chrome", "chrome"],
                     ["firefox", "firefox"],
                     ["safari", "safari"],
@@ -271,9 +271,9 @@ export function createGeneralViews({
                     ["360", "360"],
                     ["qq", "qq"],
                     ["random", "random"],
-                    ["none", "none"],
                   ],
                   dropdown: true,
+                  omitValue: "none",
                 },
               ) +
               formsFeature.field("全局 User-Agent", "general.globalUa", g.globalUa, {
@@ -390,13 +390,12 @@ export function createGeneralViews({
             "general.certStore",
             g.certStore || "",
             [
-              ["", "默认"],
               ["system", "system"],
               ["mozilla", "mozilla"],
               ["chrome", "chrome"],
               ["none", "none"],
             ],
-            { label: "证书来源 · store" },
+            { label: "证书来源 · store", omitValue: "system" },
           ),
         ) +
         formsFeature.panel(
@@ -413,20 +412,27 @@ export function createGeneralViews({
               formsFeature.field("同步间隔 · interval", "general.ntpInterval", g.ntpInterval, {
                 placeholder: "30m",
               }) +
-              formsFeature.field("出站 · detour", "general.ntpDetour", g.ntpDetour, {
-                options: [
-                  ["", "默认"],
-                  ...formsFeature.policies().filter((x) => x !== "REJECT"),
-                ],
-                dropdown: true,
-              }) +
+              formsFeature.field(
+                "出站 · detour",
+                "general.ntpDetour",
+                g.ntpDetour === "DIRECT" ? "" : g.ntpDetour || "",
+                {
+                  options: [
+                    ["", "DIRECT"],
+                    ...formsFeature
+                      .policies()
+                      .filter((x) => !["REJECT", "DIRECT"].includes(x)),
+                  ],
+                  dropdown: true,
+                },
+              ) +
               formsFeature.field(
                 "域名解析器 · domain_resolver",
                 "general.ntpDomainResolver",
                 g.ntpDomainResolver,
                 {
                   options: [
-                    ["", "使用路由默认"],
+                    ["", "跟随路由默认"],
                     ...(c.dns?.servers || [])
                       .filter((s) => s.type !== "fakeip")
                       .map((s) => s.tag),
@@ -713,11 +719,11 @@ export function createGeneralViews({
               g.udpPolicyNotSupportedBehavior || "",
               {
                 options: [
-                  ["", "默认"],
-                  ["DIRECT", "DIRECT"],
                   ["REJECT", "REJECT"],
+                  ["DIRECT", "DIRECT"],
                 ],
                 inline: true,
+                omitValue: "REJECT",
               },
             ) +
             formsFeature.field("UDP 回退策略 · fallback_udp_policy", "general.fallbackUdpPolicy", g.fallbackUdpPolicy) +

@@ -265,13 +265,40 @@ export function createRuleViews({
       });
     });
     const insertAt = formsFeature.addPosition("rules", cards.length, 0);
+    const ruleMenuId = "add-options-rules";
     const cardsWithInsert =
       cards.slice(0, insertAt).join("") +
-      '<div class="insert-slot entry-add-control" data-rule-add-slot="' +
+      '<div class="insert-slot entry-add-control has-add-options" data-rule-add-slot="' +
       insertAt +
       '"><button type="button" class="entry-add-row" data-insert-rule-button aria-label="在此添加规则">' +
       icon("plus") +
-      "<span>在此添加</span></button></div>" +
+      "<span>在此添加</span></button>" +
+      '<button type="button" class="entry-add-options dropdown-trigger" data-dropdown="' +
+      ruleMenuId +
+      '" aria-haspopup="menu" aria-expanded="false" aria-label="自定义或导入规则片段" title="自定义或导入规则片段">' +
+      icon("code") +
+      "<span>片段</span>" +
+      icon("chevron") +
+      '</button><div id="' +
+      ruleMenuId +
+      '" class="popover studio-dropdown" popover="auto" role="menu">' +
+      formsFeature.button(
+        icon("code") + "<span>自定义规则片段</span>",
+        "add-rule",
+        "menu-option",
+        'role="menuitem" data-entry-type="custom" data-extension-key="rules" data-insert-index="' +
+          insertAt +
+          '"',
+      ) +
+      formsFeature.button(
+        icon("upload") + "<span>从文件导入片段…</span>",
+        "add-rule",
+        "menu-option",
+        'role="menuitem" data-entry-type="import" data-extension-key="rules" data-insert-index="' +
+          insertAt +
+          '"',
+      ) +
+      "</div></div>" +
       cards.slice(insertAt).join("");
     const ruleOptions =
       '<div class="rule-settings-row">' +
@@ -343,12 +370,12 @@ export function createRuleViews({
                 rt.defaultNetworkStrategy || "",
                 {
                   options: [
-                    ["", "默认"],
                     ["default", "default"],
                     ["fallback", "fallback"],
                     ["hybrid", "hybrid"],
                   ],
                   inline: true,
+                  omitValue: "default",
                 },
               ) +
               "</div>" +

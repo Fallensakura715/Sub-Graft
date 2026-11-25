@@ -78,15 +78,21 @@ export function createNetworkActions({
         $("#modal").close();
         c.inbounds.splice(insertAt, 0, item);
         state.expandedEntries.add(formsFeature.entryKey("inbounds", item.id));
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
       }
-      case "delete-inbound":
+      case "delete-inbound": {
+        const removed = c.inbounds?.[i];
+        if (removed)
+          state.expandedEntries.delete(formsFeature.entryKey("inbounds", removed.id ?? i));
         c.inbounds?.splice(i, 1);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
       case "open-add-listener": {
         const index = formsFeature.requestedAddIndex(
           el,
@@ -138,15 +144,21 @@ export function createNetworkActions({
         $("#modal").close();
         c.listeners.splice(insertAt, 0, item);
         state.expandedEntries.add(formsFeature.entryKey("listeners", item.id));
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
       }
-      case "delete-listener":
+      case "delete-listener": {
+        const removed = c.listeners?.[i];
+        if (removed)
+          state.expandedEntries.delete(formsFeature.entryKey("listeners", removed.id ?? i));
         c.listeners?.splice(i, 1);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
       case "open-add-xray-inbound": {
         const index = formsFeature.requestedAddIndex(
           el,
@@ -205,15 +217,21 @@ export function createNetworkActions({
         $("#modal").close();
         c.extraInbounds.splice(insertAt, 0, item);
         state.expandedEntries.add(formsFeature.entryKey("extraInbounds", item.id));
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
       }
-      case "delete-xray-inbound":
+      case "delete-xray-inbound": {
+        const removed = c.extraInbounds?.[i];
+        if (removed)
+          state.expandedEntries.delete(formsFeature.entryKey("extraInbounds", removed.id ?? i));
         c.extraInbounds?.splice(i, 1);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
       case "add-mitm-host":
         state.pendingMitmHost = true;
         state.pendingMitmHostIndex = formsFeature.requestedAddIndex(
@@ -242,6 +260,7 @@ export function createNetworkActions({
             state.pendingMitmHostIndex--;
         }
         c.mitm.hostname = hosts.filter(Boolean).join("\n");
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
@@ -251,6 +270,7 @@ export function createNetworkActions({
           crypto.getRandomValues(new Uint8Array(24)),
           (x) => x.toString(16).padStart(2, "0"),
         ).join("");
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         sessionFeature.toast("已生成随机 Token，仅保留在当前会话。");

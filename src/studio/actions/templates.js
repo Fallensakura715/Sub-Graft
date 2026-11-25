@@ -70,16 +70,20 @@ export function createTemplatesActions({
       case "save-template-confirm": {
         const name = $("#template-name").value.trim();
         if (!name) throw Error("请填写模板名称");
+        const id = uid();
         state.project.customTemplates.push({
-          id: uid(),
+          id,
           client: state.project.client,
           name,
           config: publicTemplate(c),
         });
+        c.templateId = id;
+        c.templateName = name;
+        c.backendDefault = false;
         $("#modal").close();
         sessionFeature.save();
         layoutFeature.render();
-        sessionFeature.toast("已保存自定义模板「" + name + "」。");
+        sessionFeature.toast("已保存并切换至模板「" + name + "」。");
         break;
       }
     }

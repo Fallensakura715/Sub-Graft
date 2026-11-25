@@ -143,28 +143,43 @@ export function createPreviewActions({
         sessionFeature.toast("已取消本次修改。");
         break;
       case "save-section-edit": {
-        const editor = $("#config-section-preview"),
-          result = await sessionFeature.api("/api/validate-editor", {
-            client: state.project.client,
-            scope: "section-preview",
-            section: state.previewSection,
-            text: editor?.value ?? state.sectionDraft,
-          });
-        if (result.errors.length) {
+        const editor = $("#config-section-preview");
+        const nextText = editor?.value ?? state.sectionDraft;
+        const result = await sessionFeature.api("/api/apply-section", {
+          client: state.project.client,
+          section: state.previewSection,
+          text: nextText,
+          config: clone(formsFeature.cfg()),
+        });
+        if (result.errors?.length) {
           editorFeature.focusEditorError(editor, result.errors);
           break;
         }
-        state.sectionDraft = editor?.value ?? state.sectionDraft;
+        state.sectionDraft = nextText;
         state.sectionBaseline = state.sectionDraft;
-        (formsFeature.cfg().sectionOverrides ??= {})[state.previewSection] =
-          state.sectionDraft;
+        const current = formsFeature.cfg();
+        if (result.config && typeof result.config === "object") {
+          Object.assign(current, result.config);
+        }
+        if (result.exactMatch) {
+          if (current.sectionOverrides)
+            delete current.sectionOverrides[state.previewSection];
+        } else {
+          (current.sectionOverrides ??= {})[state.previewSection] =
+            state.sectionDraft;
+        }
+        sessionFeature.markConfigCustom?.();
         state.sectionEditMode = false;
         state.previewEdited = false;
         state.compileResult = null;
         sessionFeature.save();
         $("#modal").close();
         layoutFeature.render();
-        sessionFeature.toast("本部分配置修改已保存。");
+        sessionFeature.toast(
+          result.exactMatch
+            ? "本部分配置已同步到表单并保存。"
+            : "本部分配置已同步保存（已保留额外自定义字段）。",
+        );
         break;
       }
       case "copy-section":

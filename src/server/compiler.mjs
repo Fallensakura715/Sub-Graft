@@ -74,7 +74,7 @@ export function validateConfigText(client, text) {
   }
 }
 const fullConfigSections = new Set(["templates", "subscriptions", "settings", "preview"]);
-function parseConfigSection(client, section, text) {
+export function parseConfigSection(client, section, text) {
   const errors = validateConfigText(client, text).errors;
   if (errors.length) throw Error(errors[0]);
   const parsed = client === "mihomo" ? YAML.parse(text) : isObjectConfig(client) ? JSON.parse(text) : parseIni(text);

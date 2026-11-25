@@ -4,6 +4,12 @@ import { reorder } from "../shared/model.js";
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const SMOOTH_EASE = "cubic-bezier(0.2, 0.9, 0.2, 1)";
 
+const softClamp = (val, freeRange, damp = 0.24, hardMax = 110) => {
+  const abs = Math.abs(val);
+  if (abs <= freeRange) return val;
+  return Math.sign(val) * Math.min(hardMax, freeRange + (abs - freeRange) * damp);
+};
+
 export function createDrag({
   forms: formsFeature,
   mitmViews: mitmViewsFeature,
@@ -101,14 +107,12 @@ export function createDrag({
     const swapInto = (drag, reference) => {
       const parent = drag.parent;
       const siblings = [...parent.children].filter((node) => node !== drag.card);
-      // Capture each sibling's exact live visual top (including any in-flight animation).
       const beforeTops = new Map(
         siblings.map((node) => [node, node.getBoundingClientRect().top]),
       );
       parent.insertBefore(drag.card, reference);
       if (reducedMotion()) return;
       for (const node of siblings) {
-        // Cancel previous animation before measuring true layout target top so mid-flight redirects never snap.
         siblingAnims.get(node)?.cancel();
         siblingAnims.delete(node);
         const afterTop = node.getBoundingClientRect().top;
@@ -119,7 +123,7 @@ export function createDrag({
             { transform: `translate3d(0, ${delta.toFixed(2)}px, 0)` },
             { transform: "translate3d(0, 0, 0)" },
           ],
-          { duration: 250, easing: SMOOTH_EASE },
+          { duration: 240, easing: SMOOTH_EASE },
         );
         siblingAnims.set(node, anim);
         const clear = () => {
@@ -133,7 +137,7 @@ export function createDrag({
       if (!drag?.started || !drag.card.isConnected) return;
       const scrollTop = drag.scrollEl ? drag.scrollEl.scrollTop : window.scrollY;
       const contentDeltaY =
-        drag.lastY - drag.startY + (scrollTop - drag.startScrollTop);
+        drag.lastY - drag.originY + (scrollTop - drag.startScrollTop);
       const rawTop = drag.startOffsetTop + contentDeltaY;
       const cardHeight = drag.cardHeight;
 
@@ -147,9 +151,9 @@ export function createDrag({
         const minTop = first.offsetTop;
         const maxTop = last.offsetTop + last.offsetHeight - cardHeight;
         if (desiredTop < minTop)
-          desiredTop = minTop - (minTop - desiredTop) * 0.2;
+          desiredTop = minTop - (minTop - desiredTop) * 0.25;
         else if (desiredTop > maxTop)
-          desiredTop = maxTop + (desiredTop - maxTop) * 0.2;
+          desiredTop = maxTop + (desiredTop - maxTop) * 0.25;
       }
       const desiredBottom = desiredTop + cardHeight;
 
@@ -158,6 +162,7 @@ export function createDrag({
         const prev = drag.card.previousElementSibling;
         if (
           canSwapWith(drag, prev) &&
+          desiredTop < drag.card.offsetTop &&
           desiredTop < prev.offsetTop + prev.offsetHeight * 0.46
         ) {
           swapInto(drag, prev);
@@ -166,6 +171,7 @@ export function createDrag({
         const next = drag.card.nextElementSibling;
         if (
           canSwapWith(drag, next) &&
+          desiredTop > drag.card.offsetTop &&
           desiredBottom > next.offsetTop + next.offsetHeight * 0.54
         ) {
           swapInto(drag, next.nextElementSibling);
@@ -174,15 +180,17 @@ export function createDrag({
         break;
       }
 
+      const offsetX = softClamp(drag.lastX - drag.originX, 56, 0.22, 110);
       const offsetY = desiredTop - drag.card.offsetTop;
       const liftT = reducedMotion()
         ? 1
-        : Math.min(1, (now - drag.startedAt) / 145);
+        : Math.min(1, (now - drag.startedAt) / 140);
       const easedLift = 1 - Math.pow(1 - liftT, 3);
       const scale = reducedMotion() ? 1 : 1 + 0.015 * easedLift;
+      drag.currentOffsetX = offsetX;
       drag.currentOffsetY = offsetY;
       drag.currentScale = scale;
-      drag.card.style.transform = `translate3d(0, ${offsetY.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+      drag.card.style.transform = `translate3d(${offsetX.toFixed(2)}px, ${offsetY.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
     };
 
     const tick = (now) => {
@@ -224,7 +232,7 @@ export function createDrag({
       if (
         event.button !== 0 ||
         event.target.closest(
-          "input, textarea, select, .entry-controls, .entry-editor",
+          "input, textarea, select, .entry-controls, .entry-editor, .entry-add-options",
         )
       )
         return;
@@ -264,10 +272,14 @@ export function createDrag({
               : Number(card.dataset.sortIndex),
         startX: event.clientX,
         startY: event.clientY,
+        originX: event.clientX,
+        originY: event.clientY,
+        lastX: event.clientX,
         lastY: event.clientY,
         pointer: event.pointerId,
         started: false,
         startedAt: 0,
+        currentOffsetX: 0,
         currentOffsetY: 0,
         currentScale: 1,
         rafId: 0,
@@ -286,12 +298,15 @@ export function createDrag({
       if (!active.started) {
         active.started = true;
         active.startedAt = performance.now();
+        active.originX = event.clientX;
+        active.originY = event.clientY;
         active.parent = active.card.parentElement;
         active.originalNextSibling = active.card.nextElementSibling;
         active.scrollEl = active.card.closest(".scroll-main");
         active.startScrollTop = active.scrollEl
           ? active.scrollEl.scrollTop
           : window.scrollY;
+        active.scrollEl?.classList.add("is-drag-active");
         active.parent.classList.add("is-drag-sorting");
         active.startOffsetTop = active.card.offsetTop;
         active.cardHeight = active.card.offsetHeight;
@@ -301,7 +316,9 @@ export function createDrag({
         } catch {}
         active.rafId = requestAnimationFrame(tick);
       }
+      active.lastX = event.clientX;
       active.lastY = event.clientY;
+      updateDrag(active, performance.now());
     };
 
     const finish = (cancelled) => {
@@ -317,6 +334,7 @@ export function createDrag({
       }
       if (!drag.card.isConnected) {
         drag.parent?.classList.remove("is-drag-sorting");
+        drag.scrollEl?.classList.remove("is-drag-active");
         return;
       }
 
@@ -335,6 +353,7 @@ export function createDrag({
         drag.card.classList.remove("is-dragging");
         drag.card.style.transform = "";
         drag.parent?.classList.remove("is-drag-sorting");
+        drag.scrollEl?.classList.remove("is-drag-active");
       };
 
       if (cancelled) {
@@ -404,14 +423,19 @@ export function createDrag({
                 : null;
               formsFeature.setDnsTextServerValues(path, items);
             }
+            sessionFeature.markConfigCustom?.();
             sessionFeature.save();
           }
         }
       }
 
+      const startX = drag.currentOffsetX || 0;
       const startY = drag.currentOffsetY || 0;
       const startScale = drag.currentScale || 1.015;
-      if (reducedMotion() || (Math.abs(startY) < 0.5 && Math.abs(startScale - 1) < 0.002)) {
+      if (
+        reducedMotion() ||
+        (Math.abs(startX) < 0.5 && Math.abs(startY) < 0.5 && Math.abs(startScale - 1) < 0.002)
+      ) {
         cleanup();
         layoutFeature.render();
         return;
@@ -422,7 +446,7 @@ export function createDrag({
       const settle = drag.card.animate(
         [
           {
-            transform: `translate3d(0, ${startY.toFixed(2)}px, 0) scale(${startScale.toFixed(4)})`,
+            transform: `translate3d(${startX.toFixed(2)}px, ${startY.toFixed(2)}px, 0) scale(${startScale.toFixed(4)})`,
             boxShadow: fromShadow,
           },
           {

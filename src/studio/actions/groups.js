@@ -21,15 +21,21 @@ export function createGroupsActions({
         };
         c.groups.splice(groupIndex, 0, group);
         state.expandedEntries.add(formsFeature.entryKey("groups", group.id));
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
       }
-      case "delete-group":
+      case "delete-group": {
+        const removed = c.groups[i];
+        if (removed)
+          state.expandedEntries.delete(formsFeature.entryKey("groups", removed.id ?? i));
         c.groups.splice(i, 1);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
       case "add-balancer": {
         c.balancers ??= [];
         const index = formsFeature.requestedAddIndex(el, c.balancers.length, 0);
@@ -42,17 +48,24 @@ export function createGroupsActions({
         };
         c.balancers.splice(index, 0, balancer);
         state.expandedEntries.add(formsFeature.entryKey("balancers", balancer.id));
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
       }
-      case "delete-balancer":
+      case "delete-balancer": {
+        const removed = c.balancers?.[i];
+        if (removed)
+          state.expandedEntries.delete(formsFeature.entryKey("balancers", removed.id ?? i));
         c.balancers?.splice(i, 1);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
       case "delete-xray-node":
         c.nodes?.splice(i, 1);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;

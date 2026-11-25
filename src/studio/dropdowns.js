@@ -1,4 +1,4 @@
-import { icon } from "./helpers.js";
+import { icon, clientIcon } from "./helpers.js";
 
 const reposition = new WeakMap();
 const closeTimers = new WeakMap();
@@ -48,10 +48,12 @@ function selectFingerprint(select) {
   );
 }
 
-function populateSelectMenu(select, proxy, menu, valueSpan, label) {
+function populateSelectMenu(select, proxy, menu, valueSpan, label, logoWrap = null) {
   proxy.disabled = select.disabled;
-  const selectedLabel = select.selectedOptions[0]?.label || "";
+  const selectedOpt = select.selectedOptions[0];
+  const selectedLabel = selectedOpt?.label || "";
   valueSpan.textContent = selectedLabel;
+  if (logoWrap && selectedOpt) logoWrap.innerHTML = clientIcon(selectedOpt.value);
   if (label) proxy.setAttribute("aria-label", `${label}：${selectedLabel}`);
   menu.replaceChildren();
   for (const [index, option] of [...select.options].entries()) {
@@ -64,6 +66,7 @@ function populateSelectMenu(select, proxy, menu, valueSpan, label) {
       (option.parentElement.tagName === "OPTGROUP" && option.parentElement.disabled);
     item.setAttribute("role", "option");
     item.setAttribute("aria-selected", String(option.selected));
+    if (logoWrap) item.insertAdjacentHTML("beforeend", clientIcon(option.value));
     text.textContent = option.label;
     item.append(text);
     if (option.selected) item.insertAdjacentHTML("beforeend", icon("check"));
@@ -71,10 +74,11 @@ function populateSelectMenu(select, proxy, menu, valueSpan, label) {
       if (select.selectedIndex === index) return;
       select.selectedIndex = index;
       valueSpan.textContent = option.label;
+      if (logoWrap) logoWrap.innerHTML = clientIcon(option.value);
       if (label) proxy.setAttribute("aria-label", `${label}：${option.label}`);
       for (const row of menu.querySelectorAll("[role=option]")) {
         row.setAttribute("aria-selected", String(row === item));
-        row.querySelector("svg")?.remove();
+        row.querySelector(":scope > svg.icon")?.remove();
       }
       item.insertAdjacentHTML("beforeend", icon("check"));
       select.dataset.enhanced = selectFingerprint(select);
@@ -91,7 +95,14 @@ export function bindDropdowns(root) {
     const existing = selectRefs.get(select);
     if (existing && existing.proxy.isConnected && existing.menu.isConnected) {
       if (select.dataset.enhanced !== fp) {
-        populateSelectMenu(select, existing.proxy, existing.menu, existing.value, existing.label);
+        populateSelectMenu(
+          select,
+          existing.proxy,
+          existing.menu,
+          existing.value,
+          existing.label,
+          existing.logoWrap,
+        );
         select.dataset.enhanced = fp;
       }
       continue;
@@ -105,20 +116,26 @@ export function bindDropdowns(root) {
         .map((el) => el.querySelector("span")?.textContent || el.textContent)
         .join(" ")
         .trim();
+    const logoWrap = isClientPicker ? document.createElement("span") : null;
+    if (logoWrap) {
+      logoWrap.className = "client-trigger-logo";
+      logoWrap.setAttribute("aria-hidden", "true");
+    }
     const value = document.createElement("span");
     proxy.type = "button";
     proxy.className =
       "select-trigger dropdown-trigger" + (isClientPicker ? " client-select-trigger" : "");
     proxy.setAttribute("aria-haspopup", "listbox");
+    if (logoWrap) proxy.append(logoWrap);
     proxy.append(value);
-    proxy.insertAdjacentHTML("beforeend", icon(isClientPicker ? "caretDown" : "chevron"));
+    proxy.insertAdjacentHTML("beforeend", icon("chevron"));
     menu.className = "popover studio-dropdown" + (isClientPicker ? " client-select-menu" : "");
     menu.setAttribute("popover", "manual");
     menu.setAttribute("role", "listbox");
     if (label) menu.setAttribute("aria-label", label);
-    populateSelectMenu(select, proxy, menu, value, label);
+    populateSelectMenu(select, proxy, menu, value, label, logoWrap);
     select.dataset.enhanced = fp;
-    selectRefs.set(select, { proxy, menu, value, label });
+    selectRefs.set(select, { proxy, menu, value, label, logoWrap });
     if (select.parentElement?.classList.contains("select-wrap")) {
       select.parentElement
         .querySelectorAll(":scope > .select-trigger, :scope > .studio-dropdown")
@@ -186,6 +203,7 @@ function bind(trigger, menu) {
       menu.dataset.open = "true";
     } else {
       menu.dataset.opening = "true";
+      void menu.offsetHeight;
       const frame = requestAnimationFrame(() => {
         openFrames.delete(menu);
         if (menu.dataset.opening === "true" && menu.isConnected && menu.matches(":popover-open")) {

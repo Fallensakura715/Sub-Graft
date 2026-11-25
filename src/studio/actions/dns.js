@@ -30,15 +30,21 @@ export function createDnsActions({
         state.expandedEntries.add(
           formsFeature.entryKey("dns.servers", dnsServer.id),
         );
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
       }
-      case "delete-dns-server":
+      case "delete-dns-server": {
+        const removed = c.dns.servers[i];
+        if (removed)
+          state.expandedEntries.delete(formsFeature.entryKey("dns.servers", removed.id ?? i));
         c.dns.servers.splice(i, 1);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
       case "add-dns-text-server": {
         const path = el.dataset.path;
         const index = formsFeature.requestedAddIndex(
@@ -71,6 +77,7 @@ export function createDnsActions({
           );
         }
         formsFeature.setDnsTextServerValues(path, values);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
@@ -86,15 +93,21 @@ export function createDnsActions({
         };
         c.dns.rules.splice(index, 0, rule);
         state.expandedEntries.add(formsFeature.entryKey("dns.rules", rule.id));
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
       }
-      case "delete-dns-rule":
+      case "delete-dns-rule": {
+        const removed = c.dns.rules[i];
+        if (removed)
+          state.expandedEntries.delete(formsFeature.entryKey("dns.rules", removed.id));
         c.dns.rules.splice(i, 1);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
       case "add-dns-policy": {
         const policy = { id: uid(), domains: "", servers: "223.5.5.5" };
         c.dns.policies.splice(
@@ -105,15 +118,21 @@ export function createDnsActions({
         state.expandedEntries.add(
           formsFeature.entryKey("dns.policies", policy.id),
         );
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
       }
-      case "delete-dns-policy":
+      case "delete-dns-policy": {
+        const removed = c.dns.policies[i];
+        if (removed)
+          state.expandedEntries.delete(formsFeature.entryKey("dns.policies", removed.id));
         c.dns.policies.splice(i, 1);
+        sessionFeature.markConfigCustom?.();
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
     }
   }
   return Object.fromEntries(

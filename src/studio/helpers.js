@@ -15,6 +15,13 @@ export const esc = (value) =>
       })[character],
   );
 
+const CLIENT_ICON_EXT = { mihomo: "png", singbox: "svg" };
+
+export const clientIcon = (id) =>
+  id === "xray"
+    ? `<span class="client-logo xray" data-key="client-logo" aria-hidden="true"><svg viewBox="0 0 1000 1000" fill="currentColor" stroke="none"><polygon points="530,530 900,530 650,650 530,1000"/><polygon points="470,530 470,900 350,650 0,530"/><polygon points="530,470 530,100 650,350 1000,470"/><polygon points="470,470 100,470 350,350 470,0"/></svg></span>`
+    : `<span class="client-logo ${id}" data-key="client-logo"><img alt="" width="32" height="32" src="${import.meta.env?.BASE_URL || "/"}client-icons/${id}.${CLIENT_ICON_EXT[id] || "jpg"}"></span>`;
+
 export const icon = (name) =>
   '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">' +
   (glyphs[name] || glyphs.file) +
