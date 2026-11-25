@@ -1,4 +1,9 @@
-import { CLIENTS } from "../shared/model.js";
+import {
+  CLIENTS,
+  newSingboxInbound,
+  newMihomoListener,
+  newXrayExtraInbound,
+} from "../shared/model.js";
 import { readUpload } from "./backup.js";
 
 export function createClicks({
@@ -24,6 +29,10 @@ export function createClicks({
         sessionFeature.toast("请先保存或取消分区配置编辑。");
         return;
       }
+      if (state.previewEditMode) {
+        sessionFeature.toast("请先保存或取消完整配置编辑。");
+        return;
+      }
       layoutFeature.jumpToValidationSection(validationJump.dataset.validationSection);
       return;
     }
@@ -42,6 +51,10 @@ export function createClicks({
     if (nav) {
       if (state.sectionEditMode) {
         sessionFeature.toast("请先保存或取消分区配置编辑。");
+        return;
+      }
+      if (state.previewEditMode) {
+        sessionFeature.toast("请先保存或取消完整配置编辑。");
         return;
       }
       state.appView = "config";
@@ -70,7 +83,11 @@ export function createClicks({
           : "";
         if (text === null) return;
         const name = "";
-        if (a === "add-dns-rule") {
+        sessionFeature.markConfigCustom?.();
+        if (a === "add-rule") {
+          const index = formsFeature.requestedAddIndex(el, c.rules.length, 0);
+          entriesFeature.addRuleAt(index, "custom", text, name);
+        } else if (a === "add-dns-rule") {
           const rule = {
             ...formsFeature.newConfigFragment(text, name),
             type: "custom",
@@ -85,6 +102,30 @@ export function createClicks({
           state.expandedEntries.add(
             formsFeature.entryKey("dns.rules", rule.id),
           );
+          sessionFeature.save();
+          layoutFeature.render();
+        } else if (a === "open-add-inbound") {
+          c.inbounds ??= [];
+          const index = formsFeature.requestedAddIndex(el, c.inbounds.length, c.inbounds.length);
+          const item = { ...newSingboxInbound("custom", c.inbounds.length + 1), values: text };
+          c.inbounds.splice(index, 0, item);
+          state.expandedEntries.add(formsFeature.entryKey("inbounds", item.id));
+          sessionFeature.save();
+          layoutFeature.render();
+        } else if (a === "open-add-listener") {
+          c.listeners ??= [];
+          const index = formsFeature.requestedAddIndex(el, c.listeners.length, c.listeners.length);
+          const item = { ...newMihomoListener("custom", c.listeners.length + 1), values: text };
+          c.listeners.splice(index, 0, item);
+          state.expandedEntries.add(formsFeature.entryKey("listeners", item.id));
+          sessionFeature.save();
+          layoutFeature.render();
+        } else if (a === "open-add-xray-inbound") {
+          c.extraInbounds ??= [];
+          const index = formsFeature.requestedAddIndex(el, c.extraInbounds.length, c.extraInbounds.length);
+          const item = { ...newXrayExtraInbound("custom", c.extraInbounds.length + 1), values: text };
+          c.extraInbounds.splice(index, 0, item);
+          state.expandedEntries.add(formsFeature.entryKey("extraInbounds", item.id));
           sessionFeature.save();
           layoutFeature.render();
         } else {

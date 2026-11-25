@@ -294,8 +294,98 @@ test('sidebar displays counts for both groups and rules including Xray outbound 
     state.project.clients.xray.nodes = [{ tag: 'n1', protocol: 'vless' }, { tag: 'n2', protocol: 'trojan' }, { tag: 'n3', protocol: 'vmess' }];
     const xrayHtml = app.shell(() => '');
     assert.match(xrayHtml, /data-page="groups"[\s\S]*?代理出站[\s\S]*?<span class="nav-count">3<\/span>/);
+    assert.match(xrayHtml, /<footer class="app-footer">© 2026 Subscription Studio<\/footer>/);
   } finally {
     globalThis.document = prevDoc;
     globalThis.matchMedia = prevMM;
   }
 });
+
+test('omitValue stores empty string for official defaults, invert toggles disable_cache, and config peek preserves backendDefault', async () => {
+  const { createFields } = await import('../src/studio/fields.js');
+  const { createForms } = await import('../src/studio/forms.js');
+  const { createApp } = await import('../src/studio/app.js');
+  const { createDnsViews } = await import('../src/studio/views/dns.js');
+  const state = createStudioState();
+  state.project.client = 'singbox';
+  const forms = createForms({
+    state,
+    session: {
+      setPath(obj, p, v) {
+        const ks = p.split('.');
+        let cur = obj;
+        for (const k of ks.slice(0, -1)) cur = cur[k];
+        cur[ks.at(-1)] = v;
+      },
+    },
+  });
+  const fields = createFields({
+    state,
+    forms,
+    session: {
+      setPath(obj, p, v) {
+        const ks = p.split('.');
+        let cur = obj;
+        for (const k of ks.slice(0, -1)) cur = cur[k];
+        cur[ks.at(-1)] = v;
+      },
+      save() {},
+      markConfigCustom() {},
+    },
+    layout: { render() {} },
+    app: { change: () => false },
+  });
+
+  // 1. omitValue writes "" when official default is picked and real value otherwise
+  fields.bindValue({ type: 'radio', value: 'system', dataset: { bind: 'general.certStore', omitValue: 'system' } });
+  assert.equal(forms.cfg().general.certStore, '');
+  fields.bindValue({ type: 'radio', value: 'mozilla', dataset: { bind: 'general.certStore', omitValue: 'system' } });
+  assert.equal(forms.cfg().general.certStore, 'mozilla');
+
+  // 2. invert checkbox maps disable_cache switch to dns.cache boolean
+  forms.cfg().dns.cache = true;
+  fields.bindValue({
+    type: 'checkbox',
+    checked: true,
+    dataset: { bind: 'dns.cache' },
+    hasAttribute: (attr) => attr === 'data-invert',
+  });
+  assert.equal(forms.cfg().dns.cache, false);
+
+  // 3. sing-box DNS puts 默认设置 first and renders disable_cache with .label-key
+  const dnsViews = createDnsViews({
+    forms,
+    state,
+    layout: { heading: () => '', withInspector: (x) => x },
+  });
+  const dnsHtml = dnsViews.dnsView();
+  assert.match(dnsHtml, /data-tab="general"[\s\S]*?默认设置[\s\S]*?data-tab="servers"[\s\S]*?data-tab="rules"/);
+  assert.match(dnsHtml, /禁用 DNS 缓存 <span class="label-key">disable_cache<\/span>/);
+  assert.doesNotMatch(dnsHtml, /控制运行时内存缓存/);
+
+  // 4. Peeking at config view does not overwrite backendDefault, and previewEditMode blocks view switching
+  const prevDoc = globalThis.document;
+  const prevMM = globalThis.matchMedia;
+  globalThis.document = { documentElement: { dataset: {}, style: {} } };
+  globalThis.matchMedia = () => ({ matches: false });
+  try {
+    state.project.client = 'mihomo';
+    state.project.clients.mihomo.templateId = null;
+    state.project.clients.mihomo.backendDefault = true;
+    const app = createApp({ state, forms, layout: { render() {} }, session: { save() {} }, fields });
+    await app.click({ target: { closest: (sel) => (sel === '[data-app-view]' ? { dataset: { appView: 'config' } } : null) } });
+    assert.equal(state.appView, 'config');
+    assert.equal(state.project.clients.mihomo.backendDefault, true);
+    assert.equal(state.project.clients.mihomo.templateId, null);
+
+    state.previewEditMode = true;
+    await assert.rejects(
+      () => app.click({ target: { closest: (sel) => (sel === '[data-app-view]' ? { dataset: { appView: 'convert' } } : null) } }),
+      /完整配置编辑/,
+    );
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.matchMedia = prevMM;
+  }
+});
+

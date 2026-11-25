@@ -58,13 +58,17 @@
   --shadow-drag: 0 14px 32px rgb(30 50 84 / 0.17), 0 4px 10px rgb(30 50 84 / 0.08);
   --backdrop: rgb(28 48 84 / 0.28);
 
-  --code-gutter: #edf3ff;
+  --code-gutter: #f2f5fa;
   --code-error-bg: #fee5e6;
   --code-error-ink: #b92f3b;
   --badge-bg: #eaf1fc;
   --badge-ink: #456ca6;
   --generated-bg: #f8faff;
   --generated-border: #e2eafa;
+
+  --scrollbar-thumb: rgb(111 126 149 / 0.28);
+  --scrollbar-thumb-hover: rgb(111 126 149 / 0.48);
+  --scrollbar-thumb-active: rgb(57 118 232 / 0.56);
 
   font-family: var(--font-sans);
   font-size: 14px;
@@ -119,13 +123,17 @@
   --shadow-drag: 0 16px 36px rgb(0 0 0 / 0.5), 0 4px 12px rgb(0 0 0 / 0.32);
   --backdrop: rgb(8 14 24 / 0.58);
 
-  --code-gutter: #24334a;
+  --code-gutter: #17202e;
   --code-error-bg: #4b232a;
   --code-error-ink: #ff9aa4;
   --badge-bg: #2a3c58;
   --badge-ink: #9ec0f5;
   --generated-bg: #233148;
   --generated-border: #36496a;
+
+  --scrollbar-thumb: rgb(139 155 179 / 0.25);
+  --scrollbar-thumb-hover: rgb(139 155 179 / 0.45);
+  --scrollbar-thumb-active: rgb(106 154 240 / 0.58);
 }
 
 /* ==========================================================================
@@ -265,6 +273,72 @@
 
   [hidden] {
     display: none !important;
+  }
+
+  /* Unified Scrollbar Theme across the entire app */
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    border: 1.5px solid transparent;
+    background-clip: padding-box;
+    background-color: var(--scrollbar-thumb);
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
+
+  *::-webkit-scrollbar-thumb:active {
+    background-color: var(--scrollbar-thumb-active);
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  :is(
+      .studio-dropdown,
+      .editor-completions,
+      .chips,
+      .ruleset-rename-list,
+      .source-list,
+      .compile-notices
+    )::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  :is(
+      .studio-dropdown,
+      .editor-completions,
+      .chips,
+      .ruleset-rename-list,
+      .source-list,
+      .compile-notices
+    )::-webkit-scrollbar-thumb {
+    border: 1px solid transparent;
+    background-clip: padding-box;
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
   }
 }
 
@@ -482,8 +556,13 @@
      ======================================================================== */
 
   .desktop-stage {
-    @apply mx-auto flex h-dvh min-h-0 flex-col justify-center gap-3;
+    @apply mx-auto flex h-dvh min-h-0 flex-col justify-center gap-2.5;
     width: min(960px, calc(100vw - 56px));
+  }
+
+  .app-footer {
+    @apply flex-none pt-0.5 text-center text-[11.5px] leading-none tracking-wide select-none;
+    color: color-mix(in srgb, var(--muted) 76%, transparent);
   }
 
   .app-topbar {
@@ -592,15 +671,10 @@
 
   .app-frame {
     @apply isolate flex min-h-0 w-full flex-col overflow-hidden rounded-[19px] border;
-    height: min(660px, calc(100dvh - 120px));
+    height: min(660px, calc(100dvh - 132px));
     border-color: var(--frame-border);
     background: var(--surface);
     box-shadow: var(--shadow-frame);
-  }
-
-  .app-frame.conversion-frame {
-    height: auto;
-    max-height: min(640px, calc(100dvh - 120px));
   }
 
   .shell {
@@ -610,10 +684,6 @@
 
   .single-shell {
     @apply block h-0;
-  }
-
-  .app-frame.conversion-frame > .single-shell {
-    @apply h-auto min-h-0 flex-1;
   }
 
   .main {
@@ -626,8 +696,13 @@
     scrollbar-gutter: stable;
   }
 
+  .scroll-main.is-drag-active {
+    overflow-x: clip;
+  }
+
   .convert-main {
-    @apply flex h-auto max-h-full flex-col gap-3 overflow-y-auto px-7 py-5;
+    @apply flex h-full flex-col gap-3 overflow-y-auto px-7 py-5;
+    overscroll-behavior: contain;
   }
 
   /* ========================================================================
@@ -649,7 +724,7 @@
   }
 
   .source-section {
-    @apply flex min-h-0 flex-none flex-col;
+    @apply flex min-h-0 flex-1 flex-col;
   }
 
   .source-section > .section-heading {
@@ -657,12 +732,10 @@
   }
 
   .source-list {
-    @apply grid min-h-0 flex-none overflow-x-hidden overflow-y-auto rounded-[10px] border p-2;
-    max-height: 224px;
+    @apply grid min-h-[120px] flex-1 overflow-x-hidden overflow-y-auto rounded-[10px] border p-2;
     border-color: var(--line);
     background: color-mix(in srgb, var(--canvas) 55%, var(--surface));
     overscroll-behavior: contain;
-    scrollbar-width: thin;
   }
 
   .source-empty-well {
@@ -858,11 +931,17 @@
   }
 
   .conversion-tools {
-    @apply grid min-w-0 grid-cols-3 gap-2;
+    @apply grid min-w-0 gap-2;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   }
 
   .conversion-tool {
     @apply h-[46px] min-w-0 justify-start gap-2 px-2.5 py-1.5 text-left text-[13px] font-semibold;
+  }
+
+  .conversion-edit-btn {
+    @apply justify-center px-4 text-center;
+    min-width: 116px;
   }
 
   .conversion-tool > span {
@@ -1166,40 +1245,67 @@
     border-color: var(--line);
   }
 
-  /* Larger, clearer top-left client dropdown trigger & menu */
+  /* Compact, cohesive top-left client dropdown trigger & menu */
   .project .select-wrap {
     @apply min-w-0 flex-1;
   }
 
   .project .client-select-trigger {
-    @apply w-full justify-start gap-2 rounded-lg border-0 bg-transparent px-2 py-1.5 text-[20px] font-bold tracking-tight whitespace-normal;
+    @apply min-h-[38px] w-full justify-start gap-2 rounded-[10px] border px-2 py-1.5 text-[14.5px] font-semibold tracking-tight whitespace-nowrap;
+    border-color: var(--line);
+    background: var(--surface);
     color: var(--ink-strong);
-    box-shadow: none;
-    transition: background 160ms ease, color 160ms ease;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+    transition: background 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 160ms ease;
   }
 
-  .project .client-select-trigger > span {
-    @apply overflow-visible break-words text-[20px] font-bold;
+  .project .client-select-trigger .client-trigger-logo {
+    @apply inline-flex flex-none items-center;
+  }
+
+  .project .client-select-trigger .client-logo {
+    @apply size-[22px] rounded-[6px];
+  }
+
+  .project .client-select-trigger .client-logo.xray svg {
+    @apply size-[17px];
+  }
+
+  .project .client-select-trigger > span:not(.client-trigger-logo) {
+    @apply min-w-0 flex-1 truncate text-left text-[14.5px] font-semibold;
     color: inherit;
   }
 
   .project .client-select-trigger > .icon {
-    @apply size-[17px] flex-none;
-    color: var(--ink-strong);
+    @apply ml-auto size-3.5 flex-none;
+    color: var(--muted);
   }
 
   .project .client-select-trigger:is(:hover, [aria-expanded="true"]) {
-    background: var(--soft);
+    border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
+    background: var(--blue-soft);
   }
 
   .client-select-menu .menu-option {
-    @apply min-h-[40px] px-3 py-2 text-[16px] font-medium;
+    @apply min-h-[36px] items-center gap-2.5 px-2.5 py-1.5 text-[13.5px] font-medium whitespace-nowrap;
     color: var(--ink-strong);
+  }
+
+  .client-select-menu .menu-option .client-logo {
+    @apply size-[20px] flex-none rounded-[5px];
+  }
+
+  .client-select-menu .menu-option > span:not(.client-logo) {
+    @apply min-w-0 flex-1 truncate;
+  }
+
+  .client-select-menu .menu-option .client-logo.xray svg {
+    @apply size-[15px];
   }
 
   .client-select-menu .menu-option[aria-selected="true"] {
     color: var(--blue);
-    font-weight: 650;
+    font-weight: 600;
   }
 
   :root[data-theme="dark"] .client-select-menu .menu-option[aria-selected="true"] {
@@ -1278,18 +1384,44 @@
     @apply size-[15px];
   }
 
+  .config-section-head .section-preview-button.has-override {
+    border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
+    color: var(--blue);
+  }
+
+  .override-dot {
+    @apply size-1.5 flex-none rounded-full;
+    background: var(--blue);
+  }
+
   .config-section-head .config-template-menu {
-    @apply border-transparent bg-transparent;
-    color: var(--muted);
+    @apply max-w-[196px] gap-1.5 border;
+    border-color: var(--line);
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .config-section-head .config-template-menu .config-template-name {
+    @apply min-w-0 truncate font-medium;
   }
 
   .config-section-head .config-template-menu:is(:hover, [aria-expanded="true"]) {
-    background: var(--soft);
-    color: var(--ink-strong);
+    border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
+    background: var(--blue-soft);
+    color: var(--blue);
+  }
+
+  .config-template-menu > .icon:first-child {
+    color: var(--muted);
+  }
+
+  .config-template-menu:is(:hover, [aria-expanded="true"]) > .icon:first-child {
+    color: var(--blue);
   }
 
   .config-template-menu > .icon:last-child {
-    @apply size-3;
+    @apply size-3 flex-none;
+    color: var(--muted);
   }
 
   #config-template-options .menu-option {
@@ -1458,9 +1590,13 @@
     @apply text-[0.87em] font-normal;
   }
 
-  /* Enlarged toggle-switch rows */
+  /* Uniform single-line setting rhythm (42px row height + 4px gap = 46px pitch, no dividers) */
   .toggle-row {
-    @apply flex items-center justify-between gap-4 py-2;
+    @apply flex min-h-[42px] items-center justify-between gap-4 py-1.5;
+  }
+
+  .toggle-row + .toggle-row {
+    @apply mt-1;
   }
 
   .toggle-row h3 {
@@ -1472,9 +1608,24 @@
     @apply mt-0.5;
   }
 
-  .fields + .toggle-row,
+  .fields + .toggle-row {
+    @apply mt-2.5;
+  }
+
+  .fields:has(> .choice-field.choice-inline:last-child) + .toggle-row {
+    @apply mt-1;
+  }
+
   .toggle-row + .fields {
-    @apply mt-1.5;
+    @apply mt-2.5;
+  }
+
+  .toggle-row + .fields:has(> .choice-field.choice-inline:first-child) {
+    @apply mt-1;
+  }
+
+  .dns-disabled-banner {
+    @apply mb-2.5;
   }
 
   .dns-toggles {
@@ -1539,9 +1690,21 @@
     color: var(--ink-strong);
   }
 
-  /* Inline row: title on left, segmented slider on right */
+  /* Inline row: title on left, segmented slider on right (matches .toggle-row 42px + 4px pitch) */
   .choice-field.choice-inline {
-    @apply flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 py-1;
+    @apply min-h-[42px] flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 py-1;
+  }
+
+  .fields > .choice-field.choice-inline {
+    margin-block: -3px;
+  }
+
+  .fields > .choice-field.choice-inline:first-child {
+    margin-top: 0;
+  }
+
+  .fields > .choice-field.choice-inline:last-child {
+    margin-bottom: 0;
   }
 
   .choice-field.choice-inline > .field-label {
@@ -1622,7 +1785,31 @@
     @apply min-h-[25px] px-2.5 py-0 text-[12.5px];
   }
 
+  .entry-editor .choice-field.choice-inline {
+    @apply min-h-[38px] py-0.5;
+  }
+
+  .entry-editor .fields > .choice-field.choice-inline {
+    margin-block: -2px;
+  }
+
+  .entry-editor .fields > .choice-field.choice-inline:first-child {
+    margin-top: 0;
+  }
+
+  .entry-editor .fields > .choice-field.choice-inline:last-child {
+    margin-bottom: 0;
+  }
+
+  .entry-editor .toggle-row {
+    @apply min-h-[38px] py-1;
+  }
+
   .entry-editor .choice-field.choice-inline > .field-label {
+    @apply text-[13.5px];
+  }
+
+  .entry-editor .toggle-row h3 {
     @apply text-[13.5px];
   }
 
@@ -1674,12 +1861,17 @@
   }
 
   .more-options-body {
-    @apply pt-2;
+    @apply pt-2 pb-1;
   }
 
   .more-options-body > .fields + .toggle-row,
   .more-options-body > .toggle-row + .fields {
     @apply mt-2;
+  }
+
+  .more-options-body > .fields:has(> .choice-field.choice-inline:last-child) + .toggle-row,
+  .more-options-body > .toggle-row + .fields:has(> .choice-field.choice-inline:first-child) {
+    @apply mt-1;
   }
 
   .rule-settings-row + .more-options {
@@ -1688,8 +1880,8 @@
     background: var(--surface);
   }
 
-  .rule-settings-row + .more-options[open] {
-    @apply pb-2.5;
+  .rule-settings-row + .more-options > .more-options-body {
+    @apply pb-1.5;
   }
 
   /* ========================================================================
@@ -1757,20 +1949,32 @@
     max-width: calc(100vw - 16px);
     overscroll-behavior: contain;
     color: var(--ink);
-    transform: translateY(-6px) scale(0.97);
+    transform: translateY(-6px) scale(0.96);
     transition:
-      opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
-      transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
     will-change: opacity, transform;
   }
 
   .studio-dropdown[popover][data-placement="top"] {
-    transform: translateY(6px) scale(0.97);
+    transform: translateY(6px) scale(0.96);
   }
 
   .studio-dropdown[popover][data-open="true"] {
     @apply opacity-100;
     transform: translateY(0) scale(1);
+  }
+
+  @starting-style {
+    .studio-dropdown[popover][data-open="true"] {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.96);
+    }
+
+    .studio-dropdown[popover][data-placement="top"][data-open="true"] {
+      opacity: 0;
+      transform: translateY(6px) scale(0.96);
+    }
   }
 
   .menu-label {
@@ -1791,7 +1995,7 @@
     transform: scale(0.985);
   }
 
-  .menu-option > span {
+  .menu-option > span:not(.client-logo) {
     @apply flex-1 break-words;
   }
 
@@ -1894,24 +2098,24 @@
     @apply min-h-6 px-1.5 py-0.5 text-[12px];
   }
 
-  .row-delete .icon {
-    @apply size-4;
+  button.row-delete:not(.menu-option):not([data-action="remove-source"]) {
+    @apply size-[28px] min-h-[28px] min-w-[28px] flex-none rounded-lg border-transparent bg-transparent p-0;
+    color: var(--danger);
   }
 
-  .entry-controls .row-delete {
-    @apply min-w-[30px];
+  button.row-delete:not(.menu-option):not([data-action="remove-source"]) .icon {
+    @apply size-[15px];
   }
 
-  button.row-delete:not(.menu-option) {
-    @apply border-transparent bg-transparent;
-    color: var(--muted);
+  .entry-controls button.row-delete {
+    @apply size-[26px] min-h-[26px] min-w-[26px] rounded-[7px] p-0;
   }
 
-  button.row-delete:not(.menu-option):hover,
-  button.row-delete:not(.menu-option):active {
+  button.row-delete:not(.menu-option):not([data-action="remove-source"]):hover,
+  button.row-delete:not(.menu-option):not([data-action="remove-source"]):active {
     color: var(--danger);
     border-color: transparent;
-    background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+    background: var(--danger-bg);
     box-shadow: none;
   }
 
@@ -2000,7 +2204,6 @@
 
   .ruleset-rename-list {
     @apply grid max-h-[168px] gap-1.5 overflow-y-auto pr-0.5;
-    scrollbar-width: thin;
   }
 
   .ruleset-rename-row {
@@ -2026,7 +2229,6 @@
 
   .chips {
     @apply flex max-h-[112px] flex-wrap gap-1.5 overflow-y-auto;
-    scrollbar-width: thin;
   }
 
   .chip {
@@ -2072,23 +2274,29 @@
     @apply mt-2;
   }
 
-  /* Add-entry draggable row */
+  /* Add-entry draggable row & unified split fragment button */
   .entry-add-control,
   #rules-list > .insert-slot.entry-add-control {
-    @apply relative mb-1.5 block min-w-0;
+    @apply relative mb-1.5 flex min-w-0 items-stretch rounded-lg border border-dashed;
+    border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
+    background: color-mix(in srgb, var(--blue) 4%, var(--surface));
+    transition: border-color 150ms ease, background 150ms ease;
+  }
+
+  .entry-add-control:hover,
+  #rules-list > .insert-slot.entry-add-control:hover {
+    border-color: var(--blue);
   }
 
   .entry-add-row {
-    @apply flex h-9 min-h-9 w-full cursor-grab items-center justify-start gap-2 rounded-lg border border-dashed px-2.5 py-1 text-left text-[13px] font-medium select-none;
-    border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
-    background: color-mix(in srgb, var(--blue) 4%, var(--surface));
+    @apply flex h-[34px] min-h-[34px] flex-1 cursor-grab items-center justify-start gap-2 rounded-[7px] border-0 bg-transparent px-2.5 py-1 text-left text-[13px] font-medium select-none;
     color: var(--blue);
     touch-action: pan-y;
   }
 
-  .entry-add-row:hover {
-    border-color: var(--blue);
+  .entry-add-row:not(:disabled):hover {
     background: var(--soft);
+    border-color: transparent;
   }
 
   .entry-add-row > .icon {
@@ -2097,22 +2305,27 @@
   }
 
   .has-add-options > .entry-add-row {
-    @apply pr-11;
+    @apply rounded-r-none;
   }
 
   .entry-add-options {
-    @apply absolute inset-y-1 right-1 min-h-0 w-[34px] min-w-0 rounded-r-md rounded-l-none border-0 border-l bg-transparent p-0;
-    border-color: var(--line);
-    color: var(--muted);
+    @apply h-[34px] min-h-[34px] flex-none gap-1 rounded-l-none rounded-r-[7px] border-0 border-l border-dashed bg-transparent px-2.5 text-[12px] font-medium;
+    border-color: color-mix(in srgb, var(--blue) 32%, var(--line));
+    color: color-mix(in srgb, var(--blue) 86%, var(--muted));
   }
 
-  .entry-add-options:is(:hover, [aria-expanded="true"]) {
+  .entry-add-options:not(:disabled):is(:hover, [aria-expanded="true"]) {
     background: var(--soft);
-    color: var(--ink-strong);
+    border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
+    color: var(--blue);
   }
 
-  .entry-add-options > .icon {
+  .entry-add-options > .icon:first-child {
     @apply size-3.5;
+  }
+
+  .entry-add-options > .icon:last-child {
+    @apply size-3;
   }
 
   /* Fluid drag-sorting states */
@@ -2139,8 +2352,12 @@
     cursor: grabbing !important;
   }
 
+  .entry-leave-layer {
+    @apply pointer-events-none fixed z-[8] overflow-hidden;
+  }
+
   .entry-leaving {
-    @apply pointer-events-none fixed z-10 m-0 overflow-hidden rounded-lg;
+    @apply pointer-events-none absolute m-0 overflow-hidden rounded-lg;
     background: var(--surface);
   }
 
@@ -2328,6 +2545,12 @@
   .full-config-editor {
     @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border;
     border-color: var(--line);
+    transition: border-color 150ms ease, box-shadow 160ms ease;
+  }
+
+  .full-config-editor:focus-within {
+    border-color: color-mix(in srgb, var(--blue) 62%, var(--line));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 14%, transparent);
   }
 
   .config-file-bar {
@@ -2378,33 +2601,42 @@
   }
 
   .compile-notices {
-    @apply m-0 grid list-none gap-px overflow-auto p-0;
-    max-height: min(6rem, 18dvh);
+    @apply m-0 grid list-none gap-px overflow-auto border-b p-0;
+    max-height: min(6.5rem, 18dvh);
     overscroll-behavior: contain;
-    background: var(--line);
+    border-color: var(--line);
+    background: var(--line-subtle);
   }
 
   .compile-notice {
-    --notice-accent: #be8b23;
-    @apply grid items-baseline gap-2 border-l-2 px-2.5 py-1 text-[12px] leading-snug break-words;
+    --notice-accent: var(--warning);
+    @apply grid items-baseline gap-2 border-l-[3px] px-3 py-1.5 text-[12px] leading-snug break-words;
     grid-template-columns: auto minmax(0, 1fr);
     border-color: var(--notice-accent);
-    background: color-mix(in srgb, var(--notice-accent) 9%, var(--surface));
+    background: color-mix(in srgb, var(--notice-accent) 10%, var(--surface));
     color: var(--ink);
   }
 
   .compile-notice.error {
-    --notice-accent: #d65a64;
+    --notice-accent: var(--danger);
   }
 
   .compile-notice strong {
-    @apply font-semibold;
+    @apply rounded px-1.5 py-[1px] text-[10.5px] font-semibold;
+    background: color-mix(in srgb, var(--notice-accent) 16%, transparent);
+    color: var(--notice-accent);
   }
 
   .code-editor-wrap {
     @apply relative min-w-0 overflow-hidden rounded-lg border;
     border-color: var(--line);
     background: var(--canvas);
+    transition: border-color 150ms ease, box-shadow 160ms ease;
+  }
+
+  .code-editor-wrap:focus-within {
+    border-color: color-mix(in srgb, var(--blue) 62%, var(--line));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 14%, transparent);
   }
 
   :is(.full-config-editor, .editor-modal) .code-editor-wrap {
@@ -2415,10 +2647,16 @@
     @apply rounded-none border-0;
   }
 
+  .full-config-editor .code-editor-wrap:focus-within {
+    border-color: transparent;
+    box-shadow: none;
+  }
+
   .editor-surface {
+    --editor-lh: 21px;
     @apply relative flex min-w-0 items-stretch overflow-auto;
     max-height: 70vh;
-    font: 13px/1.6 var(--font-mono);
+    font: 13px / var(--editor-lh) var(--font-mono);
   }
 
   :is(.full-config-editor, .editor-modal) .editor-surface {
@@ -2426,11 +2664,29 @@
   }
 
   .editor-gutter {
-    @apply sticky left-0 z-10 flex flex-none flex-col items-stretch overflow-hidden py-2 text-right select-none;
-    flex-basis: 42px;
+    @apply sticky left-0 z-10 flex flex-none flex-col items-stretch overflow-hidden border-r py-2 text-right select-none;
+    width: calc(2ch + 16px);
     background: var(--code-gutter);
-    color: var(--muted);
-    font: inherit;
+    border-color: var(--line-subtle);
+    color: color-mix(in srgb, var(--muted) 72%, transparent);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .editor-gutter[data-digits="3"] {
+    width: calc(3ch + 16px);
+  }
+
+  .editor-gutter[data-digits="4"] {
+    width: calc(4ch + 16px);
+  }
+
+  .editor-gutter[data-digits="5"] {
+    width: calc(5ch + 16px);
+  }
+
+  .editor-gutter[data-digits="6"] {
+    width: calc(6ch + 16px);
   }
 
   :is(.full-config-editor, .editor-modal) .editor-gutter {
@@ -2438,8 +2694,9 @@
   }
 
   .editor-gutter span {
-    @apply block flex-none pr-2 pl-1;
-    height: 1lh;
+    @apply flex flex-none items-center justify-end pr-2 pl-1.5 text-[11.5px];
+    height: var(--editor-lh);
+    line-height: var(--editor-lh);
   }
 
   .editor-gutter .error-line {
@@ -2452,6 +2709,7 @@
     width: 0;
     background: var(--canvas);
     font: inherit;
+    line-height: var(--editor-lh);
     tab-size: 2;
     overscroll-behavior: contain;
   }
@@ -2462,7 +2720,7 @@
 
   .editor-surface > textarea.code-editor:focus {
     outline: 0;
-    box-shadow: inset 0 0 0 1px var(--blue-border);
+    box-shadow: none;
   }
 
   .editor-surface > textarea.code-editor[aria-invalid="true"] {
@@ -2474,27 +2732,50 @@
   }
 
   .editor-actions {
-    @apply flex min-h-[26px] flex-none items-center gap-2 border-t px-2.5 py-0.5;
+    @apply flex min-h-[30px] flex-none items-center gap-2 border-t px-3 py-1;
     border-color: var(--line);
     background: var(--surface);
   }
 
   .editor-status {
-    @apply min-w-0 flex-1 truncate text-[12px];
+    @apply flex min-w-0 flex-1 items-center gap-1.5 truncate text-[12px];
     color: var(--muted);
+  }
+
+  .editor-status::before {
+    content: "";
+    @apply size-[6px] flex-none rounded-full;
+    background: color-mix(in srgb, var(--muted) 55%, transparent);
   }
 
   .editor-status[data-state="valid"] {
     color: var(--success);
   }
 
-  .editor-status[data-state="invalid"],
-  .editor-actions .editor-jump {
+  .editor-status[data-state="valid"]::before {
+    background: var(--success);
+  }
+
+  .editor-status[data-state="invalid"] {
     color: var(--danger);
   }
 
+  .editor-status[data-state="invalid"]::before {
+    background: var(--danger);
+  }
+
+  .editor-status[data-state="pending"]::before {
+    background: var(--blue);
+  }
+
   .editor-actions .editor-jump {
-    @apply h-[18px] min-h-[18px] gap-0.5 px-1 py-0 text-[11px];
+    @apply h-[22px] min-h-[22px] gap-1 rounded-md px-2 py-0 text-[11.5px] font-medium;
+    color: var(--danger);
+  }
+
+  .editor-actions .editor-jump:not(:disabled):hover {
+    background: var(--danger-bg);
+    color: var(--danger);
   }
 
   .editor-jump .icon {
@@ -2502,8 +2783,8 @@
   }
 
   .editor-completions {
-    @apply absolute z-20 flex max-h-[220px] flex-col overflow-auto rounded-md border;
-    width: min(276px, 100%);
+    @apply absolute z-20 flex max-h-[220px] flex-col gap-0.5 overflow-auto rounded-xl border p-1;
+    width: min(280px, calc(100% - 12px));
     border-color: var(--line);
     background: var(--surface);
     box-shadow: var(--shadow-popover);
@@ -2519,8 +2800,8 @@
   }
 
   .completion-option {
-    @apply flex min-h-[26px] w-full items-center justify-between gap-2.5 rounded-none border-0 px-2.5 py-1 text-[12px];
-    background: var(--surface);
+    @apply flex min-h-[28px] w-full items-center justify-between gap-2.5 rounded-md border-0 px-2.5 py-1 text-[12px];
+    background: transparent;
     color: var(--ink);
     font-family: var(--font-mono);
   }
@@ -2535,7 +2816,7 @@
   }
 
   .completion-kind {
-    @apply flex-none rounded px-1.5 text-[10px] leading-snug;
+    @apply flex-none rounded px-1.5 py-0.5 text-[10px] leading-none font-medium;
     color: var(--muted);
     background: color-mix(in srgb, var(--line) 55%, transparent);
   }
@@ -2894,35 +3175,32 @@
   .app-topbar .mobile-client {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     max-width: 60%;
-    padding: 3px 6px;
-    border-radius: 22px;
-    border: 1px solid var(--glass-border);
-    background: var(--glass-bg);
-    backdrop-filter: blur(18px);
-  }
-
-  .app-topbar .mobile-client.config-client {
-    border: 0;
-    background: transparent;
-    backdrop-filter: none;
     padding: 0;
   }
 
-  .mobile-client > .client-logo {
-    width: 23px;
-    height: 23px;
-  }
-
   .mobile-client .client-select-trigger {
-    padding: 3px 6px;
-    min-height: 30px;
-    font-size: 18px;
+    padding: 4px 8px;
+    min-height: 32px;
+    border-radius: 22px;
+    border-color: var(--glass-border);
+    background: var(--glass-bg);
+    backdrop-filter: blur(18px);
+    font-size: 13.5px;
   }
 
-  .mobile-client .client-select-trigger > span {
-    font-size: 18px;
+  .mobile-client .client-select-trigger .client-logo {
+    width: 19px;
+    height: 19px;
+  }
+
+  .mobile-client .client-select-trigger > span:not(.client-trigger-logo) {
+    font-size: 13.5px;
+  }
+
+  .app-footer {
+    display: none;
   }
 
   .config-shell .sidebar .desktop-client,
@@ -2981,17 +3259,12 @@
     height: 40px;
   }
 
-  .app-frame,
-  .app-frame.conversion-frame {
+  .app-frame {
     height: 0;
     min-height: 0;
     max-height: none;
     flex: 1;
     border-radius: 15px;
-  }
-
-  .app-frame.conversion-frame > .single-shell {
-    height: 100%;
   }
 
   .single-shell .main,
@@ -3055,6 +3328,11 @@
   .conversion-tools {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
+  }
+
+  .conversion-edit-btn {
+    grid-column: 1 / -1;
+    min-width: 0;
   }
 
   .generated-controls {

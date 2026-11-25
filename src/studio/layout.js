@@ -1,7 +1,7 @@
 import { icon, esc, $ } from "./helpers.js";
 import { bindDropdowns } from "./dropdowns.js";
 import { captureEntryMotion, playEntryMotion, syncSlidingIndicators } from "./entryMotion.js";
-import { selectedTemplate } from "../shared/model.js";
+import { selectedTemplate, templatesFor } from "../shared/model.js";
 
 export function createLayout({
   forms: formsFeature,
@@ -147,12 +147,16 @@ export function createLayout({
   function heading(title, _description, actions = "") {
     const sections = ["rules", "dns", "groups", "inbounds", "panel", "mitm", "general"];
     const showSection = sections.includes(state.page);
-    if (showSection)
+    if (showSection) {
+      const overridden = Boolean(formsFeature.cfg().sectionOverrides?.[state.page]);
       actions += formsFeature.button(
-        icon("fileCode") + "查看本部分配置",
+        icon("fileCode") +
+          "<span>查看本部分配置</span>" +
+          (overridden ? '<span class="override-dot" title="包含额外自定义字段"></span>' : ""),
         "preview-section",
-        "section-preview-button",
+        "section-preview-button" + (overridden ? " has-override" : ""),
       );
+    }
     if (state.appView === "config") actions += templateActions();
     return (
       '<header class="config-section-head"><h1>' +
@@ -170,28 +174,68 @@ export function createLayout({
   }
 
   function templateActions() {
+    const c = formsFeature.cfg();
+    const client = state.project.client;
     const template = selectedTemplate(state.project);
+    const isBackendDefault = client !== "xray" && (c.backendDefault ?? !c.templateId);
+    const activeLabel = isBackendDefault
+      ? "后端默认"
+      : template?.name || c.templateName || "自定义配置";
+    const builtIn = templatesFor(client);
+    const custom = state.project.customTemplates.filter((t) => t.client === client);
+    const tplOption = (t) => {
+      const selected = !isBackendDefault && c.templateId === t.id;
+      return formsFeature.button(
+        "<span>" + esc(t.name) + "</span>" + (selected ? icon("check") : ""),
+        "choose-template",
+        "menu-option",
+        'data-id="' + esc(t.id) + '" role="menuitemradio" aria-checked="' + selected + '"',
+      );
+    };
     return (
-      '<button type="button" class="dropdown-trigger config-template-menu" data-dropdown="config-template-options" aria-label="模板" title="模板" aria-haspopup="menu" aria-expanded="false">' +
+      '<button type="button" class="dropdown-trigger config-template-menu" data-dropdown="config-template-options" aria-label="当前模板：' +
+      esc(activeLabel) +
+      '" title="切换或管理模板：' +
+      esc(activeLabel) +
+      '" aria-haspopup="menu" aria-expanded="false">' +
       icon("layers") +
-      "<span>模板</span>" +
+      '<span class="config-template-name">' +
+      esc(activeLabel) +
+      "</span>" +
       icon("chevron") +
       "</button>" +
-      '<div id="config-template-options" popover="auto" class="popover studio-dropdown" role="menu"><div class="menu-label">' +
-      esc(template?.name || formsFeature.cfg().templateName) +
-      "</div>" +
+      '<div id="config-template-options" popover="auto" class="popover studio-dropdown" role="menu">' +
+      '<div class="menu-label">内置模板</div>' +
+      builtIn.map(tplOption).join("") +
+      (custom.length
+        ? '<div class="menu-label">我的模板</div>' + custom.map(tplOption).join("")
+        : "") +
+      "<hr>" +
       formsFeature.button(
-        icon("plus") + "<span>保存为模板</span>",
+        icon("save") + "<span>保存为新模板</span>",
         "save-template",
         "menu-option",
         'role="menuitem"',
       ) +
+      (template
+        ? formsFeature.button(
+            icon("refresh") + "<span>恢复当前模板默认</span>",
+            "reset-template",
+            "menu-option",
+            'role="menuitem"',
+          )
+        : "") +
       formsFeature.button(
-        icon("refresh") + "<span>恢复模板默认值</span>",
-        "reset-template",
+        icon("plus") + "<span>新建空白配置</span>",
+        "new-blank-template",
         "menu-option",
-        'role="menuitem"' +
-          (template ? "" : ' disabled title="当前配置没有可恢复的模板"'),
+        'role="menuitem"',
+      ) +
+      formsFeature.button(
+        icon("settings") + "<span>管理全部模板</span>",
+        "manage-templates",
+        "menu-option",
+        'role="menuitem"',
       ) +
       "</div>"
     );
@@ -276,7 +320,32 @@ export function createLayout({
       el.setAttribute("tabindex", "-1");
       el.showModal();
     }
-    el.onkeydown = editorFeature.handleEditorKeydown;
+    el.onkeydown = (event) => {
+      editorFeature.handleEditorKeydown(event);
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.key !== "Enter" ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      )
+        return;
+      const target = event.target;
+      if (
+        !(target instanceof HTMLInputElement) ||
+        ["checkbox", "radio", "button", "submit"].includes(target.type) ||
+        target.id === "repo-search" ||
+        document.querySelector(".studio-dropdown:popover-open")
+      )
+        return;
+      const primary = el.querySelector(".modal-foot button.primary:not(:disabled)");
+      if (primary) {
+        event.preventDefault();
+        primary.click();
+      }
+    };
     el.oncancel = () => {
       repositoryFeature.clearRulePicker();
       if (el.dataset.kind === "section-preview" && state.sectionEditMode) {

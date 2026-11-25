@@ -1,14 +1,10 @@
-import { $, esc, icon, availableNavItems } from "./helpers.js";
+import { $, esc, icon, clientIcon, availableNavItems } from "./helpers.js";
 import { CLIENTS, templatesFor, applyTemplate, clone, uid } from "../shared/model.js";
 import { download } from "./backup.js";
 import { buildBackendLink, buildImportUrl, sourceStats, sourceDates } from "./conversion.js";
 
-const CLIENT_ICON_EXT = { mihomo: "png", singbox: "svg" };
+export { clientIcon };
 const REPO_URL = String(import.meta.env?.VITE_REPO_URL || "").trim();
-export const clientIcon = (id) =>
-  id === "xray"
-    ? `<span class="client-logo xray" data-key="client-logo" aria-hidden="true"><svg viewBox="0 0 1000 1000" fill="currentColor" stroke="none"><polygon points="530,530 900,530 650,650 530,1000"/><polygon points="470,530 470,900 350,650 0,530"/><polygon points="530,470 530,100 650,350 1000,470"/><polygon points="470,470 100,470 350,350 470,0"/></svg></span>`
-    : `<span class="client-logo ${id}" data-key="client-logo"><img alt="" width="32" height="32" src="${import.meta.env?.BASE_URL || "/"}client-icons/${id}.${CLIENT_ICON_EXT[id] || "jpg"}"></span>`;
 const LOCAL_BACKEND = "http://127.0.0.1:25500";
 const field = (label, id, value, attrs = "") =>
   `<label class="field"><span>${label}</span><input id="${id}" value="${esc(value)}" ${attrs}></label>`;
@@ -62,7 +58,7 @@ export function createApp({ state, forms, layout, session, fields }) {
       selected,
     );
   const clientPicker = (mobile = false) =>
-    `<div class="project ${mobile ? "mobile-client" : "desktop-client"} ${state.appView === "config" ? "config-client" : ""}">${state.appView === "config" ? "" : clientIcon(state.project.client)}${forms.selectWrap(`<select id="${mobile ? "mobile-client-select" : "client-select"}" data-client-picker aria-label="切换客户端">${clientOptions(state.project.client)}</select>`)}</div>`;
+    `<div class="project ${mobile ? "mobile-client" : "desktop-client"} ${state.appView === "config" ? "config-client" : ""}">${forms.selectWrap(`<select id="${mobile ? "mobile-client-select" : "client-select"}" data-client-picker aria-label="切换客户端">${clientOptions(state.project.client)}</select>`)}</div>`;
 
   function shell(configContent) {
     applyTheme();
@@ -97,7 +93,7 @@ export function createApp({ state, forms, layout, session, fields }) {
     const githubLink = REPO_URL
       ? `<a class="github-pill" href="${esc(REPO_URL)}" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">${icon("github")}</a>`
       : "";
-    return `<div class="desktop-stage" data-view="${view}"><header class="app-topbar"><a class="brand" href="#" data-action="go-convert"><span class="brand-mark">${icon("route")}</span><span>订阅工坊<small>Subscription Studio</small></span></a>${clientPicker(true)}<div class="app-navigation"><nav class="glass-tabs" data-active="${view}" aria-label="主导航"><span class="tab-indicator" aria-hidden="true"></span>${tabs.map(([id, ico, name]) => `<button class="app-tab ${view === id ? "active" : ""}" data-app-view="${id}" aria-pressed="${view === id}">${icon(ico)}<span>${name}</span></button>`).join("")}</nav>${githubLink}</div></header><div class="app-frame ${view === "convert" ? "conversion-frame" : ""}"><div class="shell ${view === "config" ? "config-shell" : "single-shell"}">${sidebar}<main class="main ${view === "convert" ? "convert-main" : "scroll-main"}" data-route="${route}" id="main-content">${view === "convert" ? convertView() : view === "settings" ? settingsView() : configContent()}</main></div></div></div>`;
+    return `<div class="desktop-stage" data-view="${view}"><header class="app-topbar"><a class="brand" href="#" data-action="go-convert"><span class="brand-mark">${icon("route")}</span><span>订阅工坊<small>Subscription Studio</small></span></a>${clientPicker(true)}<div class="app-navigation"><nav class="glass-tabs" data-active="${view}" aria-label="主导航"><span class="tab-indicator" aria-hidden="true"></span>${tabs.map(([id, ico, name]) => `<button class="app-tab ${view === id ? "active" : ""}" data-app-view="${id}" aria-pressed="${view === id}">${icon(ico)}<span>${name}</span></button>`).join("")}</nav>${githubLink}</div></header><div class="app-frame"><div class="shell ${view === "config" ? "config-shell" : "single-shell"}">${sidebar}<main class="main ${view === "convert" ? "convert-main" : "scroll-main"}" data-route="${route}" id="main-content">${view === "convert" ? convertView() : view === "settings" ? settingsView() : configContent()}</main></div></div><footer class="app-footer">© 2026 Subscription Studio</footer></div>`;
   }
 
   function templateMenu(mode = "select") {
@@ -196,7 +192,7 @@ export function createApp({ state, forms, layout, session, fields }) {
             <div id="backend-options" popover="auto" class="popover studio-dropdown" role="menu"><div class="menu-label">转换后端</div>${backendMenu}<hr>${button("自定义转换后端", "backend-modal", "menu-option", 'role="menuitem"')}${button("管理后端", "manage-backends", "menu-option", 'role="menuitem"')}</div>
             ${selector("template", "layers", "配置模板", templateName)}
             <div id="template-options" popover="auto" class="popover studio-dropdown" role="menu">${templateMenu()}<hr>${button("管理模板", "manage-templates", "menu-option", 'role="menuitem"')}</div>
-            ${button(icon("edit") + "<span>编辑配置</span>", "edit-config", "conversion-tool")}
+            ${button(icon("edit") + "<span>编辑配置</span>", "edit-config", "conversion-tool conversion-edit-btn soft-primary")}
           </div>
         </section>
         <section class="generated-section"><div class="generated-heading"><h2>${icon("link")}生成的订阅链接</h2></div><div class="generated-controls"><input id="generated-link" type="text" readonly aria-label="生成的订阅链接" value="${esc(url)}" placeholder="${esc(linkPlaceholder())}" title="${esc(linkError)}" aria-invalid="${Boolean(linkError)}"><div class="link-actions">${button(icon("copy") + "复制", "link-copy", "", disabled)}${button(icon("qr"), "link-qr", "icon-button", `title="二维码" aria-label="显示订阅二维码" ${disabled}`)}${button(icon("eye"), "link-preview", "icon-button", `title="预览配置" aria-label="预览配置" ${sources.some((s) => s.url) || hasNodes(c) ? "" : "disabled"}`)}${button(client === "xray" ? icon("download") + "下载 Xray 配置" : `导入 ${CLIENTS[client].name}${icon("external")}`, "link-import", "primary import-button", disabled)}</div></div></section>
@@ -230,6 +226,7 @@ export function createApp({ state, forms, layout, session, fields }) {
 
   function navigate(view, page) {
     if (state.sectionEditMode) throw Error("请先保存或取消分区配置编辑。");
+    if (state.previewEditMode) throw Error("请先保存或取消完整配置编辑。");
     state.appView = view;
     if (page) state.page = page;
     if (
@@ -237,12 +234,6 @@ export function createApp({ state, forms, layout, session, fields }) {
       !availableNavItems(state.project).some(([id]) => id === state.page)
     ) {
       state.page = "general";
-    }
-    if (view === "config" && !forms.cfg().templateId) {
-      forms.cfg().templateId = "custom";
-      forms.cfg().templateName = "自定义配置";
-      forms.cfg().backendDefault = false;
-      session.save();
     }
     layout.render();
   }
@@ -662,10 +653,19 @@ export function createApp({ state, forms, layout, session, fields }) {
         const key = state.project.client;
         el.disabled = true;
         try {
-          await session.installTemplate(el.dataset.id);
+          const installed = await session.installTemplate(el.dataset.id);
           state.project.clients[key].backendDefault = false;
+          if (state.project.client === key) {
+            state.compileResult = null;
+            state.previewDraft = "";
+            state.previewEdited = false;
+            state.previewEditMode = false;
+          }
           session.save();
           layout.render();
+          if (state.appView === "config" && installed?.templateName) {
+            session.toast("已切换模板「" + installed.templateName + "」。");
+          }
         } finally {
           el.disabled = false;
         }

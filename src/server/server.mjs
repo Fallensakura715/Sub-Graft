@@ -20,6 +20,7 @@ import { REPOS, CLIENTS, activeClientConfig } from '../shared/model.js';
 import { createPreset, userDefaultSummary } from './presets.mjs';
 import { isObjectConfig } from '../shared/config-schema.js';
 import { clashToXray } from './xray.mjs';
+import { syncSectionToConfig } from './section-sync.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX = 12 * 1024 * 1024;
@@ -410,6 +411,15 @@ export function createServer({
 
           if (url.pathname === '/api/compile') return json(res, 200, await compileRequest(data));
           if (url.pathname === '/api/compile-section') return json(res, 200, await compileSectionRequest(data));
+          if (url.pathname === '/api/apply-section') {
+            if (!CLIENTS[data.client]) throw Error('未知客户端');
+            if (!data.config || typeof data.config !== 'object') throw Error('缺少客户端配置');
+            return json(
+              res,
+              200,
+              syncSectionToConfig(data.client, String(data.section || ''), String(data.text || ''), data.config),
+            );
+          }
           if (url.pathname === '/api/conversion-preview') return json(res, 200, await conversionPreview(data));
 
           if (url.pathname === '/api/conversion-link') {

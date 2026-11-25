@@ -469,7 +469,7 @@ export function createGroupViews({
               "额外成员 · 每行一个",
               p + "members",
               g.members.join("\n"),
-              { area: true, help: "填写 DIRECT 或其他策略组名称。" },
+              { area: true, placeholder: "填写 DIRECT 或其他策略组名称（每行一个）" },
             ) +
             (g.type !== "select"
               ? '<div class="fields">' +

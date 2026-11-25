@@ -254,7 +254,7 @@ function fromSingbox(mode, client) {
       optimistic: Boolean(base.dns.optimistic),
       cacheCapacity: base.dns.cache_capacity ?? "",
       clientSubnet: base.dns.client_subnet || "",
-      dnsTab: "servers",
+      dnsTab: "general",
       nativeObject: base.dns,
     };
     const mixed = base.inbounds.find((i) => i.type === "mixed"),

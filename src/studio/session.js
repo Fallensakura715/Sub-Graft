@@ -86,6 +86,15 @@ export function createSession({
     }, 3800);
   }
 
+  function markConfigCustom() {
+    const c = formsFeature.cfg();
+    if (c && !c.templateId) {
+      c.templateId = "custom";
+      c.templateName = "自定义配置";
+      c.backendDefault = false;
+    }
+  }
+
   function save() {
     checkpoint();
     persist();
@@ -211,6 +220,7 @@ export function createSession({
 
   return {
     toast,
+    markConfigCustom,
     save,
     checkpoint,
     inEditGroup,

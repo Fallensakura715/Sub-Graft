@@ -105,13 +105,10 @@ export function createForms({ state, session: sessionFeature }) {
   };
 
   const addChoices = {
-    "add-group": ["策略组", "groups"],
-    "add-balancer": ["负载均衡", "groups"],
-    "add-dns-server": ["DNS 服务器", "dns"],
     "add-dns-rule": ["DNS 规则", "dns"],
-    "add-dns-policy": ["DNS 策略", "dns"],
-    "add-dns-text-server": ["DNS 服务器", "dns"],
-    "add-mitm-host": ["主机名", "mitm"],
+    "open-add-inbound": ["入站", "inbounds"],
+    "open-add-listener": ["监听入站", "inbounds"],
+    "open-add-xray-inbound": ["扩展入站", "inbounds"],
   };
 
   const addPositionKey = (zone) => state.project.client + ":" + zone;
@@ -159,18 +156,20 @@ export function createForms({ state, session: sessionFeature }) {
       (choice
         ? '<button type="button" class="entry-add-options dropdown-trigger" data-dropdown="' +
           menuId +
-          '" aria-haspopup="menu" aria-expanded="false" aria-label="更多添加选项" title="更多添加选项">' +
+          '" aria-haspopup="menu" aria-expanded="false" aria-label="自定义或导入片段" title="自定义或导入片段">' +
+          icon("code") +
+          "<span>片段</span>" +
           icon("chevron") +
           '</button><div id="' +
           menuId +
           '" class="popover studio-dropdown" popover="auto" role="menu">' +
           [
-            ["custom", "自定义配置"],
-            ["import", "导入片段"],
+            ["custom", "code", "自定义配置片段"],
+            ["import", "upload", "从文件导入片段…"],
           ]
-            .map(([type, label]) =>
+            .map(([type, glyph, label]) =>
               button(
-                label,
+                icon(glyph) + "<span>" + label + "</span>",
                 action,
                 "menu-option",
                 'role="menuitem" data-entry-type="' +
@@ -341,38 +340,50 @@ export function createForms({ state, session: sessionFeature }) {
     path,
     value,
     choiceOptions,
-    { rerender = false, label = "", compact = false } = {},
-  ) =>
-    '<div class="choice-group' +
-    (compact ? " choice-compact" : "") +
-    '" data-choice-key="' +
-    esc(state.project.client + ":" + path) +
-    '"' +
-    (label ? ' role="radiogroup" aria-label="' + esc(plainLabel(label)) + '"' : "") +
-    '><span class="choice-indicator" aria-hidden="true"></span>' +
-    choiceOptions
-      .map((item) => {
-        const [option, text] = Array.isArray(item) ? item : [item, item];
-        const checked = String(value ?? "") === String(option);
-        return (
-          '<label class="choice-option"><input type="radio" name="' +
-          esc(path) +
-          '" data-bind="' +
-          esc(path) +
-          '" value="' +
-          esc(option) +
-          '"' +
-          (checked ? " checked" : "") +
-          (rerender ? " data-rerender" : "") +
-          '><span class="choice-pill">' +
-          formatLabel(text) +
-          "</span></label>"
-        );
-      })
-      .join("") +
-    "</div>";
+    { rerender = false, label = "", compact = false, omitValue } = {},
+  ) => {
+    const effective = value === "" || value === undefined || value === null ? (omitValue ?? "") : value;
+    const omitAttr = omitValue !== undefined ? ' data-omit-value="' + esc(omitValue) + '"' : "";
+    return (
+      '<div class="choice-group' +
+      (compact ? " choice-compact" : "") +
+      '" data-choice-key="' +
+      esc(state.project.client + ":" + path) +
+      '"' +
+      (label ? ' role="radiogroup" aria-label="' + esc(plainLabel(label)) + '"' : "") +
+      '><span class="choice-indicator" aria-hidden="true"></span>' +
+      choiceOptions
+        .map((item) => {
+          const [option, text] = Array.isArray(item) ? item : [item, item];
+          const checked = String(effective ?? "") === String(option);
+          return (
+            '<label class="choice-option"><input type="radio" name="' +
+            esc(path) +
+            '" data-bind="' +
+            esc(path) +
+            '" value="' +
+            esc(option) +
+            '"' +
+            omitAttr +
+            (checked ? " checked" : "") +
+            (rerender ? " data-rerender" : "") +
+            '><span class="choice-pill">' +
+            formatLabel(text) +
+            "</span></label>"
+          );
+        })
+        .join("") +
+      "</div>"
+    );
+  };
 
   const field = (label, path, value, extra = {}) => {
+    const effective =
+      extra.omitValue !== undefined && (value === "" || value === undefined || value === null)
+        ? extra.omitValue
+        : value;
+    const omitAttr =
+      extra.omitValue !== undefined ? ' data-omit-value="' + esc(extra.omitValue) + '"' : "";
     if (
       extra.options &&
       !extra.dropdown &&
@@ -394,7 +405,10 @@ export function createForms({ state, session: sessionFeature }) {
         formatLabel(label) +
         (extra.default ? '<b class="value-default">预填</b>' : "") +
         "</span>" +
-        choiceSlider(path, value, extra.options, { rerender: extra.rerender }) +
+        choiceSlider(path, value, extra.options, {
+          rerender: extra.rerender,
+          omitValue: extra.omitValue,
+        }) +
         (extra.help ? "<small>" + esc(extra.help) + "</small>" : "") +
         "</div>"
       );
@@ -410,10 +424,12 @@ export function createForms({ state, session: sessionFeature }) {
         ? selectWrap(
             '<select data-bind="' +
               path +
-              '" ' +
+              '"' +
+              omitAttr +
+              " " +
               (extra.rerender ? "data-rerender" : "") +
               ">" +
-              options(extra.options, value) +
+              options(extra.options, effective) +
               "</select>",
           )
         : extra.area
@@ -464,24 +480,26 @@ export function createForms({ state, session: sessionFeature }) {
     );
   };
 
-  const panelSwitch = (label, path, value) =>
+  const panelSwitch = (label, path, value, { invert = false } = {}) =>
     '<label class="rule-switch" title="' +
     esc(plainLabel(label)) +
     '"><input type="checkbox" role="switch" data-bind="' +
     esc(path) +
-    '" data-rerender ' +
-    (value ? "checked" : "") +
+    '" data-rerender' +
+    (invert ? " data-invert" : "") +
+    " " +
+    ((invert ? !value : value) ? "checked" : "") +
     ' aria-label="' +
     esc(plainLabel(label)) +
     '"><span aria-hidden="true"></span></label>';
 
-  const toggle = (label, path, value, help = "") =>
+  const toggle = (label, path, value, help = "", { invert = false } = {}) =>
     '<div class="toggle-row"><div><h3>' +
     formatLabel(label) +
     "</h3>" +
     (help ? '<p class="section-note">' + esc(help) + "</p>" : "") +
     "</div>" +
-    panelSwitch(label, path, value) +
+    panelSwitch(label, path, value, { invert }) +
     "</div>";
 
   const panel = (title, body, action = "", { rawTitle = false } = {}) =>
@@ -524,8 +542,11 @@ export function createForms({ state, session: sessionFeature }) {
         scope === "conversion-preview",
       previewScope = scope === "preview";
     const lineCount = String(text || "").split(/\r?\n/).length;
+    const gutterDigits = Math.min(6, Math.max(2, String(lineCount).length));
     return (
-      '<div class="code-editor-wrap"><div class="editor-surface"><div class="editor-gutter" data-editor-gutter aria-hidden="true">' +
+      '<div class="code-editor-wrap"><div class="editor-surface"><div class="editor-gutter" data-editor-gutter data-digits="' +
+      gutterDigits +
+      '" aria-hidden="true">' +
       Array.from(
         { length: lineCount },
         (_, index) => "<span>" + (index + 1) + "</span>",
@@ -552,9 +573,9 @@ export function createForms({ state, session: sessionFeature }) {
       "</div>" +
       (previewLocked
         ? ""
-        : '<div class="editor-actions"><span class="editor-status" data-editor-status role="status">自动检查</span>' +
+        : '<div class="editor-actions"><span class="editor-status" data-editor-status data-state="idle" role="status">自动检查</span>' +
           button(
-            icon("arrow"),
+            icon("arrow") + "<span>定位</span>",
             "focus-editor-diagnostic",
             "ghost editor-jump",
             'hidden title="定位错误" aria-label="定位错误"',

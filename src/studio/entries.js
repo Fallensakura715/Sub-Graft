@@ -99,6 +99,7 @@ export function createEntries({
     state.expandedEntries.add(
       formsFeature.entryKey("extensions:" + key, entry.id),
     );
+    sessionFeature.markConfigCustom?.();
     sessionFeature.save();
     layoutFeature.render();
     requestAnimationFrame(() =>
@@ -129,6 +130,7 @@ export function createEntries({
       );
     state.expandedEntries.add(formsFeature.entryKey("rules", rule.id));
     state.activeRuleId = type === "ruleset" ? rule.id : null;
+    sessionFeature.markConfigCustom?.();
     sessionFeature.save();
     layoutFeature.render();
     if (type === "ruleset") {

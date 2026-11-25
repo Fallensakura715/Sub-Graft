@@ -247,3 +247,43 @@ test('concurrent publish writes are serialized and published store enforces maxP
     assert.equal(statuses[2],200);
   }finally{await close(app);await rm(dir,{recursive:true,force:true});}
 });
+
+test('apply-section syncs edited section code back into UI config state across clients',async()=>{
+  const app=createServer(),url=await listen(app);
+  try{
+    const mihomo=createPreset('mihomo','realip');
+    const mGeneral=await (await post(url+'/api/compile-section',{client:'mihomo',config:mihomo,section:'general'})).json();
+    const mEdited=mGeneral.text.replace(/log-level:\s*\S+/,'log-level: debug').replace(/mode:\s*\S+/,'mode: global');
+    const mSynced=await (await post(url+'/api/apply-section',{client:'mihomo',section:'general',text:mEdited,config:mihomo})).json();
+    assert.deepEqual(mSynced.errors,[]);
+    assert.equal(mSynced.config.logLevel,'debug');
+    assert.equal(mSynced.config.general.mode,'global');
+    assert.equal(mSynced.exactMatch,true);
+
+    const sb=createPreset('singbox','fakeip');
+    const sbDns=await (await post(url+'/api/compile-section',{client:'singbox',config:sb,section:'dns'})).json();
+    const sbObj=JSON.parse(sbDns.text);
+    sbObj.dns.disable_cache=true;
+    sbObj.dns.optimistic=true;
+    const sbSynced=await (await post(url+'/api/apply-section',{client:'singbox',section:'dns',text:JSON.stringify(sbObj,null,2),config:sb})).json();
+    assert.deepEqual(sbSynced.errors,[]);
+    assert.equal(sbSynced.config.dns.cache,false);
+    assert.equal(sbSynced.config.dns.optimistic,true);
+
+    const loon=createPreset('loon','realip');
+    const loonMitm=await (await post(url+'/api/apply-section',{
+      client:'loon',
+      section:'mitm',
+      text:'[MitM]\nenable = true\nh2 = true\nhostname = *.example.com, api.test\n',
+      config:loon,
+    })).json();
+    assert.deepEqual(loonMitm.errors,[]);
+    assert.equal(loonMitm.config.mitm.enabled,true);
+    assert.equal(loonMitm.config.mitm.h2,true);
+    assert.equal(loonMitm.config.mitm.hostname,'*.example.com\napi.test');
+
+    const bad=await (await post(url+'/api/apply-section',{client:'singbox',section:'dns',text:'{"route":{}}',config:sb})).json();
+    assert.ok(bad.errors.length>0);
+  }finally{await close(app);}
+});
+
