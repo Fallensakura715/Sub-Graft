@@ -265,3 +265,37 @@ test('saving a custom template stays on the current config page and Mihomo resol
     globalThis.document = prevDoc;
   }
 });
+
+test('sidebar displays counts for both groups and rules including Xray outbound count', async () => {
+  const { createApp } = await import('../src/studio/app.js');
+  const { createForms } = await import('../src/studio/forms.js');
+  const state = createStudioState();
+  state.appView = 'config';
+  state.page = 'groups';
+  state.project.client = 'singbox';
+  state.project.clients.singbox.groups.push({
+    ...state.project.clients.singbox.groups[0],
+    id: 'g2',
+    name: 'AUTO',
+  });
+  state.project.clients.singbox.rules.push({ id: 'r1', name: 'R1', enabled: true, type: 'domain', values: 'example.com', sources: [], policy: 'PROXY' });
+  const prevDoc = globalThis.document;
+  const prevMM = globalThis.matchMedia;
+  globalThis.document = { documentElement: { dataset: {}, style: {} } };
+  globalThis.matchMedia = () => ({ matches: false });
+  try {
+    const forms = createForms({ state, session: {} });
+    const app = createApp({ state, forms, layout: { render() {} }, session: { save() {} }, fields: {} });
+    const html = app.shell(() => '');
+    assert.match(html, /data-page="groups"[\s\S]*?<span class="nav-count">2<\/span>/);
+    assert.match(html, /data-page="rules"[\s\S]*?<span class="nav-count">1<\/span>/);
+
+    state.project.client = 'xray';
+    state.project.clients.xray.nodes = [{ tag: 'n1', protocol: 'vless' }, { tag: 'n2', protocol: 'trojan' }, { tag: 'n3', protocol: 'vmess' }];
+    const xrayHtml = app.shell(() => '');
+    assert.match(xrayHtml, /data-page="groups"[\s\S]*?代理出站[\s\S]*?<span class="nav-count">3<\/span>/);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.matchMedia = prevMM;
+  }
+});

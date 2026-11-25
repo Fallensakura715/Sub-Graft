@@ -209,6 +209,7 @@ export function createForms({ state, session: sessionFeature }) {
     kind,
     id,
     name,
+    nameBadge = "",
     preview = "",
     editor,
     controls = "",
@@ -237,6 +238,7 @@ export function createForms({ state, session: sessionFeature }) {
       '</span><span class="entry-name">' +
       esc(name) +
       "</span>" +
+      (nameBadge ? '<span class="entry-count-badge">' + esc(nameBadge) + "</span>" : "") +
       (preview ? '<span class="entry-preview">' + esc(preview) + "</span>" : "") +
       '</summary><div class="entry-editor">' +
       editor +

@@ -17,6 +17,7 @@ export function createStudioState() {
     viewMarkup: ref(""),
     viewVersion: ref(0),
     expandedEntries: new Set(),
+    renamingRuleIds: new Set(),
     workspaceTabs: new Map(),
     indicatorRects: new Map(),
     addRowPositions: new Map(),

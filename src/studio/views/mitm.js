@@ -40,7 +40,7 @@ export function createMitmViews({
           ? formsFeature.button(
               icon("plus") + "添加",
               "add-extension",
-              "primary",
+              "soft-primary",
               'data-key="mitm"' + (currentTab === "remote" ? ' data-remote="true"' : ""),
             )
           : "",

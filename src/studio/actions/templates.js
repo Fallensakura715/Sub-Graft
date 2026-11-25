@@ -28,7 +28,7 @@ export function createTemplatesActions({
             formsFeature.button(
               "确认恢复",
               "confirm-reset-template",
-              "primary",
+              "danger-solid",
               'data-id="' + esc(template.id) + '"',
             ),
           "reset-template",

@@ -4,11 +4,11 @@ import { download } from "./backup.js";
 import { buildBackendLink, buildImportUrl, sourceStats, sourceDates } from "./conversion.js";
 
 const CLIENT_ICON_EXT = { mihomo: "png", singbox: "svg" };
-const REPO_URL = String(import.meta.env.VITE_REPO_URL || "").trim();
+const REPO_URL = String(import.meta.env?.VITE_REPO_URL || "").trim();
 export const clientIcon = (id) =>
   id === "xray"
     ? `<span class="client-logo xray" data-key="client-logo" aria-hidden="true"><svg viewBox="0 0 1000 1000" fill="currentColor" stroke="none"><polygon points="530,530 900,530 650,650 530,1000"/><polygon points="470,530 470,900 350,650 0,530"/><polygon points="530,470 530,100 650,350 1000,470"/><polygon points="470,470 100,470 350,350 470,0"/></svg></span>`
-    : `<span class="client-logo ${id}" data-key="client-logo"><img alt="" width="32" height="32" src="${import.meta.env.BASE_URL}client-icons/${id}.${CLIENT_ICON_EXT[id] || "jpg"}"></span>`;
+    : `<span class="client-logo ${id}" data-key="client-logo"><img alt="" width="32" height="32" src="${import.meta.env?.BASE_URL || "/"}client-icons/${id}.${CLIENT_ICON_EXT[id] || "jpg"}"></span>`;
 const LOCAL_BACKEND = "http://127.0.0.1:25500";
 const field = (label, id, value, attrs = "") =>
   `<label class="field"><span>${label}</span><input id="${id}" value="${esc(value)}" ${attrs}></label>`;
@@ -70,12 +70,22 @@ export function createApp({ state, forms, layout, session, fields }) {
       view = state.appView;
     const navigation = availableNavItems(state.project);
     const route = view + (view === "config" ? ":" + state.page + ":" + state.project.client : "");
+    const groupCount =
+      state.project.client === "xray"
+        ? (c.nodes?.length || 0)
+        : c.groups.length;
+    const navCount = (id) =>
+      id === "rules"
+        ? `<span class="nav-count">${c.rules.length}</span>`
+        : id === "groups"
+          ? `<span class="nav-count">${groupCount}</span>`
+          : "";
     const sidebar =
       view === "config"
         ? `<aside class="sidebar">${clientPicker()}<nav class="config-nav" aria-label="配置栏目"><span class="nav-indicator" aria-hidden="true"></span>${navigation
             .map(
               ([id, ico, label]) =>
-                `<button class="nav ${state.page === id ? "active" : ""}" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ""}>${icon(ico)}<span>${label}</span>${id === "rules" ? `<span class="nav-count">${c.rules.length}</span>` : ""}</button>`,
+                `<button class="nav ${state.page === id ? "active" : ""}" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ""}>${icon(ico)}<span>${label}</span>${navCount(id)}</button>`,
             )
             .join("")}</nav></aside>`
         : "";
@@ -171,10 +181,10 @@ export function createApp({ state, forms, layout, session, fields }) {
     return `<h1 class="visually-hidden">订阅转换</h1>
       <section class="source-section" aria-labelledby="source-heading">
         <div class="section-heading"><h2 id="source-heading">订阅源 <span class="count-pill">${sources.length}</span></h2>
-          ${sources.length ? `<div class="row">${button(icon("refresh") + "全部更新", "source-refresh-all", "ghost small")}${button(icon("plus") + "添加订阅", "source-add", "small")}</div>` : ""}
+          ${sources.length ? `<div class="row">${button(icon("refresh") + "全部更新", "source-refresh-all", "ghost small")}${button(icon("plus") + "添加订阅", "source-add", "small soft-primary")}</div>` : ""}
         </div>
         <div class="source-list ${sources.length ? "source-grid" : "source-empty-well"}">
-          ${sources.length ? sources.map(sourceCard).join("") : button(icon("plus") + "添加订阅", "source-add", "primary empty-source-action")}
+          ${sources.length ? sources.map(sourceCard).join("") : `<div class="source-empty-content"><p>添加订阅链接，自动获取节点与流量信息</p>${button(icon("plus") + "添加订阅", "source-add", "primary empty-source-action")}</div>`}
         </div>
         <div class="source-bottom"><span>${c.nodes.length} 个可用节点</span>${button(icon("code") + "节点文件", "all-nodes", "text-button")}${button("导入节点", "import-nodes", "text-button")}</div>
       </section>
@@ -195,7 +205,7 @@ export function createApp({ state, forms, layout, session, fields }) {
 
   function settingsView() {
     const p = prefs();
-    return `<div class="settings-stack"><section class="settings-card"><div class="settings-card-head">${icon("settings")}<h2>默认选项</h2></div><div class="fields"><label class="field"><span>默认客户端</span>${forms.selectWrap(`<select data-preference="defaultClient">${clientOptions(p.defaultClient)}</select>`)}</label><label class="field"><span>默认后端</span>${forms.selectWrap(`<select data-preference="defaultBackend">${forms.options(p.backends.map((b) => [b.url, b.name]), p.defaultBackend)}</select>`)}</label></div><p class="section-note">下次打开时使用默认选项；当前客户端可在工作区切换。</p></section><section class="settings-card" id="backend-settings"><div class="settings-card-head">${icon("server")}<h2>转换后端</h2><span class="spacer"></span>${button(icon("plus") + "添加后端", "backend-modal", "small")}</div><div class="backend-list">${p.backends.map((b, i) => `<div class="backend-row" data-motion-key="backend:${esc(b.id)}"><span class="backend-dot">${icon("server")}</span><div><strong>${esc(b.name)}</strong><small>${esc(b.url)}</small></div>${b.url === p.defaultBackend ? '<span class="badge green">默认</span>' : ""}${button("测速", "backend-test", "small ghost", `data-index="${i}"`)}${button(icon("edit"), "backend-modal", "icon-button", `data-index="${i}" aria-label="编辑后端"`)}${button("删除", "backend-delete", "small ghost danger", `data-index="${i}" ${p.backends.length === 1 ? "disabled" : ""}`)}</div>`).join("")}</div></section><section class="settings-card"><div class="settings-card-head">${icon("moon")}<h2>外观主题</h2></div><div class="theme-choices" role="group" aria-label="主题">${[["light", "浅色"], ["dark", "深色"], ["system", "跟随系统"]].map(([id, name]) => button(`<span class="theme-preview ${id}"><i></i><i></i></span>${name}${p.theme === id ? icon("check") : ""}`, "set-theme", "theme-choice " + (p.theme === id ? "selected" : ""), `data-theme="${id}" aria-pressed="${p.theme === id}"`)).join("")}</div></section><section class="settings-card"><div class="settings-card-head">${icon("shield")}<h2>数据备份</h2></div><div class="row">${button(icon("download") + "普通备份", "export-project")}${button("加密备份", "export-encrypted")}${button("导入备份", "import-project")}</div><p class="section-note">普通备份排除订阅和节点凭据。加密备份保留完整数据，使用密码在本机加密。</p></section><section class="settings-card" id="template-settings"><div class="settings-card-head">${icon("layers")}<h2>配置列表</h2><span class="spacer"></span>${button(icon("plus") + "新建空白模板", "new-blank-template", "small")}</div><label class="field"><span>当前项目名称</span><input data-project-bind="name" value="${esc(state.project.name)}"></label><div class="config-list">${Object.entries(CLIENTS).map(([id, client]) => `<div class="config-list-row">${clientIcon(id)}<div><strong>${client.name}</strong><small>${esc(state.project.clients[id].templateId ? state.project.clients[id].templateName : "尚未创建配置")}</small></div>${button("编辑", "open-client-config", "small ghost", `data-client="${id}"`)}</div>`).join("")}</div><h3 class="settings-subtitle">我的模板</h3>${state.project.customTemplates.map((t) => `<div class="saved-template-row" data-motion-key="template:${esc(t.id)}"><span>${icon("file")}${esc(t.name)}<small>${CLIENTS[t.client]?.name || t.client}</small></span>${button("使用", "use-saved-template", "small", `data-id="${esc(t.id)}" data-client="${t.client}"`)}${button("删除", "delete-saved-template", "small ghost danger", `data-id="${esc(t.id)}"`)}</div>`).join("") || '<p class="section-note">还没有个人模板。在配置页面编辑后，可以保存为模板。</p>'}</section></div>`;
+    return `<div class="settings-stack"><section class="settings-card"><div class="settings-card-head">${icon("settings")}<h2>默认选项</h2></div><div class="fields"><label class="field"><span>默认客户端</span>${forms.selectWrap(`<select data-preference="defaultClient">${clientOptions(p.defaultClient)}</select>`)}</label><label class="field"><span>默认后端</span>${forms.selectWrap(`<select data-preference="defaultBackend">${forms.options(p.backends.map((b) => [b.url, b.name]), p.defaultBackend)}</select>`)}</label></div><p class="section-note">下次打开时使用默认选项；当前客户端可在工作区切换。</p></section><section class="settings-card" id="backend-settings"><div class="settings-card-head">${icon("server")}<h2>转换后端</h2><span class="spacer"></span>${button(icon("plus") + "添加后端", "backend-modal", "small soft-primary")}</div><div class="backend-list">${p.backends.map((b, i) => `<div class="backend-row" data-motion-key="backend:${esc(b.id)}"><span class="backend-dot">${icon("server")}</span><div><strong>${esc(b.name)}</strong><small>${esc(b.url)}</small></div>${b.url === p.defaultBackend ? '<span class="badge green">默认</span>' : ""}${button("测速", "backend-test", "small ghost", `data-index="${i}"`)}${button(icon("edit"), "backend-modal", "ghost icon-button", `data-index="${i}" aria-label="编辑后端"`)}${button("删除", "backend-delete", "small ghost danger", `data-index="${i}" ${p.backends.length === 1 ? "disabled" : ""}`)}</div>`).join("")}</div></section><section class="settings-card"><div class="settings-card-head">${icon("moon")}<h2>外观主题</h2></div><div class="theme-choices" role="group" aria-label="主题">${[["light", "浅色"], ["dark", "深色"], ["system", "跟随系统"]].map(([id, name]) => button(`<span class="theme-preview ${id}"><i></i><i></i></span>${name}${p.theme === id ? icon("check") : ""}`, "set-theme", "theme-choice " + (p.theme === id ? "selected" : ""), `data-theme="${id}" aria-pressed="${p.theme === id}"`)).join("")}</div></section><section class="settings-card"><div class="settings-card-head">${icon("shield")}<h2>数据备份</h2></div><div class="row">${button(icon("download") + "普通备份", "export-project")}${button(icon("shield") + "加密备份", "export-encrypted")}${button("导入备份", "import-project")}</div><p class="section-note">普通备份排除订阅和节点凭据。加密备份保留完整数据，使用密码在本机加密。</p></section><section class="settings-card" id="template-settings"><div class="settings-card-head">${icon("layers")}<h2>配置列表</h2><span class="spacer"></span>${button(icon("plus") + "新建空白模板", "new-blank-template", "small soft-primary")}</div><label class="field"><span>当前项目名称</span><input data-project-bind="name" value="${esc(state.project.name)}"></label><div class="config-list">${Object.entries(CLIENTS).map(([id, client]) => `<div class="config-list-row">${clientIcon(id)}<div><strong>${client.name}</strong><small>${esc(state.project.clients[id].templateId ? state.project.clients[id].templateName : "尚未创建配置")}</small></div>${button("编辑", "open-client-config", "small ghost", `data-client="${id}"`)}</div>`).join("")}</div><h3 class="settings-subtitle">我的模板</h3>${state.project.customTemplates.map((t) => `<div class="saved-template-row" data-motion-key="template:${esc(t.id)}"><span>${icon("file")}${esc(t.name)}<small>${CLIENTS[t.client]?.name || t.client}</small></span>${button("使用", "use-saved-template", "small soft-primary", `data-id="${esc(t.id)}" data-client="${t.client}"`)}${button("删除", "delete-saved-template", "small ghost danger", `data-id="${esc(t.id)}"`)}</div>`).join("") || '<p class="section-note">还没有个人模板。在配置页面编辑后，可以保存为模板。</p>'}</section></div>`;
   }
 
   function applyTheme() {

@@ -26,8 +26,8 @@ export function createPreviewViews({
         "完整配置",
         "",
         formsFeature.button("模板预览", "preview-template", "", disabled) +
-          formsFeature.button("生成完整配置", "preview-full", "primary", disabled) +
-          formsFeature.button("发布 / 导出", "export-open", "", disabled),
+          formsFeature.button("生成完整配置", "preview-full", "soft-primary", disabled) +
+          formsFeature.button("发布 / 导出", "export-open", "primary", disabled),
       ) +
       '<section class="full-config-editor" aria-label="配置文件"><div class="config-file-bar"><h2>' +
         icon("fileCode") + '<span class="config-file-name" title="' + fileName + '">' +
@@ -66,6 +66,7 @@ export function createPreviewViews({
             "",
             state.sectionDraft ? "" : "disabled",
           ) +
+          formsFeature.button("关闭", "close-modal") +
           formsFeature.button(
             "修改",
             "begin-section-edit",
@@ -87,7 +88,7 @@ export function createPreviewViews({
             ? formsFeature.button("恢复表单配置", "reset-section")
             : "") +
           formsFeature.button("重新生成", "refresh-section") +
-          actions + formsFeature.button("关闭", "close-modal", "primary");
+          actions;
     layoutFeature.modal(
       CLIENTS[state.project.client].name +
         " · " +
