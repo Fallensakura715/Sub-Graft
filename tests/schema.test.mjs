@@ -221,3 +221,104 @@ test("visualized schema fields compile accurately for Mihomo, sing-box, and iOS 
   assert.ok(parseIni(srOut.text).General.includes("prefer-ipv6 = true"));
   assert.ok(parseIni(srOut.text).General.includes("dns-fallback-system = true"));
 });
+
+test("sing-box dual cache decoupling, DNS 1.15 schema compliance, section splits, and client fixes", () => {
+  const sb = createPreset("singbox", "fakeip");
+  assert.equal(sb.general.cacheEnabled, true);
+  assert.equal(sb.general.storeDns, true);
+  assert.equal(sb.general.storeFakeIp, true);
+  sb.dns.cache = false;
+  sb.general.cacheEnabled = true;
+  sb.general.storeDns = true;
+  sb.general.storeFakeIp = false;
+  sb.general.cacheBufferSize = "64k";
+  sb.general.cacheFlushInterval = "1m";
+  sb.dns.timeout = "5s";
+  sb.dns.servers.push(
+    { id: "h1", tag: "dns-hosts", type: "hosts", predefined: "dns.google = 8.8.8.8, 8.8.4.4" },
+    { id: "d1", tag: "dns-dhcp", type: "dhcp", interfaceName: "en0" },
+  );
+  sb.dns.rules.push({
+    id: "dr1",
+    type: "domain",
+    values: "example.com",
+    action: "route",
+    server: "dns-hosts",
+    strategy: "ipv4_only",
+    disableCache: true,
+    disableOptimisticCache: true,
+    rewriteTtl: 60,
+    clientSubnet: "1.0.1.0/24",
+  });
+  sb.panel.enabled = true;
+  const sbCompiled = compile(sb, "singbox", { mode: "template" });
+  assert.deepEqual(sbCompiled.errors, []);
+  const out = sbCompiled.config;
+  assert.equal(out.dns.disable_cache, true);
+  assert.equal(out.dns.timeout, "5s");
+  assert.equal(out.experimental.cache_file.enabled, true);
+  assert.equal(out.experimental.cache_file.store_dns, true);
+  assert.equal(out.experimental.cache_file.store_fakeip, false);
+  assert.equal(out.experimental.cache_file.buffer_size, "64k");
+  assert.equal(out.experimental.cache_file.flush_interval, "1m");
+  assert.deepEqual(out.dns.servers.find((s) => s.tag === "dns-hosts").predefined, { "dns.google": ["8.8.8.8", "8.8.4.4"] });
+  assert.equal(out.dns.servers.find((s) => s.tag === "dns-dhcp").interface, "en0");
+  const addedRule = out.dns.rules.find((r) => r.domain?.includes("example.com"));
+  assert.equal("strategy" in addedRule, false);
+  assert.equal(addedRule.disable_cache, true);
+  assert.equal(addedRule.disable_optimistic_cache, true);
+  assert.equal(addedRule.rewrite_ttl, 60);
+  assert.equal(addedRule.client_subnet, "1.0.1.0/24");
+
+  const sbGeneralSec = extractConfigSection(sbCompiled, "singbox", "general").config;
+  const sbPanelSec = extractConfigSection(sbCompiled, "singbox", "panel").config;
+  assert.ok(sbGeneralSec.experimental?.cache_file);
+  assert.equal(sbGeneralSec.experimental?.clash_api, undefined);
+  assert.ok(sbPanelSec.experimental?.clash_api);
+  assert.equal(sbPanelSec.experimental?.cache_file, undefined);
+
+  const mh = createPreset("mihomo", "fakeip");
+  for (const policy of mh.dns.policies) {
+    assert.doesNotMatch(policy.servers, /^Local-DNS/);
+  }
+  mh.general.storeSelected = false;
+  mh.general.storeFakeIp = false;
+  mh.groups[0].use = "provider-a\nprovider-b";
+  const mhOut = compile(mh, "mihomo", { mode: "template" });
+  assert.deepEqual(mhOut.errors, []);
+  assert.deepEqual(mhOut.config.profile, { "store-selected": false, "store-fake-ip": false });
+  assert.deepEqual(mhOut.config["proxy-groups"][0].use, ["provider-a", "provider-b"]);
+
+  const xr = createPreset("xray", "realip");
+  xr.panel.statsInboundUplink = true;
+  xr.general.policyHandshake = 8;
+  const xrOut = compile(xr, "xray", { mode: "template" });
+  assert.deepEqual(xrOut.errors, []);
+  assert.ok(extractConfigSection(xrOut, "xray", "general").config.policy?.levels);
+  assert.equal(extractConfigSection(xrOut, "xray", "general").config.policy?.system, undefined);
+  assert.ok(extractConfigSection(xrOut, "xray", "panel").config.policy?.system);
+  assert.equal(extractConfigSection(xrOut, "xray", "panel").config.policy?.levels, undefined);
+
+  const loon = defaultClient("loon");
+  loon.templateId = "custom";
+  loon.mitm.enabled = true;
+  loon.mitm.h2 = true;
+  loon.mitm.hostname = "*.example.com";
+  const loonOut = compile(loon, "loon");
+  assert.deepEqual(loonOut.errors, []);
+  assert.ok(parseIni(loonOut.text).MitM.includes("enable = true"));
+  assert.ok(parseIni(loonOut.text).MitM.includes("h2 = true"));
+
+  const qx = defaultClient("quantumultx");
+  qx.templateId = "custom";
+  qx.groups[0].type = "url-test";
+  qx.groups[0].interval = 600;
+  qx.groups[0].tolerance = 80;
+  qx.mitm.enabled = false;
+  qx.mitm.hostname = "ignored.example.com";
+  const qxOut = compile(qx, "quantumultx");
+  assert.deepEqual(qxOut.errors, []);
+  assert.match(parseIni(qxOut.text).policy[0], /check-interval=600/);
+  assert.match(parseIni(qxOut.text).policy[0], /tolerance=80/);
+  assert.equal(parseIni(qxOut.text).mitm, undefined);
+});

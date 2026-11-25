@@ -54,7 +54,7 @@ export const iniSchemas = {
     Proxy: proxyRows(), "Proxy Group": groupRows(), Rule: ruleRows("loon"),
     ...rawSections(["Rewrite", "Script"]),
     ...Object.fromEntries(["Remote Proxy", "Remote Filter", "Remote Rule", "Remote Rewrite", "Remote Script", "Plugin"].map(key => [key, resourceRows])),
-    MitM: section(fields(["hostname", endpoints], ["enable skip-server-cert-verify", boolean], ["ca-p12 ca-passphrase", string])),
+    MitM: section(fields(["hostname", endpoints], ["enable skip-server-cert-verify h2", boolean], ["ca-p12 ca-passphrase", string])),
   }),
   quantumultx: object({
     general: section({
@@ -83,7 +83,7 @@ export const iniSchemas = {
     Proxy: proxyRows(), "Proxy Group": groupRows(), Rule: ruleRows("shadowrocket"),
     ...rawSections(["Script", "URL Rewrite", "Header Rewrite", "Body Rewrite"]),
     "Remote Rule": resourceRows, "Remote Proxy": resourceRows, Plugin: resourceRows,
-    MITM: section(fields(["hostname", endpoints], ["enable skip-server-cert-verify", boolean], ["ca-p12 ca-passphrase", string])),
+    MITM: section(fields(["hostname", endpoints], ["enable skip-server-cert-verify h2", boolean], ["ca-p12 ca-passphrase", string])),
   }),
 };
 

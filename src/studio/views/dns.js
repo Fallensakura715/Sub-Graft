@@ -200,11 +200,14 @@ export function createDnsViews({
             formsFeature.disclosure(
               "mihomo-fallback-filter",
               "Fallback 过滤规则 · fallback-filter",
-              formsFeature.toggle(
-                "按 GeoIP 判定是否走备用解析 · geoip",
-                "dns.fallbackGeoip",
-                d.fallbackGeoip !== false,
-              ) +
+              (!String(d.fallback || "").trim()
+                ? '<p class="section-note">需先在「解析器」标签页填写备用解析器（fallback），以下过滤规则才会输出并生效。</p>'
+                : "") +
+                formsFeature.toggle(
+                  "按 GeoIP 判定是否走备用解析 · geoip",
+                  "dns.fallbackGeoip",
+                  d.fallbackGeoip !== false,
+                ) +
                 '<div class="fields">' +
                 formsFeature.field(
                   "GeoIP 国家代码 · geoip-code",
@@ -600,10 +603,20 @@ export function createDnsViews({
           d.servers.map((s, i) => {
             const p = "dns.servers." + i + ".";
             const name = String(s.tag || "").trim() || s.type || s.server;
+            const previewTarget =
+              s.type === "fakeip"
+                ? s.inet4 || s.inet6 || "FakeIP"
+                : s.type === "local"
+                  ? "系统解析"
+                  : s.type === "hosts"
+                    ? s.hostsPath || (s.predefined ? "静态 Hosts" : "Hosts")
+                    : s.type === "dhcp"
+                      ? s.interfaceName || "自动网卡"
+                      : s.server || "未填写地址";
             const preview =
               s.type +
               " · " +
-              (s.server || s.inet4 || "系统解析") +
+              previewTarget +
               (s.detour ? " → " + s.detour : "");
             return formsFeature.entryCard({
               kind: "dns.servers",
@@ -636,6 +649,8 @@ export function createDnsViews({
                     ["quic", "DoQ · QUIC"],
                     ["h3", "DoH3"],
                     ["local", "系统解析"],
+                    ["hosts", "Hosts · 静态映射"],
+                    ["dhcp", "DHCP · 自动发现"],
                     ["fakeip", "FakeIP"],
                   ],
                   rerender: true,
@@ -650,47 +665,86 @@ export function createDnsViews({
                     })
                   : s.type === "local"
                     ? ""
-                    : formsFeature.field(
-                        "服务器地址 · IP 或域名",
-                        p + "server",
-                        s.server,
-                      ) +
-                      formsFeature.field("端口", p + "port", s.port, {
-                        type: "number",
-                      }) +
-                      (["https", "h3"].includes(s.type)
-                        ? formsFeature.field("请求路径", p + "path", s.path, {
-                            default: true,
-                          })
-                        : "") +
-                      formsFeature.field(
-                        "出站 · detour",
-                        p + "detour",
-                        s.detour,
-                        {
-                          options: [
-                            ["", "默认"],
-                            ...formsFeature
-                              .policies()
-                              .filter((x) => x !== "REJECT"),
-                          ],
-                          dropdown: true,
-                        },
-                      ) +
-                      formsFeature.field(
-                        "域名解析器",
-                        p + "resolver",
-                        s.resolver,
-                        {
-                          options: [
-                            ["", "使用路由默认值"],
-                            ...d.servers
-                              .filter((x) => x.id !== s.id && x.type !== "fakeip")
-                              .map((x) => x.tag),
-                          ],
-                          dropdown: true,
-                        },
-                      )) +
+                    : s.type === "hosts"
+                      ? formsFeature.field(
+                          "静态映射 · predefined（每行一条）",
+                          p + "predefined",
+                          s.predefined,
+                          {
+                            area: true,
+                            rows: 3,
+                            wide: true,
+                            placeholder: "dns.google = 8.8.8.8, 8.8.4.4",
+                          },
+                        ) +
+                        formsFeature.field(
+                          "Hosts 文件路径 · path（可选）",
+                          p + "hostsPath",
+                          s.hostsPath,
+                          { wide: true, placeholder: "例如 /etc/hosts" },
+                        )
+                      : s.type === "dhcp"
+                        ? formsFeature.field(
+                            "监听网卡 · interface（可选）",
+                            p + "interfaceName",
+                            s.interfaceName,
+                            { placeholder: "留空自动检测" },
+                          ) +
+                          formsFeature.field(
+                            "出站 · detour",
+                            p + "detour",
+                            s.detour,
+                            {
+                              options: [
+                                ["", "默认"],
+                                ...formsFeature
+                                  .policies()
+                                  .filter((x) => x !== "REJECT"),
+                              ],
+                              dropdown: true,
+                            },
+                          )
+                        : formsFeature.field(
+                            "服务器地址 · IP 或域名",
+                            p + "server",
+                            s.server,
+                          ) +
+                          formsFeature.field("端口", p + "port", s.port, {
+                            type: "number",
+                          }) +
+                          (["https", "h3"].includes(s.type)
+                            ? formsFeature.field("请求路径", p + "path", s.path, {
+                                default: true,
+                              })
+                            : "") +
+                          formsFeature.field(
+                            "出站 · detour",
+                            p + "detour",
+                            s.detour,
+                            {
+                              options: [
+                                ["", "默认"],
+                                ...formsFeature
+                                  .policies()
+                                  .filter((x) => x !== "REJECT"),
+                              ],
+                              dropdown: true,
+                            },
+                          ) +
+                          formsFeature.field(
+                            "域名解析器",
+                            p + "resolver",
+                            s.resolver,
+                            {
+                              options: [
+                                ["", "使用路由默认值"],
+                                ...d.servers
+                                  .filter((x) => x.id !== s.id && x.type !== "fakeip")
+                                  .map((x) => x.tag),
+                              ],
+                              dropdown: true,
+                            },
+                          )) +
                 "</div>",
             });
           }),
@@ -705,6 +759,12 @@ export function createDnsViews({
             dropdown: true,
           }) +
           formsFeature.field(
+            "查询超时 · timeout",
+            "dns.timeout",
+            d.timeout,
+            { placeholder: "例如 5s（可选）" },
+          ) +
+          formsFeature.field(
             "客户端子网 · client_subnet",
             "dns.clientSubnet",
             d.clientSubnet,
@@ -714,14 +774,15 @@ export function createDnsViews({
             "缓存容量 · cache_capacity",
             "dns.cacheCapacity",
             d.cacheCapacity,
-            { type: "number", placeholder: "留空使用默认", wide: true },
+            { type: "number", placeholder: "留空使用默认" },
           ) +
           formsFeature.field(
             "解析策略 · strategy",
             "dns.strategy",
-            d.strategy,
+            d.strategy || "",
             {
               options: [
+                ["as_is", "原样 · as_is"],
                 ["prefer_ipv4", "优先 IPv4"],
                 ["prefer_ipv6", "优先 IPv6"],
                 ["ipv4_only", "仅 IPv4"],
@@ -731,7 +792,12 @@ export function createDnsViews({
             },
           ) +
           "</div>" +
-          formsFeature.toggle("DNS 缓存", "dns.cache", d.cache) +
+          formsFeature.toggle(
+            "内存 DNS 缓存 · !disable_cache",
+            "dns.cache",
+            d.cache,
+            "控制运行时内存缓存；磁盘持久化（store_dns / store_fakeip）请在「常规设置 → 缓存文件」中分别开关。",
+          ) +
           formsFeature.toggle("反向映射 · reverse_mapping", "dns.reverse", d.reverse) +
           formsFeature.toggle(
             "乐观缓存 · optimistic",
@@ -855,26 +921,34 @@ export function createDnsViews({
                     r.values,
                     { area: true, wide: true },
                   ) +
-                  formsFeature.field(
-                    "规则解析策略（可选）",
-                    "dns.rules." + i + ".strategy",
-                    r.strategy || "",
-                    {
-                      options: [
-                        ["", "默认"],
-                        ["prefer_ipv4", "优先 IPv4"],
-                        ["prefer_ipv6", "优先 IPv6"],
-                        ["ipv4_only", "仅 IPv4"],
-                        ["ipv6_only", "仅 IPv6"],
-                      ],
-                      inline: true,
-                    },
-                  ) +
                   "</div>" +
                   formsFeature.toggle(
                     "此规则不缓存 · disable_cache",
                     "dns.rules." + i + ".disableCache",
                     r.disableCache,
+                  ) +
+                  formsFeature.toggle(
+                    "禁用乐观缓存 · disable_optimistic_cache",
+                    "dns.rules." + i + ".disableOptimisticCache",
+                    r.disableOptimisticCache,
+                  ) +
+                  formsFeature.disclosure(
+                    "dns-rule-more-" + r.id,
+                    "更多规则参数",
+                    '<div class="fields">' +
+                      formsFeature.field(
+                        "重写 TTL（秒）· rewrite_ttl",
+                        "dns.rules." + i + ".rewriteTtl",
+                        r.rewriteTtl,
+                        { type: "number", placeholder: "留空不重写" },
+                      ) +
+                      formsFeature.field(
+                        "客户端子网 · client_subnet",
+                        "dns.rules." + i + ".clientSubnet",
+                        r.clientSubnet,
+                        { placeholder: "例如 1.0.1.0/24（可选）" },
+                      ) +
+                      "</div>",
                   ),
               }),
         ),

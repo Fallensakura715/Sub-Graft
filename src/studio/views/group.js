@@ -368,6 +368,12 @@ export function createGroupViews({
                   g.excludeFilter,
                   { placeholder: "例如 过期|剩余流量" },
                 ) +
+                formsFeature.field(
+                  "引用远程代理集 · use（每行一个）",
+                  p + "use",
+                  g.use,
+                  { area: true, rows: 2, wide: true, placeholder: "填写 proxy-providers 名称" },
+                ) +
                 "</div>" +
                 (g.type !== "select"
                   ? formsFeature.toggle("惰性测速 · lazy", p + "lazy", g.lazy !== false)
@@ -406,7 +412,7 @@ export function createGroupViews({
                 g.interruptExistConnections,
               ),
           );
-        } else if (["loon", "shadowrocket"].includes(client) && g.type === "url-test") {
+        } else if (["loon", "shadowrocket", "quantumultx"].includes(client) && g.type === "url-test") {
           extra =
             '<div class="fields">' +
             formsFeature.field(
@@ -464,7 +470,9 @@ export function createGroupViews({
             ) +
             (g.type !== "select"
               ? '<div class="fields">' +
-                formsFeature.field("测速 URL", p + "url", g.url) +
+                (client !== "quantumultx"
+                  ? formsFeature.field("测速 URL", p + "url", g.url)
+                  : "") +
                 formsFeature.field("测速间隔（秒）", p + "interval", g.interval, {
                   type: "number",
                 }) +

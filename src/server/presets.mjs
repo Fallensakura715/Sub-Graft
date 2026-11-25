@@ -101,6 +101,8 @@ function fromSingbox(mode, client) {
     for (const rule of base.dns.rules)
       if (rule.server === fake)
         rule.server = rule.clash_mode === "global" ? "Remote-DNS" : "Local-DNS";
+    if (base.experimental?.cache_file)
+      base.experimental.cache_file.store_fakeip = false;
   }
   if (client === "singbox") {
     const c = defaultClient(client);
@@ -123,9 +125,16 @@ function fromSingbox(mode, client) {
       logDisabled: Boolean(base.log?.disabled),
       logOutput: base.log?.output || "",
       logTimestamp: base.log?.timestamp ?? true,
+      cacheEnabled: base.experimental?.cache_file?.enabled ?? true,
       cachePath: base.experimental?.cache_file?.path || "",
       cacheId: base.experimental?.cache_file?.cache_id || "",
       storeDns: Boolean(base.experimental?.cache_file?.store_dns),
+      storeFakeIp:
+        mode === "realip"
+          ? false
+          : Boolean(base.experimental?.cache_file?.store_fakeip),
+      cacheBufferSize: base.experimental?.cache_file?.buffer_size ?? "",
+      cacheFlushInterval: base.experimental?.cache_file?.flush_interval || "",
     };
     c.route = {
       ...c.route,
@@ -200,6 +209,13 @@ function fromSingbox(mode, client) {
         resolver: s.domain_resolver || "",
         inet4: s.inet4_range || "",
         inet6: s.inet6_range || "",
+        predefined: s.predefined
+          ? Object.entries(s.predefined)
+              .map(([k, v]) => k + " = " + (Array.isArray(v) ? v.join(", ") : v))
+              .join("\n")
+          : "",
+        hostsPath: s.path && s.type === "hosts" ? s.path : "",
+        interfaceName: s.interface || "",
         native: s,
       })),
       rules: base.dns.rules.map((r) => {
@@ -221,13 +237,16 @@ function fromSingbox(mode, client) {
           values: listValue(value) || (type === "native" ? "原生规则" : ""),
           server: r.server || base.dns.final,
           action: r.action || "route",
-          strategy: r.strategy || "",
           disableCache: Boolean(r.disable_cache),
+          disableOptimisticCache: Boolean(r.disable_optimistic_cache),
+          rewriteTtl: r.rewrite_ttl ?? "",
+          clientSubnet: r.client_subnet || "",
           nativeRule: r,
         };
       }),
       final: base.dns.final,
       strategy: base.dns.strategy,
+      timeout: base.dns.timeout || "",
       reverse: Boolean(base.dns.reverse_mapping),
       cache: !base.dns.disable_cache,
       disableExpire: Boolean(base.dns.disable_expire),
@@ -340,16 +359,32 @@ function fromSingbox(mode, client) {
   c.dns.defaultNameservers = "223.5.5.5\n223.6.6.6";
   c.dns.proxyNameservers = "223.5.5.5";
   c.dns.fallback = "https://" + remoteDns + "/dns-query";
+  const singboxDnsToMihomo = (tag) => {
+    const s = serverTags.find((item) => item.tag === tag);
+    if (!s || s.type === "fakeip") return "";
+    if (s.type === "local") return "system";
+    if (s.type === "https" || s.type === "h3") {
+      const port = s.server_port && s.server_port !== 443 ? ":" + s.server_port : "";
+      return "https://" + s.server + port + (s.path || "/dns-query");
+    }
+    if (s.type === "tls")
+      return "tls://" + s.server + (s.server_port ? ":" + s.server_port : "");
+    if (s.type === "quic")
+      return "quic://" + s.server + (s.server_port ? ":" + s.server_port : "");
+    if (s.type === "tcp")
+      return "tcp://" + s.server + (s.server_port ? ":" + s.server_port : "");
+    return s.server + (s.server_port && s.server_port !== 53 ? ":" + s.server_port : "");
+  };
   c.dns.nativeRules = base.dns.rules;
   c.dns.policies = base.dns.rules
-    .filter((r) => r.domain || r.domain_suffix)
+    .filter((r) => (r.domain || r.domain_suffix) && singboxDnsToMihomo(r.server))
     .map((r) => ({
       id: uid(),
       domains: [
         ...(r.domain || []),
         ...(r.domain_suffix || []).map((x) => "+." + x),
       ].join("\n"),
-      servers: r.server || "",
+      servers: singboxDnsToMihomo(r.server),
     }));
   const mixed = base.inbounds.find((i) => i.type === "mixed"),
     tun = base.inbounds.find((i) => i.type === "tun");
@@ -404,6 +439,8 @@ function parsePolicy(line) {
     interval: Number(
       meta.find((x) => x.startsWith("check-interval="))?.split("=")[1] || 300,
     ),
+    tolerance:
+      meta.find((x) => x.startsWith("tolerance="))?.split("=")[1] ?? "",
     nativeQx: line,
   };
 }
