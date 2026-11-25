@@ -36,7 +36,7 @@ export function createRuleViews({
               ? formsFeature.button(
                   icon("plus") + "添加",
                   "browse-rules",
-                  "primary",
+                  "soft-primary",
                 )
               : "",
           )
@@ -109,19 +109,24 @@ export function createRuleViews({
       }
       const value =
         r.type === "ruleset"
-          ? r.sources.map((f) => f.name || f.path).join(", ")
+          ? r.sources.map((f) => f.tag || f.name || f.path).join(", ")
           : r.values || JSON.stringify(r.nativeRule || {});
+      const rulesetCount = r.type === "ruleset" ? r.sources.length : 0;
       const preview =
         ruleTypeLabel(r.type, client) +
         " · " +
+        (rulesetCount > 1 ? rulesetCount + " 个规则集 · " : "") +
         value.replace(/\s+/g, " ") +
         " → " +
         r.policy +
         (enabled ? "" : " · 已停用");
+      const canRenameTags = Boolean(CLIENTS[client].ruleSetNames);
+      const isRenaming = canRenameTags && state.renamingRuleIds.has(r.id);
       return formsFeature.entryCard({
         kind: "rules",
         id: r.id,
         name: formsFeature.ruleDisplayName(r),
+        nameBadge: rulesetCount > 1 ? "+" + (rulesetCount - 1) : "",
         preview,
         cardClass: "rule-card",
         attrs: 'data-rule-id="' + esc(r.id) + '"',
@@ -152,51 +157,105 @@ export function createRuleViews({
             ? formsFeature.button(
                 "选择规则集",
                 "pick-rules",
-                "rule-source-picker",
+                "rule-source-picker soft-primary",
                 'data-id="' + esc(r.id) + '"',
               )
             : "") +
           "</div>" +
           (r.type === "ruleset"
-            ? (CLIENTS[client].ruleSetNames
-                ? '<div class="fields ruleset-names">' +
-                  r.sources
-                    .map((file, j) =>
-                      formsFeature.field(
-                        r.sources.length > 1
-                          ? "规则集名称 " + (j + 1)
-                          : "规则集名称",
-                        "rules." + i + ".sources." + j + ".tag",
-                        file.tag || file.name || fileTag(file),
-                      ),
+            ? r.sources.length
+              ? '<div class="rule-sources-box"><div class="rule-sources-head"><span>已选规则集 <b class="sources-count">' +
+                r.sources.length +
+                "</b></span>" +
+                (canRenameTags
+                  ? formsFeature.button(
+                      isRenaming ? "完成重命名" : "重命名标签",
+                      "toggle-ruleset-rename",
+                      "text-button ruleset-rename-toggle",
+                      'data-id="' + esc(r.id) + '"',
                     )
-                    .join("") +
-                  "</div>"
-                : "") +
-              (r.sources.length
-                ? '<div class="chips">' +
-                  r.sources
-                    .map(
-                      (f, j) =>
-                        '<span class="chip" data-motion-key="chip:' +
-                        esc(r.id + ":" + f.url) +
-                        '">' +
-                        esc(f.name || f.path) +
-                        formsFeature.button(
-                          "×",
-                          "remove-source",
-                          "",
-                          'data-rule="' +
-                            esc(r.id) +
-                            '" data-index="' +
-                            j +
-                            '" aria-label="移除规则集"',
-                        ) +
-                        "</span>",
-                    )
-                    .join("") +
-                  "</div>"
-                : "")
+                  : "") +
+                "</div>" +
+                (isRenaming
+                  ? '<div class="ruleset-rename-list">' +
+                    r.sources
+                      .map((f, j) => {
+                        const tagValue = f.tag || f.name || fileTag(f);
+                        const hint = f.path || f.name || f.url;
+                        return (
+                          '<div class="ruleset-rename-row" data-motion-key="rename:' +
+                          esc(r.id + ":" + f.url) +
+                          '"><input class="ruleset-tag-input" data-bind="rules.' +
+                          i +
+                          ".sources." +
+                          j +
+                          '.tag" value="' +
+                          esc(tagValue) +
+                          '" aria-label="规则集名称 ' +
+                          (j + 1) +
+                          '" placeholder="规则集标签"><small class="ruleset-file-hint" title="' +
+                          esc(hint) +
+                          '">' +
+                          esc(f.name || f.path) +
+                          "</small>" +
+                          formsFeature.button(
+                            "×",
+                            "remove-source",
+                            "",
+                            'data-rule="' +
+                              esc(r.id) +
+                              '" data-index="' +
+                              j +
+                              '" aria-label="移除规则集"',
+                          ) +
+                          "</div>"
+                        );
+                      })
+                      .join("") +
+                    "</div>"
+                  : '<div class="chips">' +
+                    r.sources
+                      .map((f, j) => {
+                        const label = canRenameTags
+                          ? f.tag || f.name || fileTag(f)
+                          : f.name || f.path;
+                        const titleText =
+                          (f.path || f.url || label) +
+                          (canRenameTags ? "（点击可重命名标签）" : "");
+                        return (
+                          '<span class="chip" data-motion-key="chip:' +
+                          esc(r.id + ":" + f.url) +
+                          '">' +
+                          (canRenameTags
+                            ? '<button type="button" class="chip-label" data-action="toggle-ruleset-rename" data-id="' +
+                              esc(r.id) +
+                              '" title="' +
+                              esc(titleText) +
+                              '">' +
+                              esc(label) +
+                              "</button>"
+                            : '<span class="chip-text" title="' +
+                              esc(titleText) +
+                              '">' +
+                              esc(label) +
+                              "</span>") +
+                          formsFeature.button(
+                            "×",
+                            "remove-source",
+                            "",
+                            'data-rule="' +
+                              esc(r.id) +
+                              '" data-index="' +
+                              j +
+                              '" aria-label="移除规则集"',
+                          ) +
+                          "</span>"
+                        );
+                      })
+                      .join("") +
+                    "</div>") +
+                "</div>"
+              : '<div class="rule-sources-empty">尚未选择规则集，点击右上角「选择规则集」添加。</div>'
             : '<div class="rule-values">' +
               formsFeature.field("匹配值", "rules." + i + ".values", r.values, {
                 area: true,

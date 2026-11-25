@@ -35,10 +35,29 @@ export function createRulesActions({
         break;
       }
       case "delete-rule":
+        state.renamingRuleIds.delete(el.dataset.id);
         c.rules = c.rules.filter((r) => r.id !== el.dataset.id);
         sessionFeature.save();
         layoutFeature.render();
         break;
+      case "toggle-ruleset-rename": {
+        const id = el.dataset.id;
+        if (state.renamingRuleIds.has(id)) state.renamingRuleIds.delete(id);
+        else state.renamingRuleIds.add(id);
+        layoutFeature.render();
+        if (state.renamingRuleIds.has(id)) {
+          requestAnimationFrame(() =>
+            document
+              .querySelector(
+                '.rule-card[data-rule-id="' +
+                  CSS.escape(id) +
+                  '"] .ruleset-tag-input',
+              )
+              ?.focus(),
+          );
+        }
+        break;
+      }
       case "pick-rules":
         repositoryFeature.openRulePicker(el.dataset.id);
         break;
@@ -106,17 +125,21 @@ export function createRulesActions({
         sessionFeature.toast("已添加 " + files.length + " 个规则集。");
         break;
       }
-      case "remove-source":
-        c.rules.find((r) => r.id === el.dataset.rule)?.sources.splice(i, 1);
+      case "remove-source": {
+        const rule = c.rules.find((r) => r.id === el.dataset.rule);
+        rule?.sources.splice(i, 1);
+        if (rule && !rule.sources.length) state.renamingRuleIds.delete(rule.id);
         sessionFeature.save();
         layoutFeature.render();
         break;
+      }
     }
   }
   return Object.fromEntries(
     [
       "confirm-add-rule",
       "delete-rule",
+      "toggle-ruleset-rename",
       "pick-rules",
       "confirm-rule-sources",
       "browse-rules",

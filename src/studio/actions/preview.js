@@ -22,12 +22,12 @@ export function createPreviewActions({
           ? '<label class="field"><span>客户端拉取链接</span><input readonly value="' +
             esc(pull) + '"></label><div class="row">' +
             formsFeature.button("复制链接", "copy-subscription-url", "small") +
-            formsFeature.button("撤销链接", "revoke-pull-link", "small danger") + "</div>"
+            formsFeature.button("撤销链接", "revoke-pull-link", "small danger-tint") + "</div>"
           : ""),
-      formsFeature.button(pull ? "更新链接" : "发布拉取链接", "publish-config", "primary") +
-        formsFeature.button("生成基础模板", "export-template") +
+      formsFeature.button("生成基础模板", "export-template") +
         formsFeature.button("下载完整配置", "export-full") +
-        formsFeature.button("加密备份项目", "export-encrypted"),
+        formsFeature.button("加密备份项目", "export-encrypted") +
+        formsFeature.button(pull ? "更新链接" : "发布拉取链接", "publish-config", "primary"),
       "config-export",
     );
   }
@@ -263,6 +263,7 @@ export function createPreviewActions({
             : state.previewDraft;
           if (!result.errors.length)
             state.compileResult.text = state.previewDraft;
+          layoutFeature.render();
           previewFeature.updatePreview();
         } else
           await previewFeature.generatePreview(

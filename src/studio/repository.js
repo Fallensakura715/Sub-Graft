@@ -45,7 +45,7 @@ export function createRepository({
       formsFeature.button(
         state.repoBusy ? "读取中…" : "读取仓库",
         "load-repo",
-        "",
+        state.repoLoaded ? "" : "soft-primary",
         state.repoBusy ? "disabled" : "",
       ) +
       repositoryLink() +

@@ -48,7 +48,6 @@ export function createPreview({
       state.previewEditBaselineEdited = false;
       state.previewVerified = "";
       layoutFeature.render();
-      updatePreview();
       if (result.errors.length)
         layoutFeature.showValidationTarget(result.errors);
       if (notify)
@@ -73,7 +72,6 @@ export function createPreview({
       state.previewEditBaselineEdited = false;
       state.previewVerified = "";
       layoutFeature.render();
-      updatePreview();
       return state.compileResult;
     } finally {
       state.compileBusy = false;
@@ -115,18 +113,19 @@ export function createPreview({
   }
 
   function updatePreview() {
-    const el = $("#config-preview"),
-      msg = $("#compile-messages");
-    if (el) el.value = state.previewDraft || "";
-    if (
-      el &&
-      state.previewVerified &&
-      state.previewVerified === state.previewDraft
-    )
-      el.closest(".code-editor-wrap")
-        .querySelector("[data-editor-status]")
-        ?.replaceChildren("配置有效");
-    if (msg) msg.innerHTML = compileMessages(state.compileResult);
+    requestAnimationFrame(() => {
+      const el = $("#config-preview");
+      if (el && el.value !== (state.previewDraft || ""))
+        el.value = state.previewDraft || "";
+      if (
+        el &&
+        state.previewVerified &&
+        state.previewVerified === state.previewDraft
+      )
+        el.closest(".code-editor-wrap")
+          ?.querySelector("[data-editor-status]")
+          ?.replaceChildren("配置有效");
+    });
   }
 
   function downloadConfig() {

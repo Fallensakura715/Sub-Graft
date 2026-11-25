@@ -20,6 +20,11 @@ export function createLayout({
   let scrollState;
   let entryMotion;
 
+  const currentViewKey = (main) =>
+    main
+      ? Array.from(main.querySelectorAll("[data-view-key]"), (el) => el.dataset.viewKey).join("|")
+      : "";
+
   function render() {
     const main = $("#main-content"),
       list = $(".source-list"),
@@ -28,6 +33,7 @@ export function createLayout({
     entryMotion = captureEntryMotion(main);
     scrollState = main && {
       route: main.dataset.route,
+      viewKey: currentViewKey(main),
       main: main.scrollTop,
       list: list?.scrollTop,
       sidebar: sidebar?.scrollTop,
@@ -49,7 +55,10 @@ export function createLayout({
       main = $("#main-content");
     scrollState = null;
     if (!snapshot || !main) return;
-    if (snapshot.route !== main.dataset.route) {
+    if (
+      snapshot.route !== main.dataset.route ||
+      snapshot.viewKey !== currentViewKey(main)
+    ) {
       main.scrollTop = 0;
       window.scrollTo({ top: 0, behavior: "instant" });
       return;
@@ -262,7 +271,11 @@ export function createLayout({
       '</div><div class="modal-toast" role="status" aria-live="polite" hidden></div><div class="modal-foot">' +
       footer +
       "</div>";
-    if (!el.open) el.showModal();
+    const wasClosed = !el.open;
+    if (wasClosed) {
+      el.setAttribute("tabindex", "-1");
+      el.showModal();
+    }
     el.onkeydown = editorFeature.handleEditorKeydown;
     el.oncancel = () => {
       repositoryFeature.clearRulePicker();
@@ -275,6 +288,12 @@ export function createLayout({
     if (scroll) el.querySelector("[data-code-editor]")?.scrollTo(scroll);
     bindDropdowns(el);
     syncSlidingIndicators(el, state.indicatorRects, { animate: false });
+    if (wasClosed) {
+      const firstInput = el.querySelector(
+        ".modal-body input:not([readonly]):not([disabled]), .modal-body textarea:not([readonly]):not([disabled]), .modal-body .select-trigger:not([disabled])",
+      );
+      (firstInput || el).focus({ preventScroll: true });
+    }
   }
 
   return {

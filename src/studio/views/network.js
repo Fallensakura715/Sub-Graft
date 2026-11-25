@@ -1033,7 +1033,7 @@ export function createNetworkViews({
               '<div class="field"><span>访问 Token / secret</span><div class="inline-input"><input type="password" data-bind="panel.secret" value="' +
               esc(p.secret) +
               '" autocomplete="off" aria-label="面板 Token">' +
-              formsFeature.button("生成", "generate-token") +
+              formsFeature.button("生成", "generate-token", "soft-primary token-gen-button") +
               "</div><small>不会写入浏览器持久存储；完整配置会包含。</small></div>" +
               formsFeature.field("面板目录 · external-ui", "panel.ui", p.ui, {
                 default: true,

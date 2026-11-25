@@ -15,7 +15,7 @@ export function createGroupViews({
       layoutFeature.heading(
         "代理出站",
         "",
-        formsFeature.button(icon("plus") + "导入出站", "import-nodes", "small"),
+        formsFeature.button(icon("plus") + "导入出站", "import-nodes", "small soft-primary"),
       ) +
       formsFeature.tabs(
         "xray-outbounds",
@@ -286,7 +286,7 @@ export function createGroupViews({
           ? formsFeature.button(
               icon("plus") + "添加",
               "add-extension",
-              "primary",
+              "soft-primary",
               'data-key="groups" data-remote="true"',
             )
           : "",
@@ -424,15 +424,18 @@ export function createGroupViews({
             "</div>";
         }
 
+        const memberPreview = [
+          g.includeNodes ? "全部订阅节点" : "",
+          g.members.join(", "),
+        ]
+          .filter(Boolean)
+          .join(" + ");
+
         return formsFeature.entryCard({
           kind: "groups",
           id: g.id ?? i,
           name: String(g.name || "").trim() || g.type,
-          preview:
-            g.type +
-            " · " +
-            (g.includeNodes ? "全部订阅节点 + " : "") +
-            g.members.join(", "),
+          preview: g.type + (memberPreview ? " · " + memberPreview : ""),
           cardClass: "sortable-card",
           attrs:
             'data-motion-key="group:' +
