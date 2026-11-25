@@ -44,6 +44,21 @@ export function createEntries({
   }
 
   function refreshRuleLabel(element) {
+    const inboundMatch = element.dataset.bind?.match(
+      /^(inbounds|listeners|extraInbounds)\.(\d+)\.(tag|name|values)$/,
+    );
+    if (inboundMatch) {
+      const [, listKey, rawIndex] = inboundMatch;
+      const item = formsFeature.cfg()[listKey]?.[Number(rawIndex)];
+      const title = element.closest(".entry-card")?.querySelector(".entry-name");
+      if (item && title) {
+        title.textContent =
+          item.type === "custom"
+            ? formsFeature.fragmentDisplayName(item)
+            : String(item.tag || item.name || "").trim() || item.type;
+      }
+      return;
+    }
     const match = element.dataset.bind?.match(
       /^(rules|dns\.rules|dns\.policies)\.(\d+)\.(name|values|type|domains|servers)$/,
     );

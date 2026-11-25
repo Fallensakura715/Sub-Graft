@@ -222,7 +222,8 @@ test("visualized schema fields compile accurately for Mihomo, sing-box, and iOS 
   assert.ok(parseIni(srOut.text).General.includes("dns-fallback-system = true"));
 });
 
-test("sing-box dual cache decoupling, DNS 1.15 schema compliance, section splits, and client fixes", () => {
+test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance, and client fixes", () => {
+  // 1. sing-box multi-inbounds, cache decoupling, hosts/dhcp DNS, and stale-key cleanup
   const sb = createPreset("singbox", "fakeip");
   assert.equal(sb.general.cacheEnabled, true);
   assert.equal(sb.general.storeDns, true);
@@ -244,12 +245,18 @@ test("sing-box dual cache decoupling, DNS 1.15 schema compliance, section splits
     values: "example.com",
     action: "route",
     server: "dns-hosts",
-    strategy: "ipv4_only",
+    strategy: "ipv4_only", // legacy field must NOT leak into sing-box 1.15 DNSRule
     disableCache: true,
     disableOptimisticCache: true,
     rewriteTtl: 60,
     clientSubnet: "1.0.1.0/24",
   });
+  sb.inbounds.push(
+    { id: "s1", type: "socks", enabled: true, tag: "socks-extra", listen: "127.0.0.1", port: 1080, username: "u", password: "secret-sb-pass" },
+    { id: "h1", type: "http", enabled: true, tag: "http-extra", listen: "127.0.0.1", port: 8080, setSystemProxy: true },
+    { id: "dir1", type: "direct", enabled: true, tag: "dns-direct", listen: "127.0.0.1", port: 5353, network: "udp", overrideAddress: "1.1.1.1", overridePort: 53 },
+    { id: "off1", type: "tproxy", enabled: false, tag: "tproxy-disabled", listen: "::", port: 7893 },
+  );
   sb.panel.enabled = true;
   const sbCompiled = compile(sb, "singbox", { mode: "template" });
   assert.deepEqual(sbCompiled.errors, []);
@@ -269,7 +276,13 @@ test("sing-box dual cache decoupling, DNS 1.15 schema compliance, section splits
   assert.equal(addedRule.disable_optimistic_cache, true);
   assert.equal(addedRule.rewrite_ttl, 60);
   assert.equal(addedRule.client_subnet, "1.0.1.0/24");
+  assert.ok(out.inbounds.some((i) => i.tag === "socks-extra" && i.users?.[0]?.password === "secret-sb-pass"));
+  assert.ok(out.inbounds.some((i) => i.tag === "http-extra" && i.set_system_proxy === true && !("users" in i)));
+  assert.ok(out.inbounds.some((i) => i.tag === "dns-direct" && i.override_port === 53));
+  assert.ok(!out.inbounds.some((i) => i.tag === "tproxy-disabled"));
+  assert.equal("users" in out.inbounds.find((i) => i.type === "mixed"), false);
 
+  // Section preview splits experimental.cache_file (general) vs clash_api (panel)
   const sbGeneralSec = extractConfigSection(sbCompiled, "singbox", "general").config;
   const sbPanelSec = extractConfigSection(sbCompiled, "singbox", "panel").config;
   assert.ok(sbGeneralSec.experimental?.cache_file);
@@ -277,6 +290,7 @@ test("sing-box dual cache decoupling, DNS 1.15 schema compliance, section splits
   assert.ok(sbPanelSec.experimental?.clash_api);
   assert.equal(sbPanelSec.experimental?.cache_file, undefined);
 
+  // 2. Mihomo listeners, profile false, use providers, and singbox->mihomo nameserver-policy fix
   const mh = createPreset("mihomo", "fakeip");
   for (const policy of mh.dns.policies) {
     assert.doesNotMatch(policy.servers, /^Local-DNS/);
@@ -284,21 +298,58 @@ test("sing-box dual cache decoupling, DNS 1.15 schema compliance, section splits
   mh.general.storeSelected = false;
   mh.general.storeFakeIp = false;
   mh.groups[0].use = "provider-a\nprovider-b";
+  mh.listeners.push({
+    id: "l1",
+    type: "socks",
+    enabled: true,
+    name: "socks-extra",
+    listen: "127.0.0.1",
+    port: 1081,
+    udp: true,
+    username: "bob",
+    password: "secret-mh-pass",
+  });
   const mhOut = compile(mh, "mihomo", { mode: "template" });
   assert.deepEqual(mhOut.errors, []);
   assert.deepEqual(mhOut.config.profile, { "store-selected": false, "store-fake-ip": false });
   assert.deepEqual(mhOut.config["proxy-groups"][0].use, ["provider-a", "provider-b"]);
+  assert.equal(mhOut.config.listeners[0].name, "socks-extra");
+  assert.equal(mhOut.config.listeners[0].users[0].password, "secret-mh-pass");
 
+  // 3. Xray extraInbounds + custom tags + policy split
   const xr = createPreset("xray", "realip");
+  xr.inbound.socksTag = "my-socks";
+  xr.extraInbounds.push({
+    id: "x1",
+    type: "http",
+    enabled: true,
+    tag: "http-lan",
+    listen: "0.0.0.0",
+    port: 18080,
+    username: "carol",
+    password: "secret-xr-pass",
+  });
   xr.panel.statsInboundUplink = true;
   xr.general.policyHandshake = 8;
   const xrOut = compile(xr, "xray", { mode: "template" });
   assert.deepEqual(xrOut.errors, []);
+  assert.ok(xrOut.config.inbounds.some((i) => i.tag === "my-socks"));
+  assert.ok(xrOut.config.inbounds.some((i) => i.tag === "http-lan" && i.port === 18080));
   assert.ok(extractConfigSection(xrOut, "xray", "general").config.policy?.levels);
   assert.equal(extractConfigSection(xrOut, "xray", "general").config.policy?.system, undefined);
   assert.ok(extractConfigSection(xrOut, "xray", "panel").config.policy?.system);
   assert.equal(extractConfigSection(xrOut, "xray", "panel").config.policy?.levels, undefined);
 
+  // 4. stripSecrets strips credentials from all new multi-inbound/listener arrays
+  const stripped = stripSecrets({
+    clients: { singbox: sb, mihomo: mh, xray: xr },
+    subscriptions: [],
+  });
+  assert.equal(stripped.clients.singbox.inbounds.find((i) => i.tag === "socks-extra").password, "");
+  assert.equal(stripped.clients.mihomo.listeners[0].password, "");
+  assert.equal(stripped.clients.xray.extraInbounds[0].password, "");
+
+  // 5. Loon MitM enable = true & h2, Quantumult X policy interval/tolerance & disabled MITM
   const loon = defaultClient("loon");
   loon.templateId = "custom";
   loon.mitm.enabled = true;
@@ -321,4 +372,14 @@ test("sing-box dual cache decoupling, DNS 1.15 schema compliance, section splits
   assert.match(parseIni(qxOut.text).policy[0], /check-interval=600/);
   assert.match(parseIni(qxOut.text).policy[0], /tolerance=80/);
   assert.equal(parseIni(qxOut.text).mitm, undefined);
+
+  // 6. Legacy sing-box project without c.inbounds migrates cleanly in validateProject
+  const legacyProject = newProject();
+  delete legacyProject.clients.singbox.inbounds;
+  legacyProject.clients.singbox.inbound.tun = true;
+  legacyProject.clients.singbox.inbound.port = 7899;
+  const migrated = validateProject(legacyProject);
+  assert.equal(migrated.clients.singbox.inbounds.length, 2);
+  assert.equal(migrated.clients.singbox.inbounds[0].port, 7899);
+  assert.equal(migrated.clients.singbox.inbounds[1].enabled, true);
 });

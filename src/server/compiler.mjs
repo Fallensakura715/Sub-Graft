@@ -7,6 +7,7 @@ import {
   compatible,
   inferBehavior,
   activeClientConfig,
+  migrateLegacySingboxInbounds,
 } from "../shared/model.js";
 import {
   configSectionHasKey,
@@ -216,6 +217,32 @@ export function validate(c, client, mode) {
       const dp = +c.inbound.dnsPort;
       if (!Number.isInteger(dp) || dp < 1 || dp > 65535) errors.push("DNS 入站端口必须是 1–65535");
     }
+    const xrayInTags = [];
+    if (c.inbound?.socks) xrayInTags.push(String(c.inbound.socksTag || "socks-in").trim());
+    if (c.inbound?.http) xrayInTags.push(String(c.inbound.httpTag || "http-in").trim());
+    if (c.inbound?.tun) xrayInTags.push(String(c.inbound.tunTag || "tun-in").trim());
+    if (c.inbound?.dnsInbound) xrayInTags.push(String(c.inbound.dnsTag || "dns-in").trim());
+    for (const item of c.extraInbounds || []) {
+      if (item.type === "custom") {
+        try {
+          const parsed = JSON.parse(String(item.values || "").trim());
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+            errors.push("自定义入站须为 JSON 对象");
+          else if (parsed.tag) xrayInTags.push(String(parsed.tag).trim());
+        } catch (err) {
+          errors.push("自定义入站 JSON 无效：" + err.message);
+        }
+        continue;
+      }
+      const tag = String(item.tag || "").trim();
+      if (!tag) errors.push("Xray 入站标签不能为空");
+      else xrayInTags.push(tag);
+      const p = +item.port;
+      if (!Number.isInteger(p) || p < 1 || p > 65535)
+        errors.push("入站 " + (tag || item.type) + " 端口必须是 1–65535");
+    }
+    if (xrayInTags.some((t) => !t) || new Set(xrayInTags).size !== xrayInTags.length)
+      errors.push("Xray 入站标签不能为空或重复");
   }
   if (!names.includes(c.final)) errors.push("兜底策略不存在：" + c.final);
   for (const g of c.groups)
@@ -277,6 +304,7 @@ export function validate(c, client, mode) {
       errors.push("当前客户端不支持可视化进程规则");
   }
   if (
+    client === "mihomo" &&
     c.inbound?.mixed &&
     (!Number.isInteger(+c.inbound.port) ||
       +c.inbound.port < 1 ||
@@ -291,6 +319,63 @@ export function validate(c, client, mode) {
         if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push(label + " 端口必须是 1–65535");
       }
     }
+    const listenerNames = [];
+    for (const item of c.listeners || []) {
+      if (item.type === "custom") {
+        try {
+          const parsed = YAML.parse(String(item.values || "").trim());
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+            errors.push("自定义监听入站须为 YAML 对象");
+          else if (parsed.name) listenerNames.push(String(parsed.name).trim());
+        } catch (err) {
+          errors.push("自定义监听入站 YAML 无效：" + err.message);
+        }
+        continue;
+      }
+      const name = String(item.name || "").trim();
+      if (!name) errors.push("监听入站名称不能为空");
+      else listenerNames.push(name);
+      const port = +item.port;
+      if (!Number.isInteger(port) || port < 1 || port > 65535)
+        errors.push("监听入站 " + (name || item.type) + " 端口必须是 1–65535");
+      if (item.type === "tunnel" && !String(item.target || "").trim())
+        errors.push("Tunnel 入站 " + (name || "") + " 缺少转发目标 target");
+    }
+    if (new Set(listenerNames).size !== listenerNames.length)
+      errors.push("监听入站名称不能重复");
+  }
+  if (client === "singbox") {
+    const sbInbounds = Array.isArray(c.inbounds)
+      ? c.inbounds
+      : migrateLegacySingboxInbounds(c.inbound || {});
+    const sbTags = [];
+    for (const item of sbInbounds) {
+      if (item.type === "custom") {
+        try {
+          const parsed = JSON.parse(String(item.values || "").trim());
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+            errors.push("自定义入站须为 JSON 对象");
+          else {
+            if (parsed.type === "tun" && "stack" in parsed)
+              errors.push("请删除自定义 TUN 入站中的 stack，1.15 模板不输出该字段");
+            if (parsed.tag) sbTags.push(String(parsed.tag).trim());
+          }
+        } catch (err) {
+          errors.push("自定义入站 JSON 无效：" + err.message);
+        }
+        continue;
+      }
+      const tag = String(item.tag || "").trim();
+      if (!tag) errors.push("入站标签不能为空");
+      else sbTags.push(tag);
+      if (item.type !== "tun") {
+        const port = +item.port;
+        if (!Number.isInteger(port) || port < 1 || port > 65535)
+          errors.push("入站 " + (tag || item.type) + " 端口必须是 1–65535");
+      }
+    }
+    if (new Set(sbTags).size !== sbTags.length)
+      errors.push("入站标签不能重复");
   }
   if (c.panel?.enabled && client !== "xray" && !c.panel.secret)
     warnings.push("面板 token 为空，请限制为本机访问或填写 token。");
@@ -699,15 +784,28 @@ function mihomo(c) {
       stack: i.stack,
       ...(i.device ? { device: i.device } : {}),
       mtu: +i.mtu,
+      ...(lines(i.inet4Address).length
+        ? { "inet4-address": lines(i.inet4Address) }
+        : {}),
+      ...(lines(i.inet6Address).length
+        ? { "inet6-address": lines(i.inet6Address) }
+        : {}),
       "auto-route": i.autoRoute,
       "strict-route": i.strictRoute,
       "auto-detect-interface": i.autoDetectInterface !== false,
       ...(i.autoRedirect ? { "auto-redirect": true } : {}),
-      "dns-hijack": lines(i.dnsHijack).length ? lines(i.dnsHijack) : ["any:53"],
+      ...(i.dnsHijack === undefined
+        ? { "dns-hijack": ["any:53"] }
+        : lines(i.dnsHijack).length
+          ? { "dns-hijack": lines(i.dnsHijack) }
+          : {}),
       ...(i.endpointIndependentNat
         ? { "endpoint-independent-nat": true }
         : {}),
       ...(i.gso ? { gso: true } : {}),
+      ...(lines(i.routeAddress).length
+        ? { "route-address": lines(i.routeAddress) }
+        : {}),
       ...(lines(i.routeExclude).length
         ? { "route-exclude-address": lines(i.routeExclude) }
         : {}),
@@ -715,6 +813,31 @@ function mihomo(c) {
         ? { "udp-timeout": optInt(i.udpTimeout) }
         : {}),
     };
+  if (Array.isArray(c.listeners) && c.listeners.length) {
+    out.listeners = c.listeners.map((item) => {
+      if (item.type === "custom") return YAML.parse(String(item.values || "").trim());
+      const entry = {
+        name: String(item.name || "").trim(),
+        type: item.type,
+        port: +item.port,
+        ...(item.listen ? { listen: item.listen } : {}),
+      };
+      if (["mixed", "socks", "http"].includes(item.type) && item.username && item.password) {
+        entry.users = [{ username: item.username, password: item.password }];
+      }
+      if (["mixed", "socks", "tproxy"].includes(item.type) && item.udp !== false) {
+        entry.udp = true;
+      }
+      if (item.type === "tunnel") {
+        entry.target = String(item.target || "").trim();
+        const nets = lines(item.network || "tcp,udp");
+        if (nets.length) entry.network = nets;
+      }
+      if (item.proxy) entry.proxy = item.proxy;
+      if (item.rule) entry.rule = item.rule;
+      return entry;
+    });
+  }
   if (p.enabled) {
     out["external-controller"] = p.listen;
     out.secret = p.secret;
@@ -1111,50 +1234,96 @@ function singboxConfig(c) {
   if (!builtGroups.some((o) => o.type === "direct"))
     builtGroups.unshift({ type: "direct", tag: "DIRECT" });
   out.outbounds = builtGroups;
-  const oldInbounds = base.inbounds || [],
-    nextInbounds = [];
-  for (const original of oldInbounds) {
-    if (["mixed", "tun"].includes(original.type)) continue;
-    nextInbounds.push(original);
-  }
-  const oldMixed = oldInbounds.find((x) => x.type === "mixed"),
-    oldTun = oldInbounds.find((x) => x.type === "tun");
-  if (i.mixed)
-    nextInbounds.push({
-      ...structuredClone(oldMixed || {}),
-      type: "mixed",
-      tag: oldMixed?.tag || "mixed-in",
-      listen: i.listen,
-      listen_port: +i.port,
-      ...(i.username && i.password
-        ? { users: [{ username: i.username, password: i.password }] }
-        : { users: [] }),
-      ...(i.setSystemProxy ? { set_system_proxy: true } : {}),
-      ...(i.tcpFastOpen ? { tcp_fast_open: true } : {}),
-      ...(i.tcpMultiPath ? { tcp_multi_path: true } : {}),
-      ...(i.udpFragment ? { udp_fragment: true } : {}),
-    });
-  if (i.tun) {
-    const tun = {
-      ...structuredClone(oldTun || {}),
-      type: "tun",
-      tag: oldTun?.tag || "tun-in",
-      ...(i.device ? { interface_name: i.device } : {}),
-      address: lines(i.address),
-      mtu: +i.mtu,
-      auto_route: i.autoRoute,
-      strict_route: i.strictRoute,
-      ...(i.autoRedirect ? { auto_redirect: true } : {}),
-      dns_mode: i.dnsMode,
-      ...(i.udpTimeout ? { udp_timeout: i.udpTimeout } : {}),
-      ...(i.udpMapping ? { udp_mapping: true } : {}),
+  const sbInbounds = Array.isArray(c.inbounds)
+    ? c.inbounds
+    : migrateLegacySingboxInbounds(i);
+  const nextInbounds = [];
+  for (const item of sbInbounds) {
+    if (item.type === "custom") {
+      const parsed = JSON.parse(String(item.values || "").trim());
+      nextInbounds.push(parsed);
+      continue;
+    }
+    const baseInb = structuredClone(item.native || {});
+    if (item.type === "tun") {
+      const tun = {
+        ...baseInb,
+        type: "tun",
+        tag: String(item.tag || "tun-in").trim(),
+        ...(item.device ? { interface_name: item.device } : {}),
+        address: lines(item.address),
+        mtu: +item.mtu || 1500,
+        auto_route: item.autoRoute !== false,
+        strict_route: Boolean(item.strictRoute),
+        dns_mode: item.dnsMode || "hijack",
+      };
+      delete tun.stack;
+      if (!item.device) delete tun.interface_name;
+      if (item.autoRedirect) tun.auto_redirect = true;
+      else delete tun.auto_redirect;
+      if (lines(item.dnsAddress).length)
+        tun.dns_address =
+          lines(item.dnsAddress).length === 1
+            ? lines(item.dnsAddress)[0]
+            : lines(item.dnsAddress);
+      else delete tun.dns_address;
+      if (item.udpTimeout) tun.udp_timeout = item.udpTimeout;
+      else delete tun.udp_timeout;
+      if (item.udpMapping) tun.udp_mapping = true;
+      else delete tun.udp_mapping;
+      if (lines(item.routeExclude).length)
+        tun.route_exclude_address = lines(item.routeExclude);
+      else delete tun.route_exclude_address;
+      if (lines(item.routeAddress).length)
+        tun.route_address = lines(item.routeAddress);
+      else delete tun.route_address;
+      nextInbounds.push(tun);
+      continue;
+    }
+    const obj = {
+      ...baseInb,
+      type: item.type,
+      tag: String(item.tag || item.type + "-in").trim(),
+      listen: item.listen || "127.0.0.1",
+      listen_port: +item.port,
     };
-    delete tun.stack;
-    if (lines(i.routeExclude).length)
-      tun.route_exclude_address = lines(i.routeExclude);
-    if (lines(i.routeAddress).length)
-      tun.route_address = lines(i.routeAddress);
-    nextInbounds.push(tun);
+    if (["mixed", "socks", "http"].includes(item.type)) {
+      if (item.username && item.password)
+        obj.users = [{ username: item.username, password: item.password }];
+      else delete obj.users;
+    }
+    if (["mixed", "http"].includes(item.type)) {
+      if (item.setSystemProxy) obj.set_system_proxy = true;
+      else delete obj.set_system_proxy;
+    }
+    if (["mixed", "socks", "http"].includes(item.type)) {
+      if (item.tcpFastOpen) obj.tcp_fast_open = true;
+      else delete obj.tcp_fast_open;
+    }
+    if (item.type === "mixed") {
+      if (item.tcpMultiPath) obj.tcp_multi_path = true;
+      else delete obj.tcp_multi_path;
+    }
+    if (["mixed", "socks"].includes(item.type)) {
+      if (item.udpFragment) obj.udp_fragment = true;
+      else delete obj.udp_fragment;
+    }
+    if (item.type === "direct") {
+      if (item.network) obj.network = item.network;
+      else delete obj.network;
+      if (item.overrideAddress) obj.override_address = item.overrideAddress;
+      else delete obj.override_address;
+      if (optInt(item.overridePort) !== undefined)
+        obj.override_port = optInt(item.overridePort);
+      else delete obj.override_port;
+    }
+    if (item.type === "tproxy") {
+      if (item.network) obj.network = item.network;
+      else delete obj.network;
+      if (item.udpMapping) obj.udp_mapping = true;
+      else delete obj.udp_mapping;
+    }
+    nextInbounds.push(obj);
   }
   out.inbounds = nextInbounds;
   out.route = {

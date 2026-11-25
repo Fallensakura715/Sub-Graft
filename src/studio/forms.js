@@ -111,7 +111,6 @@ export function createForms({ state, session: sessionFeature }) {
     "add-dns-rule": ["DNS 规则", "dns"],
     "add-dns-policy": ["DNS 策略", "dns"],
     "add-dns-text-server": ["DNS 服务器", "dns"],
-    "add-tun": ["入站", "inbounds"],
     "add-mitm-host": ["主机名", "mitm"],
   };
 

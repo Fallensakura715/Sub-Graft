@@ -166,6 +166,198 @@ export const newRule = () => ({
   sources: [],
   policy: "PROXY",
 });
+export const SINGBOX_INBOUND_TYPES = [
+  ["mixed", "Mixed（HTTP + SOCKS）"],
+  ["tun", "TUN 虚拟网卡"],
+  ["socks", "SOCKS5"],
+  ["http", "HTTP"],
+  ["direct", "Direct 端口转发"],
+  ["redirect", "Redirect（Linux）"],
+  ["tproxy", "TProxy（Linux）"],
+];
+export const MIHOMO_LISTENER_TYPES = [
+  ["mixed", "Mixed（HTTP + SOCKS）"],
+  ["socks", "SOCKS5"],
+  ["http", "HTTP"],
+  ["redir", "Redir（Linux）"],
+  ["tproxy", "TProxy（Linux）"],
+  ["tunnel", "Tunnel 端口转发"],
+];
+export const XRAY_EXTRA_INBOUND_TYPES = [
+  ["socks", "SOCKS5"],
+  ["http", "HTTP"],
+  ["tunnel", "Tunnel / 端口转发"],
+];
+export function newSingboxInbound(type = "mixed", index = 1) {
+  const suffix = index > 1 ? "-" + index : "";
+  if (type === "custom")
+    return { id: uid(), type: "custom", enabled: true, name: "", values: "" };
+  if (type === "tun")
+    return {
+      id: uid(),
+      type: "tun",
+      enabled: true,
+      tag: "tun-in" + suffix,
+      device: "",
+      address: "172.18.0.1/30",
+      mtu: 1500,
+      autoRoute: true,
+      strictRoute: true,
+      autoRedirect: false,
+      dnsMode: "hijack",
+      dnsAddress: "",
+      routeExclude: "",
+      routeAddress: "",
+      udpTimeout: "",
+      udpMapping: false,
+    };
+  if (type === "socks")
+    return {
+      id: uid(),
+      type: "socks",
+      enabled: true,
+      tag: "socks-in" + suffix,
+      listen: "127.0.0.1",
+      port: 1080 + (index > 1 ? index - 1 : 0),
+      username: "",
+      password: "",
+      tcpFastOpen: false,
+      udpFragment: false,
+    };
+  if (type === "http")
+    return {
+      id: uid(),
+      type: "http",
+      enabled: true,
+      tag: "http-in" + suffix,
+      listen: "127.0.0.1",
+      port: 8080 + (index > 1 ? index - 1 : 0),
+      username: "",
+      password: "",
+      setSystemProxy: false,
+      tcpFastOpen: false,
+    };
+  if (type === "direct")
+    return {
+      id: uid(),
+      type: "direct",
+      enabled: true,
+      tag: "direct-in" + suffix,
+      listen: "127.0.0.1",
+      port: 5353 + (index > 1 ? index - 1 : 0),
+      network: "",
+      overrideAddress: "",
+      overridePort: "",
+    };
+  if (type === "redirect")
+    return {
+      id: uid(),
+      type: "redirect",
+      enabled: true,
+      tag: "redirect-in" + suffix,
+      listen: "127.0.0.1",
+      port: 7892 + (index > 1 ? index - 1 : 0),
+    };
+  if (type === "tproxy")
+    return {
+      id: uid(),
+      type: "tproxy",
+      enabled: true,
+      tag: "tproxy-in" + suffix,
+      listen: "::",
+      port: 7893 + (index > 1 ? index - 1 : 0),
+      network: "",
+      udpMapping: false,
+    };
+  return {
+    id: uid(),
+    type: "mixed",
+    enabled: true,
+    tag: "mixed-in" + suffix,
+    listen: "127.0.0.1",
+    port: 7890 + (index > 1 ? index - 1 : 0),
+    username: "",
+    password: "",
+    setSystemProxy: false,
+    tcpFastOpen: false,
+    tcpMultiPath: false,
+    udpFragment: false,
+  };
+}
+export function migrateLegacySingboxInbounds(legacy = {}) {
+  return [
+    {
+      ...newSingboxInbound("mixed", 1),
+      enabled: legacy.mixed !== false,
+      listen: legacy.listen || "127.0.0.1",
+      port: legacy.port ?? 7890,
+      username: legacy.username || "",
+      password: legacy.password || "",
+      setSystemProxy: Boolean(legacy.setSystemProxy),
+      tcpFastOpen: Boolean(legacy.tcpFastOpen),
+      tcpMultiPath: Boolean(legacy.tcpMultiPath),
+      udpFragment: Boolean(legacy.udpFragment),
+    },
+    {
+      ...newSingboxInbound("tun", 1),
+      enabled: Boolean(legacy.tun),
+      device: legacy.device || "",
+      address: legacy.address || "172.18.0.1/30",
+      mtu: legacy.mtu ?? 1500,
+      autoRoute: legacy.autoRoute !== false,
+      strictRoute: Boolean(legacy.strictRoute),
+      autoRedirect: Boolean(legacy.autoRedirect),
+      dnsMode: legacy.dnsMode || "hijack",
+      dnsAddress: legacy.dnsAddress || "",
+      routeExclude: legacy.routeExclude || "",
+      routeAddress: legacy.routeAddress || "",
+      udpTimeout: legacy.udpTimeout || "",
+      udpMapping: Boolean(legacy.udpMapping),
+    },
+  ];
+}
+export function newMihomoListener(type = "mixed", index = 1) {
+  if (type === "custom")
+    return { id: uid(), type: "custom", enabled: true, name: "", values: "" };
+  const ports = { mixed: 7891, socks: 1081, http: 8081, redir: 7892, tproxy: 7893, tunnel: 1053 };
+  return {
+    id: uid(),
+    type,
+    enabled: true,
+    name: type + "-in-" + index,
+    listen: "127.0.0.1",
+    port: (ports[type] || 7891) + (index > 1 ? index - 1 : 0),
+    udp: true,
+    proxy: "",
+    rule: "",
+    username: "",
+    password: "",
+    target: "",
+    network: "tcp,udp",
+  };
+}
+export function newXrayExtraInbound(type = "socks", index = 1) {
+  if (type === "custom")
+    return { id: uid(), type: "custom", enabled: true, name: "", values: "" };
+  const ports = { socks: 10818, http: 10819, tunnel: 1054 };
+  return {
+    id: uid(),
+    type,
+    enabled: true,
+    tag: type + "-in-" + index,
+    listen: "127.0.0.1",
+    port: (ports[type] || 10818) + (index > 1 ? index - 1 : 0),
+    auth: "noauth",
+    username: "",
+    password: "",
+    udp: true,
+    allowTransparent: false,
+    address: "1.1.1.1",
+    targetPort: 53,
+    network: "tcp,udp",
+    followRedirect: false,
+  };
+}
 export const entryStateKey = (kind, item, index = 0) =>
   kind + ":" + (typeof item === "object" ? item.id ?? item.tag ?? index : item || index);
 export const isEntryEnabled = (config, kind, item, index = 0) =>
@@ -180,6 +372,9 @@ export function activeClientConfig(config) {
   c.rules = c.rules.filter(active("rules"));
   c.groups = c.groups.filter(active("groups"));
   if (Array.isArray(c.balancers)) c.balancers = c.balancers.filter(active("balancers"));
+  if (Array.isArray(c.inbounds)) c.inbounds = c.inbounds.filter(active("inbounds"));
+  if (Array.isArray(c.listeners)) c.listeners = c.listeners.filter(active("listeners"));
+  if (Array.isArray(c.extraInbounds)) c.extraInbounds = c.extraInbounds.filter(active("extraInbounds"));
   for (const kind of ["servers", "rules", "policies"])
     if (Array.isArray(c.dns?.[kind])) c.dns[kind] = c.dns[kind].filter(active("dns." + kind));
   for (const key of Object.keys(c.nativeExtensionEntries || {}))
@@ -368,6 +563,7 @@ export function defaultClient(id) {
       },
       inbound: {
         socks: true,
+        socksTag: "socks-in",
         socksListen: "127.0.0.1",
         socksPort: 10808,
         socksAuth: "noauth",
@@ -375,12 +571,14 @@ export function defaultClient(id) {
         socksPassword: "",
         socksUdp: true,
         http: true,
+        httpTag: "http-in",
         httpListen: "127.0.0.1",
         httpPort: 10809,
         httpAllowTransparent: false,
         httpUsername: "",
         httpPassword: "",
         tun: false,
+        tunTag: "tun-in",
         tunName: "xray0",
         tunMtu: 1500,
         tunGateway: "",
@@ -388,6 +586,7 @@ export function defaultClient(id) {
         tunAutoOutboundsInterface: "",
         tunAutoSystemDns: false,
         dnsInbound: false,
+        dnsTag: "dns-in",
         dnsListen: "127.0.0.1",
         dnsPort: 1053,
         dnsAddress: "1.1.1.1",
@@ -399,6 +598,7 @@ export function defaultClient(id) {
         sniffMetadataOnly: false,
         sniffDomainsExcluded: "",
       },
+      extraInbounds: [],
       outbound: {
         directDomainStrategy: "AsIs",
         fragmentEnabled: false,
@@ -518,6 +718,8 @@ export function defaultClient(id) {
         stack: "mixed",
         device: "utun",
         mtu: 1500,
+        inet4Address: "",
+        inet6Address: "",
         autoRoute: true,
         strictRoute: true,
         autoDetectInterface: true,
@@ -525,9 +727,11 @@ export function defaultClient(id) {
         dnsHijack: "any:53",
         endpointIndependentNat: false,
         gso: false,
+        routeAddress: "",
         routeExclude: "",
         udpTimeout: "",
       },
+      listeners: [],
       panel: {
         enabled: false,
         listen: "127.0.0.1:9090",
@@ -637,11 +841,16 @@ export function defaultClient(id) {
         strictRoute: true,
         autoRedirect: false,
         dnsMode: "hijack",
+        dnsAddress: "",
         routeExclude: "",
         routeAddress: "",
         udpTimeout: "",
         udpMapping: false,
       },
+      inbounds: [
+        newSingboxInbound("mixed", 1),
+        { ...newSingboxInbound("tun", 1), enabled: false },
+      ],
       panel: {
         enabled: false,
         listen: "127.0.0.1:9090",
@@ -932,6 +1141,23 @@ export function stripSecrets(project) {
       if ("httpPassword" in c.inbound) c.inbound.httpPassword = "";
       if ("httpUsername" in c.inbound) c.inbound.httpUsername = "";
     }
+    for (const listKey of ["inbounds", "listeners", "extraInbounds"]) {
+      if (!Array.isArray(c[listKey])) continue;
+      for (const item of c[listKey]) {
+        if (!item || typeof item !== "object") continue;
+        if ("password" in item) item.password = "";
+        if ("username" in item) item.username = "";
+        if (item.native && typeof item.native === "object" && "users" in item.native)
+          delete item.native.users;
+        if (
+          typeof item.values === "string" &&
+          /(?:["']?(?:token|secret|password|passphrase|private[_-]?key|uuid|psk|users)["']?\s*[:=])/i.test(
+            item.values,
+          )
+        )
+          item.values = "";
+      }
+    }
     if (c.mitm) {
       c.mitm.p12 = "";
       c.mitm.passphrase = "";
@@ -1046,6 +1272,45 @@ export function validateProject(p) {
       ...(defaults.routing ? { routing: { ...defaults.routing, ...(saved.routing || {}) } } : {}),
       ...(defaults.outbound ? { outbound: { ...defaults.outbound, ...(saved.outbound || {}) } } : {}),
       ...(defaults.balancers ? { balancers: Array.isArray(saved.balancers) ? saved.balancers : [] } : {}),
+      ...(id === "singbox"
+        ? {
+            inbounds: Array.isArray(saved.inbounds)
+              ? saved.inbounds
+                  .filter((item) => item && typeof item === "object")
+                  .map((item, idx) => ({
+                    ...newSingboxInbound(item.type || "mixed", idx + 1),
+                    ...item,
+                    id: String(item.id || uid()),
+                  }))
+              : migrateLegacySingboxInbounds(saved.inbound || defaults.inbound),
+          }
+        : {}),
+      ...(id === "mihomo"
+        ? {
+            listeners: Array.isArray(saved.listeners)
+              ? saved.listeners
+                  .filter((item) => item && typeof item === "object")
+                  .map((item, idx) => ({
+                    ...newMihomoListener(item.type || "mixed", idx + 1),
+                    ...item,
+                    id: String(item.id || uid()),
+                  }))
+              : [],
+          }
+        : {}),
+      ...(id === "xray"
+        ? {
+            extraInbounds: Array.isArray(saved.extraInbounds)
+              ? saved.extraInbounds
+                  .filter((item) => item && typeof item === "object")
+                  .map((item, idx) => ({
+                    ...newXrayExtraInbound(item.type || "socks", idx + 1),
+                    ...item,
+                    id: String(item.id || uid()),
+                  }))
+              : [],
+          }
+        : {}),
       nativeExtensions: {
         ...defaults.nativeExtensions,
         ...saved.nativeExtensions,
