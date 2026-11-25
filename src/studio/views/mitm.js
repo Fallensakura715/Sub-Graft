@@ -99,6 +99,9 @@ export function createMitmViews({
               "mitm.skipCertVerify",
               m.skipCertVerify,
             ) +
+            (["loon", "shadowrocket"].includes(state.project.client)
+              ? formsFeature.toggle("启用 HTTP/2 解密 · h2", "mitm.h2", m.h2)
+              : "") +
             formsFeature.field(
               "PKCS#12 / p12 · Base64（可选）",
               "mitm.p12",

@@ -339,19 +339,49 @@ export function createGeneralViews({
         ) +
         formsFeature.panel(
           "缓存文件 · experimental.cache_file",
-          '<div class="fields">' +
-            formsFeature.field("缓存文件路径 · path", "general.cachePath", g.cachePath, {
-              placeholder: "cache.db",
-            }) +
-            formsFeature.field("缓存 ID · cache_id", "general.cacheId", g.cacheId, {
-              placeholder: "多实例隔离标识（可选）",
-            }) +
-            "</div>" +
-            formsFeature.toggle(
-              "持久化 DNS 缓存 · store_dns",
-              "general.storeDns",
-              g.storeDns,
-            ),
+          g.cacheEnabled !== false
+            ? '<div class="fields">' +
+                formsFeature.field("缓存文件路径 · path", "general.cachePath", g.cachePath, {
+                  placeholder: "cache.db",
+                }) +
+                formsFeature.field("缓存 ID · cache_id", "general.cacheId", g.cacheId, {
+                  placeholder: "多实例隔离标识（可选）",
+                }) +
+                "</div>" +
+                formsFeature.toggle(
+                  "持久化 DNS 缓存 · store_dns",
+                  "general.storeDns",
+                  g.storeDns,
+                ) +
+                formsFeature.toggle(
+                  "持久化 FakeIP 缓存 · store_fakeip",
+                  "general.storeFakeIp",
+                  g.storeFakeIp,
+                ) +
+                formsFeature.disclosure(
+                  "singbox-cache-more",
+                  "更多缓存文件参数",
+                  '<div class="fields">' +
+                    formsFeature.field(
+                      "缓冲区大小 · buffer_size",
+                      "general.cacheBufferSize",
+                      g.cacheBufferSize,
+                      { placeholder: "例如 64k（可选）" },
+                    ) +
+                    formsFeature.field(
+                      "刷盘间隔 · flush_interval",
+                      "general.cacheFlushInterval",
+                      g.cacheFlushInterval,
+                      { placeholder: "例如 1m（可选）" },
+                    ) +
+                    "</div>",
+                )
+            : '<p class="section-note">已禁用持久化缓存文件（cache.db）；内存 DNS 缓存仍可在「DNS」页面单独控制。</p>',
+          formsFeature.panelSwitch(
+            "启用缓存文件",
+            "general.cacheEnabled",
+            g.cacheEnabled !== false,
+          ),
         ) +
         formsFeature.panel(
           "根证书存储 · certificate.store",

@@ -551,9 +551,13 @@ export function defaultClient(id) {
         logDisabled: false,
         logOutput: "",
         logTimestamp: true,
+        cacheEnabled: true,
         cachePath: "",
         cacheId: "",
         storeDns: false,
+        storeFakeIp: false,
+        cacheBufferSize: "",
+        cacheFlushInterval: "",
         certStore: "",
         ntpEnabled: false,
         ntpServer: "time.apple.com",
@@ -584,6 +588,9 @@ export function defaultClient(id) {
             resolver: "",
             inet4: "198.18.0.0/15",
             inet6: "2001:2::/48",
+            predefined: "",
+            hostsPath: "",
+            interfaceName: "",
           },
           {
             id: uid(),
@@ -596,11 +603,15 @@ export function defaultClient(id) {
             resolver: "dns-local",
             inet4: "198.18.0.0/15",
             inet6: "2001:2::/48",
+            predefined: "",
+            hostsPath: "",
+            interfaceName: "",
           },
         ],
         rules: [],
         final: "dns-remote",
         strategy: "prefer_ipv4",
+        timeout: "",
         reverse: true,
         cache: true,
         disableExpire: false,
@@ -652,7 +663,7 @@ export function defaultClient(id) {
     p12: "",
     passphrase: "",
     skipCertVerify: false,
-    h2: true,
+    h2: false,
     rewrite: "",
     script: "",
   };
@@ -874,6 +885,7 @@ export function applyTemplate(project, id) {
     if (id === "fakeip") {
       if (key === "mihomo") c.dns.mode = "fake-ip";
       if (key === "singbox") {
+        c.general.storeFakeIp = true;
         c.dns.servers.push({
           id: uid(),
           tag: "dns-fakeip",
@@ -892,6 +904,7 @@ export function applyTemplate(project, id) {
       }
     }
     if (id === "realip" && key === "mihomo") c.dns.mode = "redir-host";
+    if (id === "realip" && key === "singbox") c.general.storeFakeIp = false;
   }
   project.clients[key] = c;
   return c;

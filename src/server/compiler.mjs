@@ -8,7 +8,11 @@ import {
   inferBehavior,
   activeClientConfig,
 } from "../shared/model.js";
-import { configSectionHasKey, isObjectConfig } from "../shared/config-schema.js";
+import {
+  configSectionHasKey,
+  isObjectConfig,
+  sharedSectionSubkeys,
+} from "../shared/config-schema.js";
 import { isXrayNode, parseXrayNodes, xrayConfig } from "./xray.mjs";
 const ruleMap = {
   domain: "DOMAIN",
@@ -74,9 +78,21 @@ function parseConfigSection(client, section, text) {
   if (errors.length) throw Error(errors[0]);
   const parsed = client === "mihomo" ? YAML.parse(text) : isObjectConfig(client) ? JSON.parse(text) : parseIni(text);
   if (!fullConfigSections.has(section)) {
-    for (const key of Object.keys(parsed))
+    for (const key of Object.keys(parsed)) {
       if (!configSectionHasKey(client, section, key))
         throw Error("此部分不包含配置字段：" + key);
+      const subkeys = sharedSectionSubkeys[client]?.[key]?.[section];
+      if (
+        subkeys &&
+        parsed[key] &&
+        typeof parsed[key] === "object" &&
+        !Array.isArray(parsed[key])
+      ) {
+        for (const sub of Object.keys(parsed[key]))
+          if (!subkeys.includes(sub))
+            throw Error("此部分不包含配置字段：" + key + "." + sub);
+      }
+    }
   }
   return isObjectConfig(client) ? deepMerge({}, parsed) : parsed;
 }
@@ -91,7 +107,19 @@ export function validateConfigSection(client, section, text) {
 export function extractConfigSection(result, client, section) {
   if (result.errors?.length || fullConfigSections.has(section)) return result;
   if (result.config) {
-    const config = Object.fromEntries(Object.entries(result.config).filter(([key]) => configSectionHasKey(client, section, key)));
+    const config = {};
+    for (const [key, value] of Object.entries(result.config)) {
+      if (!configSectionHasKey(client, section, key)) continue;
+      const subkeys = sharedSectionSubkeys[client]?.[key]?.[section];
+      if (subkeys && value && typeof value === "object" && !Array.isArray(value)) {
+        const filtered = Object.fromEntries(
+          Object.entries(value).filter(([sub]) => subkeys.includes(sub)),
+        );
+        if (Object.keys(filtered).length) config[key] = filtered;
+      } else {
+        config[key] = value;
+      }
+    }
     if (!Object.keys(config).length) return { ...result, config, text: "" };
     const text = client === "mihomo" ? YAML.stringify(config) : JSON.stringify(config, null, 2);
     return { ...result, config, text };
@@ -278,7 +306,7 @@ export function validate(c, client, mode) {
     for (const s of c.dns.servers) {
       if (s.type === "fakeip" && !s.inet4 && !s.inet6)
         errors.push("FakeIP 至少填写一个地址段");
-      if (!["fakeip", "local"].includes(s.type) && !s.server)
+      if (!["fakeip", "local", "hosts", "dhcp"].includes(s.type) && !s.server)
         errors.push("DNS 服务器 " + s.tag + " 缺少地址");
       if (s.resolver && (!tags.includes(s.resolver) || s.resolver === s.tag))
         errors.push("DNS 解析器不存在或引用自身：" + s.tag);
@@ -370,9 +398,24 @@ export function compile(
         const extra = parseConfigSection(client, section, value);
         if (fullConfigSections.has(section)) config = extra;
         else {
-          for (const key of Object.keys(config))
-            if (configSectionHasKey(client, section, key)) delete config[key];
-          Object.assign(config, extra);
+          for (const key of Object.keys(config)) {
+            if (!configSectionHasKey(client, section, key)) continue;
+            const subkeys = sharedSectionSubkeys[client]?.[key]?.[section];
+            if (subkeys && config[key] && typeof config[key] === "object" && !Array.isArray(config[key])) {
+              for (const sub of subkeys) delete config[key][sub];
+              if (!Object.keys(config[key]).length) delete config[key];
+            } else {
+              delete config[key];
+            }
+          }
+          for (const [key, val] of Object.entries(extra)) {
+            const subkeys = sharedSectionSubkeys[client]?.[key]?.[section];
+            if (subkeys && val && typeof val === "object" && !Array.isArray(val)) {
+              config[key] = { ...(config[key] || {}), ...val };
+            } else {
+              config[key] = val;
+            }
+          }
         }
       }
       if (client === "xray") {
@@ -488,14 +531,10 @@ function mihomo(c) {
       : {}),
     ...(g.disableKeepAlive ? { "disable-keep-alive": true } : {}),
     ...(g.etagSupport === false ? { "etag-support": false } : {}),
-    ...(g.storeSelected || g.storeFakeIp
-      ? {
-          profile: {
-            "store-selected": Boolean(g.storeSelected),
-            "store-fake-ip": Boolean(g.storeFakeIp),
-          },
-        }
-      : {}),
+    profile: {
+      "store-selected": g.storeSelected !== false,
+      "store-fake-ip": g.storeFakeIp !== false,
+    },
     ...(g.geodataMode ? { "geodata-mode": true } : {}),
     ...(g.geodataLoader && g.geodataLoader !== "standard"
       ? { "geodata-loader": g.geodataLoader }
@@ -554,6 +593,7 @@ function mihomo(c) {
         : {}),
       ...(grp.filter ? { filter: grp.filter } : {}),
       ...(grp.excludeFilter ? { "exclude-filter": grp.excludeFilter } : {}),
+      ...(lines(grp.use).length ? { use: lines(grp.use) } : {}),
       ...(grp.hidden ? { hidden: true } : {}),
       ...(grp.disableUdp ? { "disable-udp": true } : {}),
     })),
@@ -801,6 +841,8 @@ function singboxConfig(c) {
       delete o.path;
       delete o.domain_resolver;
       delete o.detour;
+      delete o.predefined;
+      delete o.interface;
       if (s.inet4) o.inet4_range = s.inet4;
       else delete o.inet4_range;
       if (s.inet6) o.inet6_range = s.inet6;
@@ -813,8 +855,42 @@ function singboxConfig(c) {
       delete o.path;
       delete o.domain_resolver;
       delete o.detour;
+      delete o.predefined;
+      delete o.interface;
       return o;
     }
+    if (s.type === "hosts") {
+      delete o.server;
+      delete o.server_port;
+      delete o.domain_resolver;
+      delete o.detour;
+      delete o.inet4_range;
+      delete o.inet6_range;
+      delete o.interface;
+      const mapped = parseHostsMap(s.predefined);
+      if (mapped) o.predefined = mapped;
+      else delete o.predefined;
+      if (s.hostsPath) o.path = lines(s.hostsPath).length > 1 ? lines(s.hostsPath) : s.hostsPath.trim();
+      else delete o.path;
+      return o;
+    }
+    if (s.type === "dhcp") {
+      delete o.server;
+      delete o.server_port;
+      delete o.path;
+      delete o.inet4_range;
+      delete o.inet6_range;
+      delete o.predefined;
+      if (s.interfaceName) o.interface = s.interfaceName;
+      else delete o.interface;
+      if (s.detour) o.detour = outboundRef(s.detour);
+      else delete o.detour;
+      if (s.resolver) o.domain_resolver = dnsRef(s.resolver);
+      else delete o.domain_resolver;
+      return o;
+    }
+    delete o.predefined;
+    delete o.interface;
     o.server = s.server;
     if (s.port) o.server_port = +s.port;
     else delete o.server_port;
@@ -848,11 +924,18 @@ function singboxConfig(c) {
       const values = lines(r.values);
       o[r.type] = values.map((v) => (r.type === "port" ? +v : v));
     }
+    delete o.strategy;
     o.action = r.action || o.action || "route";
     if (o.action === "route") o.server = dnsRef(r.server || o.server);
     else delete o.server;
-    if (r.strategy) o.strategy = r.strategy;
     if (r.disableCache) o.disable_cache = true;
+    else delete o.disable_cache;
+    if (r.disableOptimisticCache) o.disable_optimistic_cache = true;
+    else delete o.disable_optimistic_cache;
+    if (optInt(r.rewriteTtl) !== undefined) o.rewrite_ttl = optInt(r.rewriteTtl);
+    else delete o.rewrite_ttl;
+    if (r.clientSubnet) o.client_subnet = r.clientSubnet;
+    else delete o.client_subnet;
     return o;
   });
   const enabledRouteRules = c.rules.filter((r) => r.enabled);
@@ -955,7 +1038,8 @@ function singboxConfig(c) {
     servers,
     rules: dnsRules,
     final: d.final,
-    strategy: d.strategy,
+    ...(d.strategy ? { strategy: d.strategy } : {}),
+    ...(d.timeout ? { timeout: d.timeout } : {}),
     reverse_mapping: d.reverse,
     disable_cache: !d.cache,
     ...(d.disableExpire ? { disable_expire: true } : {}),
@@ -963,7 +1047,10 @@ function singboxConfig(c) {
     ...(optInt(d.cacheCapacity) !== undefined ? { cache_capacity: optInt(d.cacheCapacity) } : {}),
     ...(d.clientSubnet ? { client_subnet: d.clientSubnet } : {}),
   };
+  if (!d.strategy) delete out.dns.strategy;
+  if (!d.timeout) delete out.dns.timeout;
   if (!d.disableExpire) delete out.dns.disable_expire;
+  if (!d.optimistic) delete out.dns.optimistic;
   if (!d.clientSubnet) delete out.dns.client_subnet;
   if (optInt(d.cacheCapacity) === undefined) delete out.dns.cache_capacity;
   if (gen.ntpEnabled) {
@@ -977,10 +1064,10 @@ function singboxConfig(c) {
       ...(gen.ntpDetour ? { detour: outboundRef(gen.ntpDetour) } : {}),
       ...(gen.ntpDomainResolver ? { domain_resolver: dnsRef(gen.ntpDomainResolver) } : {}),
     };
-  }
+  } else delete out.ntp;
   if (gen.certStore) {
     out.certificate = { ...(base.certificate || {}), store: gen.certStore };
-  }
+  } else delete out.certificate;
   const byNativeTag = new Map(c.groups.map((g) => [g.nativeTag || g.name, g]));
   const buildGroupObj = (g, baseObj = {}) => {
     const obj = {
@@ -1077,28 +1164,50 @@ function singboxConfig(c) {
     final: outboundRef(c.final),
     auto_detect_interface:
       rt.autoDetectInterface ?? base.route?.auto_detect_interface ?? true,
-    ...(rt.findProcess ? { find_process: true } : {}),
-    ...(rt.overrideAndroidVpn ? { override_android_vpn: true } : {}),
-    ...(rt.defaultInterface ? { default_interface: rt.defaultInterface } : {}),
-    ...(rt.defaultNetworkStrategy
-      ? { default_network_strategy: rt.defaultNetworkStrategy }
-      : {}),
     default_domain_resolver:
       (rt.defaultDomainResolver ? dnsRef(rt.defaultDomainResolver) : null) ||
       d.servers.find((s) => s.type !== "fakeip")?.tag ||
       base.route?.default_domain_resolver,
   };
-  if (!rt.findProcess && !base.route?.find_process) delete out.route.find_process;
+  if (rt.findProcess) out.route.find_process = true;
+  else delete out.route.find_process;
+  if (rt.overrideAndroidVpn) out.route.override_android_vpn = true;
+  else delete out.route.override_android_vpn;
+  if (rt.defaultInterface) out.route.default_interface = rt.defaultInterface;
+  else delete out.route.default_interface;
+  if (rt.defaultNetworkStrategy)
+    out.route.default_network_strategy = rt.defaultNetworkStrategy;
+  else delete out.route.default_network_strategy;
+
+  const cacheEnabled = gen.cacheEnabled !== false;
+  const cacheFile = {
+    ...(base.experimental?.cache_file || {}),
+    enabled: cacheEnabled,
+  };
+  if (cacheEnabled) {
+    if (gen.cachePath) cacheFile.path = gen.cachePath;
+    else delete cacheFile.path;
+    if (gen.cacheId) cacheFile.cache_id = gen.cacheId;
+    else delete cacheFile.cache_id;
+    cacheFile.store_fakeip = Boolean(gen.storeFakeIp);
+    cacheFile.store_dns = Boolean(gen.storeDns);
+    if (gen.cacheBufferSize !== "" && gen.cacheBufferSize !== undefined) {
+      const num = optInt(gen.cacheBufferSize);
+      cacheFile.buffer_size = num !== undefined ? num : String(gen.cacheBufferSize).trim();
+    } else delete cacheFile.buffer_size;
+    if (gen.cacheFlushInterval) cacheFile.flush_interval = gen.cacheFlushInterval;
+    else delete cacheFile.flush_interval;
+  } else {
+    delete cacheFile.path;
+    delete cacheFile.cache_id;
+    delete cacheFile.store_fakeip;
+    delete cacheFile.store_dns;
+    delete cacheFile.buffer_size;
+    delete cacheFile.flush_interval;
+  }
   out.experimental = {
     ...(base.experimental || {}),
-    cache_file: {
-      ...(base.experimental?.cache_file || {}),
-      enabled: d.cache,
-      ...(gen.cachePath ? { path: gen.cachePath } : {}),
-      ...(gen.cacheId ? { cache_id: gen.cacheId } : {}),
-      store_fakeip: d.servers.some((s) => s.type === "fakeip"),
-      ...(gen.storeDns ? { store_dns: true } : {}),
-    },
+    cache_file: cacheFile,
   };
   if (p.enabled)
     out.experimental.clash_api = {
@@ -1225,7 +1334,26 @@ function iniConfig(c, client, resolved) {
       mem.push(q ? "proxy" : "PROXY");
     if (!mem.length && !hasRegex) throw Error("策略组 " + g.name + " 没有成员");
     if (q) {
-      const meta = (g.sourceMeta || []).join(", ");
+      const metaList = [...(g.sourceMeta || [])];
+      const setMeta = (key, val) => {
+        const idx = metaList.findIndex((item) =>
+          new RegExp("^" + key + "\\s*=", "i").test(item),
+        );
+        if (val === undefined || val === null || val === "") {
+          if (idx >= 0) metaList.splice(idx, 1);
+          return;
+        }
+        const entry = key + "=" + val;
+        if (idx >= 0) metaList[idx] = entry;
+        else metaList.push(entry);
+      };
+      if (g.type !== "select") {
+        if (optInt(g.interval) !== undefined)
+          setMeta("check-interval", optInt(g.interval));
+        if (g.type === "url-test" && optInt(g.tolerance) !== undefined)
+          setMeta("tolerance", optInt(g.tolerance));
+      }
+      const meta = metaList.join(", ");
       return (
         (g.type === "select"
           ? "static"
@@ -1391,14 +1519,13 @@ function iniConfig(c, client, resolved) {
     put("filter_local", inline);
     put("filter_remote", remote);
     put("rewrite_local", m.rewrite.split("\n"));
-    put("mitm", [
-      m.enabled || lines(m.hostname).length
-        ? "hostname = " + (lines(m.hostname).join(", ") || "*.example.com")
-        : null,
-      m.skipCertVerify ? "skip-server-cert-verify = true" : null,
-      m.passphrase ? "passphrase = " + line(m.passphrase) : null,
-      m.p12 ? "p12 = " + line(m.p12) : null,
-    ]);
+    if (m.enabled)
+      put("mitm", [
+        "hostname = " + (lines(m.hostname).join(", ") || "*.example.com"),
+        m.skipCertVerify ? "skip-server-cert-verify = true" : null,
+        m.passphrase ? "passphrase = " + line(m.passphrase) : null,
+        m.p12 ? "p12 = " + line(m.p12) : null,
+      ]);
   } else {
     const general =
       client === "loon"
@@ -1471,7 +1598,8 @@ function iniConfig(c, client, resolved) {
     if (m.script) put("Script", m.script.split("\n"));
     if (m.enabled)
       put(client === "loon" ? "MitM" : "MITM", [
-        client === "shadowrocket" ? "enable = true" : null,
+        "enable = true",
+        m.h2 ? "h2 = true" : null,
         m.skipCertVerify ? "skip-server-cert-verify = true" : null,
         m.p12 ? "ca-p12 = " + line(m.p12) : null,
         m.passphrase ? "ca-passphrase = " + line(m.passphrase) : null,

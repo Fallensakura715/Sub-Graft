@@ -20,7 +20,22 @@ const objectSections = {
   },
   xray: {
     dns: "dns fakedns", rules: "routing", groups: "outbounds",
-    inbounds: "inbounds", panel: "api metrics stats",
+    inbounds: "inbounds", panel: "api metrics stats policy",
+  },
+};
+
+export const sharedSectionSubkeys = {
+  singbox: {
+    experimental: {
+      general: ["cache_file"],
+      panel: ["clash_api", "v2ray_api", "debug"],
+    },
+  },
+  xray: {
+    policy: {
+      general: ["levels"],
+      panel: ["system"],
+    },
   },
 };
 
@@ -47,7 +62,12 @@ export function configSectionKeys(client, section) {
   const groups = objectSections[client];
   if (section === "general") {
     const assigned = Object.values(groups || iniSections[client] || {}).flatMap(keys => typeof keys === "string" ? keys.split(" ") : keys);
-    return Object.keys(configSchemas[client]?.properties || {}).filter(key => !assigned.includes(key) || key === "General");
+    const shared = Object.entries(sharedSectionSubkeys[client] || {})
+      .filter(([, map]) => map.general?.length)
+      .map(([key]) => key);
+    return Object.keys(configSchemas[client]?.properties || {}).filter(
+      key => !assigned.includes(key) || key === "General" || shared.includes(key),
+    );
   }
   return groups?.[section]?.split(" ") ?? iniSections[client]?.[section] ?? [];
 }
