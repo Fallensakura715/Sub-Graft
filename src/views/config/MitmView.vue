@@ -1,0 +1,342 @@
+<script setup>
+import { computed, ref, watch } from "vue";
+import { useStudio } from "@/stores";
+import { CLIENTS, entryStateKey, isEntryEnabled } from "@/shared/model.js";
+import { withAddRow } from "@/utils/format-label.js";
+import { isRemoteFragment } from "@/utils/remote.js";
+import SectionHeader from "@/components/studio/SectionHeader.vue";
+import UiPanel from "@/components/ui/UiPanel.vue";
+import UiTabs from "@/components/ui/UiTabs.vue";
+import UiButton from "@/components/ui/UiButton.vue";
+import UiIcon from "@/components/ui/UiIcon.vue";
+import UiSwitch from "@/components/ui/UiSwitch.vue";
+import UiToggleRow from "@/components/ui/UiToggleRow.vue";
+import UiField from "@/components/ui/UiField.vue";
+import UiEntryCard from "@/components/ui/UiEntryCard.vue";
+import UiEntryList from "@/components/ui/UiEntryList.vue";
+import UiAddRow from "@/components/ui/UiAddRow.vue";
+import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+
+const store = useStudio();
+const draftHosts = ref({});
+
+watch(
+  () => store.state.project.client,
+  (id) => {
+    if (CLIENTS[id]?.mitm) {
+      store.prepareMitm();
+    }
+  },
+  { immediate: true },
+);
+
+const client = computed(() => store.state.project.client);
+const hasMitm = computed(() => Boolean(CLIENTS[client.value]?.mitm));
+const m = computed(() => store.cfg.value.mitm || {});
+
+const activeTab = computed({
+  get: () => store.currentTab("mitm", store.cfg.value.mitmTab || "rewrite"),
+  set: (v) => store.setTab("mitm", v),
+});
+
+const isRemote = (item) => isRemoteFragment(item, "mitm");
+const isLocal = (item) => !isRemote(item);
+
+const hasLocalEntries = computed(() =>
+  (store.cfg.value.nativeExtensionEntries?.mitm || []).some(isLocal),
+);
+const hasRemoteEntries = computed(() =>
+  (store.cfg.value.nativeExtensionEntries?.mitm || []).some(isRemote),
+);
+
+const savedHosts = computed(() => store.mitmHostValues());
+const hostRows = computed(() => {
+  const seen = new Map();
+  const list = savedHosts.value.map((value, rawIdx) => {
+    const occ = seen.get(value) || 0;
+    seen.set(value, occ + 1);
+    return {
+      value,
+      rawIdx,
+      isPending: false,
+      key: `host:${value}:${occ}`,
+    };
+  });
+  if (store.state.pendingMitmHost) {
+    const pos = Math.max(
+      0,
+      Math.min(list.length, store.state.pendingMitmHostIndex ?? list.length),
+    );
+    list.splice(pos, 0, {
+      value: "",
+      rawIdx: pos,
+      isPending: true,
+      key: `pending:${pos}`,
+    });
+  }
+  return list;
+});
+
+const hostAddPos = computed(() =>
+  store.addPosition("mitm.hostnames", savedHosts.value.length, 0),
+);
+const hostEntries = computed(() =>
+  withAddRow(hostRows.value, hostAddPos.value, (row) => row.key),
+);
+
+function addHost() {
+  const pos = hostAddPos.value;
+  store.state.pendingMitmHost = true;
+  store.state.pendingMitmHostIndex = pos;
+  store.setExpanded(store.entryKey("mitm.hostnames", `pending:${pos}`), true);
+  store.checkpoint();
+}
+
+function commitHost(row, rawText) {
+  const value = String(rawText || "").trim();
+  const list = [...savedHosts.value];
+  if (value) {
+    const oldVal = row.isPending ? "" : list[row.rawIdx];
+    if (row.isPending) {
+      list.splice(row.rawIdx, 0, value);
+      store.state.pendingMitmHost = false;
+      store.state.pendingMitmHostIndex = null;
+    } else {
+      list[row.rawIdx] = value;
+    }
+    if (oldVal && oldVal !== value) {
+      const oldKey = entryStateKey("mitm.hostnames", oldVal, row.rawIdx);
+      const nextKey = entryStateKey("mitm.hostnames", value, row.rawIdx);
+      const map = store.cfg.value.entryEnabled;
+      if (map && Object.hasOwn(map, oldKey)) {
+        map[nextKey] = map[oldKey];
+        delete map[oldKey];
+      }
+    }
+    store.cfg.value.mitm.hostname = list.join("\n");
+    delete draftHosts.value[row.key];
+    store.save({ markCustom: true });
+  } else if (!row.isPending) {
+    delete draftHosts.value[row.key];
+  }
+}
+
+function deleteHost(row) {
+  if (row.isPending) {
+    store.state.pendingMitmHost = false;
+    store.state.pendingMitmHostIndex = null;
+  } else {
+    const list = [...savedHosts.value];
+    list.splice(row.rawIdx, 1);
+    store.cfg.value.mitm.hostname = list.filter(Boolean).join("\n");
+  }
+  store.save({ markCustom: true });
+}
+</script>
+
+<template>
+  <div>
+    <SectionHeader title="MITM 与重写" />
+
+    <UiPanel v-if="!hasMitm" title="当前客户端没有原生 MITM 模块">
+      <p class="text-sm text-muted">
+        MITM 与 HTTPS 解密只会输出到支持该配置语法的客户端。
+      </p>
+    </UiPanel>
+
+    <template v-else>
+      <UiTabs
+        v-model="activeTab"
+        aria-label="MITM 与重写"
+        :tabs="[
+          ['rewrite', '本地重写'],
+          ['remote', '远程模块'],
+          ['hostnames', '主机名'],
+          ['certificate', 'CA 配置'],
+        ]"
+      >
+        <template v-if="['rewrite', 'remote'].includes(activeTab)" #actions>
+          <UiButton
+            variant="soft-primary"
+            size="sm"
+            @click="
+              store.addNativeExtension(
+                'mitm',
+                '',
+                '',
+                undefined,
+                activeTab === 'remote',
+              )
+            "
+          >
+            <UiIcon name="plus" :size="14" />
+            <span>添加</span>
+          </UiButton>
+        </template>
+      </UiTabs>
+
+      <div :key="activeTab" class="animate-studio-tab">
+      <!-- Local rewrites -->
+      <div v-if="activeTab === 'rewrite'">
+        <NativeExtensionsPanel
+          section-key="mitm"
+          title="本地重写"
+          :filter-fn="isLocal"
+        />
+        <div
+          v-if="!hasLocalEntries"
+          class="studio-empty"
+        >
+          没有本地重写配置。
+        </div>
+      </div>
+
+      <!-- Remote modules -->
+      <div v-else-if="activeTab === 'remote'">
+        <NativeExtensionsPanel
+          section-key="mitm"
+          title="远程模块"
+          :filter-fn="isRemote"
+        />
+        <div
+          v-if="!hasRemoteEntries"
+          class="studio-empty"
+        >
+          没有远程模块。点击右上角的「添加」录入原生配置片段。
+        </div>
+      </div>
+
+      <!-- Hostnames -->
+      <div v-else-if="activeTab === 'hostnames'" class="studio-tray flex flex-col gap-2">
+        <UiEntryList class="flex flex-col gap-2">
+          <template v-for="entry in hostEntries">
+            <UiAddRow
+              v-if="entry.isAdd"
+              :key="entry.key"
+              :sort-zone="store.state.pendingMitmHost ? '' : 'mitm.hostnames'"
+              :add-index="hostAddPos"
+              aria-label="添加主机名"
+              @add="addHost"
+            />
+
+            <UiEntryCard
+              v-else
+              :key="entry.key"
+              kind="mitm.hostnames"
+              :item-id="entry.item.isPending ? `pending:${entry.item.rawIdx}` : entry.item.value"
+              :name="(draftHosts[entry.item.key] ?? entry.item.value) || '新主机名'"
+              :preview="entry.item.value ? 'MITM 主机名' : '填写要匹配的域名'"
+              :disabled="
+                entry.item.value
+                  ? !isEntryEnabled(store.cfg.value, 'mitm.hostnames', entry.item.value, entry.item.rawIdx)
+                  : false
+              "
+              :sort-zone="entry.item.isPending ? '' : 'mitm.hostnames'"
+              :sort-index="entry.item.isPending ? undefined : entry.item.rawIdx"
+            >
+              <template #controls>
+                <UiSwitch
+                  v-if="entry.item.value"
+                  :model-value="isEntryEnabled(store.cfg.value, 'mitm.hostnames', entry.item.value, entry.item.rawIdx)"
+                  label="启用条目"
+                  @update:model-value="
+                    store.toggleEntryEnabled('mitm.hostnames', entry.item.value, entry.item.rawIdx, $event)
+                  "
+                />
+                <UiButton
+                  variant="danger"
+                  size="xs"
+                  icon-only
+                  title="删除"
+                  aria-label="删除主机名"
+                  @click="deleteHost(entry.item)"
+                >
+                  <UiIcon name="trash" :size="14" />
+                </UiButton>
+              </template>
+
+              <label class="flex flex-col gap-1.5">
+                <span class="text-sm font-medium text-ink">主机名</span>
+                <input
+                  :id="`mitm-host-${entry.item.key}`"
+                  :name="`mitm-host-${entry.item.key}`"
+                  type="text"
+                  :value="draftHosts[entry.item.key] ?? entry.item.value"
+                  placeholder="例如 *.example.com"
+                  class="studio-input"
+                  @input="draftHosts[entry.item.key] = $event.target.value"
+                  @change="commitHost(entry.item, $event.target.value)"
+                />
+              </label>
+            </UiEntryCard>
+          </template>
+        </UiEntryList>
+      </div>
+
+      <!-- CA Certificate -->
+      <div v-else>
+        <UiPanel
+          title="HTTPS 解密"
+          collapsible
+          :open="Boolean(m.enabled)"
+          closed-note="已关闭 MITM HTTPS 解密；开启后可配置证书与解密选项。"
+        >
+          <template #action>
+            <UiSwitch
+              :model-value="Boolean(m.enabled)"
+              label="启用 MITM"
+              @update:model-value="
+                m.enabled = $event;
+                store.save({ markCustom: true });
+              "
+            />
+          </template>
+
+          <UiToggleRow
+            label="跳过服务端证书校验 · skip-server-cert-verify"
+            :model-value="Boolean(m.skipCertVerify)"
+            @update:model-value="
+              m.skipCertVerify = $event;
+              store.save({ markCustom: true });
+            "
+          />
+          <UiToggleRow
+            v-if="['loon', 'shadowrocket'].includes(client)"
+            label="启用 HTTP/2 解密 · h2"
+            :model-value="Boolean(m.h2)"
+            @update:model-value="
+              m.h2 = $event;
+              store.save({ markCustom: true });
+            "
+          />
+
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UiField
+              label="PKCS#12 / p12 · Base64（可选）"
+              :model-value="m.p12"
+              area
+              wide
+              sensitive
+              placeholder="仅当前会话保留，发布完整配置会包含；只解密「主机名」标签页中的域名"
+              @update:model-value="m.p12 = $event"
+              @typing="store.saveTyping('mitm.p12', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField
+              label="证书密码"
+              :model-value="m.passphrase"
+              type="password"
+              wide
+              sensitive
+              placeholder="证书私钥密码（仅当前会话保留）"
+              @update:model-value="m.passphrase = $event"
+              @typing="store.saveTyping('mitm.passphrase', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+          </div>
+        </UiPanel>
+      </div>
+      </div>
+    </template>
+  </div>
+</template>

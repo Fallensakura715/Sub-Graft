@@ -1,0 +1,83 @@
+/* Reusable Tailwind @layer components control primitives */
+@layer components {
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .studio-input {
+    @apply min-h-9 w-full min-w-0 rounded-md border border-line-control/75 bg-input px-3 py-1.5 text-sm leading-snug text-ink-strong placeholder:text-muted transition-colors duration-150 ease-studio hover:border-line-control focus:border-accent focus:bg-surface focus:outline-none;
+  }
+
+  :root[data-theme="dark"] .studio-input:focus {
+    background-color: var(--input-bg);
+  }
+
+  /* Primary surface containers */
+  .studio-panel {
+    @apply rounded-xl border border-line/80 bg-surface shadow-card;
+  }
+
+  .studio-list-panel {
+    @apply rounded-none border-0 bg-transparent shadow-none;
+  }
+
+  .studio-list-panel-head {
+    @apply px-0.5 pt-0.5 pb-2;
+  }
+
+  .studio-list-panel-note {
+    @apply -mt-1 px-0.5 pt-0 pb-2.5;
+  }
+
+  .studio-list-panel-body {
+    @apply px-0 pt-0 pb-0;
+  }
+
+  .studio-subcard {
+    @apply border border-line/70 bg-canvas/85 shadow-none;
+  }
+
+  .studio-empty {
+    @apply rounded-xl border border-dashed border-line-control/75 bg-surface/65 p-8 text-center text-sm text-muted;
+  }
+
+  .studio-toolbar-btn {
+    @apply bg-transparent hover:bg-hover/70;
+  }
+
+  .studio-toolbar-btn[data-open="true"] {
+    @apply bg-hover;
+  }
+
+  .studio-generated {
+    @apply rounded-xl border border-generated-border bg-generated shadow-card;
+  }
+
+  .studio-resolver-group {
+    @apply border-t border-line/85 pt-2.5;
+  }
+
+  .studio-menu-item {
+    @apply flex min-h-8 w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm text-ink transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong;
+  }
+
+  .studio-menu-heading {
+    @apply px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted;
+  }
+
+  /* Compact, optically dead-center extension tag (uses cap-height text-box-trim) */
+  .studio-ext-tag {
+    @apply inline-flex h-[17px] min-w-[32px] flex-none items-center justify-center rounded-[4px] bg-badge-bg px-1.5 font-mono text-[10px] leading-none font-medium tracking-wide uppercase text-badge-ink select-none;
+  }
+
+  .studio-ext-tag > span {
+    text-box-trim: trim-both;
+    text-box-edge: cap alphabetic;
+  }
+}

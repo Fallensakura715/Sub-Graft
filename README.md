@@ -21,21 +21,25 @@
 src/
   App.vue                 Vue 根组件
   main.js                 浏览器入口
-  components/             工作台外壳与渲染组件
-  studio/                 工作台状态、编辑器、拖拽及业务逻辑
-    actions/              按功能划分的操作处理
-    views/                按页面划分的界面生成
-  shared/                 前后端共用的项目模型
+  styles/                 模块化 Tailwind CSS v4 样式（main / tokens / theme / base / components / motion）
+  stores/                 按领域拆分的响应式状态管理（studio/*）
+  composables/            Vue 生命周期组合式函数（拖拽排序、滑块指示器、滚动条显隐）
+  utils/                  无 Vue 依赖的纯工具与编辑器补全辅助模块
+  components/
+    ui/                   通用基础 UI 组件
+    studio/               工作台业务复用组件（代码编辑器、分节标题、原生扩展等）
+    layout/               顶部导航栏与侧边栏布局组件
+    modals/               弹窗组件与按需加载容器
+  views/                  页面级视图（订阅转换、设置与各客户端配置页）
+  shared/                 前后端共用的项目模型与配置 Schema
   server/                 HTTP 接口、配置编译器与模板适配
   scripts/                开发启动脚本
-  style.css               原有配置编辑器样式
-  app.css                 应用窗口、导航与转换页样式
-public/defaults/           默认配置等静态文件
+public/defaults/          默认配置等静态文件
 tests/                    回归测试
 dist/                     构建产物（不提交）
 ```
 
-`public/` 是静态资源源目录，Vite 会将其中的文件原样复制到 `dist/`。工作台现有样式继续使用普通 CSS。
+`public/` 是静态资源源目录，Vite 会将其中的文件原样复制到 `dist/`。前端使用原生 Vue 3 SFC 与 Tailwind CSS v4。
 
 ## 页面与转换流程
 

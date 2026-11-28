@@ -2,6 +2,7 @@ import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
+  SUBSCRIPTION_ALL_ID,
   defaultClient,
   newRule,
   newSingboxInbound,
@@ -10,6 +11,10 @@ import {
   templatesFor,
 } from "../shared/model.js";
 import { parseIni } from "./compiler.mjs";
+import {
+  extractSingboxDialerFields,
+  parseDurationSeconds,
+} from "./compiler/shared.mjs";
 
 const defaultsDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -152,26 +157,49 @@ function fromSingbox(mode, client) {
     c.templateId = mode;
     c.templateName = modeName(mode);
     c.nativeBase = base;
+    const isVisualRouteRule = (rule) =>
+      Boolean(rule.outbound) ||
+      (rule.action === "reject" &&
+        rule.type !== "logical" &&
+        Boolean(rule.rule_set || routeType(rule) || rule.ip_is_private));
     c.nativeRouteAnchors = [];
     let routePosition = 0;
     for (const rule of base.route.rules) {
-      if (rule.outbound) routePosition++;
+      if (isVisualRouteRule(rule)) routePosition++;
       else c.nativeRouteAnchors.push({ after: routePosition, rule });
     }
     c.groups = base.outbounds
-      .filter((o) => ["selector", "urltest"].includes(o.type))
+      .filter((o) => ["selector", "urltest", "direct"].includes(o.type))
       .map((o) => {
-        const members = (o.outbounds || []).map(tagAlias),
-          includeNodes = !members.length || members.includes("PROXY");
+        if (o.type === "direct") {
+          return {
+            id: uid(),
+            name: o.tag,
+            type: "direct",
+            includeSubscriptions: [],
+            filter: "",
+            excludeFilter: "",
+            members: [],
+            ...extractSingboxDialerFields(o, tagAlias),
+            nativeObject: o,
+            nativeTag: o.tag,
+          };
+        }
+        const members = (o.outbounds || [])
+            .map(tagAlias)
+            .filter((x) => x !== "REJECT"),
+          hasAutoNodes = !members.length || members.includes("PROXY");
         return {
           id: uid(),
           name: o.tag,
           type: o.type === "selector" ? "select" : "url-test",
-          includeNodes,
+          includeSubscriptions: hasAutoNodes ? [SUBSCRIPTION_ALL_ID] : [],
+          filter: "",
+          excludeFilter: "",
           members: members.filter((x) => x !== "PROXY"),
           url: o.url || "https://www.gstatic.com/generate_204",
-          interval: 300,
-          defaultMember: o.default || "",
+          interval: parseDurationSeconds(o.interval) ?? 300,
+          defaultMember: o.default ? tagAlias(o.default) : "",
           tolerance: o.tolerance ?? "",
           idleTimeout: o.idle_timeout || "",
           interruptExistConnections: Boolean(o.interrupt_exist_connections),
@@ -182,7 +210,7 @@ function fromSingbox(mode, client) {
     c.final = base.route.final;
     c.ruleDownload = "🟣 Default";
     c.rules = base.route.rules
-      .filter((r) => r.outbound)
+      .filter(isVisualRouteRule)
       .map((r) => {
         const type = routeType(r),
           sources = ruleSources(base, r, client),
@@ -193,7 +221,10 @@ function fromSingbox(mode, client) {
           type: sources.length ? "ruleset" : type || "native",
           values: type ? listValue(matcher) : "",
           sources,
-          policy: tagAlias(r.outbound),
+          action: r.action || "",
+          ...(r.action === "reject" && r.method ? { rejectMethod: r.method } : {}),
+          ...(r.action === "reject" && r.no_drop ? { noDrop: true } : {}),
+          policy: r.action === "reject" ? "REJECT" : tagAlias(r.outbound),
           nativeRule: r,
         };
       });
@@ -237,7 +268,11 @@ function fromSingbox(mode, client) {
           type,
           values: listValue(value) || (type === "native" ? "原生规则" : ""),
           server: r.server || base.dns.final,
-          action: r.action || "route",
+          action: r.action || "",
+          ...(r.method ? { rejectMethod: r.method } : {}),
+          ...(r.no_drop ? { noDrop: true } : {}),
+          ...(r.rcode ? { rcode: r.rcode } : {}),
+          ...(r.answer ? { answer: listValue(r.answer) } : {}),
           disableCache: Boolean(r.disable_cache),
           disableOptimisticCache: Boolean(r.disable_optimistic_cache),
           rewriteTtl: r.rewrite_ttl ?? "",
@@ -343,29 +378,57 @@ function fromSingbox(mode, client) {
   c.nodeWarnings = [
     "sing-box 默认规则已转换为 Mihomo；sing-box 专属 DNS 与路由字段保留在“高级配置”中，不会静默伪装成 Mihomo 字段。",
   ];
+  const isMihomoVisualRule = (r) =>
+    Boolean(r.outbound) ||
+    (r.action === "reject" &&
+      r.type !== "logical" &&
+      Boolean(r.rule_set || routeType(r) || r.ip_is_private));
   c.groups = base.outbounds
     .filter((o) => ["selector", "urltest"].includes(o.type))
     .map((o) => ({
       id: uid(),
       name: o.tag,
       type: o.type === "selector" ? "select" : "url-test",
-      includeNodes: !o.outbounds?.length,
+      includeSubscriptions: !o.outbounds?.length ? [SUBSCRIPTION_ALL_ID] : [],
+      filter: "",
+      excludeFilter: "",
       members: (o.outbounds || []).map(tagAlias),
       url: o.url || "https://www.gstatic.com/generate_204",
-      interval: 300,
+      interval: parseDurationSeconds(o.interval) ?? 300,
     }));
+  if (!c.groups.some((g) => g.name === "⛔️ Ads")) {
+    const fcmIdx = c.groups.findIndex((g) => g.name === "🔔 Google FCM");
+    const adsGroup = {
+      id: uid(),
+      name: "⛔️ Ads",
+      type: "select",
+      includeSubscriptions: [],
+      filter: "",
+      excludeFilter: "",
+      members: ["REJECT", "🟣 Default", "🔘 SELECT", "DIRECT"],
+      url: "https://www.gstatic.com/generate_204",
+      interval: 300,
+    };
+    c.groups.splice(fcmIdx >= 0 ? fcmIdx + 1 : c.groups.length, 0, adsGroup);
+  }
   c.final = tagAlias(base.route.final);
   c.rules = base.route.rules
-    .filter((r) => r.outbound)
+    .filter(isMihomoVisualRule)
     .map((r) => {
       const sources = ruleSources(base, r, "mihomo"),
         type = routeType(r);
+      const policy =
+        r.action === "reject"
+          ? r.rule_set === "Category-Ads-All"
+            ? "⛔️ Ads"
+            : "REJECT"
+          : tagAlias(r.outbound);
       if (sources.length)
         return {
           ...newRule(),
           type: "ruleset",
           sources,
-          policy: tagAlias(r.outbound),
+          policy,
           nativeRule: r,
         };
       if (type)
@@ -373,7 +436,7 @@ function fromSingbox(mode, client) {
           ...newRule(),
           type,
           values: listValue(r[type]),
-          policy: tagAlias(r.outbound),
+          policy,
           nativeRule: r,
         };
       if (r.ip_is_private)
@@ -381,14 +444,14 @@ function fromSingbox(mode, client) {
           ...newRule(),
           type: "ip_cidr",
           values: "10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16\nfc00::/7",
-          policy: tagAlias(r.outbound),
+          policy,
           nativeRule: r,
         };
       return {
         ...newRule(),
         type: "native",
         values: "",
-        policy: tagAlias(r.outbound),
+        policy,
         nativeRule: r,
       };
     });
@@ -481,9 +544,13 @@ function parsePolicy(line) {
             ? "PROXY"
             : x,
     ),
-    includeNodes: meta.some((x) =>
+    includeSubscriptions: meta.some((x) =>
       /resource-tag-regex|server-tag-regex/.test(x),
-    ),
+    )
+      ? [SUBSCRIPTION_ALL_ID]
+      : [],
+    filter: "",
+    excludeFilter: "",
     sourceMeta: meta,
     url: "https://www.gstatic.com/generate_204",
     interval: Number(
@@ -513,7 +580,7 @@ function fromIOS(mode, client) {
     final = originalFinal?.split(",").slice(1).join(",").trim() || "PROXY";
   for (const group of groups) {
     if (group.members.some((x) => x.toLowerCase() === "proxy"))
-      group.includeNodes = true;
+      group.includeSubscriptions = [SUBSCRIPTION_ALL_ID];
     group.members = group.members.filter((x) => x.toLowerCase() !== "proxy");
   }
   const groupsByName = new Set(groups.map((g) => g.name));
@@ -522,7 +589,9 @@ function fromIOS(mode, client) {
       id: uid(),
       name: final,
       type: "select",
-      includeNodes: true,
+      includeSubscriptions: [SUBSCRIPTION_ALL_ID],
+      filter: "",
+      excludeFilter: "",
       members: ["DIRECT"],
       url: "https://www.gstatic.com/generate_204",
       interval: 300,

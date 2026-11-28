@@ -1,4 +1,6 @@
 import {
+  SINGBOX_OUTBOUND_TYPES,
+  SUBSCRIPTION_ALL_ID,
   uid,
   newSingboxInbound,
   newMihomoListener,
@@ -12,6 +14,12 @@ import {
   parseConfigSection,
   parseIni,
 } from "./compiler.mjs";
+import {
+  DIALER_JSON_KEYS,
+  extractSingboxDialerFields,
+  groupIncludedSubscriptions,
+  parseDurationSeconds,
+} from "./compiler/shared.mjs";
 
 const listStr = (v, sep = "\n") =>
   Array.isArray(v) ? v.map((x) => String(x)).join(sep) : v == null ? "" : String(v);
@@ -306,16 +314,23 @@ function syncMihomo(section, parsed, c) {
       const proxies = Array.isArray(grp.proxies) ? grp.proxies.map(String) : [];
       const hasNodes = nodeSet.size > 0 && proxies.some((m) => nodeSet.has(m));
       const members = proxies.filter((m) => !nodeSet.has(m) && m !== "PROXY_NODE");
-      const includeNodes =
-        proxies.includes("PROXY_NODE") || hasNodes || (existing ? existing.includeNodes && proxies.length === 0 : false);
+      const existingSubs = existing ? groupIncludedSubscriptions(existing) : [];
+      const includeSubscriptions =
+        proxies.includes("PROXY_NODE") || hasNodes
+          ? existingSubs.length
+            ? existingSubs
+            : [SUBSCRIPTION_ALL_ID]
+          : proxies.length === 0
+            ? existingSubs
+            : [];
       return {
         id: existing?.id || uid(),
         name: String(grp.name || ""),
         type: String(grp.type || "select"),
-        includeNodes,
+        includeSubscriptions,
         members,
         url: grp.url ? String(grp.url) : existing?.url || "https://www.gstatic.com/generate_204",
-        interval: intVal(grp.interval, existing?.interval || 300),
+        interval: parseDurationSeconds(grp.interval) ?? (existing?.interval || 300),
         tolerance: intVal(grp.tolerance, ""),
         timeout: intVal(grp.timeout, ""),
         strategy: grp.strategy ? String(grp.strategy) : existing?.strategy || "consistent-hashing",
@@ -434,7 +449,7 @@ function syncSingbox(section, parsed, c) {
             type: "custom",
             name: prev[idx]?.name || "",
             values: JSON.stringify(r, null, 2),
-            action: r.action || "route",
+            action: r.action || "",
             server: r.server || d.final || "",
           };
         }
@@ -443,7 +458,13 @@ function syncSingbox(section, parsed, c) {
           type,
           values: listStr(r[type]),
           server: r.server || d.final || "",
-          action: r.action === "reject" ? "reject" : "route",
+          action: ["route", "reject", "route-options", "predefined"].includes(r.action)
+            ? r.action
+            : "",
+          rejectMethod: r.method ? String(r.method) : "",
+          noDrop: boolVal(r.no_drop, false),
+          rcode: r.rcode ? String(r.rcode) : "",
+          answer: listStr(r.answer),
           disableCache: boolVal(r.disable_cache, false),
           disableOptimisticCache: boolVal(r.disable_optimistic_cache, false),
           rewriteTtl: intVal(r.rewrite_ttl, ""),
@@ -539,28 +560,111 @@ function syncSingbox(section, parsed, c) {
   if (section === "groups" && Array.isArray(parsed.outbounds)) {
     const prev = c.groups || [];
     const nodeTags = new Set((c.nodes || []).map((n) => n.tag || n.name));
-    const groupOutbounds = parsed.outbounds.filter((o) =>
-      ["selector", "urltest"].includes(o?.type),
+    const protocolTypes = new Set(
+      SINGBOX_OUTBOUND_TYPES.map(([t]) => t).filter(
+        (t) => !["select", "url-test", "direct", "custom"].includes(t),
+      ),
     );
-    if (groupOutbounds.length) {
-      c.groups = groupOutbounds.map((o) => {
+    const knownProtocolKeys = new Set([
+      "type",
+      "tag",
+      "server",
+      "server_port",
+      "username",
+      "password",
+      "uuid",
+      "method",
+      "network",
+      ...DIALER_JSON_KEYS,
+    ]);
+    const managedOutbounds = parsed.outbounds.filter(
+      (o) =>
+        o &&
+        typeof o === "object" &&
+        !["block", "dns"].includes(o.type) &&
+        !nodeTags.has(o.tag),
+    );
+    if (managedOutbounds.length) {
+      c.groups = managedOutbounds.map((o) => {
         const existing = prev.find((x) => x.name === o.tag || x.nativeTag === o.tag);
-        const membersRaw = (o.outbounds || []).map((t) => tagAlias(String(t)));
-        const hasNodes = nodeTags.size > 0 && membersRaw.some((m) => nodeTags.has(m));
-        const includeNodes =
-          membersRaw.includes("PROXY") || hasNodes || (existing?.includeNodes && membersRaw.length === 0);
+        if (["selector", "urltest"].includes(o.type)) {
+          const membersRaw = (o.outbounds || []).map((t) => tagAlias(String(t)));
+          const hasNodes = nodeTags.size > 0 && membersRaw.some((m) => nodeTags.has(m));
+          const existingSubs = existing ? groupIncludedSubscriptions(existing) : [];
+          const includeSubscriptions =
+            membersRaw.includes("PROXY") || hasNodes
+              ? existingSubs.length
+                ? existingSubs
+                : [SUBSCRIPTION_ALL_ID]
+              : membersRaw.length === 0
+                ? existingSubs
+                : [];
+          return {
+            id: existing?.id || uid(),
+            name: String(o.tag || ""),
+            type: o.type === "selector" ? "select" : "url-test",
+            includeSubscriptions,
+            filter: existing?.filter || "",
+            excludeFilter: existing?.excludeFilter || "",
+            members: membersRaw.filter((m) => m !== "PROXY" && !nodeTags.has(m)),
+            url: o.url ? String(o.url) : existing?.url || "https://www.gstatic.com/generate_204",
+            interval: parseDurationSeconds(o.interval) ?? (existing?.interval || 300),
+            defaultMember: o.default ? tagAlias(String(o.default)) : "",
+            tolerance: intVal(o.tolerance, ""),
+            idleTimeout: o.idle_timeout ? String(o.idle_timeout) : "",
+            interruptExistConnections: boolVal(o.interrupt_exist_connections, false),
+            nativeObject: o,
+            nativeTag: o.tag,
+          };
+        }
+        if (o.type === "direct") {
+          return {
+            id: existing?.id || uid(),
+            name: String(o.tag || "DIRECT"),
+            type: "direct",
+            includeSubscriptions: [],
+            filter: "",
+            excludeFilter: "",
+            members: [],
+            ...extractSingboxDialerFields(o, tagAlias),
+            nativeObject: o,
+            nativeTag: o.tag,
+          };
+        }
+        if (protocolTypes.has(o.type)) {
+          const rest = Object.fromEntries(
+            Object.entries(o).filter(([k]) => !knownProtocolKeys.has(k)),
+          );
+          return {
+            id: existing?.id || uid(),
+            name: String(o.tag || ""),
+            type: o.type,
+            includeSubscriptions: [],
+            filter: "",
+            excludeFilter: "",
+            members: [],
+            server: o.server ? String(o.server) : "",
+            serverPort: o.server_port ?? "",
+            username: o.username ? String(o.username) : "",
+            password: o.password ? String(o.password) : "",
+            uuid: o.uuid ? String(o.uuid) : "",
+            method: o.method ? String(o.method) : "",
+            network: o.network ? String(o.network) : "",
+            ...extractSingboxDialerFields(o, tagAlias),
+            values: Object.keys(rest).length ? JSON.stringify(rest, null, 2) : "",
+            nativeObject: o,
+            nativeTag: o.tag,
+          };
+        }
         return {
           id: existing?.id || uid(),
-          name: String(o.tag || ""),
-          type: o.type === "selector" ? "select" : "url-test",
-          includeNodes: Boolean(includeNodes),
-          members: membersRaw.filter((m) => m !== "PROXY" && !nodeTags.has(m)),
-          url: o.url ? String(o.url) : existing?.url || "https://www.gstatic.com/generate_204",
-          interval: intVal(o.interval, existing?.interval || 300),
-          defaultMember: o.default ? tagAlias(String(o.default)) : "",
-          tolerance: intVal(o.tolerance, ""),
-          idleTimeout: o.idle_timeout ? String(o.idle_timeout) : "",
-          interruptExistConnections: boolVal(o.interrupt_exist_connections, false),
+          name: String(o.tag || o.type || "自定义出站"),
+          type: "custom",
+          includeSubscriptions: [],
+          filter: "",
+          excludeFilter: "",
+          members: [],
+          values: JSON.stringify(o, null, 2),
           nativeObject: o,
           nativeTag: o.tag,
         };

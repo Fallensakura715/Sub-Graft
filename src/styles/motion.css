@@ -1,0 +1,197 @@
+/* Interactive motion primitives (Dialog, Collapse, Popover, Drag, List & View transitions) */
+dialog.studio-modal {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition:
+    opacity var(--dur-normal) var(--ease-studio),
+    transform var(--dur-normal) var(--ease-studio),
+    display var(--dur-normal) allow-discrete,
+    overlay var(--dur-normal) allow-discrete;
+}
+
+dialog.studio-modal[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+dialog.studio-modal::backdrop {
+  opacity: 0;
+  background: var(--backdrop);
+  backdrop-filter: blur(5px);
+  transition:
+    opacity var(--dur-normal) ease,
+    display var(--dur-normal) allow-discrete,
+    overlay var(--dur-normal) allow-discrete;
+}
+
+dialog.studio-modal[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.studio-modal[open] {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  dialog.studio-modal[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.studio-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-slow) var(--ease-collapse),
+    opacity var(--dur-normal) var(--ease-collapse);
+}
+
+.studio-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.studio-collapse > .studio-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.studio-popover {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+  transition:
+    opacity var(--dur-fast) var(--ease-studio),
+    transform var(--dur-normal) var(--ease-studio);
+  will-change: opacity, transform;
+}
+
+.studio-popover[data-placement="top"] {
+  transform: translateY(6px) scale(0.97);
+}
+
+.studio-popover[data-open="true"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@keyframes studio-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes studio-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes studio-sidebar-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes studio-completion-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-studio-view {
+  animation: studio-fade-in var(--dur-fast) var(--ease-studio) both;
+}
+
+.animate-studio-tab {
+  animation: studio-tab-in var(--dur-normal) var(--ease-studio) both;
+}
+
+.animate-studio-sidebar {
+  animation: studio-sidebar-in var(--dur-normal) var(--ease-studio) both;
+}
+
+.animate-studio-completion {
+  animation: studio-completion-reveal var(--dur-fast) var(--ease-studio) both;
+}
+
+/* Vue <TransitionGroup> sibling FLIP glide (suppressed during drag-drop commit) */
+.studio-list-move {
+  transition: transform 220ms var(--ease-studio);
+}
+
+body.is-drag-committing .studio-list-move {
+  transition: none !important;
+}
+
+/* Smooth inline label/value swap on client switch */
+.studio-swap-enter-active,
+.studio-swap-leave-active {
+  transition:
+    opacity 130ms var(--ease-studio),
+    transform 150ms var(--ease-studio);
+}
+
+.studio-swap-enter-from {
+  opacity: 0;
+  transform: translateY(5px);
+}
+
+.studio-swap-leave-to {
+  opacity: 0;
+  transform: translateY(-5px);
+}
+
+.studio-fade-enter-active,
+.studio-fade-leave-active {
+  transition: opacity 150ms var(--ease-studio);
+}
+
+.studio-fade-enter-from,
+.studio-fade-leave-to {
+  opacity: 0;
+}
+
+/* Viewport-free floating drag (mounted on document.body, never clipped by containers) */
+body.is-drag-grabbing,
+body.is-drag-grabbing * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+.is-drag-source {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.is-dragging-floating {
+  box-shadow: var(--shadow-drag-val) !important;
+  border-color: var(--line-control) !important;
+  background: var(--surface) !important;
+  opacity: 0.98;
+  will-change: transform;
+  pointer-events: none !important;
+}
+
+:root[data-theme="dark"] .is-dragging-floating {
+  border-color: rgb(255 255 255 / 0.14) !important;
+}

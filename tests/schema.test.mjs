@@ -5,7 +5,7 @@ import { createPreset } from "../src/server/presets.mjs";
 import { clashToXray } from "../src/server/xray.mjs";
 import { schemaAt } from "../src/shared/config-schema.js";
 import { newProject, validateProject, defaultClient, stripSecrets, ruleTypesFor } from "../src/shared/model.js";
-import { editorCompletion } from "../src/studio/editor-completion.js";
+import { editorCompletion } from "../src/utils/editor-completion.js";
 
 const completion = (client, format, text, scope = "preview", section) =>
   editorCompletion(text, text.length, { client, format, scope, section });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {createServer} from '../src/server/server.mjs';
 import {newRule,CLIENTS} from '../src/shared/model.js';
 import {createPreset} from '../src/server/presets.mjs';
@@ -286,4 +286,26 @@ test('apply-section syncs edited section code back into UI config state across c
     assert.ok(bad.errors.length>0);
   }finally{await close(app);}
 });
+
+test('conversion-link skips redundant disk writes when payload is unchanged',async()=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'studio-dedupe-'));
+  const file=path.join(dir,'published.json');
+  const app=createServer({publishedPath:file}),url=await listen(app);
+  try{
+    const config=createPreset('mihomo','realip');
+    config.nodes=[{name:'HK-1',type:'ss',server:'1.1.1.1',port:443,cipher:'aes-128-gcm',password:'pw'}];
+    const first=await (await post(url+'/api/conversion-link',{
+      client:'mihomo',backend:'http://127.0.0.1:25500',urls:[],config,
+    })).json();
+    const firstRaw=await readFile(file,'utf8');
+    await new Promise(r=>setTimeout(r,20));
+    const second=await (await post(url+'/api/conversion-link',{
+      token:first.token,client:'mihomo',backend:'http://127.0.0.1:25500',urls:[],config,
+    })).json();
+    const secondRaw=await readFile(file,'utf8');
+    assert.equal(second.token,first.token);
+    assert.equal(secondRaw,firstRaw);
+  }finally{await close(app);await rm(dir,{recursive:true,force:true});}
+});
+
 
