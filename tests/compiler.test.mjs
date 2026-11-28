@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createPreset} from '../src/server/presets.mjs';
-import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni,extractConfigSection} from '../src/server/compiler.mjs';
-import {CLIENTS,defaultClient,newProject,newRule,ruleTypesFor,validateProject,prepareMitmEntries,stripSecrets,activeClientConfig,entryStateKey} from '../src/shared/model.js';
+import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni,parseJsonc,extractConfigSection} from '../src/server/compiler.mjs';
+import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,defaultClient,newProject,newRule,ruleTypeField,ruleTypeLabel,ruleTypesFor,validateProject,prepareMitmEntries,stripSecrets,activeClientConfig,entryStateKey} from '../src/shared/model.js';
 import {normalizeList} from '../src/server/rule-adapter.mjs';
 
 const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
@@ -56,7 +56,7 @@ test('MITM category switches remove prepared rewrite and script entries by secti
 });
 
 test('client catalog exposes independent FakeIP and RealIP templates without Surge',()=>{
-  assert.deepEqual(Object.keys(CLIENTS),[...clients,'xray']);
+  assert.deepEqual(Object.keys(CLIENTS),['mihomo','singbox','xray','loon','quantumultx','shadowrocket']);
   for(const client of clients)for(const mode of ['fakeip','realip']){
     const config=createPreset(client,mode);
     assert.equal(config.templateId,mode);
@@ -186,8 +186,8 @@ test('custom rules retain their position, native syntax, and disabled state for 
     assert.ok(result.text.indexOf('before.example')<result.text.indexOf('custom.example'));
     assert.ok(result.text.indexOf('custom.example')<result.text.indexOf('second.example'));
     assert.ok(result.text.indexOf('second.example')<result.text.indexOf('after.example'));
-    assert.ok(!result.text.includes('invalid'));
-    if(json)assert.equal(JSON.parse(result.text).route.rules.find(r=>r.domain?.includes('custom.example')).action,'reject');
+    assert.match(result.text,json?/\/\/\s*invalid/:/#\s*(?:-\s*)?invalid/);
+    if(json)assert.equal(parseJsonc(result.text).route.rules.find(r=>r.domain?.includes('custom.example')).action,'reject');
   }
 });
 
@@ -204,8 +204,8 @@ test('custom DNS JSON inserts objects in order and reports malformed fragments',
   config.dns.rules=[{id:'one',type:'custom',name:'手写 DNS',values:'[{"domain_suffix":["example.com"],"action":"route","server":"dns-local"},{"query_type":["AAAA"],"action":"reject"}]'}];
   const result=compile(config,'singbox');
   assert.deepEqual(result.errors,[]);
-  assert.equal(JSON.parse(result.text).dns.rules.length,2);
-  assert.equal(JSON.parse(result.text).dns.rules[1].action,'reject');
+  assert.equal(parseJsonc(result.text).dns.rules.length,2);
+  assert.equal(parseJsonc(result.text).dns.rules[1].action,'reject');
   config.dns.rules[0].values='{invalid';
   assert.ok(compile(config,'singbox').errors.some(e=>e.includes('手写 DNS')));
   config.dns.rules=[];
@@ -369,3 +369,245 @@ test('legacy local rewrite and custom fragments migrate once and preserve separa
   assert.equal(saved.clients.quantumultx.nativeExtensionEntries.mitm.at(-1).values,'');
   assert.equal(saved.clients.quantumultx.nativeExtensionEntries.mitm[0].values,migrated.nativeExtensionEntries.mitm[0].values);
 });
+
+test('sing-box 1.15 omits removed block/dns outbounds, compiles ad blocking via action reject, and reports structured error sections',()=>{
+  for(const mode of ['fakeip','realip']){
+    const config=createPreset('singbox',mode);
+    const result=compile(config,'singbox',{mode:'template'});
+    assert.deepEqual(result.errors,[]);
+    const out=result.config;
+    assert.ok(!out.outbounds.some(o=>o.type==='block'||o.type==='dns'),`no block/dns outbound in ${mode}`);
+    assert.ok(!out.outbounds.some(o=>(o.outbounds||[]).includes('🔴 REJECT')),`no REJECT inside selector in ${mode}`);
+    const adsRule=out.route.rules.find(r=>r.rule_set==='Category-Ads-All'||(Array.isArray(r.rule_set)&&r.rule_set.includes('Category-Ads-All')));
+    assert.ok(adsRule,'Category-Ads-All route rule should exist');
+    assert.equal(adsRule.action,'reject');
+    assert.equal(adsRule.outbound,undefined);
+  }
+
+  // Putting REJECT in a sing-box selector produces structured groups error
+  const badGroup=createPreset('singbox','realip');
+  badGroup.groups[0].members.push('REJECT');
+  const groupRes=compile(badGroup,'singbox',{mode:'template'});
+  assert.ok(groupRes.errors.length>0);
+  assert.ok(groupRes.errorDetails.some(d=>d.section==='groups'&&d.message.includes('block')));
+
+  // Injecting a block outbound via advanced JSON is also rejected with section: groups
+  const badAdv=createPreset('singbox','realip');
+  badAdv.advanced='{"outbounds":[{"type":"block","tag":"blk"}]}';
+  const advRes=compile(badAdv,'singbox',{mode:'template'});
+  assert.ok(advRes.errors.length>0);
+  assert.equal(advRes.errorDetails[0].section,'groups');
+
+  // Verify structured errorDetails across multiple sections without regex guessing
+  const broken=defaultClient('singbox');
+  broken.templateId=null;
+  broken.final='MISSING_GROUP';
+  broken.dns.final='MISSING_DNS';
+  broken.inbounds[0].port=99999;
+  const brokenRes=compile(broken,'singbox',{mode:'full'});
+  const sections=new Set(brokenRes.errorDetails.map(d=>d.section));
+  assert.ok(sections.has('convert'));
+  assert.ok(sections.has('rules'));
+  assert.ok(sections.has('dns'));
+  assert.ok(sections.has('inbounds'));
+});
+
+test('rule type labels drop redundant English/Chinese duplicates and section previews scope warnings to the active section',()=>{
+  assert.equal(ruleTypeLabel('ip_cidr','mihomo'),'IP-CIDR');
+  assert.equal(ruleTypeLabel('ip_cidr','singbox'),'ip_cidr');
+  assert.equal(ruleTypeLabel('ip_cidr','quantumultx'),'ip-cidr / ip6-cidr');
+  assert.equal(ruleTypeLabel('user_agent','loon'),'USER-AGENT');
+  assert.equal(ruleTypeField('ruleset','mihomo'),'RULE-SET');
+  assert.equal(ruleTypeField('ruleset','singbox'),'rule_set');
+
+  const config=createPreset('mihomo','fakeip');
+  config.panel.enabled=true;
+  config.panel.secret='';
+  const fullCompiled=compile(config,'mihomo',{mode:'template'});
+  assert.ok(fullCompiled.warnings.some(w=>w.includes('面板 token 为空')));
+  assert.ok(fullCompiled.warnings.some(w=>w.includes('无订阅节点的基础模板')));
+
+  const dnsSection=extractConfigSection(fullCompiled,'mihomo','dns');
+  assert.deepEqual(dnsSection.warnings,[]);
+
+  const panelSection=extractConfigSection(fullCompiled,'mihomo','panel');
+  assert.equal(panelSection.warnings.length,1);
+  assert.match(panelSection.warnings[0],/面板 token 为空/);
+});
+
+test('sing-box 1.15 route and DNS rules compile explicit action fields and action-specific options',()=>{
+  const config=defaultClient('singbox');
+  config.templateId='custom';
+  config.rules=[
+    {...newRule(),type:'all',action:'sniff',sniffer:'tls\nhttp',actionTimeout:'300ms'},
+    {...newRule(),type:'protocol',values:'dns',action:'hijack-dns'},
+    {...newRule(),type:'domain_suffix',values:'ads.example',action:'reject',rejectMethod:'drop',noDrop:true},
+    {...newRule(),type:'domain_suffix',values:'resolve.example',action:'resolve',resolveServer:'dns-local',resolveStrategy:'prefer_ipv4'},
+    {...newRule(),type:'domain_suffix',values:'bypass.example',action:'bypass',policy:'DIRECT'},
+    {...newRule(),type:'domain_suffix',values:'opt.example',action:'route-options'},
+  ];
+  config.dns.rules=[
+    {id:'dr1',type:'domain_suffix',values:'block.example',action:'reject',rejectMethod:'drop',noDrop:true},
+    {id:'dr2',type:'domain_suffix',values:'opt.example',action:'route-options',disableCache:true},
+    {id:'dr3',type:'domain',values:'fixed.example',action:'predefined',rcode:'NOERROR',answer:'fixed.example. IN A 127.0.0.1'},
+  ];
+  const result=compile(config,'singbox',{mode:'template'});
+  assert.deepEqual(result.errors,[]);
+  const rules=result.config.route.rules;
+  assert.deepEqual(rules[0],{action:'sniff',sniffer:['tls','http'],timeout:'300ms'});
+  assert.deepEqual(rules[1],{protocol:['dns'],action:'hijack-dns'});
+  assert.deepEqual(rules[2],{domain_suffix:['ads.example'],action:'reject',method:'drop',no_drop:true});
+  assert.deepEqual(rules[3],{domain_suffix:['resolve.example'],action:'resolve',server:'dns-local',strategy:'prefer_ipv4'});
+  assert.deepEqual(rules[4],{domain_suffix:['bypass.example'],action:'bypass',outbound:'DIRECT'});
+  assert.deepEqual(rules[5],{domain_suffix:['opt.example'],action:'route-options'});
+
+  const dnsRules=result.config.dns.rules;
+  assert.equal(dnsRules[0].action,'reject');
+  assert.equal(dnsRules[0].method,'drop');
+  assert.equal(dnsRules[0].no_drop,true);
+  assert.equal(dnsRules[0].server,undefined);
+  assert.equal(dnsRules[1].action,'route-options');
+  assert.equal(dnsRules[1].disable_cache,true);
+  assert.equal(dnsRules[1].server,undefined);
+  assert.equal(dnsRules[2].action,'predefined');
+  assert.equal(dnsRules[2].rcode,'NOERROR');
+  assert.deepEqual(dnsRules[2].answer,['fixed.example. IN A 127.0.0.1']);
+
+  // Invalid resolve server is caught with structured rules section
+  config.rules[3].resolveServer='missing-dns';
+  const bad=compile(config,'singbox',{mode:'template'});
+  assert.ok(bad.errors.length>0);
+  assert.equal(bad.errorDetails[0].section,'rules');
+});
+
+test('sing-box blank action omits action key, full outbounds compile cleanly with dial fields and secret stripping',()=>{
+  const config=defaultClient('singbox');
+  config.templateId='custom';
+  config.rules=[
+    {...newRule(),type:'domain_suffix',values:'plain.example',action:'',policy:'PROXY'},
+  ];
+  config.dns.rules=[
+    {id:'dr-blank',type:'domain_suffix',values:'dns-plain.example',action:'',server:'dns-local'},
+  ];
+  config.groups=[
+    {id:'g-sel',name:'PROXY',type:'select',includeSubscriptions:[],members:['DIRECT','direct-custom','socks-out'],defaultMember:'direct-custom',interruptExistConnections:false,nativeObject:{type:'selector',tag:'PROXY',interrupt_exist_connections:true,url:'stale'}},
+    {id:'g-ut',name:'AUTO',type:'url-test',includeSubscriptions:[],members:['DIRECT'],url:'https://cp.cloudflare.com',interval:'5m0s',tolerance:80,idleTimeout:'30m',interruptExistConnections:true,nativeObject:{type:'selector',default:'stale'}},
+    {id:'g-dir',name:'direct-custom',type:'direct',bindInterface:'eth0',routingMark:'255',tcpFastOpen:true,domainResolver:'dns-local',networkStrategy:'prefer_ipv4'},
+    {id:'g-socks',name:'socks-out',type:'socks',server:'127.0.0.1',serverPort:1080,username:'alice',password:'top-secret',detour:'direct-custom',values:'{"version":"5"}'},
+  ];
+  const result=compile(config,'singbox',{mode:'template'});
+  assert.deepEqual(result.errors,[]);
+  const routeRule=result.config.route.rules[0];
+  assert.equal('action' in routeRule,false);
+  assert.equal(routeRule.outbound,'PROXY');
+  const dnsRule=result.config.dns.rules[0];
+  assert.equal('action' in dnsRule,false);
+  assert.equal(dnsRule.server,'dns-local');
+
+  const sel=result.config.outbounds.find(o=>o.tag==='PROXY');
+  assert.equal(sel.type,'selector');
+  assert.equal(sel.default,'direct-custom');
+  assert.equal('interrupt_exist_connections' in sel,false);
+  assert.equal('url' in sel,false);
+
+  const ut=result.config.outbounds.find(o=>o.tag==='AUTO');
+  assert.equal(ut.type,'urltest');
+  assert.equal(ut.interval,'5m0s');
+  assert.equal(ut.tolerance,80);
+  assert.equal(ut.idle_timeout,'30m');
+  assert.equal(ut.interrupt_exist_connections,true);
+  assert.equal('default' in ut,false);
+
+  const dir=result.config.outbounds.find(o=>o.tag==='direct-custom');
+  assert.equal(dir.type,'direct');
+  assert.equal(dir.bind_interface,'eth0');
+  assert.equal(dir.routing_mark,255);
+  assert.equal(dir.tcp_fast_open,true);
+  assert.equal(dir.domain_resolver,'dns-local');
+
+  const socks=result.config.outbounds.find(o=>o.tag==='socks-out');
+  assert.equal(socks.type,'socks');
+  assert.equal(socks.server,'127.0.0.1');
+  assert.equal(socks.server_port,1080);
+  assert.equal(socks.version,'5');
+  assert.equal(socks.detour,'direct-custom');
+
+  // Secrets on protocol outbounds are stripped while keeping direct/selector intact
+  const stripped=stripSecrets({clients:{singbox:config},subscriptions:[]}).clients.singbox;
+  const strippedSocks=stripped.groups.find(g=>g.id==='g-socks');
+  assert.equal(strippedSocks.password,'');
+  assert.equal(strippedSocks.username,'');
+  assert.equal(stripped.groups.find(g=>g.id==='g-dir').bindInterface,'eth0');
+});
+
+test('policy groups filter nodes by selected subscriptions and regex while stripping internal _subIds',()=>{
+  const config=defaultClient('singbox');
+  config.templateId='custom';
+  config.nodes=[
+    {type:'socks',tag:'HK-01',server:'1.1.1.1',server_port:1080,_subIds:['sub-a']},
+    {type:'socks',tag:'US-Expire',server:'1.1.1.2',server_port:1080,_subIds:['sub-a']},
+    {type:'socks',tag:'JP-01',server:'1.1.1.3',server_port:1080,_subIds:['sub-b']},
+    {type:'socks',tag:'Manual-HK',server:'1.1.1.4',server_port:1080,_subIds:[SUBSCRIPTION_MANUAL_ID]},
+  ];
+  config.groups=[
+    {id:'g1',name:'SubA-HK',type:'select',includeSubscriptions:['sub-a'],filter:'(?i)hk|us',excludeFilter:'(?i)expire',members:['DIRECT']},
+    {id:'g2',name:'All-NoExpire',type:'select',includeSubscriptions:[SUBSCRIPTION_ALL_ID],filter:'',excludeFilter:'Expire',members:[]},
+    {id:'g3',name:'ManualOnly',type:'select',includeSubscriptions:[SUBSCRIPTION_MANUAL_ID],filter:'',excludeFilter:'',members:[]},
+  ];
+  config.final='SubA-HK';
+  config.ruleDownload='SubA-HK';
+  const result=compile(config,'singbox',{mode:'full'});
+  assert.deepEqual(result.errors,[]);
+  const g1=result.config.outbounds.find(o=>o.tag==='SubA-HK');
+  assert.deepEqual(g1.outbounds,['HK-01','DIRECT']);
+  const g2=result.config.outbounds.find(o=>o.tag==='All-NoExpire');
+  assert.deepEqual(g2.outbounds,['HK-01','JP-01','Manual-HK']);
+  const g3=result.config.outbounds.find(o=>o.tag==='ManualOnly');
+  assert.deepEqual(g3.outbounds,['Manual-HK']);
+  // Internal _subIds must never leak into compiled outbounds
+  for(const o of result.config.outbounds){
+    assert.equal('_subIds' in o,false);
+    assert.equal('_subId' in o,false);
+  }
+});
+
+test('disabled entries are emitted as comments in YAML, JSONC, and CONF while excluded from active config',()=>{
+  const sb=defaultClient('singbox');
+  sb.templateId='custom';
+  sb.rules=[
+    {...newRule(),type:'domain',values:'active.example',policy:'DIRECT'},
+    {...newRule(),type:'domain',values:'muted.example',policy:'DIRECT',enabled:false},
+  ];
+  const sbRes=compile(sb,'singbox');
+  assert.deepEqual(sbRes.errors,[]);
+  assert.match(sbRes.text,/\/\/.*muted\.example/);
+  assert.deepEqual(parseJsonc(sbRes.text),sbRes.config);
+  assert.equal(sbRes.config.route.rules.length,1);
+  assert.match(extractConfigSection(sbRes,'singbox','rules').text,/\/\/.*muted\.example/);
+
+  const mh=defaultClient('mihomo');
+  mh.templateId='custom';
+  mh.rules=[
+    {...newRule(),type:'domain',values:'active.example',policy:'DIRECT'},
+    {...newRule(),type:'domain',values:'muted.example',policy:'DIRECT',enabled:false},
+  ];
+  const mhRes=compile(mh,'mihomo');
+  assert.deepEqual(mhRes.errors,[]);
+  assert.match(mhRes.text,/#\s*-\s*DOMAIN,muted\.example,DIRECT/);
+  assert.equal(mhRes.config.rules.some(r=>r.includes('muted.example')),false);
+
+  const loon=defaultClient('loon');
+  loon.templateId='custom';
+  loon.rules=[
+    {...newRule(),type:'domain',values:'active.example',policy:'DIRECT'},
+    {...newRule(),type:'domain',values:'muted.example',policy:'DIRECT',enabled:false},
+  ];
+  const loonRes=compile(loon,'loon');
+  assert.deepEqual(loonRes.errors,[]);
+  assert.match(loonRes.text,/#\s*DOMAIN,muted\.example,DIRECT/);
+  assert.equal(parseIni(loonRes.text).Rule.some(r=>r.includes('muted.example')),false);
+  assert.match(extractConfigSection(loonRes,'loon','rules').text,/#\s*DOMAIN,muted\.example,DIRECT/);
+});
+
+
+

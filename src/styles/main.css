@@ -1,0 +1,11 @@
+@import "tailwindcss" source("../");
+@import "./tokens.css";
+@import "./theme.css";
+@import "./base.css";
+@import "./components.css";
+@import "./editor-themes.css";
+@import "./motion.css";
+
+@source not "../shared/schemas";
+@source not "../server";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));

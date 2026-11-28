@@ -300,17 +300,6 @@
     },
     {
       "type": "selector",
-      "tag": "⛔️ Ads",
-      "outbounds": [
-        "🔴 REJECT",
-        "🟣 Default",
-        "🔘 SELECT",
-        "🟢 DIRECT"
-      ],
-      "interrupt_exist_connections": true
-    },
-    {
-      "type": "selector",
       "tag": "🇭🇰 HK",
       "outbounds": [],
       "interrupt_exist_connections": true
@@ -351,10 +340,6 @@
     {
       "type": "direct",
       "tag": "🟢 DIRECT"
-    },
-    {
-      "type": "block",
-      "tag": "🔴 REJECT"
     },
     {
       "type": "selector",
@@ -439,7 +424,7 @@
       },
       {
         "rule_set": "Category-Ads-All",
-        "outbound": "⛔️ Ads"
+        "action": "reject"
       },
       {
         "rule_set": [

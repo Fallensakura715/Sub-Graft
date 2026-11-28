@@ -1,0 +1,600 @@
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import { useStudio } from "@/stores";
+import { clone } from "@/shared/model.js";
+import {
+  EDITOR_PAIRS,
+  editorDiagnostic,
+  getLoadedCompletion,
+  indentationEdit,
+  lineStartAt,
+  loadEditorCompletion,
+  newlineEdit,
+} from "@/utils/editor-helpers.js";
+import { tokenizeCode } from "@/utils/editor-highlight.js";
+import UiIcon from "@/components/ui/UiIcon.vue";
+
+const HIGHLIGHT_LINE_LIMIT = 4000;
+
+const props = defineProps({
+  modelValue: { type: String, default: "" },
+  format: { type: String, default: "yaml" }, // yaml | json | conf
+  scope: { type: String, default: "fragment" }, // preview | section-preview | rule | dns-rule | fragment | node-import | conversion-preview
+  section: { type: String, default: "" },
+  readonly: { type: Boolean, default: false },
+  rows: { type: Number, default: 8 },
+  placeholder: { type: String, default: "" },
+  tall: { type: Boolean, default: false },
+  theme: { type: String, default: "" },
+});
+
+const emit = defineEmits(["update:modelValue", "typing", "verified", "save"]);
+
+const store = useStudio();
+const editorId = useId();
+const textareaRef = ref(null);
+const gutterInnerRef = ref(null);
+const highlightRef = ref(null);
+
+const diagnostics = ref([]);
+const diagnosticIndex = ref(0);
+const statusState = ref("idle"); // idle | pending | valid | invalid
+const statusText = ref("自动检查");
+
+const completionOpen = ref(false);
+const completionItems = ref([]);
+const completionKinds = ref({});
+const completionRange = ref(null);
+const completionIndex = ref(0);
+const completionPos = ref({ top: 0, left: 0 });
+
+let validationTimer = null;
+let validationSeq = 0;
+
+const activeTheme = computed(
+  () => props.theme || store.prefs.value.editorTheme || "auto",
+);
+
+const normalizedText = computed(() =>
+  String(props.modelValue ?? "").replace(/\r\n/g, "\n"),
+);
+
+const lineCount = computed(() =>
+  Math.max(1, normalizedText.value.split("\n").length),
+);
+
+const gutterWidth = computed(
+  () => Math.min(6, Math.max(2, String(lineCount.value).length)) * 8 + 16,
+);
+
+const useHighlight = computed(() => lineCount.value <= HIGHLIGHT_LINE_LIMIT);
+
+const highlightedLines = computed(() =>
+  useHighlight.value ? tokenizeCode(normalizedText.value, props.format) : [],
+);
+
+const errorLines = computed(
+  () => new Set(diagnostics.value.filter((d) => d.line).map((d) => d.line)),
+);
+
+const hasJumpableDiagnostic = computed(() =>
+  diagnostics.value.some((d) => d.line),
+);
+
+function formatDiagnosticStatus(idx = diagnosticIndex.value) {
+  const item = diagnostics.value[idx];
+  if (!item) return "";
+  const count = diagnostics.value.length;
+  const pos = item.line
+    ? `第 ${item.line} 行${item.column ? ` · 第 ${item.column} 列` : ""}  `
+    : "";
+  return `${count > 1 ? `${idx + 1}/${count}  ` : ""}${pos}${item.message}`;
+}
+
+function setDiagnostics(errors, successLabel = "格式有效") {
+  const list = (errors || []).map((msg) =>
+    editorDiagnostic(msg, props.modelValue || ""),
+  );
+  diagnostics.value = list;
+  diagnosticIndex.value = 0;
+  if (list.length) {
+    statusState.value = "invalid";
+    statusText.value = formatDiagnosticStatus(0);
+  } else {
+    statusState.value = "valid";
+    statusText.value = successLabel;
+  }
+}
+
+function jumpToDiagnostic(advance = true) {
+  const editor = textareaRef.value;
+  if (!editor || !diagnostics.value.length) return;
+  const diag = diagnostics.value[diagnosticIndex.value];
+  statusText.value = formatDiagnosticStatus(diagnosticIndex.value);
+  editor.focus({ preventScroll: true });
+  if (diag?.offset !== undefined) {
+    editor.setSelectionRange(diag.offset, diag.offset);
+    const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
+    editor.scrollTop = Math.max(0, (diag.line - 2) * lineHeight);
+    syncScroll();
+  }
+  if (advance) {
+    diagnosticIndex.value = (diagnosticIndex.value + 1) % diagnostics.value.length;
+  }
+}
+
+function focusErrors(errors) {
+  clearTimeout(validationTimer);
+  setDiagnostics(errors);
+  jumpToDiagnostic(false);
+}
+
+function scheduleCheck(text) {
+  if (props.readonly || props.scope === "conversion-preview" || props.scope === "node-import") {
+    return;
+  }
+  clearTimeout(validationTimer);
+  statusState.value = "pending";
+  statusText.value = "检查中…";
+  const seq = ++validationSeq;
+  validationTimer = setTimeout(async () => {
+    if (seq !== validationSeq) return;
+    try {
+      const client = store.state.project.client;
+      if (props.scope === "preview") {
+        const result = await store.api("/api/compile", {
+          client,
+          config: clone(store.cfg.value),
+          mode: store.state.compileResult?.mode || "template",
+          configText: text,
+        });
+        if (seq !== validationSeq) return;
+        emit("verified", result.errors.length ? "" : text);
+        setDiagnostics(result.errors, "配置有效");
+      } else {
+        const result = await store.api("/api/validate-editor", {
+          client,
+          scope: props.scope,
+          text,
+          ...(props.scope === "section-preview"
+            ? { section: props.section || store.state.previewSection }
+            : {}),
+        });
+        if (seq !== validationSeq) return;
+        setDiagnostics(result.errors);
+      }
+    } catch (error) {
+      if (seq === validationSeq) setDiagnostics([error.message]);
+    }
+  }, 300);
+}
+
+function syncScroll() {
+  const editor = textareaRef.value;
+  if (!editor) return;
+  const top = editor.scrollTop;
+  const left = editor.scrollLeft;
+  if (gutterInnerRef.value) {
+    gutterInnerRef.value.style.transform = `translate3d(0, ${-top}px, 0)`;
+  }
+  if (highlightRef.value) {
+    highlightRef.value.style.transform = `translate3d(${-left}px, ${-top}px, 0)`;
+  }
+}
+
+async function openCompletions(explicit = false) {
+  const editor = textareaRef.value;
+  if (!editor || props.readonly || editor.selectionStart !== editor.selectionEnd) {
+    completionOpen.value = false;
+    return;
+  }
+  let engine = getLoadedCompletion();
+  if (!engine) {
+    engine = await loadEditorCompletion();
+  }
+  const range = engine(editor.value, editor.selectionStart, {
+    format: props.format,
+    scope: props.scope,
+    client: store.state.project.client,
+    section:
+      props.scope === "section-preview"
+        ? props.section || store.state.previewSection
+        : props.section,
+  });
+  if (!range?.fields?.length) {
+    completionOpen.value = false;
+    return;
+  }
+  const prefix = (range.prefix || "").toLowerCase();
+  const filtered = range.fields
+    .filter((f) => !prefix || f.toLowerCase().includes(prefix))
+    .sort((a, b) => {
+      const aStarts = a.toLowerCase().startsWith(prefix) ? 0 : 1;
+      const bStarts = b.toLowerCase().startsWith(prefix) ? 0 : 1;
+      return aStarts - bStarts || a.localeCompare(b);
+    })
+    .slice(0, 40);
+
+  if (!filtered.length || (!explicit && !prefix && filtered.length > 24)) {
+    completionOpen.value = false;
+    return;
+  }
+
+  completionRange.value = range;
+  completionItems.value = filtered;
+  completionKinds.value = range.kinds || {};
+  completionIndex.value = 0;
+
+  // Approximate caret position relative to editor surface
+  const before = editor.value.slice(0, editor.selectionStart);
+  const lineIdx = before.split("\n").length - 1;
+  const colIdx = before.length - before.lastIndexOf("\n") - 1;
+  const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
+  const charWidth = 7.8;
+  const gw = gutterWidth.value;
+  completionPos.value = {
+    top: Math.max(24, (lineIdx + 1) * lineHeight - editor.scrollTop + 8),
+    left: Math.min(
+      Math.max(gw + 8, gw + 12 + colIdx * charWidth - editor.scrollLeft),
+      Math.max(gw + 8, gw + editor.clientWidth - 180),
+    ),
+  };
+  completionOpen.value = true;
+}
+
+function applyEdit(edit) {
+  const editor = textareaRef.value;
+  if (!editor) return;
+  const next =
+    editor.value.slice(0, edit.start) + edit.text + editor.value.slice(edit.end);
+  const cursor = edit.cursor ?? edit.start + edit.text.length;
+  const selectionEnd = edit.selectionEnd ?? cursor;
+  emit("update:modelValue", next);
+  emit("typing", next);
+  diagnostics.value = [];
+  scheduleCheck(next);
+  nextTick(() => {
+    editor.setSelectionRange(cursor, selectionEnd);
+    syncScroll();
+  });
+}
+
+function insertCompletion(field) {
+  const range = completionRange.value;
+  if (!range) return;
+  completionOpen.value = false;
+  applyEdit({
+    start: range.start,
+    end: range.end,
+    text: range.insert(field),
+  });
+}
+
+function onInput(event) {
+  const val = event.target.value;
+  diagnostics.value = [];
+  emit("update:modelValue", val);
+  emit("typing", val);
+  scheduleCheck(val);
+  syncScroll();
+  if (
+    !event.isComposing &&
+    [
+      "insertText",
+      "insertCompositionText",
+      "deleteContentBackward",
+      "deleteContentForward",
+    ].includes(event.inputType)
+  ) {
+    void openCompletions(false);
+  } else {
+    completionOpen.value = false;
+  }
+}
+
+function onKeydown(event) {
+  const editor = textareaRef.value;
+  if (!editor || event.isComposing || event.defaultPrevented) return;
+
+  if (
+    !props.readonly &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    event.key.toLowerCase() === "s"
+  ) {
+    event.preventDefault();
+    completionOpen.value = false;
+    emit("save");
+    return;
+  }
+
+  if (props.readonly) return;
+
+  if (event.ctrlKey && !event.altKey && event.code === "Space") {
+    event.preventDefault();
+    void openCompletions(true);
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+  if (completionOpen.value && completionItems.value.length) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const len = completionItems.value.length;
+      completionIndex.value =
+        (completionIndex.value + (event.key === "ArrowDown" ? 1 : len - 1)) % len;
+      return;
+    }
+    if (!event.shiftKey && ["Enter", "Tab"].includes(event.key)) {
+      event.preventDefault();
+      insertCompletion(completionItems.value[completionIndex.value]);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      completionOpen.value = false;
+      return;
+    }
+    if (
+      ["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(
+        event.key,
+      )
+    ) {
+      completionOpen.value = false;
+    }
+  }
+
+  const { value, selectionStart: start, selectionEnd: end } = editor;
+  const { key } = event;
+
+  if (key === "Tab" || key === "Enter") {
+    event.preventDefault();
+    completionOpen.value = false;
+    applyEdit(
+      key === "Tab"
+        ? indentationEdit(value, start, end, event.shiftKey)
+        : newlineEdit(value, start, end, props.format),
+    );
+    return;
+  }
+
+  const prev = value[start - 1];
+  const next = value[start];
+  if (key === "Backspace" && start === end && EDITOR_PAIRS[prev] === next) {
+    event.preventDefault();
+    completionOpen.value = false;
+    applyEdit({ start: start - 1, end: start + 1, text: "" });
+    return;
+  }
+  if (key === "Backspace" && start === end) {
+    const indent = value.slice(lineStartAt(value, start), start);
+    if (/^ +$/.test(indent)) {
+      event.preventDefault();
+      applyEdit({ start: start - (indent.length % 2 || 2), end, text: "" });
+      return;
+    }
+  }
+
+  const escapedQuote =
+    key === '"' &&
+    /(?<!\\)(?:\\\\)*\\$/.test(value.slice(lineStartAt(value, start), start));
+  if (escapedQuote) return;
+
+  if (["}", "]", ")", '"'].includes(key) && next === key && start === end) {
+    event.preventDefault();
+    completionOpen.value = false;
+    editor.setSelectionRange(start + 1, start + 1);
+    return;
+  }
+
+  const close = EDITOR_PAIRS[key];
+  if (!close || (start === end && next && !/[\s}\])",:]/.test(next))) return;
+  event.preventDefault();
+  applyEdit({
+    start,
+    end,
+    text: key + value.slice(start, end) + close,
+    cursor: start + 1,
+    selectionEnd: end + 1,
+  });
+  if (key === '"' || (key === "[" && props.format === "conf")) {
+    nextTick(() => void openCompletions(true));
+  }
+}
+
+watch(
+  () => props.readonly,
+  (isRo) => {
+    if (!isRo) {
+      void loadEditorCompletion();
+      scheduleCheck(props.modelValue || "");
+    } else {
+      completionOpen.value = false;
+    }
+  },
+);
+
+watch(
+  () => [props.modelValue, useHighlight.value],
+  () => {
+    void nextTick(syncScroll);
+  },
+);
+
+onMounted(() => {
+  syncScroll();
+  if (!props.readonly) {
+    void loadEditorCompletion();
+    if (props.modelValue) scheduleCheck(props.modelValue);
+  }
+});
+
+onBeforeUnmount(() => {
+  clearTimeout(validationTimer);
+});
+
+defineExpose({
+  focus: () => textareaRef.value?.focus({ preventScroll: true }),
+  focusErrors,
+});
+</script>
+
+<template>
+  <div
+    :data-editor-theme="activeTheme"
+    :class="[
+      'studio-editor overflow-hidden rounded-lg border border-line',
+      tall ? 'flex min-h-0 flex-1 flex-col' : '',
+    ]"
+  >
+    <div
+      :class="['studio-editor-surface relative flex min-w-0', tall ? 'min-h-0 flex-1' : '']"
+      :style="{ paddingLeft: `${gutterWidth}px` }"
+    >
+      <div
+        aria-hidden="true"
+        class="studio-editor-gutter"
+        :style="{ width: `${gutterWidth}px` }"
+      >
+        <div ref="gutterInnerRef" class="studio-editor-gutter-inner">
+          <div
+            v-for="n in lineCount"
+            :key="n"
+            :class="[
+              'studio-editor-gutter-line',
+              errorLines.has(n) ? 'is-error-line' : '',
+            ]"
+          >
+            {{ n }}
+          </div>
+        </div>
+      </div>
+
+      <div :class="['studio-editor-body', tall ? 'flex min-h-0 flex-col' : '']">
+        <div
+          v-if="useHighlight"
+          class="studio-editor-highlight-clip"
+        >
+          <pre
+            ref="highlightRef"
+            aria-hidden="true"
+            class="studio-editor-layer studio-editor-highlight"
+          ><span
+              v-for="(tokens, lineIdx) in highlightedLines"
+              :key="lineIdx"
+              :class="[
+                'studio-editor-line',
+                errorLines.has(lineIdx + 1) ? 'is-error-line' : '',
+              ]"
+            ><span
+                v-for="(tok, tokIdx) in tokens"
+                :key="tokIdx"
+                :class="`ed-tok-${tok.type}`"
+              >{{ tok.text }}</span></span></pre>
+        </div>
+
+        <textarea
+          :id="editorId"
+          :name="editorId"
+          ref="textareaRef"
+          :value="modelValue"
+          :readonly="readonly"
+          :rows="rows"
+          :placeholder="placeholder || undefined"
+          :aria-label="`${format.toUpperCase()} 配置编辑器`"
+          :aria-invalid="statusState === 'invalid'"
+          wrap="off"
+          spellcheck="false"
+          :class="[
+            'studio-editor-layer studio-editor-textarea',
+            useHighlight ? 'is-highlighted' : '',
+            tall ? 'h-full min-h-0 flex-1 resize-none' : 'min-h-36 resize-y',
+            readonly ? 'cursor-text' : '',
+          ]"
+          @input="onInput"
+          @keydown="onKeydown"
+          @scroll="syncScroll"
+          @blur="completionOpen = false"
+          @pointerdown="completionOpen = false"
+        />
+      </div>
+
+      <div
+        v-if="completionOpen && completionItems.length"
+        role="listbox"
+        :style="{ top: `${completionPos.top}px`, left: `${completionPos.left}px` }"
+        class="animate-studio-completion absolute z-30 flex max-h-56 w-[min(280px,calc(100%-12px))] flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1 shadow-popover"
+        @mousedown.prevent
+      >
+        <button
+          v-for="(field, idx) in completionItems"
+          :key="field"
+          type="button"
+          role="option"
+          :aria-selected="idx === completionIndex"
+          :class="[
+            'flex min-h-7 w-full items-center justify-between gap-2.5 rounded-sm border px-2.5 py-1 text-left font-mono text-xs transition-colors duration-150 ease-studio',
+            idx === completionIndex
+              ? 'border-accent bg-accent-soft/60 text-ink-strong'
+              : 'border-transparent bg-transparent text-ink hover:bg-hover hover:text-ink-strong',
+          ]"
+          @click="insertCompletion(field)"
+          @mouseenter="completionIndex = idx"
+        >
+          <span class="min-w-0 truncate">{{ field }}</span>
+          <span
+            v-if="completionKinds[field]"
+            :class="[
+              'flex-none rounded-sm bg-badge-bg px-1.5 py-0.5 font-sans text-xs leading-none font-medium',
+              idx === completionIndex ? 'text-accent' : 'text-badge-ink',
+            ]"
+          >
+            {{ completionKinds[field] }}
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <div
+      v-if="!readonly && scope !== 'conversion-preview' && scope !== 'node-import'"
+      class="flex min-h-8 flex-none items-center justify-between gap-2 border-t border-line bg-surface px-3 py-1 text-xs"
+    >
+      <span
+        role="status"
+        :title="diagnostics.map((d) => d.message).join('\n') || undefined"
+        :class="[
+          'flex min-w-0 flex-1 items-center gap-1.5 truncate',
+          statusState === 'invalid'
+            ? 'text-danger'
+            : statusState === 'valid'
+              ? 'text-success'
+              : 'text-muted',
+        ]"
+      >
+        <span
+          aria-hidden="true"
+          :class="[
+            'size-1.5 flex-none rounded-full',
+            statusState === 'invalid'
+              ? 'bg-danger'
+              : statusState === 'valid'
+                ? 'bg-success'
+                : statusState === 'pending'
+                  ? 'bg-accent'
+                  : 'bg-muted',
+          ]"
+        />
+        <span class="truncate">{{ statusText }}</span>
+      </span>
+      <button
+        v-if="hasJumpableDiagnostic"
+        type="button"
+        class="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-xs font-medium text-danger transition-colors duration-150 ease-studio hover:bg-danger-soft"
+        @click="jumpToDiagnostic(true)"
+      >
+        <UiIcon name="arrow" :size="12" />
+        <span>定位</span>
+      </button>
+    </div>
+  </div>
+</template>

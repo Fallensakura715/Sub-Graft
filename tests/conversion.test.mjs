@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBackendLink, buildImportUrl, sourceStats, sourceDates } from '../src/studio/conversion.js';
+import { buildBackendLink, buildImportUrl, sourceStats, sourceDates } from '../src/utils/conversion.js';
 import { newProject, stripSecrets, validateProject } from '../src/shared/model.js';
 
 test('backend default links encode multiple sources and change target without template parameters', () => {
@@ -45,6 +45,13 @@ test('preferences survive reload and ordinary backups remove per-source nodes', 
   assert.equal(backup.subscriptions[0].url,'');
   assert.deepEqual(backup.subscriptions[0].nodesByClient,{});
   assert.deepEqual(validateProject(backup).preferences,project.preferences);
+
+  project.preferences.editorTheme='one-dark';
+  assert.equal(validateProject(stripSecrets(project)).preferences.editorTheme,'one-dark');
+  project.preferences.editorTheme='invalid-theme';
+  assert.equal(validateProject(project).preferences.editorTheme,undefined);
+  project.preferences.surfaceStyle='tray';
+  assert.equal(validateProject(project).preferences.surfaceStyle,undefined);
 });
 
 test('subscription dates preserve distinct updated and expiry timestamps', () => {

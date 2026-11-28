@@ -1,0 +1,176 @@
+<script setup>
+import { computed } from "vue";
+import { useStudio } from "@/stores";
+import { CLIENTS } from "@/shared/model.js";
+import SectionHeader from "@/components/studio/SectionHeader.vue";
+import UiSegmented from "@/components/ui/UiSegmented.vue";
+import UiButton from "@/components/ui/UiButton.vue";
+import UiIcon from "@/components/ui/UiIcon.vue";
+import CodeEditor from "@/components/studio/CodeEditor.vue";
+
+const store = useStudio();
+
+const clientMeta = computed(() => CLIENTS[store.state.project.client]);
+const errors = computed(() => store.state.compileResult?.errors || []);
+const warnings = computed(() => store.state.compileResult?.warnings || []);
+const previewMode = computed(() => store.state.compileResult?.mode || "template");
+const canEdit = computed(
+  () => Boolean(store.state.compileResult?.text) && !errors.value.length,
+);
+
+function switchPreviewMode(mode) {
+  if (store.state.compileBusy) return;
+  void store.generatePreview(mode);
+}
+
+function openEditModal() {
+  if (!canEdit.value) return;
+  store.openModal(
+    "preview-edit",
+    `${clientMeta.value.name}.${clientMeta.value.ext} · 编辑配置`,
+  );
+}
+
+async function onCopy() {
+  try {
+    await store.copyConfig();
+  } catch (err) {
+    store.toast(err.message);
+  }
+}
+
+function onDownload() {
+  try {
+    store.downloadConfig();
+  } catch (err) {
+    store.toast(err.message);
+  }
+}
+</script>
+
+<template>
+  <div class="flex min-h-0 flex-1 flex-col">
+    <!-- Top Header: Mode segmented control separated from primary export action -->
+    <SectionHeader title="完整配置" class="!mb-2.5 flex-none">
+      <template #actions>
+        <UiSegmented
+          :model-value="previewMode"
+          :options="[
+            ['template', '模板预览'],
+            ['full', '完整配置'],
+          ]"
+          label="预览模式"
+          :disabled="store.state.compileBusy"
+          @update:model-value="switchPreviewMode"
+        />
+
+        <span
+          aria-hidden="true"
+          class="mx-0.5 hidden h-5 w-px bg-line sm:inline-block"
+        />
+
+        <UiButton
+          variant="primary"
+          size="sm"
+          @click="store.openModal('export', '发布 / 导出配置')"
+        >
+          发布 / 导出
+        </UiButton>
+      </template>
+    </SectionHeader>
+
+    <section
+      aria-label="配置文件"
+      class="studio-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
+      <!-- File Bar with uniform borderless action buttons -->
+      <div
+        class="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-1.5"
+      >
+        <h2 class="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-ink-strong">
+          <UiIcon name="fileCode" :size="15" class="flex-none text-muted" />
+          <span class="flex min-w-0 items-baseline whitespace-nowrap">
+            <span class="min-w-0 truncate">{{ clientMeta.name }}</span>
+            <span class="flex-none font-normal text-muted">.{{ clientMeta.ext }}</span>
+          </span>
+          <span
+            v-if="store.state.previewEdited"
+            class="ml-1 rounded-sm bg-badge-bg px-1.5 py-0.5 text-xs font-medium text-badge-ink"
+          >
+            已手动修改
+          </span>
+        </h2>
+
+        <div class="flex flex-none items-center gap-1.5">
+          <UiButton
+            variant="ghost"
+            size="xs"
+            :disabled="!canEdit"
+            @click="openEditModal"
+          >
+            <UiIcon name="edit" :size="13" />
+            <span>编辑</span>
+          </UiButton>
+
+          <UiButton
+            variant="ghost"
+            size="xs"
+            :disabled="!canEdit"
+            @click="onCopy"
+          >
+            <UiIcon name="copy" :size="13" />
+            <span>复制</span>
+          </UiButton>
+          <UiButton
+            variant="ghost"
+            size="xs"
+            :disabled="!canEdit"
+            @click="onDownload"
+          >
+            <UiIcon name="download" :size="13" />
+            <span>下载</span>
+          </UiButton>
+        </div>
+      </div>
+
+      <!-- Compile Errors & Warnings -->
+      <ul
+        v-if="errors.length || warnings.length"
+        aria-label="配置提示"
+        class="m-0 grid max-h-28 flex-none list-none gap-px overflow-auto overscroll-contain border-b border-line bg-line-subtle p-0"
+      >
+        <li
+          v-for="(msg, i) in errors"
+          :key="'e' + i"
+          class="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 border-l-2 border-danger bg-danger-soft px-3 py-1.5 text-xs leading-snug break-words text-danger"
+        >
+          <strong class="rounded-sm bg-danger/15 px-1.5 py-0.5 text-xs font-semibold text-danger">
+            错误
+          </strong>
+          <span>{{ msg }}</span>
+        </li>
+        <li
+          v-for="(msg, i) in warnings"
+          :key="'w' + i"
+          class="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 border-l-2 border-accent bg-accent-soft/65 px-3 py-1.5 text-xs leading-snug break-words text-ink"
+        >
+          <strong class="rounded-sm bg-accent-soft px-1.5 py-0.5 text-xs font-semibold text-accent">
+            提示
+          </strong>
+          <span>{{ msg }}</span>
+        </li>
+      </ul>
+
+      <CodeEditor
+        :model-value="store.state.compileBusy ? '正在生成配置…' : store.state.previewDraft"
+        :format="clientMeta.ext"
+        scope="preview"
+        readonly
+        :rows="24"
+        tall
+        class="!rounded-none !border-0"
+        placeholder="点击上方“模板预览”或“完整配置”。"
+      />
+    </section>
+  </div>
+</template>

@@ -9,6 +9,7 @@ import {
   extractConfigSection,
   validateConfigSection,
   parseNodes,
+  parseJsonc,
   clashToSingbox,
   sources,
   validateConfigText,
@@ -16,7 +17,7 @@ import {
   customRules,
 } from './compiler.mjs';
 import { listRepository } from './repositories.mjs';
-import { REPOS, CLIENTS, activeClientConfig } from '../shared/model.js';
+import { REPOS, CLIENTS, SUBSCRIPTION_ALL_ID, activeClientConfig } from '../shared/model.js';
 import { createPreset, userDefaultSummary } from './presets.mjs';
 import { isObjectConfig } from '../shared/config-schema.js';
 import { clashToXray } from './xray.mjs';
@@ -124,6 +125,10 @@ async function compileRequest(data) {
   if (data.configText !== undefined) {
     const checked = validateConfigText(data.client, String(data.configText));
     result.errors = [...result.errors, ...checked.errors];
+    result.errorDetails = [
+      ...(result.errorDetails || []),
+      ...checked.errors.map((message) => ({ message, section: 'preview' })),
+    ];
     if (!result.errors.length) result.text = String(data.configText).trimEnd() + '\n';
   }
   return result;
@@ -134,16 +139,39 @@ async function compileSectionRequest(data) {
   return extractConfigSection(result, data.client, String(data.section || ''));
 }
 
-async function convert(data) {
-  if (!CLIENTS[data.client]) throw Error('未知客户端');
-  const backend = new URL(data.backend || 'http://127.0.0.1:25500');
-  if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password) {
-    throw Error('后端地址必须是 HTTP(S)');
+function mergeTaggedNodes(entries) {
+  const byContent = new Map();
+  for (const { subId, nodes } of entries) {
+    for (const raw of nodes || []) {
+      const { _subId, _subIds, ...clean } = raw && typeof raw === 'object' ? raw : {};
+      const fp = JSON.stringify(clean);
+      const ids = Array.isArray(raw?._subIds) && raw._subIds.length
+        ? raw._subIds
+        : subId
+          ? [subId]
+          : [];
+      const prev = byContent.get(fp);
+      if (prev) {
+        if (ids.length) prev._subIds = [...new Set([...(prev._subIds || []), ...ids])];
+      } else {
+        byContent.set(fp, ids.length ? { ...clean, _subIds: [...new Set(ids)] } : clean);
+      }
+    }
   }
-  if (!Array.isArray(data.urls) || !data.urls.length) throw Error('请先添加订阅地址');
-  for (const value of data.urls) {
-    if (!['http:', 'https:'].includes(new URL(value).protocol)) throw Error('订阅地址必须是 HTTP(S)');
-  }
+  return [...byContent.values()];
+}
+
+function needsPerSourceConvert(data) {
+  if (!Array.isArray(data.sources) || data.sources.length <= 1) return false;
+  const groups = data.config?.groups;
+  if (!Array.isArray(groups)) return false;
+  return groups.some((g) => {
+    const subs = Array.isArray(g?.includeSubscriptions) ? g.includeSubscriptions : [];
+    return subs.some((id) => id && id !== SUBSCRIPTION_ALL_ID);
+  });
+}
+
+async function convertBatch(client, backend, urls) {
   const targets = { mihomo: 'clash', singbox: 'singbox', loon: 'loon', quantumultx: 'quanx', shadowrocket: 'surge' };
   let nodes, warnings = [], subscriptionInfo = [];
   async function request(target) {
@@ -151,7 +179,7 @@ async function convert(data) {
     url.pathname = url.pathname.replace(/\/$/, '') + '/sub';
     url.search = '';
     url.searchParams.set('target', target);
-    url.searchParams.set('url', data.urls.join('|'));
+    url.searchParams.set('url', urls.join('|'));
     url.searchParams.set('list', 'true');
     url.searchParams.set('emoji', 'false');
     if (target === 'surge') url.searchParams.set('ver', '4');
@@ -171,20 +199,57 @@ async function convert(data) {
       },
     });
   }
-  if (data.client === 'singbox') {
+  if (client === 'singbox') {
     try {
       nodes = parseNodes(await request('singbox'), 'singbox');
     } catch {
       nodes = clashToSingbox(parseNodes(await request('clash'), 'mihomo'));
       warnings.push('当前后端未返回原生 sing-box 节点，使用兼容适配器；不支持的协议会阻止导出。');
     }
-  } else if (data.client === 'xray') {
+  } else if (client === 'xray') {
     nodes = clashToXray(parseNodes(await request('clash'), 'mihomo'));
   } else {
-    nodes = parseNodes(await request(targets[data.client]), data.client);
+    nodes = parseNodes(await request(targets[client]), client);
   }
   if (!nodes.length) throw Error('后端没有返回节点');
   return { nodes, warnings, subscriptionInfo };
+}
+
+async function convert(data) {
+  if (!CLIENTS[data.client]) throw Error('未知客户端');
+  const backend = new URL(data.backend || 'http://127.0.0.1:25500');
+  if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password) {
+    throw Error('后端地址必须是 HTTP(S)');
+  }
+  const hasSources = Array.isArray(data.sources) && data.sources.length > 0;
+  const urls = hasSources
+    ? data.sources.map((s) => s?.url).filter(Boolean)
+    : Array.isArray(data.urls)
+      ? data.urls
+      : [];
+  if (!urls.length) throw Error('请先添加订阅地址');
+  for (const value of urls) {
+    if (!['http:', 'https:'].includes(new URL(value).protocol)) throw Error('订阅地址必须是 HTTP(S)');
+  }
+  if (hasSources && needsPerSourceConvert(data)) {
+    const perSource = await Promise.all(
+      data.sources
+        .filter((s) => s?.url)
+        .map(async (src) => {
+          const res = await convertBatch(data.client, backend, [src.url]);
+          return { subId: src.id, ...res };
+        }),
+    );
+    const nodes = mergeTaggedNodes(perSource);
+    const warnings = [...new Set(perSource.flatMap((r) => r.warnings || []))];
+    const subscriptionInfo = perSource.flatMap((r) => r.subscriptionInfo || []);
+    return { nodes, warnings, subscriptionInfo };
+  }
+  const res = await convertBatch(data.client, backend, urls);
+  if (hasSources && data.sources.length === 1 && data.sources[0]?.id) {
+    res.nodes = mergeTaggedNodes([{ subId: data.sources[0].id, nodes: res.nodes }]);
+  }
+  return res;
 }
 
 function validateConversion(data) {
@@ -196,6 +261,13 @@ function validateConversion(data) {
   if (!Array.isArray(data.urls)) throw Error('订阅链接必须是列表');
   for (const value of data.urls) {
     if (!['http:', 'https:'].includes(new URL(value).protocol)) throw Error('订阅地址必须是 HTTP(S)');
+  }
+  if (data.sources !== undefined) {
+    if (!Array.isArray(data.sources)) throw Error('订阅来源必须是列表');
+    for (const src of data.sources) {
+      if (!src || typeof src !== 'object' || !src.url) throw Error('订阅来源缺少地址');
+      if (!['http:', 'https:'].includes(new URL(src.url).protocol)) throw Error('订阅地址必须是 HTTP(S)');
+    }
   }
   if (!data.config || typeof data.config !== 'object') throw Error('缺少客户端配置');
 }
@@ -379,7 +451,7 @@ export function createServer({
               }
             } else if (data.scope === 'dns-rule') {
               try {
-                const value = JSON.parse(String(data.text || ''));
+                const value = parseJsonc(String(data.text || ''));
                 if (
                   !(Array.isArray(value)
                     ? value.every((item) => item && typeof item === 'object' && !Array.isArray(item))
@@ -395,7 +467,7 @@ export function createServer({
               try {
                 if (!text) throw Error('配置片段不能为空');
                 if (isObjectConfig(data.client)) {
-                  const value = data.client === 'mihomo' ? YAML.parse(text) : JSON.parse(text);
+                  const value = data.client === 'mihomo' ? YAML.parse(text) : parseJsonc(text);
                   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('配置片段必须是对象');
                 } else {
                   validateConf(text);
@@ -434,17 +506,32 @@ export function createServer({
             const token = validToken(data.token) ? data.token : randomBytes(24).toString('base64url');
             const base = publicBase(data.baseUrl, host, scheme);
             const store = await published();
-            store.set(token, {
+            const existing = store.get(token);
+            const nextPayload = {
               kind: 'conversion',
               client: data.client,
               extension: CLIENTS[data.client].ext,
               backend: data.backend,
               urls: data.urls,
+              ...(Array.isArray(data.sources) ? { sources: data.sources } : {}),
               config: data.config,
-              updatedAt: new Date().toISOString(),
-            });
-            prunePublished(store, { maxPublished, publishedTtlMs, keepToken: token });
-            await enqueueSave(store);
+            };
+            const unchanged =
+              existing &&
+              existing.kind === 'conversion' &&
+              existing.client === nextPayload.client &&
+              existing.backend === nextPayload.backend &&
+              JSON.stringify(existing.urls) === JSON.stringify(nextPayload.urls) &&
+              JSON.stringify(existing.sources) === JSON.stringify(nextPayload.sources) &&
+              JSON.stringify(existing.config) === JSON.stringify(nextPayload.config);
+            if (!unchanged) {
+              store.set(token, {
+                ...nextPayload,
+                updatedAt: new Date().toISOString(),
+              });
+              prunePublished(store, { maxPublished, publishedTtlMs, keepToken: token });
+              await enqueueSave(store);
+            }
             return json(res, 200, { url: base + '/s/' + token, token });
           }
 

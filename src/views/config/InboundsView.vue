@@ -1,0 +1,35 @@
+<script setup>
+import { computed } from "vue";
+import { useStudio } from "@/stores";
+import { CLIENTS } from "@/shared/model.js";
+import SectionHeader from "@/components/studio/SectionHeader.vue";
+import UiPanel from "@/components/ui/UiPanel.vue";
+import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import SingboxInbounds from "./inbounds/SingboxInbounds.vue";
+import MihomoInbounds from "./inbounds/MihomoInbounds.vue";
+import XrayInbounds from "./inbounds/XrayInbounds.vue";
+
+const store = useStudio();
+const client = computed(() => store.state.project.client);
+</script>
+
+<template>
+  <div class="space-y-4">
+    <SectionHeader title="入站" />
+
+    <SingboxInbounds v-if="client === 'singbox'" />
+    <MihomoInbounds v-else-if="client === 'mihomo'" />
+    <XrayInbounds v-else-if="client === 'xray'" />
+    <UiPanel v-else :title="`${CLIENTS[client].name} 网络接管`" raw-title>
+      <p class="text-sm text-muted">
+        此客户端由应用管理系统 VPN 与本地代理监听。本编辑器不会向它写入 tun 或 mixed-in 对象。
+      </p>
+    </UiPanel>
+
+    <NativeExtensionsPanel
+      v-if="['mihomo', 'singbox', 'xray'].includes(client)"
+      section-key="inbounds"
+      title="入站"
+    />
+  </div>
+</template>

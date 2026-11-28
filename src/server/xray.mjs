@@ -1,4 +1,10 @@
-import { lines } from "../shared/model.js";
+import { isEntryEnabled, lines } from "../shared/model.js";
+import {
+  addArrayComment,
+  addMapComment,
+  parseJsonc,
+  shiftArrayComments,
+} from "./compiler/shared.mjs";
 
 function parseHosts(text) {
   const entries = {};
@@ -21,26 +27,167 @@ const optInt = (value) => {
   return Number.isFinite(n) && Number.isInteger(n) ? n : undefined;
 };
 
-export function xrayConfig(config, { customRules } = {}) {
+function buildXrayBalancer(b) {
+  return {
+    tag: String(b.tag || "").trim(),
+    selector: lines(b.selector),
+    strategy: { type: b.strategy || "random" },
+    ...(String(b.fallbackTag || "").trim()
+      ? { fallbackTag: String(b.fallbackTag).trim() }
+      : {}),
+  };
+}
+
+function buildXrayDnsServer(s) {
+  const address = String(s.address || "").trim();
+  if (!address) return null;
+  const port = optInt(s.port);
+  const domains = lines(s.domains);
+  const expectIPs = lines(s.expectIPs);
+  const simple =
+    port === undefined &&
+    !s.queryStrategy &&
+    !domains.length &&
+    !expectIPs.length &&
+    !s.skipFallback &&
+    !s.finalQuery;
+  if (simple) return address;
+  return {
+    address,
+    ...(port !== undefined ? { port } : {}),
+    ...(s.queryStrategy ? { queryStrategy: s.queryStrategy } : {}),
+    ...(domains.length ? { domains } : {}),
+    ...(expectIPs.length ? { expectIPs } : {}),
+    ...(s.skipFallback ? { skipFallback: true } : {}),
+    ...(s.finalQuery ? { finalQuery: true } : {}),
+  };
+}
+
+function buildXrayExtraInbound(item, sniffing) {
+  if (item.type === "custom") {
+    return parseJsonc(String(item.values || "").trim());
+  }
+  const tag = String(item.tag || item.type + "-in").trim();
+  if (item.type === "socks") {
+    const accounts =
+      item.auth === "password" && item.username
+        ? [{ user: item.username, pass: item.password || "" }]
+        : undefined;
+    return {
+      tag,
+      listen: item.listen || "127.0.0.1",
+      port: optInt(item.port) ?? 10818,
+      protocol: "socks",
+      settings: {
+        auth: item.auth === "password" ? "password" : "noauth",
+        ...(accounts ? { accounts } : {}),
+        udp: item.udp !== false,
+      },
+      ...(sniffing ? { sniffing } : {}),
+    };
+  }
+  if (item.type === "http") {
+    const httpSettings = {};
+    if (item.username)
+      httpSettings.accounts = [{ user: item.username, pass: item.password || "" }];
+    if (item.allowTransparent) httpSettings.allowTransparent = true;
+    return {
+      tag,
+      listen: item.listen || "127.0.0.1",
+      port: optInt(item.port) ?? 10819,
+      protocol: "http",
+      ...(Object.keys(httpSettings).length ? { settings: httpSettings } : {}),
+      ...(sniffing ? { sniffing } : {}),
+    };
+  }
+  if (item.type === "tunnel") {
+    return {
+      tag,
+      listen: item.listen || "127.0.0.1",
+      port: optInt(item.port) ?? 1054,
+      protocol: "tunnel",
+      settings: {
+        ...(item.address ? { address: item.address } : {}),
+        ...(optInt(item.targetPort) !== undefined
+          ? { port: optInt(item.targetPort) }
+          : {}),
+        network: item.network || "tcp,udp",
+        ...(item.followRedirect ? { followRedirect: true } : {}),
+      },
+    };
+  }
+  return null;
+}
+
+function buildXrayRuleItems(r, { customRules, resolveTarget }) {
+  if (r.type === "custom" && customRules) {
+    return customRules(r, "xray");
+  }
+  const vals = lines(r.values);
+  if (!vals.length) return [];
+  const rule = { type: "field" };
+  if (r.type === "domain_suffix") {
+    rule.domain = vals.map((v) =>
+      /^(?:domain|full|regexp|geosite|ext):/.test(v) ? v : "domain:" + v,
+    );
+  } else if (r.type === "domain") {
+    rule.domain = vals.map((v) =>
+      /^(?:domain|full|regexp|geosite|ext):/.test(v) ? v : "full:" + v,
+    );
+  } else if (r.type === "domain_keyword") {
+    rule.domain = vals;
+  } else if (r.type === "domain_regex") {
+    rule.domain = vals.map((v) => (v.startsWith("regexp:") ? v : "regexp:" + v));
+  } else if (r.type === "geosite") {
+    rule.domain = vals.map((v) => (v.startsWith("geosite:") ? v : "geosite:" + v));
+  } else if (r.type === "geoip") {
+    rule.ip = vals.map((v) => (v.startsWith("geoip:") ? v : "geoip:" + v));
+  } else if (r.type === "ip_cidr") {
+    rule.ip = vals;
+  } else if (r.type === "port") {
+    rule.port = vals.join(",");
+  } else if (r.type === "network") {
+    rule.network = vals.join(",");
+  } else if (r.type === "protocol") {
+    rule.protocol = vals;
+  } else if (r.type === "inbound_tag") {
+    rule.inboundTag = vals;
+  } else return [];
+  Object.assign(rule, resolveTarget(r.policy));
+  return [rule];
+}
+
+export function xrayConfig(
+  config,
+  { customRules, rawConfig = null, comments = null } = {},
+) {
   const g = config.general || {};
   const d = config.dns || {};
   const i = config.inbound || {};
   const o = config.outbound || {};
   const p = config.panel || {};
   const routing = config.routing || {};
-  const balancers = (config.balancers || [])
-    .filter((b) => String(b.tag || "").trim() && lines(b.selector).length)
-    .map((b) => ({
-      tag: b.tag.trim(),
-      selector: lines(b.selector),
-      strategy: { type: b.strategy || "random" },
-      ...(String(b.fallbackTag || "").trim() ? { fallbackTag: b.fallbackTag.trim() } : {}),
-    }));
+
+  const balancers = [];
+  const disabledBalancerBlocks = [];
+  for (const [idx, b] of (rawConfig ? rawConfig.balancers || [] : config.balancers || []).entries()) {
+    const active = rawConfig
+      ? isEntryEnabled(rawConfig, "balancers", b, idx)
+      : true;
+    if (active) {
+      if (String(b.tag || "").trim() && lines(b.selector).length) {
+        balancers.push(buildXrayBalancer(b));
+      }
+    } else if (comments) {
+      const block = JSON.stringify(buildXrayBalancer(b), null, 2);
+      disabledBalancerBlocks.push({ idx: balancers.length, block });
+    }
+  }
   const balancerTags = new Set(balancers.map((b) => b.tag));
 
   const rawNodes = Array.isArray(config.nodes) ? config.nodes : [];
   const nodes = rawNodes.map((node) => {
-    const item = structuredClone(node);
+    const { _native, _subId, _subIds, ...item } = structuredClone(node);
     if (o.muxEnabled && !item.mux && !["freedom", "blackhole", "dns", "loopback"].includes(item.protocol)) {
       item.mux = {
         enabled: true,
@@ -88,34 +235,28 @@ export function xrayConfig(config, { customRules } = {}) {
   };
 
   // DNS & FakeDNS
-  const dnsServers = (d.servers || [])
-    .filter((s) => String(s.address || "").trim())
-    .map((s) => {
-      const address = String(s.address).trim();
-      const port = optInt(s.port);
-      const domains = lines(s.domains);
-      const expectIPs = lines(s.expectIPs);
-      const simple =
-        port === undefined &&
-        !s.queryStrategy &&
-        !domains.length &&
-        !expectIPs.length &&
-        !s.skipFallback &&
-        !s.finalQuery;
-      if (simple) return address;
-      return {
-        address,
-        ...(port !== undefined ? { port } : {}),
-        ...(s.queryStrategy ? { queryStrategy: s.queryStrategy } : {}),
-        ...(domains.length ? { domains } : {}),
-        ...(expectIPs.length ? { expectIPs } : {}),
-        ...(s.skipFallback ? { skipFallback: true } : {}),
-        ...(s.finalQuery ? { finalQuery: true } : {}),
-      };
-    });
+  const dnsServers = [];
+  for (const [idx, s] of (rawConfig ? rawConfig.dns?.servers || [] : d.servers || []).entries()) {
+    const active = rawConfig
+      ? isEntryEnabled(rawConfig, "dns.servers", s, idx)
+      : true;
+    const built = buildXrayDnsServer(s);
+    if (built === null) continue;
+    if (active) {
+      dnsServers.push(built);
+    } else if (comments) {
+      addArrayComment(
+        comments,
+        "dns.servers",
+        dnsServers.length,
+        JSON.stringify(built, null, 2),
+      );
+    }
+  }
   const fakeDns = Boolean(d.fakeDnsEnabled || config.xrayFakeDns);
   if (fakeDns && !dnsServers.some((s) => s === "fakedns" || s?.address === "fakedns")) {
     dnsServers.unshift("fakedns");
+    shiftArrayComments(comments, "dns.servers", 1);
   }
   const hosts = parseHosts(d.hosts);
   const dns = {
@@ -232,55 +373,22 @@ export function xrayConfig(config, { customRules } = {}) {
       },
     });
   }
-  for (const item of config.extraInbounds || []) {
-    if (item.type === "custom") {
-      inbounds.push(JSON.parse(String(item.values || "").trim()));
-      continue;
-    }
-    const tag = String(item.tag || item.type + "-in").trim();
-    if (item.type === "socks") {
-      const accounts =
-        item.auth === "password" && item.username
-          ? [{ user: item.username, pass: item.password || "" }]
-          : undefined;
-      inbounds.push({
-        tag,
-        listen: item.listen || "127.0.0.1",
-        port: optInt(item.port) ?? 10818,
-        protocol: "socks",
-        settings: {
-          auth: item.auth === "password" ? "password" : "noauth",
-          ...(accounts ? { accounts } : {}),
-          udp: item.udp !== false,
-        },
-        ...(sniffing ? { sniffing } : {}),
-      });
-    } else if (item.type === "http") {
-      const httpSettings = {};
-      if (item.username)
-        httpSettings.accounts = [{ user: item.username, pass: item.password || "" }];
-      if (item.allowTransparent) httpSettings.allowTransparent = true;
-      inbounds.push({
-        tag,
-        listen: item.listen || "127.0.0.1",
-        port: optInt(item.port) ?? 10819,
-        protocol: "http",
-        ...(Object.keys(httpSettings).length ? { settings: httpSettings } : {}),
-        ...(sniffing ? { sniffing } : {}),
-      });
-    } else if (item.type === "tunnel") {
-      inbounds.push({
-        tag,
-        listen: item.listen || "127.0.0.1",
-        port: optInt(item.port) ?? 1054,
-        protocol: "tunnel",
-        settings: {
-          ...(item.address ? { address: item.address } : {}),
-          ...(optInt(item.targetPort) !== undefined ? { port: optInt(item.targetPort) } : {}),
-          network: item.network || "tcp,udp",
-          ...(item.followRedirect ? { followRedirect: true } : {}),
-        },
-      });
+  for (const [idx, item] of (rawConfig ? rawConfig.extraInbounds || [] : config.extraInbounds || []).entries()) {
+    const active = rawConfig
+      ? isEntryEnabled(rawConfig, "extraInbounds", item, idx)
+      : true;
+    if (active) {
+      const built = buildXrayExtraInbound(item, sniffing);
+      if (built) inbounds.push(built);
+    } else if (comments) {
+      let block;
+      try {
+        const built = buildXrayExtraInbound(item, sniffing);
+        block = built ? JSON.stringify(built, null, 2) : "";
+      } catch {
+        block = String(item?.values || "").trim();
+      }
+      if (block) addArrayComment(comments, "inbounds", inbounds.length, block);
     }
   }
 
@@ -297,39 +405,26 @@ export function xrayConfig(config, { customRules } = {}) {
   };
 
   const rules = [];
-  for (const r of (config.rules || []).filter((item) => item.enabled)) {
-    if (r.type === "custom" && customRules) {
-      rules.push(...customRules(r, "xray"));
-      continue;
+  for (const [idx, r] of (rawConfig ? rawConfig.rules || [] : config.rules || []).entries()) {
+    const active = rawConfig
+      ? isEntryEnabled(rawConfig, "rules", r, idx)
+      : r.enabled !== false;
+    if (active) {
+      rules.push(...buildXrayRuleItems(r, { customRules, resolveTarget }));
+    } else if (comments) {
+      let blocks;
+      try {
+        blocks = buildXrayRuleItems(r, { customRules, resolveTarget }).map(
+          (item) => JSON.stringify(item, null, 2),
+        );
+      } catch {
+        const rawVal = String(r?.values || "").trim();
+        blocks = rawVal ? [rawVal] : [];
+      }
+      for (const block of blocks) {
+        addArrayComment(comments, "routing.rules", rules.length, block);
+      }
     }
-    const vals = lines(r.values);
-    if (!vals.length) continue;
-    const rule = { type: "field" };
-    if (r.type === "domain_suffix") {
-      rule.domain = vals.map((v) => (/^(?:domain|full|regexp|geosite|ext):/.test(v) ? v : "domain:" + v));
-    } else if (r.type === "domain") {
-      rule.domain = vals.map((v) => (/^(?:domain|full|regexp|geosite|ext):/.test(v) ? v : "full:" + v));
-    } else if (r.type === "domain_keyword") {
-      rule.domain = vals;
-    } else if (r.type === "domain_regex") {
-      rule.domain = vals.map((v) => (v.startsWith("regexp:") ? v : "regexp:" + v));
-    } else if (r.type === "geosite") {
-      rule.domain = vals.map((v) => (v.startsWith("geosite:") ? v : "geosite:" + v));
-    } else if (r.type === "geoip") {
-      rule.ip = vals.map((v) => (v.startsWith("geoip:") ? v : "geoip:" + v));
-    } else if (r.type === "ip_cidr") {
-      rule.ip = vals;
-    } else if (r.type === "port") {
-      rule.port = vals.join(",");
-    } else if (r.type === "network") {
-      rule.network = vals.join(",");
-    } else if (r.type === "protocol") {
-      rule.protocol = vals;
-    } else if (r.type === "inbound_tag") {
-      rule.inboundTag = vals;
-    } else continue;
-    Object.assign(rule, resolveTarget(r.policy));
-    rules.push(rule);
   }
 
   const finalPolicy = config.final || "PROXY";
@@ -337,6 +432,29 @@ export function xrayConfig(config, { customRules } = {}) {
     rules.push({ type: "field", network: "tcp,udp", balancerTag: finalPolicy });
   } else if (finalPolicy !== "PROXY" && finalPolicy !== outbounds[0]?.tag) {
     rules.push({ type: "field", network: "tcp,udp", outboundTag: finalPolicy });
+  }
+
+  if (comments && disabledBalancerBlocks.length) {
+    if (balancers.length) {
+      for (const { idx, block } of disabledBalancerBlocks) {
+        addArrayComment(comments, "routing.balancers", idx, block);
+      }
+    } else {
+      addMapComment(
+        comments,
+        "routing",
+        '"balancers": [\n' +
+          disabledBalancerBlocks
+            .map(({ block }) =>
+              block
+                .split(/\r?\n/)
+                .map((l) => "  " + l)
+                .join("\n"),
+            )
+            .join(",\n") +
+          "\n]",
+      );
+    }
   }
 
   const result = {
@@ -428,7 +546,7 @@ export function isXrayNode(node) {
 }
 
 export function parseXrayNodes(text) {
-  const config = JSON.parse(text);
+  const config = parseJsonc(text);
   const outbounds = Array.isArray(config) ? config : config?.outbounds ?? (config?.protocol ? [config] : []);
   if (!Array.isArray(outbounds)) throw Error("Xray outbounds 须为数组");
   const nodes = outbounds.filter(node => !["freedom", "blackhole", "dns", "loopback"].includes(node?.protocol));
