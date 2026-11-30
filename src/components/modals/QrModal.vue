@@ -10,7 +10,7 @@ const props = defineProps({
 
 const store = useStudio();
 const count = ref(0);
-const rects = ref([]);
+const qrPath = ref("");
 const errorMsg = ref("");
 
 onMounted(async () => {
@@ -20,14 +20,14 @@ onMounted(async () => {
     qr.addData(props.url);
     qr.make();
     const n = qr.getModuleCount();
-    const dark = [];
+    const parts = [];
     for (let r = 0; r < n; r++) {
       for (let c = 0; c < n; c++) {
-        if (qr.isDark(r, c)) dark.push([c, r]);
+        if (qr.isDark(r, c)) parts.push(`M${c} ${r}h1v1h-1z`);
       }
     }
     count.value = n;
-    rects.value = dark;
+    qrPath.value = parts.join("");
   } catch {
     errorMsg.value = "链接太长，无法生成二维码，请直接复制链接。";
   }
@@ -62,15 +62,7 @@ async function copy() {
             :height="count + 4"
             fill="#ffffff"
           />
-          <rect
-            v-for="([x, y], idx) in rects"
-            :key="idx"
-            :x="x"
-            :y="y"
-            width="1"
-            height="1"
-            fill="#111827"
-          />
+          <path :d="qrPath" fill="#111827" />
         </svg>
       </div>
       <p v-else-if="errorMsg" class="text-sm text-danger">{{ errorMsg }}</p>

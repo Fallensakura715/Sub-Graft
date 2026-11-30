@@ -115,6 +115,23 @@ test('sing-box panel fields use the panel editor and only emit the current token
   assert.equal(JSON.parse(result.text).experimental.clash_api.secret,'qa-panel-token');
 });
 
+test('sing-box combines rule_set and scalar clash_mode in route and DNS rules', () => {
+  const config = createPreset('singbox', 'fakeip');
+  const route = config.rules.find((rule) => rule.type === 'ruleset');
+  route.nativeRule.clash_mode = 'rule';
+  const dns = config.dns.rules.find((rule) => rule.type === 'rule_set');
+  dns.nativeRule.clash_mode = 'global';
+  const compiled = compile(config, 'singbox');
+  assert.deepEqual(compiled.errors, []);
+  assert.ok(compiled.config.route.rules.some((rule) => rule.rule_set && rule.clash_mode === 'rule'));
+  assert.ok(compiled.config.dns.rules.some((rule) => rule.rule_set && rule.clash_mode === 'global'));
+  assert.ok(compiled.config.dns.rules.some((rule) => rule.clash_mode === 'direct'));
+  route.nativeRule.clash_mode = '';
+  assert.ok(!compile(config, 'singbox').config.route.rules.some(
+    (rule) => rule.rule_set && rule.clash_mode === 'rule',
+  ));
+});
+
 test('Mihomo conversion uses its own YAML fields and preserves default groups and rules',()=>{
   const config=createPreset('mihomo','fakeip');
   const result=compile(config,'mihomo',{mode:'template'});
@@ -608,6 +625,80 @@ test('disabled entries are emitted as comments in YAML, JSONC, and CONF while ex
   assert.equal(parseIni(loonRes.text).Rule.some(r=>r.includes('muted.example')),false);
   assert.match(extractConfigSection(loonRes,'loon','rules').text,/#\s*DOMAIN,muted\.example,DIRECT/);
 });
+
+test('Quantumult X DNS flags, server lines, general fields, and MITM toggle do not duplicate or leak stale nativeIni lines',()=>{
+  const qx=createPreset('quantumultx','realip');
+  // Enabled: no-system & no-ipv6 appear exactly ONCE, and all server/policy lines survive intact
+  qx.dns.noSystem=true;
+  qx.dns.noIpv6=true;
+  const onRes=compile(qx,'quantumultx',{mode:'template'});
+  assert.deepEqual(onRes.errors,[]);
+  const onDns=parseIni(onRes.text).dns;
+  assert.equal(onDns.filter(l=>l==='no-system').length,1);
+  assert.equal(onDns.filter(l=>l==='no-ipv6').length,1);
+  assert.ok(onDns.includes('server = 223.5.5.5'));
+  assert.ok(onDns.includes('server = 119.29.29.29'));
+  assert.ok(onDns.includes('server = 114.114.114.114'));
+
+  // Disabled: no-system & no-ipv6 are completely absent, edited servers replace base servers cleanly
+  qx.dns.noSystem=false;
+  qx.dns.noIpv6=false;
+  qx.dns.servers='9.9.9.9';
+  qx.dns.doh='';
+  qx.general.udpDropList='';
+  qx.mitm.enabled=false;
+  const offRes=compile(qx,'quantumultx',{mode:'template'});
+  assert.deepEqual(offRes.errors,[]);
+  const offIni=parseIni(offRes.text);
+  assert.equal(offIni.dns.filter(l=>l==='no-system').length,0);
+  assert.equal(offIni.dns.filter(l=>l==='no-ipv6').length,0);
+  assert.ok(offIni.dns.includes('server = 9.9.9.9'));
+  assert.ok(!offIni.dns.some(l=>/^server\s*=\s*223\.5\.5\.5/.test(l)));
+  assert.ok(!offIni.dns.some(l=>/^doh-server\s*=/.test(l)));
+  assert.ok(!offIni.general.some(l=>/^udp_drop_list\s*=/.test(l)));
+  assert.equal('mitm' in offIni,false);
+});
+
+test('sing-box clears stale nativeBase fields on edit/type-switch and full mode compiles with 0 nodes across all 6 clients',()=>{
+  const sb=createPreset('singbox','fakeip');
+  sb.panel.enabled=true;
+  sb.panel.ui='';
+  sb.panel.url='';
+  sb.panel.downloadDetour='';
+  sb.panel.defaultMode='';
+  sb.panel.corsOrigins='';
+  sb.panel.corsPrivateNetwork=false;
+  const fakeipSrv=sb.dns.servers.find(s=>s.type==='fakeip');
+  fakeipSrv.type='udp';
+  fakeipSrv.server='223.5.5.5';
+  const tunInb=sb.inbounds.find(i=>i.type==='tun');
+  tunInb.type='socks';
+  tunInb.listen='127.0.0.1';
+  tunInb.port=1088;
+  const sbRes=compile(sb,'singbox',{mode:'template'});
+  assert.deepEqual(sbRes.errors,[]);
+  const api=sbRes.config.experimental.clash_api;
+  assert.equal('external_ui' in api,false);
+  assert.equal('external_ui_download_url' in api,false);
+  assert.equal('access_control_allow_origin' in api,false);
+  const switchedDns=sbRes.config.dns.servers.find(s=>s.tag===fakeipSrv.tag);
+  assert.equal('inet4_range' in switchedDns,false);
+  assert.equal('inet6_range' in switchedDns,false);
+  const switchedInb=sbRes.config.inbounds.find(i=>i.tag===tunInb.tag);
+  assert.equal(switchedInb.type,'socks');
+  assert.equal('mtu' in switchedInb,false);
+  assert.equal('auto_route' in switchedInb,false);
+
+  // Full mode compiles cleanly with 0 nodes and surfaces a warning instead of an error for all 6 clients
+  for(const client of Object.keys(CLIENTS)){
+    const cfg=createPreset(client,'realip');
+    const res=compile(cfg,client,{mode:'full',resolvedRules:resolveRules(cfg)});
+    assert.deepEqual(res.errors,[],client+' full mode with 0 nodes should not error');
+    assert.ok(res.warnings.length>0,client+' full mode with 0 nodes should warn');
+    assert.ok(res.text.length>100,client+' full mode with 0 nodes should emit config text');
+  }
+});
+
 
 
 

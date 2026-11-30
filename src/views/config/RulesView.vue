@@ -6,7 +6,7 @@ import {
   SINGBOX_ROUTE_ACTIONS,
   SINGBOX_SNIFF_PROTOCOLS,
   configuredRuleSources,
-  fileTag,
+  entryStateKey,
   isEntryEnabled,
   lines,
   ruleTypeField,
@@ -32,14 +32,28 @@ import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
 import CodeEditor from "@/components/studio/CodeEditor.vue";
 import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import RuleSourcesEditor from "@/components/studio/RuleSourcesEditor.vue";
 
 const store = useStudio();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
-const rt = computed(() => (c.value.route ??= {}));
+const rt = computed(() => c.value.route || {});
 const hasOnline = computed(() => client.value !== "xray");
-const canRenameTags = computed(() => Boolean(CLIENTS[client.value]?.ruleSetNames));
 const types = computed(() => ruleTypesFor(client.value));
+
+function updateRoute(key, value) {
+  (c.value.route ??= {})[key] = value;
+}
+
+function toggleRuleEnabled(item, idx, checked) {
+  const next = Boolean(checked);
+  item.enabled = next;
+  const key = entryStateKey("rules", item, idx);
+  if (next && c.value.entryEnabled && Object.hasOwn(c.value.entryEnabled, key)) {
+    delete c.value.entryEnabled[key];
+  }
+  store.save({ markCustom: true });
+}
 
 const activeTab = computed({
   get: () =>
@@ -84,7 +98,43 @@ const ruleAddPos = computed(() =>
 const ruleEntries = computed(() =>
   withAddRow(c.value.rules, ruleAddPos.value, (r) =>
     r.type === "custom" ? `custom:${r.id}` : r.id,
-  ),
+  ).map((entry) => {
+    if (entry.isAdd) return entry;
+    const r = entry.item;
+    const enabled = isEntryEnabled(c.value, "rules", r, entry.idx);
+    const displayName = ruleDisplayName(r, client.value);
+    const typeField = ruleTypeField(r.type, client.value);
+    if (r.type === "custom") {
+      return { ...entry, enabled, displayName, typeField };
+    }
+    const action = client.value === "singbox" ? ruleAction(r) : "";
+    const actionValue = client.value === "singbox" ? ruleActionValue(r) : "";
+    const targetBadge =
+      client.value === "singbox"
+        ? action === "route"
+          ? r.policy || ""
+          : action === "bypass"
+            ? r.policy
+              ? `bypass · ${r.policy}`
+              : "bypass"
+            : action
+        : r.policy || "";
+    const nameBadge =
+      r.type === "ruleset" && r.sources.length > 1
+        ? `+${r.sources.length - 1}`
+        : "";
+    return {
+      ...entry,
+      enabled,
+      displayName,
+      typeField,
+      action,
+      actionValue,
+      targetBadge,
+      nameBadge,
+      summary: ruleSummary(r, enabled, displayName),
+    };
+  }),
 );
 
 function typeOptionsFor(rule) {
@@ -125,19 +175,12 @@ function setRuleAction(rule, nextAction) {
   store.save({ markCustom: true });
 }
 
-function ruleTargetBadge(r) {
-  if (client.value === "singbox") {
-    const act = ruleAction(r);
-    if (act === "route") return r.policy || "";
-    if (act === "bypass") return r.policy ? `bypass · ${r.policy}` : "bypass";
-    return act;
-  }
-  return r.policy || "";
+function setRuleClashMode(rule, value) {
+  (rule.nativeRule ??= {}).clash_mode = value;
+  store.saveTyping(`rule-mode:${rule.id}`, { markCustom: true });
 }
 
-function ruleSummary(r, idx) {
-  const enabled = isEntryEnabled(c.value, "rules", r, idx);
-  const displayName = ruleDisplayName(r, client.value);
+function ruleSummary(r, enabled, displayName) {
   let val =
     r.type === "ruleset"
       ? r.sources.map((f) => f.tag || f.name || f.path).join(", ")
@@ -145,26 +188,10 @@ function ruleSummary(r, idx) {
         ? ""
         : r.values || JSON.stringify(r.nativeRule || {});
   val = String(val).replace(/\s+/g, " ").trim();
-  const count = r.type === "ruleset" ? r.sources.length : 0;
   // Avoid repeating single-value content identically when it already serves as the title
-  const content =
-    val === displayName ? "" : `${count > 1 ? `${count} 个规则集 · ` : ""}${val}`;
+  const content = val === displayName ? "" : val;
   if (!enabled) return content ? `${content} · 已停用` : "已停用";
   return content;
-}
-
-function toggleRename(ruleId) {
-  if (store.state.renamingRuleIds.has(ruleId)) {
-    store.state.renamingRuleIds.delete(ruleId);
-  } else {
-    store.state.renamingRuleIds.add(ruleId);
-  }
-}
-
-function removeSource(rule, idx) {
-  rule.sources.splice(idx, 1);
-  if (!rule.sources.length) store.state.renamingRuleIds.delete(rule.id);
-  store.save({ markCustom: true });
 }
 
 async function importRuleFragment() {
@@ -203,21 +230,27 @@ async function importRuleFragment() {
       </template>
     </UiTabs>
 
-    <div :key="activeTab" class="animate-studio-tab space-y-3">
+    <Transition name="studio-tab" mode="out-in">
       <!-- Online rulesets tab -->
-      <template v-if="activeTab === 'online'">
-        <div
-          v-if="onlineSources.length"
-          class="studio-tray"
-        >
+      <div v-if="activeTab === 'online'" key="online">
+        <div>
           <UiEntryList
             tag="ul"
-            class="m-0 list-none overflow-hidden rounded-lg border border-line/70 bg-surface p-0 text-sm shadow-card"
+            :class="[
+              'm-0 list-none p-0 text-sm',
+              onlineSources.length
+                ? 'rounded-lg border border-line/70 bg-surface shadow-card'
+                : '',
+            ]"
           >
             <li
-              v-for="file in onlineSources"
+              v-for="(file, idx) in onlineSources"
               :key="file.url"
-              class="flex min-h-10 items-center gap-2.5 border-t border-line-subtle px-3 py-1.5 transition-colors duration-150 ease-studio first:border-t-0 hover:bg-hover/45"
+              :class="[
+                'flex min-h-10 items-center gap-2.5 px-3 py-1.5 transition-colors duration-150 ease-studio hover:bg-hover/45',
+                idx > 0 ? 'border-t border-line-subtle' : 'rounded-t-lg',
+                idx === onlineSources.length - 1 ? 'rounded-b-lg' : '',
+              ]"
             >
               <span class="studio-ext-tag">
                 <span>{{ file.ext }}</span>
@@ -246,25 +279,26 @@ async function importRuleFragment() {
                 {{ file.url }}
               </small>
             </li>
+            <li
+              v-if="!onlineSources.length && !hasRemoteFragments"
+              key="empty"
+              class="studio-empty"
+            >
+              还没有在线规则集。点击右上角的「添加」，从仓库选择文件。
+            </li>
           </UiEntryList>
-        </div>
-
-        <div
-          v-else-if="!hasRemoteFragments"
-          class="studio-empty"
-        >
-          还没有在线规则集。点击右上角的「添加」，从仓库选择文件。
         </div>
 
         <NativeExtensionsPanel
           section-key="rules"
           title="远程规则"
           :filter-fn="isRemote"
+          :class="onlineSources.length ? 'mt-3' : ''"
         />
-      </template>
+      </div>
 
       <!-- Rule arrangement tab -->
-      <template v-else>
+      <div v-else key="arrange" class="space-y-3">
         <section class="studio-panel p-3.5">
           <div class="flex flex-wrap items-center gap-x-5 gap-y-2.5">
             <div class="min-w-[260px] flex-1 sm:max-w-xs">
@@ -316,14 +350,14 @@ async function importRuleFragment() {
                 dropdown
                 clearable
                 placeholder="自动选择首个非 FakeIP 服务器"
-                @update:model-value="rt.defaultDomainResolver = $event"
+                @update:model-value="updateRoute('defaultDomainResolver', $event)"
                 @commit="store.save({ markCustom: true })"
               />
               <UiField
                 label="默认出站网卡 · default_interface"
                 :model-value="rt.defaultInterface"
                 placeholder="留空自动检测"
-                @update:model-value="rt.defaultInterface = $event"
+                @update:model-value="updateRoute('defaultInterface', $event)"
                 @typing="store.saveTyping('route.defaultInterface', { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
@@ -337,34 +371,33 @@ async function importRuleFragment() {
                 ]"
                 inline
                 omit-value="default"
-                @update:model-value="rt.defaultNetworkStrategy = $event"
+                @update:model-value="updateRoute('defaultNetworkStrategy', $event)"
                 @commit="store.save({ markCustom: true })"
               />
             </div>
             <UiToggleRow
               label="自动检测网卡 · auto_detect_interface"
               :model-value="rt.autoDetectInterface !== false"
-              @update:model-value="rt.autoDetectInterface = $event; store.save({ markCustom: true })"
+              @update:model-value="updateRoute('autoDetectInterface', $event); store.save({ markCustom: true })"
             />
             <UiToggleRow
               label="匹配进程 · find_process"
               :model-value="Boolean(rt.findProcess)"
-              @update:model-value="rt.findProcess = $event; store.save({ markCustom: true })"
+              @update:model-value="updateRoute('findProcess', $event); store.save({ markCustom: true })"
             />
             <UiToggleRow
               label="覆盖 Android VPN · override_android_vpn"
               :model-value="Boolean(rt.overrideAndroidVpn)"
-              @update:model-value="rt.overrideAndroidVpn = $event; store.save({ markCustom: true })"
+              @update:model-value="updateRoute('overrideAndroidVpn', $event); store.save({ markCustom: true })"
             />
           </UiDisclosure>
         </section>
 
-        <section class="studio-tray flex flex-col gap-2">
+        <section class="flex flex-col gap-2">
           <UiEntryList class="flex flex-col gap-2">
-            <template v-for="entry in ruleEntries">
+            <template v-for="entry in ruleEntries" :key="entry.key">
               <UiAddRow
                 v-if="entry.isAdd"
-                :key="entry.key"
                 sort-zone="rules"
                 :add-index="ruleAddPos"
                 aria-label="在此添加规则"
@@ -377,20 +410,19 @@ async function importRuleFragment() {
               <!-- Custom fragment rule -->
               <UiEntryCard
                 v-else-if="entry.item.type === 'custom'"
-                :key="entry.key"
                 kind="rules"
                 :item-id="entry.item.id"
-                :name="ruleDisplayName(entry.item, client)"
-                :type-badge="ruleTypeField('custom', client)"
-                :disabled="!isEntryEnabled(c, 'rules', entry.item, entry.idx)"
+                :name="entry.displayName"
+                :type-badge="entry.typeField"
+                :disabled="!entry.enabled"
                 sort-zone="rules"
                 :sort-index="entry.idx"
               >
                 <template #controls>
                   <UiSwitch
-                    :model-value="Boolean(entry.item.enabled)"
+                    :model-value="entry.enabled"
                     label="启用规则"
-                    @update:model-value="entry.item.enabled = $event; store.save({ markCustom: true })"
+                    @update:model-value="toggleRuleEnabled(entry.item, entry.idx, $event)"
                   />
                   <UiButton
                     variant="danger"
@@ -428,27 +460,22 @@ async function importRuleFragment() {
               <!-- Structured rule with 3-segment flex layout (never truncating target policy) -->
               <UiEntryCard
                 v-else
-                :key="entry.key"
                 kind="rules"
                 :item-id="entry.item.id"
-                :name="ruleDisplayName(entry.item, client)"
-                :name-badge="
-                  entry.item.type === 'ruleset' && entry.item.sources.length > 1
-                    ? `+${entry.item.sources.length - 1}`
-                    : ''
-                "
-                :type-badge="ruleTypeField(entry.item.type, client)"
-                :preview="ruleSummary(entry.item, entry.idx)"
-                :target-badge="ruleTargetBadge(entry.item)"
-                :disabled="!isEntryEnabled(c, 'rules', entry.item, entry.idx)"
+                :name="entry.displayName"
+                :name-badge="entry.nameBadge"
+                :type-badge="entry.typeField"
+                :preview="entry.summary"
+                :target-badge="entry.targetBadge"
+                :disabled="!entry.enabled"
                 sort-zone="rules"
                 :sort-index="entry.idx"
               >
                 <template #controls>
                   <UiSwitch
-                    :model-value="Boolean(entry.item.enabled)"
+                    :model-value="entry.enabled"
                     label="启用规则"
-                    @update:model-value="entry.item.enabled = $event; store.save({ markCustom: true })"
+                    @update:model-value="toggleRuleEnabled(entry.item, entry.idx, $event)"
                   />
                   <UiButton
                     variant="danger"
@@ -475,7 +502,7 @@ async function importRuleFragment() {
                     />
                     <UiField
                       label="动作 · action"
-                      :model-value="ruleActionValue(entry.item)"
+                      :model-value="entry.actionValue"
                       :options="SINGBOX_ROUTE_ACTIONS"
                       dropdown
                       clearable
@@ -484,20 +511,21 @@ async function importRuleFragment() {
                     />
 
                     <UiField
-                      v-if="ruleAction(entry.item) === 'route' || ruleAction(entry.item) === 'bypass'"
-                      :label="ruleAction(entry.item) === 'bypass' ? '绕过出站 · outbound' : '目标策略 · outbound'"
+                      v-if="entry.action === 'route' || entry.action === 'bypass'"
+                      :label="entry.action === 'bypass' ? '绕过出站 · outbound' : '目标策略 · outbound'"
                       :model-value="entry.item.policy === 'REJECT' ? '' : entry.item.policy || ''"
                       :options="singboxOutboundOptions"
                       dropdown
+                      inline
                       wide
-                      :clearable="ruleAction(entry.item) === 'bypass'"
-                      :placeholder="ruleAction(entry.item) === 'bypass' ? '不指定（默认）' : '选择目标策略'"
+                      :clearable="entry.action === 'bypass'"
+                      :placeholder="entry.action === 'bypass' ? '不指定（默认）' : '选择目标策略'"
                       @update:model-value="entry.item.policy = $event"
                       @commit="store.save({ markCustom: true })"
                     />
 
                     <UiField
-                      v-else-if="ruleAction(entry.item) === 'reject'"
+                      v-else-if="entry.action === 'reject'"
                       label="拒绝方式 · method"
                       :model-value="entry.item.rejectMethod || ''"
                       :options="['default', 'drop', 'reply']"
@@ -508,7 +536,7 @@ async function importRuleFragment() {
                       @commit="store.save({ markCustom: true })"
                     />
 
-                    <template v-else-if="ruleAction(entry.item) === 'sniff'">
+                    <template v-else-if="entry.action === 'sniff'">
                       <div class="flex min-w-0 flex-col gap-1.5">
                         <div class="inline-flex flex-wrap items-baseline gap-x-1 text-sm leading-snug font-medium text-ink">
                           <FormattedLabel text="嗅探协议 · sniffer" />
@@ -531,7 +559,7 @@ async function importRuleFragment() {
                       />
                     </template>
 
-                    <template v-else-if="ruleAction(entry.item) === 'resolve'">
+                    <template v-else-if="entry.action === 'resolve'">
                       <UiField
                         label="DNS 服务器 · server"
                         :model-value="entry.item.resolveServer || ''"
@@ -555,8 +583,17 @@ async function importRuleFragment() {
                     </template>
                   </div>
 
+                  <UiField
+                    v-if="entry.item.type === 'ruleset'"
+                    label="客户端模式 · clash_mode"
+                    :model-value="entry.item.nativeRule?.clash_mode || ''"
+                    placeholder="留空匹配所有模式"
+                    @update:model-value="setRuleClashMode(entry.item, $event)"
+                    @commit="store.endEditGroup()"
+                  />
+
                   <UiToggleRow
-                    v-if="ruleAction(entry.item) === 'reject'"
+                    v-if="entry.action === 'reject'"
                     label="禁用自动丢弃 · no_drop"
                     :model-value="Boolean(entry.item.noDrop)"
                     @update:model-value="entry.item.noDrop = $event; store.save({ markCustom: true })"
@@ -583,121 +620,7 @@ async function importRuleFragment() {
                   />
                 </div>
 
-                <!-- Ruleset chips / rename editor (flat style matching PolicyMembersEditor) -->
-                <div
-                  v-if="entry.item.type === 'ruleset'"
-                  class="flex min-w-0 flex-col gap-2"
-                >
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="inline-flex items-center gap-1.5 text-sm font-medium text-ink">
-                      <span>已选规则集</span>
-                      <span
-                        v-if="entry.item.sources.length"
-                        class="rounded-sm bg-canvas px-1.5 py-0.5 font-mono text-[11px] leading-none font-medium text-muted tabular-nums"
-                      >
-                        {{ entry.item.sources.length }}
-                      </span>
-                    </div>
-                    <div class="flex flex-none items-center gap-1.5">
-                      <UiButton
-                        v-if="canRenameTags && entry.item.sources.length"
-                        variant="ghost"
-                        size="xs"
-                        @click="toggleRename(entry.item.id)"
-                      >
-                        <UiIcon name="edit" :size="12" />
-                        <span>
-                          {{
-                            store.state.renamingRuleIds.has(entry.item.id)
-                              ? "完成重命名"
-                              : "重命名标签"
-                          }}
-                        </span>
-                      </UiButton>
-                      <UiButton
-                        variant="soft-primary"
-                        size="xs"
-                        @click="store.openRulePicker(entry.item.id)"
-                      >
-                        <UiIcon name="plus" :size="13" />
-                        <span>选择规则集</span>
-                      </UiButton>
-                    </div>
-                  </div>
-
-                  <div
-                    v-if="canRenameTags && entry.item.sources.length && store.state.renamingRuleIds.has(entry.item.id)"
-                    class="space-y-1.5"
-                  >
-                    <div
-                      v-for="(f, j) in entry.item.sources"
-                      :key="f.url"
-                      class="flex items-center gap-2"
-                    >
-                      <input
-                        :id="`rs-tag-${entry.item.id}-${j}`"
-                        :name="`rs-tag-${entry.item.id}-${j}`"
-                        type="text"
-                        :value="f.tag || f.name || fileTag(f)"
-                        :aria-label="`规则集名称 ${j + 1}`"
-                        placeholder="规则集标签"
-                        class="studio-input min-h-8 w-52 font-mono text-xs"
-                        @input="
-                          f.tag = $event.target.value;
-                          store.saveTyping(`rs-tag:${entry.item.id}:${j}`, { markCustom: true });
-                        "
-                        @blur="store.endEditGroup()"
-                      />
-                      <small
-                        :title="f.path || f.name || f.url"
-                        class="min-w-0 flex-1 truncate text-xs text-muted"
-                      >
-                        {{ f.name || f.path }}
-                      </small>
-                      <UiButton
-                        variant="danger"
-                        size="xs"
-                        icon-only
-                        aria-label="移除规则集"
-                        @click="removeSource(entry.item, j)"
-                      >
-                        <UiIcon name="close" :size="13" />
-                      </UiButton>
-                    </div>
-                  </div>
-
-                  <UiEntryList v-else-if="entry.item.sources.length" class="flex flex-wrap gap-1.5">
-                    <span
-                      v-for="(f, j) in entry.item.sources"
-                      :key="f.url"
-                      class="inline-flex min-h-7 max-w-full items-center gap-1 rounded-md border border-line/70 bg-canvas/75 py-0.5 pr-1 pl-2.5 text-xs font-medium text-ink-strong transition-colors duration-150 ease-studio hover:border-line-control dark:border-white/[0.08] dark:bg-control/80"
-                    >
-                      <button
-                        v-if="canRenameTags"
-                        type="button"
-                        :title="`${f.path || f.url}（点击可重命名标签）`"
-                        class="min-w-0 truncate text-left hover:text-accent hover:underline hover:underline-offset-2"
-                        @click="toggleRename(entry.item.id)"
-                      >
-                        {{ f.tag || f.name || fileTag(f) }}
-                      </button>
-                      <span v-else :title="f.path || f.url" class="min-w-0 truncate">
-                        {{ f.name || f.path }}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="移除规则集"
-                        class="inline-flex size-5 flex-none items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-studio hover:bg-danger-soft hover:text-danger"
-                        @click="removeSource(entry.item, j)"
-                      >
-                        <UiIcon name="close" :size="12" />
-                      </button>
-                    </span>
-                  </UiEntryList>
-                  <p v-else class="text-xs text-muted">
-                    尚未选择规则集，点击右上角「选择规则集」添加。
-                  </p>
-                </div>
+                <RuleSourcesEditor v-if="entry.item.type === 'ruleset'" :rule="entry.item" />
 
                 <p v-else-if="entry.item.type === 'all'" class="text-xs text-muted">
                   不限定匹配条件，对所有经过此位置的流量执行选定动作（常用于 sniff / resolve）。
@@ -705,9 +628,9 @@ async function importRuleFragment() {
 
                 <UiField
                   v-else
-                  label="匹配值（每行一个）"
+                  :label="client === 'singbox' && entry.item.type === 'clash_mode' ? '客户端模式 · clash_mode' : '匹配值（每行一个）'"
                   :model-value="entry.item.values"
-                  area
+                  :area="client !== 'singbox' || entry.item.type !== 'clash_mode'"
                   auto-grow
                   mono
                   :rows="2"
@@ -718,14 +641,14 @@ async function importRuleFragment() {
                 />
               </UiEntryCard>
             </template>
+            <div
+              v-if="!c.rules.length"
+              key="empty"
+              class="py-6 text-center text-sm text-muted"
+            >
+              没有分流规则。可通过“在此添加”创建规则{{ hasOnline ? "，或从仓库选择规则集" : "" }}。
+            </div>
           </UiEntryList>
-
-          <div
-            v-if="!c.rules.length"
-            class="py-6 text-center text-sm text-muted"
-          >
-            没有分流规则。可通过“在此添加”创建规则{{ hasOnline ? "，或从仓库选择规则集" : "" }}。
-          </div>
 
           <NativeExtensionsPanel
             section-key="rules"
@@ -734,7 +657,7 @@ async function importRuleFragment() {
             embedded
           />
         </section>
-      </template>
-    </div>
+      </div>
+    </Transition>
   </div>
 </template>

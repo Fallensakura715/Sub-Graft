@@ -1,7 +1,6 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
 import { useStudio } from "@/stores";
-import { clone } from "@/shared/model.js";
 import {
   EDITOR_PAIRS,
   editorDiagnostic,
@@ -15,6 +14,15 @@ import { tokenizeCode } from "@/utils/editor-highlight.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 
 const HIGHLIGHT_LINE_LIMIT = 4000;
+const HIGHLIGHT_DEBOUNCE_LINES = 600;
+const HIGHLIGHT_DEBOUNCE_MS = 80;
+
+function countLines(text) {
+  let lines = 1;
+  let idx = -1;
+  while ((idx = text.indexOf("\n", idx + 1)) !== -1) lines++;
+  return lines;
+}
 
 const props = defineProps({
   modelValue: { type: String, default: "" },
@@ -50,6 +58,8 @@ const completionPos = ref({ top: 0, left: 0 });
 
 let validationTimer = null;
 let validationSeq = 0;
+let highlightTimer = null;
+let scrollRaf = 0;
 
 const activeTheme = computed(
   () => props.theme || store.prefs.value.editorTheme || "auto",
@@ -59,9 +69,7 @@ const normalizedText = computed(() =>
   String(props.modelValue ?? "").replace(/\r\n/g, "\n"),
 );
 
-const lineCount = computed(() =>
-  Math.max(1, normalizedText.value.split("\n").length),
-);
+const lineCount = computed(() => countLines(normalizedText.value));
 
 const gutterWidth = computed(
   () => Math.min(6, Math.max(2, String(lineCount.value).length)) * 8 + 16,
@@ -69,8 +77,39 @@ const gutterWidth = computed(
 
 const useHighlight = computed(() => lineCount.value <= HIGHLIGHT_LINE_LIMIT);
 
-const highlightedLines = computed(() =>
-  useHighlight.value ? tokenizeCode(normalizedText.value, props.format) : [],
+const highlightedLines = shallowRef([]);
+
+watch(
+  [normalizedText, () => props.format, useHighlight],
+  ([text, fmt, enabled], prev) => {
+    clearTimeout(highlightTimer);
+    highlightTimer = null;
+    if (!enabled) {
+      if (highlightedLines.value.length) highlightedLines.value = [];
+      return;
+    }
+    const isInitial = !prev;
+    const prevText = prev?.[0];
+    const formatChanged = !prev || fmt !== prev[1];
+    const justEnabled = !prev || !prev[2];
+    if (
+      isInitial ||
+      !prevText ||
+      formatChanged ||
+      justEnabled ||
+      lineCount.value <= HIGHLIGHT_DEBOUNCE_LINES
+    ) {
+      highlightedLines.value = tokenizeCode(text, fmt);
+    } else {
+      highlightTimer = setTimeout(() => {
+        highlightTimer = null;
+        highlightedLines.value = useHighlight.value
+          ? tokenizeCode(normalizedText.value, props.format)
+          : [];
+      }, HIGHLIGHT_DEBOUNCE_MS);
+    }
+  },
+  { immediate: true },
 );
 
 const errorLines = computed(
@@ -141,26 +180,19 @@ function scheduleCheck(text) {
     if (seq !== validationSeq) return;
     try {
       const client = store.state.project.client;
+      const result = await store.api("/api/validate-editor", {
+        client,
+        scope: props.scope,
+        text,
+        ...(props.scope === "section-preview"
+          ? { section: props.section || store.state.previewSection }
+          : {}),
+      });
+      if (seq !== validationSeq) return;
       if (props.scope === "preview") {
-        const result = await store.api("/api/compile", {
-          client,
-          config: clone(store.cfg.value),
-          mode: store.state.compileResult?.mode || "template",
-          configText: text,
-        });
-        if (seq !== validationSeq) return;
         emit("verified", result.errors.length ? "" : text);
         setDiagnostics(result.errors, "配置有效");
       } else {
-        const result = await store.api("/api/validate-editor", {
-          client,
-          scope: props.scope,
-          text,
-          ...(props.scope === "section-preview"
-            ? { section: props.section || store.state.previewSection }
-            : {}),
-        });
-        if (seq !== validationSeq) return;
         setDiagnostics(result.errors);
       }
     } catch (error) {
@@ -169,7 +201,8 @@ function scheduleCheck(text) {
   }, 300);
 }
 
-function syncScroll() {
+function flushScroll() {
+  scrollRaf = 0;
   const editor = textareaRef.value;
   if (!editor) return;
   const top = editor.scrollTop;
@@ -180,6 +213,11 @@ function syncScroll() {
   if (highlightRef.value) {
     highlightRef.value.style.transform = `translate3d(${-left}px, ${-top}px, 0)`;
   }
+}
+
+function syncScroll() {
+  if (scrollRaf) return;
+  scrollRaf = requestAnimationFrame(flushScroll);
 }
 
 async function openCompletions(explicit = false) {
@@ -227,7 +265,7 @@ async function openCompletions(explicit = false) {
 
   // Approximate caret position relative to editor surface
   const before = editor.value.slice(0, editor.selectionStart);
-  const lineIdx = before.split("\n").length - 1;
+  const lineIdx = countLines(before) - 1;
   const colIdx = before.length - before.lastIndexOf("\n") - 1;
   const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
   const charWidth = 7.8;
@@ -431,6 +469,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearTimeout(validationTimer);
+  clearTimeout(highlightTimer);
+  if (scrollRaf) {
+    cancelAnimationFrame(scrollRaf);
+    scrollRaf = 0;
+  }
 });
 
 defineExpose({
@@ -506,14 +549,14 @@ defineExpose({
           wrap="off"
           spellcheck="false"
           :class="[
-            'studio-editor-layer studio-editor-textarea',
+            'studio-editor-layer studio-editor-textarea studio-code-scroll',
             useHighlight ? 'is-highlighted' : '',
             tall ? 'h-full min-h-0 flex-1 resize-none' : 'min-h-36 resize-y',
             readonly ? 'cursor-text' : '',
           ]"
           @input="onInput"
           @keydown="onKeydown"
-          @scroll="syncScroll"
+          @scroll.passive="syncScroll"
           @blur="completionOpen = false"
           @pointerdown="completionOpen = false"
         />
@@ -545,8 +588,8 @@ defineExpose({
           <span
             v-if="completionKinds[field]"
             :class="[
-              'flex-none rounded-sm bg-badge-bg px-1.5 py-0.5 font-sans text-xs leading-none font-medium',
-              idx === completionIndex ? 'text-accent' : 'text-badge-ink',
+              'studio-badge font-sans font-medium',
+              idx === completionIndex ? 'text-accent' : '',
             ]"
           >
             {{ completionKinds[field] }}

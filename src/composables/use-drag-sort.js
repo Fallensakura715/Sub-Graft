@@ -1,7 +1,8 @@
 import { nextTick, onBeforeUnmount, onMounted } from "vue";
 
 const SMOOTH_EASE = "cubic-bezier(0.2, 0.9, 0.2, 1)";
-const SIBLING_TRANSITION = `transform 200ms ${SMOOTH_EASE}`;
+const SIBLING_DURATION = 200;
+const SIBLING_TRANSITION = `transform ${SIBLING_DURATION}ms ${SMOOTH_EASE}`;
 
 const prefersReducedMotion = () =>
   typeof matchMedia === "function" &&
@@ -17,6 +18,7 @@ export const dragSortState = {
 
 function createFloatingCopy(card, rect) {
   const clone = card.cloneNode(true);
+  const { backgroundColor, borderColor } = getComputedStyle(card);
   const srcFields = card.querySelectorAll("input, textarea, select");
   const dstFields = clone.querySelectorAll("input, textarea, select");
   srcFields.forEach((src, idx) => {
@@ -53,11 +55,14 @@ function createFloatingCopy(card, rect) {
     zIndex: "9999",
     pointerEvents: "none",
     boxSizing: "border-box",
+    backgroundColor,
+    borderColor,
     transition: "none",
     transform: "translate3d(0, 0, 0)",
   });
   clone.classList.add("is-dragging-floating");
-  document.body.appendChild(clone);
+  const host = card.closest("dialog[open]") || document.body;
+  host.appendChild(clone);
   return clone;
 }
 
@@ -65,61 +70,90 @@ function createFloatingCopy(card, rect) {
  * Viewport-free pointer drag-and-drop reordering for Vue lists, grids, and tag lists
  * marked with `[data-sort-zone][data-sort-index]`.
  *
- * - Lifts a fixed floating copy onto document.body so cards are never clipped by
- *   scroll containers, panels, or the app window frame.
+ * - Lifts a fixed floating copy above the list, inside the dialog when modal.
  * - Tracks the pointer 1:1 with zero damping or rubber-band clamping.
- * - Glides siblings purely with CSS transforms during drag (zero Vue DOM fighting),
- *   commits synchronously on drop, and settles smoothly into the resting slot.
+ * - Previews the new order in the list, commits on drop, and settles into the
+ *   resting slot.
  */
 export function useDragSort(onCommit) {
   let drag = null;
   let settling = null;
   let dragEndedAt = 0;
+  let commitRafId = 0;
+  let moveListenersBound = false;
+  let gridAnimations = [];
+  let gridMotionClipped = false;
+
+  function cancelGridAnimations() {
+    for (const animation of gridAnimations) animation.cancel();
+    gridAnimations = [];
+  }
+
+  function bindActivePointerListeners() {
+    if (moveListenersBound) return;
+    moveListenersBound = true;
+    window.addEventListener("pointermove", handlePointerMove, {
+      passive: false,
+    });
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("blur", handleBlur);
+    window.addEventListener("resize", refreshScrollBounds);
+  }
+
+  function unbindActivePointerListeners() {
+    if (!moveListenersBound) return;
+    moveListenersBound = false;
+    window.removeEventListener("pointermove", handlePointerMove);
+    window.removeEventListener("pointerup", handlePointerUp);
+    window.removeEventListener("pointercancel", handlePointerCancel);
+    window.removeEventListener("keydown", handleKeyDown);
+    window.removeEventListener("blur", handleBlur);
+    window.removeEventListener("resize", refreshScrollBounds);
+  }
+
+  function refreshScrollBounds() {
+    if (drag?.active && drag.scrollEl) {
+      drag.scrollBounds = drag.scrollEl.getBoundingClientRect();
+    }
+  }
 
   function zonePeers(zone) {
     return [
       ...document.querySelectorAll(
         `[data-sort-zone="${CSS.escape(zone)}"][data-sort-index]`,
       ),
-    ];
+    ].filter((peer) => !peer.closest("[inert], dialog:not([open])"));
   }
 
   function canStartDrag(event, card) {
     const target = event.target;
     if (!(target instanceof Element)) return false;
 
+    const blocked = target.closest(
+      'input, textarea, select, a, [role="switch"], [data-no-drag], [popover]',
+    );
+    if (blocked && card.contains(blocked)) return false;
+
+    const handle = card.querySelector("[data-drag-handle]");
     if (
-      target.closest(
-        'input, textarea, select, a, [role="switch"], [data-no-drag], [popover]',
-      )
+      event.pointerType === "touch" &&
+      (handle || card.querySelector("[data-touch-drag-handle]")) &&
+      !card.contains(target.closest("[data-touch-drag-handle]"))
     ) {
       return false;
     }
 
-    const handle = card.querySelector("[data-drag-handle]");
     if (handle) {
       if (!handle.contains(target)) return false;
-      if (
-        event.pointerType === "touch" &&
-        !target.closest("[data-touch-drag-handle]")
-      ) {
-        return false;
-      }
       const closestBtn = target.closest("button");
       if (closestBtn && closestBtn !== handle) return false;
       return true;
     }
 
-    if (target.closest("button, label")) return false;
-    return true;
-  }
-
-  function clearPeerStyles(peers) {
-    for (const peer of peers) {
-      peer.style.transform = "";
-      peer.style.transition = "";
-      peer.classList.remove("is-drag-source");
-    }
+    const interactive = target.closest("button, label");
+    return !interactive || interactive === card;
   }
 
   function listRestingTop(activeDrag, pos) {
@@ -134,37 +168,77 @@ export function useDragSort(onCommit) {
     return top;
   }
 
-  function applySiblingTransforms(activeDrag) {
+  function previewGridOrder({ peers, card, fromPos, targetPos }) {
+    const siblings = peers.filter((peer) => peer !== card);
+    const animate = !prefersReducedMotion();
+    const before = animate ? siblings.map((peer) => peer.getBoundingClientRect()) : [];
+    const interruptedWrap = gridMotionClipped &&
+      gridAnimations.some((animation) => animation.playState === "running");
+    cancelGridAnimations();
+
+    // Let the browser lay out the real widths and heights before measuring the move.
+    const ordered = [...peers];
+    ordered.splice(fromPos, 1);
+    ordered.splice(targetPos, 0, card);
+    ordered.forEach((peer, position) => {
+      peer.style.order = position;
+    });
+    if (!animate) return;
+
+    const moves = siblings.map((peer, index) => {
+      const previous = before[index];
+      const next = peer.getBoundingClientRect();
+      return {
+        peer,
+        dx: previous.left - next.left,
+        dy: previous.top - next.top,
+        resized: previous.width !== next.width || previous.height !== next.height,
+      };
+    });
+    // Parallel moves of unchanged boxes can glide the full distance. When a
+    // row wraps, clip the shorter slide to each destination so paths never cross.
+    const parallel = moves.every(({ dx }) => Math.abs(dx) < 0.5) ||
+      moves.every(({ dy }) => Math.abs(dy) < 0.5);
+    gridMotionClipped = interruptedWrap || !parallel || moves.some(({ resized }) => resized);
+    const limit = (value) => Math.max(-12, Math.min(12, value));
+
+    for (const { peer, dx, dy } of moves) {
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      const x = gridMotionClipped ? limit(dx) : dx;
+      const y = gridMotionClipped ? limit(dy) : dy;
+      const start = { transform: `translate3d(${x}px, ${y}px, 0)` };
+      const end = { transform: "translate3d(0, 0, 0)" };
+      if (gridMotionClipped) {
+        start.clipPath = `inset(${Math.max(0, -y)}px ${Math.max(0, x)}px ${Math.max(0, y)}px ${Math.max(0, -x)}px)`;
+        end.clipPath = "inset(0px)";
+      }
+      gridAnimations.push(peer.animate([start, end], {
+        duration: SIBLING_DURATION,
+        easing: SMOOTH_EASE,
+      }));
+    }
+  }
+
+  function previewReorder(activeDrag) {
     const { peers, slots, fromPos, targetPos, isGrid, gap } = activeDrag;
+    if (isGrid) {
+      previewGridOrder(activeDrag);
+      return;
+    }
+
     const transition = prefersReducedMotion() ? "none" : SIBLING_TRANSITION;
     const dragStride = slots[fromPos].height + gap;
-
-    for (let i = 0; i < peers.length; i++) {
+    for (const [i, peer] of peers.entries()) {
       if (i === fromPos) continue;
-      const peer = peers[i];
-      let tx = 0;
-      let ty = 0;
 
-      if (isGrid) {
-        let newSlot = i;
-        if (targetPos > fromPos && i > fromPos && i <= targetPos) {
-          newSlot = i - 1;
-        } else if (targetPos < fromPos && i >= targetPos && i < fromPos) {
-          newSlot = i + 1;
-        }
-        tx = slots[newSlot].left - slots[i].left;
-        ty = slots[newSlot].top - slots[i].top;
-      } else {
-        if (targetPos > fromPos && i > fromPos && i <= targetPos) {
-          ty = -dragStride;
-        } else if (targetPos < fromPos && i >= targetPos && i < fromPos) {
-          ty = dragStride;
-        }
+      let dy = 0;
+      if (targetPos > fromPos && i > fromPos && i <= targetPos) {
+        dy = -dragStride;
+      } else if (targetPos < fromPos && i >= targetPos && i < fromPos) {
+        dy = dragStride;
       }
-
       peer.style.transition = transition;
-      peer.style.transform =
-        tx || ty ? `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0)` : "";
+      peer.style.transform = dy ? `translate3d(0, ${dy}px, 0)` : "";
     }
   }
 
@@ -204,7 +278,7 @@ export function useDragSort(onCommit) {
 
     if (pos !== activeDrag.targetPos) {
       activeDrag.targetPos = pos;
-      applySiblingTransforms(activeDrag);
+      previewReorder(activeDrag);
     }
   }
 
@@ -241,7 +315,7 @@ export function useDragSort(onCommit) {
 
     if (nextPos >= 0 && nextPos !== activeDrag.targetPos) {
       activeDrag.targetPos = nextPos;
-      applySiblingTransforms(activeDrag);
+      previewReorder(activeDrag);
     }
   }
 
@@ -284,7 +358,7 @@ export function useDragSort(onCommit) {
     let speed = 0;
 
     if (scrollArea) {
-      const bounds = scrollArea.getBoundingClientRect();
+      const bounds = drag.scrollBounds || scrollArea.getBoundingClientRect();
       const distBottom = bounds.bottom - drag.lastY;
       const distTop = drag.lastY - bounds.top;
       if (distBottom < edge && scrollArea.scrollTop + scrollArea.clientHeight < scrollArea.scrollHeight) {
@@ -312,7 +386,10 @@ export function useDragSort(onCommit) {
       return false;
     }
 
-    const scrollEl = activeDrag.card.closest("[data-drag-scroll], #main-content");
+    const listScroller = activeDrag.card.closest("[data-drag-scroll]");
+    const scrollEl = listScroller && ["auto", "scroll"].includes(getComputedStyle(listScroller).overflowY)
+      ? listScroller
+      : activeDrag.card.closest("#main-content");
     const startScrollTop = scrollEl ? scrollEl.scrollTop : window.scrollY;
     const startScrollLeft = scrollEl ? scrollEl.scrollLeft : window.scrollX;
 
@@ -337,16 +414,24 @@ export function useDragSort(onCommit) {
       }
     }
 
-    const startRect = activeDrag.card.getBoundingClientRect();
+    const fromSlotRect = slots[fromPos];
+    const startRect = {
+      left: fromSlotRect.left - startScrollLeft,
+      top: fromSlotRect.top - startScrollTop,
+      width: fromSlotRect.width,
+      height: fromSlotRect.height,
+    };
     const floatingEl = createFloatingCopy(activeDrag.card, startRect);
 
     activeDrag.active = true;
     activeDrag.peers = peers;
     activeDrag.slots = slots;
+    activeDrag.gridOrders = activeDrag.isGrid ? peers.map((peer) => peer.style.order) : null;
     activeDrag.fromPos = fromPos;
     activeDrag.targetPos = fromPos;
     activeDrag.gap = gap;
     activeDrag.scrollEl = scrollEl;
+    activeDrag.scrollBounds = scrollEl ? scrollEl.getBoundingClientRect() : null;
     activeDrag.startScrollTop = startScrollTop;
     activeDrag.startScrollLeft = startScrollLeft;
     activeDrag.startRect = startRect;
@@ -357,7 +442,10 @@ export function useDragSort(onCommit) {
     document.body.classList.add("is-drag-grabbing");
     activeDrag.card.classList.add("is-drag-source");
 
-    const captureHost = document.getElementById("app") || document.body;
+    const captureHost =
+      activeDrag.card.closest("dialog[open]") ||
+      document.getElementById("app") ||
+      document.body;
     activeDrag.captureHost = captureHost;
     try {
       captureHost.setPointerCapture(event.pointerId);
@@ -379,7 +467,7 @@ export function useDragSort(onCommit) {
   }
 
   function handleClickCapture(event) {
-    if (Date.now() - dragEndedAt < 320) {
+    if (event.detail > 0 && Date.now() - dragEndedAt < 320) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -387,6 +475,7 @@ export function useDragSort(onCommit) {
 
   function handlePointerDown(event) {
     if (event.button !== 0) return;
+    dragEndedAt = 0;
     if (settling) settling.flush();
 
     const card =
@@ -401,6 +490,7 @@ export function useDragSort(onCommit) {
     if (!zone || !Number.isInteger(fromIndex)) return;
     if (zonePeers(zone).length < (allowSingle ? 1 : 2)) return;
 
+    cancelGridAnimations();
     drag = {
       zone,
       card,
@@ -418,6 +508,7 @@ export function useDragSort(onCommit) {
       targetPos: -1,
       gap: 8,
       scrollEl: null,
+      scrollBounds: null,
       startScrollTop: 0,
       startScrollLeft: 0,
       startRect: null,
@@ -429,6 +520,7 @@ export function useDragSort(onCommit) {
       captureHost: null,
       rafId: 0,
     };
+    bindActivePointerListeners();
   }
 
   function handlePointerMove(event) {
@@ -438,7 +530,10 @@ export function useDragSort(onCommit) {
 
     if (!drag.active) {
       if (Math.hypot(dx, dy) < 4) return;
-      if (!activateDrag(drag, event)) return;
+      if (!activateDrag(drag, event)) {
+        unbindActivePointerListeners();
+        return;
+      }
     }
 
     event.preventDefault();
@@ -448,6 +543,7 @@ export function useDragSort(onCommit) {
   }
 
   function finishDrag(cancelled = false, immediate = false) {
+    unbindActivePointerListeners();
     if (!drag) return;
     const activeDrag = drag;
     drag = null;
@@ -516,16 +612,23 @@ export function useDragSort(onCommit) {
     const dropDx = activeDrag.currentDx;
     const dropDy = activeDrag.currentDy;
 
-    // Clear sibling transforms first; keep source hidden briefly if we animate settle
+    // A committed grid keeps gliding as Vue adopts the preview order.
+    if (activeDrag.isGrid && (!changed || !onCommit)) cancelGridAnimations();
+
+    // Keep the source hidden briefly while the lifted copy settles.
     const shouldAnimate =
       !immediate &&
       !prefersReducedMotion() &&
       Boolean(floatingEl?.isConnected) &&
       Boolean(card?.isConnected);
 
-    for (const peer of activeDrag.peers) {
-      peer.style.transform = "";
-      peer.style.transition = "";
+    for (const [i, peer] of activeDrag.peers.entries()) {
+      if (activeDrag.gridOrders) {
+        peer.style.order = activeDrag.gridOrders[i];
+      } else {
+        peer.style.transform = "";
+        peer.style.transition = "";
+      }
       if (!shouldAnimate || peer !== card) {
         peer.classList.remove("is-drag-source");
       }
@@ -551,7 +654,13 @@ export function useDragSort(onCommit) {
 
     // Settle the floating copy cleanly onto the resting slot without container clipping
     void nextTick(() => {
-      if (changed) requestAnimationFrame(releaseCommitFlag);
+      if (changed) {
+        cancelAnimationFrame(commitRafId);
+        commitRafId = requestAnimationFrame(() => {
+          commitRafId = 0;
+          releaseCommitFlag();
+        });
+      }
 
       if (!card.isConnected || !floatingEl.isConnected) {
         floatingEl?.remove();
@@ -621,7 +730,10 @@ export function useDragSort(onCommit) {
   }
 
   function handleKeyDown(event) {
-    if (event.key === "Escape" && drag?.active) finishDrag(true);
+    if (event.key === "Escape" && drag?.active) {
+      event.preventDefault();
+      finishDrag(true);
+    }
   }
 
   function handleBlur() {
@@ -632,25 +744,18 @@ export function useDragSort(onCommit) {
     window.addEventListener("dragstart", handleDragStart);
     window.addEventListener("click", handleClickCapture, true);
     window.addEventListener("pointerdown", handlePointerDown);
-    window.addEventListener("pointermove", handlePointerMove, {
-      passive: false,
-    });
-    window.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("pointercancel", handlePointerCancel);
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("blur", handleBlur);
   });
 
   onBeforeUnmount(() => {
+    cancelAnimationFrame(commitRafId);
+    cancelGridAnimations();
+    commitRafId = 0;
+    dragSortState.isCommitting = false;
+    document.body.classList.remove("is-drag-committing");
     settling?.flush();
     finishDrag(true, true);
     window.removeEventListener("dragstart", handleDragStart);
     window.removeEventListener("click", handleClickCapture, true);
     window.removeEventListener("pointerdown", handlePointerDown);
-    window.removeEventListener("pointermove", handlePointerMove);
-    window.removeEventListener("pointerup", handlePointerUp);
-    window.removeEventListener("pointercancel", handlePointerCancel);
-    window.removeEventListener("keydown", handleKeyDown);
-    window.removeEventListener("blur", handleBlur);
   });
 }

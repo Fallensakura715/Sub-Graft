@@ -23,6 +23,7 @@ const menuRef = ref(null);
 const menuStyle = ref({});
 let closeTimer = null;
 let frameId = 0;
+let repositionFrameId = 0;
 let listenersBound = false;
 
 const normalized = computed(() =>
@@ -69,7 +70,10 @@ function bindWindowListeners() {
   window.addEventListener("pointerdown", onOutside, true);
   window.addEventListener("keydown", onWindowKeydown, true);
   window.addEventListener("resize", onViewportChange);
-  window.addEventListener("scroll", onViewportChange, true);
+  window.addEventListener("scroll", onViewportChange, {
+    capture: true,
+    passive: true,
+  });
 }
 
 function unbindWindowListeners() {
@@ -118,6 +122,8 @@ function positionMenu() {
 function closeMenu(immediate = false) {
   if (!open.value) return;
   cancelAnimationFrame(frameId);
+  cancelAnimationFrame(repositionFrameId);
+  repositionFrameId = 0;
   clearTimeout(closeTimer);
   unbindWindowListeners();
   visible.value = false;
@@ -239,11 +245,16 @@ function onOutside(event) {
 
 function onViewportChange(event) {
   if (
-    open.value &&
-    !(event?.target instanceof Node && menuRef.value?.contains(event.target))
+    !open.value ||
+    (event?.target instanceof Node && menuRef.value?.contains(event.target))
   ) {
-    positionMenu();
+    return;
   }
+  if (repositionFrameId) return;
+  repositionFrameId = requestAnimationFrame(() => {
+    repositionFrameId = 0;
+    if (open.value) positionMenu();
+  });
 }
 
 onBeforeUnmount(() => {
@@ -276,13 +287,13 @@ onBeforeUnmount(() => {
         <span
           v-for="item in visibleBadges"
           :key="item.val"
-          class="inline-flex max-w-full items-center truncate rounded-sm bg-badge-bg px-1.5 py-0.5 text-xs leading-tight font-medium text-badge-ink"
+          class="studio-badge max-w-full font-medium"
         >
-          {{ item.label }}
+          <span class="truncate">{{ item.label }}</span>
         </span>
         <span
           v-if="overflowCount > 0"
-          class="inline-flex items-center rounded-sm bg-hover px-1.5 py-0.5 text-xs leading-tight font-medium text-muted"
+          class="studio-badge bg-hover font-medium text-muted"
         >
           +{{ overflowCount }}
         </span>
@@ -333,29 +344,13 @@ onBeforeUnmount(() => {
         :aria-selected="selectedSet.has(val)"
         :class="[
           'studio-menu-item',
-          selectedSet.has(val)
-            ? 'bg-hover/65 font-medium text-ink-strong'
-            : idx === activeIndex
-              ? 'bg-hover text-ink-strong'
-              : '',
+          idx === activeIndex ? 'bg-hover text-ink-strong' : '',
         ]"
         @click="toggleOption(val)"
         @mouseenter="activeIndex = idx"
       >
-        <span class="flex min-w-0 flex-1 items-center gap-2">
-          <span
-            aria-hidden="true"
-            :class="[
-              'flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors duration-150 ease-studio',
-              selectedSet.has(val)
-                ? 'border-accent bg-accent-solid text-white'
-                : 'border-line-control bg-input text-transparent',
-            ]"
-          >
-            <UiIcon name="check" :size="11" />
-          </span>
-          <span class="min-w-0 truncate">{{ label }}</span>
-        </span>
+        <span class="min-w-0 flex-1 truncate">{{ label }}</span>
+        <UiIcon v-if="selectedSet.has(val)" name="check" :size="14" class="shrink-0 text-accent" />
       </button>
     </div>
   </div>

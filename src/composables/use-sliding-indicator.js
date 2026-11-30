@@ -16,12 +16,23 @@ export function useSlidingIndicator(containerRef, getActiveEl, deps = () => []) 
   const style = ref({});
 
   let hasMeasured = false;
+  let disposed = false;
   let ro = null;
+  let observedActive = null;
   let frameId = 0;
 
+  function observeActiveEl(active) {
+    if (!ro || observedActive === active) return;
+    if (observedActive) ro.unobserve(observedActive);
+    observedActive = active || null;
+    if (observedActive) ro.observe(observedActive);
+  }
+
   function applyRect(allowAnimate) {
+    if (disposed) return;
     const container = containerRef.value;
     const active = getActiveEl?.();
+    observeActiveEl(active);
     if (!container || !active || !active.offsetWidth || !active.offsetHeight) {
       visible.value = false;
       hasMeasured = false;
@@ -42,47 +53,50 @@ export function useSlidingIndicator(containerRef, getActiveEl, deps = () => []) 
     if (!shouldAnimate) {
       cancelAnimationFrame(frameId);
       frameId = requestAnimationFrame(() => {
-        if (hasMeasured && !prefersReducedMotion()) animate.value = true;
+        if (!disposed && hasMeasured && !prefersReducedMotion()) {
+          animate.value = true;
+        }
       });
     }
   }
 
   async function sync(allowAnimate = true) {
     await nextTick();
-    applyRect(allowAnimate);
+    if (!disposed) applyRect(allowAnimate);
   }
 
   onMounted(() => {
     void sync(false);
     if (typeof ResizeObserver === "function") {
       ro = new ResizeObserver(() => {
-        // Snap on container resize or reveal-from-hidden (0 -> >0)
+        // Snap on container/active resize or reveal-from-hidden (0 -> >0)
         applyRect(false);
       });
       if (containerRef.value) ro.observe(containerRef.value);
     }
     if (typeof document !== "undefined" && document.fonts?.ready) {
-      document.fonts.ready.then(() => applyRect(false));
+      document.fonts.ready.then(() => {
+        if (!disposed) applyRect(false);
+      });
     }
   });
 
-  watch(
-    containerRef,
-    (el, prev) => {
-      if (ro) {
-        if (prev) ro.unobserve(prev);
-        if (el) ro.observe(el);
-      }
-      if (el) void sync(false);
-    },
-  );
+  watch(containerRef, (el, prev) => {
+    if (ro) {
+      if (prev) ro.unobserve(prev);
+      if (el) ro.observe(el);
+    }
+    if (el) void sync(false);
+  });
 
-  watch(deps, () => void sync(true), { deep: true });
+  watch(deps, () => void sync(true));
 
   onBeforeUnmount(() => {
+    disposed = true;
     cancelAnimationFrame(frameId);
     ro?.disconnect();
     ro = null;
+    observedActive = null;
   });
 
   return { style, visible, animate, sync };

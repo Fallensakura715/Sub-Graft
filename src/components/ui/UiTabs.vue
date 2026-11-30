@@ -67,7 +67,9 @@ const indicator = useSlidingIndicator(
         ]"
         @click="emit('update:modelValue', id)"
       >
-        <FormattedLabel :text="label" />
+        <span class="inline-flex items-baseline">
+          <FormattedLabel :text="label" />
+        </span>
       </button>
     </div>
 

@@ -41,8 +41,8 @@ export const sharedSectionSubkeys = {
 
 const iniSections = {
   loon: {
-    dns: ["General", "Host"], rules: ["Rule", "Remote Rule", "Remote Filter"],
-    groups: ["Proxy", "Proxy Group", "Remote Proxy"], mitm: ["MitM", "Rewrite", "Remote Rewrite", "Script", "Remote Script", "Plugin"],
+    dns: ["General", "Host"], rules: ["Rule", "Remote Rule"],
+    groups: ["Proxy", "Proxy Group", "Remote Proxy", "Remote Filter"], mitm: ["MitM", "Rewrite", "Remote Rewrite", "Script", "Remote Script", "Plugin"],
   },
   quantumultx: {
     dns: ["dns"], rules: ["filter_local", "filter_remote"], groups: ["policy", "server_local", "server_remote"],

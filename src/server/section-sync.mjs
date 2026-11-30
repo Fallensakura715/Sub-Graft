@@ -117,7 +117,7 @@ function syncMihomo(section, parsed, c) {
     const prof = parsed.profile || {};
     g.storeSelected = prof["store-selected"] !== false;
     g.storeFakeIp = prof["store-fake-ip"] !== false;
-    g.etagSupport = prof["etag-support"] !== false;
+    g.etagSupport = parsed["etag-support"] !== false;
 
     const sn = parsed.sniffer;
     g.snifferEnable = Boolean(sn?.enable);
@@ -187,6 +187,12 @@ function syncMihomo(section, parsed, c) {
         d.fallbackGeosite = listStr(ff.geosite);
         d.fallbackIpcidr = listStr(ff.ipcidr);
         d.fallbackDomain = listStr(ff.domain);
+      } else {
+        d.fallbackGeoip = true;
+        d.fallbackGeoipCode = "CN";
+        d.fallbackGeosite = "";
+        d.fallbackIpcidr = "";
+        d.fallbackDomain = "";
       }
       if (dns["nameserver-policy"] && typeof dns["nameserver-policy"] === "object") {
         const existing = d.policies || [];
@@ -195,6 +201,8 @@ function syncMihomo(section, parsed, c) {
           domains: dom,
           servers: listStr(srv),
         }));
+      } else {
+        d.policies = [];
       }
     }
     if ("hosts" in parsed) d.hosts = hostsStr(parsed.hosts);
@@ -377,7 +385,7 @@ function syncSingbox(section, parsed, c) {
       g.storeFakeIp = boolVal(cf.store_fakeip, false);
       g.cacheBufferSize = cf.buffer_size != null ? String(cf.buffer_size) : "";
       g.cacheFlushInterval = cf.flush_interval ? String(cf.flush_interval) : "";
-    } else if (parsed.experimental && "cache_file" in parsed.experimental === false) {
+    } else {
       g.cacheEnabled = false;
     }
     g.certStore = parsed.certificate?.store ? String(parsed.certificate.store) : "";
@@ -418,8 +426,8 @@ function syncSingbox(section, parsed, c) {
           path: s.path && s.type !== "hosts" ? String(s.path) : "/dns-query",
           detour: s.detour ? tagAlias(String(s.detour)) : "",
           resolver: typeof s.domain_resolver === "string" ? s.domain_resolver : "",
-          inet4: s.inet4_range ? String(s.inet4_range) : existing?.inet4 || "",
-          inet6: s.inet6_range ? String(s.inet6_range) : existing?.inet6 || "",
+          inet4: s.inet4_range ? String(s.inet4_range) : "",
+          inet6: s.inet6_range ? String(s.inet6_range) : "",
           predefined: s.predefined ? hostsStr(s.predefined) : "",
           hostsPath: s.type === "hosts" && s.path ? String(s.path) : "",
           interfaceName: s.interface ? String(s.interface) : "",
@@ -442,7 +450,9 @@ function syncSingbox(section, parsed, c) {
       ];
       d.rules = dns.rules.map((r, idx) => {
         const matched = keys.filter((k) => r[k] !== undefined);
-        const type = matched.length === 1 ? matched[0] : "custom";
+        const type = matched.length === 2 && matched.includes("rule_set") && matched.includes("clash_mode")
+          ? "rule_set"
+          : matched.length === 1 ? matched[0] : "custom";
         if (type === "custom") {
           return {
             id: prev[idx]?.id || uid(),
@@ -718,13 +728,19 @@ function syncXray(section, parsed, c) {
       const pc = parsed.burstObservatory.pingConfig || {};
       if (pc.destination) g.observatoryProbeUrl = String(pc.destination);
       if (pc.interval) g.observatoryProbeInterval = String(pc.interval);
-      if (pc.sampling !== undefined) g.burstSamplingCount = intVal(pc.sampling, 3);
+      if (pc.samplingCount !== undefined) {
+        g.burstSamplingCount = intVal(pc.samplingCount, 3);
+      } else if (pc.sampling !== undefined) {
+        g.burstSamplingCount = intVal(pc.sampling, 3);
+      }
       if (pc.timeout) g.burstTimeout = String(pc.timeout);
     } else if (parsed.observatory && typeof parsed.observatory === "object") {
       g.observatoryEnabled = true;
       g.observatoryMode = "observatory";
       g.observatorySubjectSelector = listStr(parsed.observatory.subjectSelector);
-      if (parsed.observatory.probeUrl) g.observatoryProbeUrl = String(parsed.observatory.probeUrl);
+      const probeUrl =
+        parsed.observatory.probeURL ?? parsed.observatory.probeUrl;
+      if (probeUrl) g.observatoryProbeUrl = String(probeUrl);
       if (parsed.observatory.probeInterval)
         g.observatoryProbeInterval = String(parsed.observatory.probeInterval);
       g.observatoryConcurrency = boolVal(parsed.observatory.enableConcurrency, false);
@@ -826,7 +842,7 @@ function syncXray(section, parsed, c) {
       used.add(tun);
       i.tunTag = tun.tag || "tun-in";
       i.tunName = tun.settings?.name || "xray0";
-      i.tunMtu = intVal(tun.settings?.MTU, 1500);
+      i.tunMtu = intVal(tun.settings?.mtu ?? tun.settings?.MTU, 1500);
       i.tunGateway = listStr(tun.settings?.gateway);
       i.tunDns = listStr(tun.settings?.dns);
       i.tunAutoOutboundsInterface = tun.settings?.autoOutboundsInterface || "";
@@ -940,7 +956,27 @@ function syncXray(section, parsed, c) {
         }
       }
     }
-    if (Array.isArray(parsed.routing?.balancers)) {
+    if (parsed.routing && typeof parsed.routing === "object") {
+      if (Array.isArray(parsed.routing.balancers)) {
+        const prev = c.balancers || [];
+        c.balancers = parsed.routing.balancers.map((b, idx) => ({
+          id: prev.find((x) => x.tag === b.tag)?.id || uid(),
+          tag: String(b.tag || `balancer-${idx + 1}`),
+          selector: listStr(b.selector),
+          strategy: b.strategy?.type || "random",
+          fallbackTag: b.fallbackTag ? String(b.fallbackTag) : "",
+        }));
+      } else {
+        c.balancers = [];
+      }
+    }
+    return;
+  }
+
+  if (section === "rules" && parsed.routing && typeof parsed.routing === "object") {
+    c.routing ??= {};
+    if (parsed.routing.domainStrategy) c.routing.domainStrategy = String(parsed.routing.domainStrategy);
+    if (Array.isArray(parsed.routing.balancers)) {
       const prev = c.balancers || [];
       c.balancers = parsed.routing.balancers.map((b, idx) => ({
         id: prev.find((x) => x.tag === b.tag)?.id || uid(),
@@ -949,13 +985,9 @@ function syncXray(section, parsed, c) {
         strategy: b.strategy?.type || "random",
         fallbackTag: b.fallbackTag ? String(b.fallbackTag) : "",
       }));
+    } else {
+      c.balancers = [];
     }
-    return;
-  }
-
-  if (section === "rules" && parsed.routing && typeof parsed.routing === "object") {
-    c.routing ??= {};
-    if (parsed.routing.domainStrategy) c.routing.domainStrategy = String(parsed.routing.domainStrategy);
   }
 }
 
@@ -1087,9 +1119,14 @@ function syncIni(client, section, parsed, c) {
       const kv = iniKV(mitmLines);
       m.enabled = kv.has("enable") ? boolVal(kv.get("enable"), true) : true;
       m.h2 = boolVal(kv.get("h2"), false);
-      m.skipCertVerify = boolVal(kv.get("skip-server-cert-verify"), false);
-      if (kv.has("ca-p12")) m.p12 = String(kv.get("ca-p12"));
-      if (kv.has("ca-passphrase")) m.passphrase = String(kv.get("ca-passphrase"));
+      m.skipCertVerify = boolVal(
+        kv.get("skip-server-cert-verify") ?? kv.get("skip_validating_cert"),
+        false,
+      );
+      if (kv.has("ca-p12") || kv.has("p12"))
+        m.p12 = String(kv.get("ca-p12") ?? kv.get("p12") ?? "");
+      if (kv.has("ca-passphrase") || kv.has("passphrase"))
+        m.passphrase = String(kv.get("ca-passphrase") ?? kv.get("passphrase") ?? "");
       if (kv.has("hostname")) {
         m.hostname = String(kv.get("hostname"))
           .split(",")

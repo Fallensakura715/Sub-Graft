@@ -121,7 +121,7 @@ function handleChoice(value) {
       v-if="!options"
       :for="fieldId"
       :class="[
-        'inline-flex flex-wrap items-baseline gap-x-1 text-sm leading-snug font-medium',
+        'inline-flex flex-wrap items-baseline text-sm leading-snug font-medium',
         isInlineControl ? 'shrink-0' : '',
         isInlineControl && isWide ? 'text-ink-strong' : 'text-ink',
       ]"
@@ -131,7 +131,7 @@ function handleChoice(value) {
     <div
       v-else
       :class="[
-        'inline-flex flex-wrap items-baseline gap-x-1 text-sm leading-snug font-medium',
+        'inline-flex flex-wrap items-baseline text-sm leading-snug font-medium',
         isInlineControl ? 'shrink-0' : '',
         (useSegmented && inline) || (isInlineControl && isWide)
           ? 'text-ink-strong'

@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import UiButton from "./UiButton.vue";
 import UiIcon from "./UiIcon.vue";
 
@@ -7,16 +7,28 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   title: { type: String, default: "" },
   wide: { type: Boolean, default: false },
+  tall: { type: Boolean, default: false },
   editor: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(["close", "submit"]);
 
+const hostOpen = inject("studio-modal-open", null);
+const effectiveOpen = computed(() => {
+  const hostVisible =
+    hostOpen && typeof hostOpen === "object" && "value" in hostOpen
+      ? Boolean(hostOpen.value)
+      : hostOpen === null
+        ? true
+        : Boolean(hostOpen);
+  return props.open && hostVisible;
+});
+
 const dialogRef = ref(null);
 const bodyRef = ref(null);
 
 watch(
-  () => props.open,
+  effectiveOpen,
   async (isOpen) => {
     await nextTick();
     const el = dialogRef.value;
@@ -33,6 +45,12 @@ watch(
   },
   { immediate: true },
 );
+
+onBeforeUnmount(() => {
+  if (dialogRef.value?.open) {
+    dialogRef.value.close();
+  }
+});
 
 function onCancel(event) {
   event.preventDefault();
@@ -73,10 +91,11 @@ function onKeydown(event) {
     :class="[
       'studio-modal m-auto flex-col overflow-hidden border border-frame-border bg-modal p-0 text-ink shadow-modal focus:outline-none open:flex',
       editor
-        ? 'h-[min(780px,calc(100dvh-24px))] max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[1080px] rounded-xl max-md:h-[calc(100dvh-12px)] max-md:max-h-[calc(100dvh-12px)] max-md:w-[calc(100%-12px)]'
+        ? 'h-[min(780px,calc(100dvh-24px))] max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[1080px] rounded-xl max-md:h-[calc(100dvh-16px)] max-md:max-h-[calc(100dvh-16px)] max-md:w-[calc(100%-16px)] max-md:max-w-[calc(100vw-16px)]'
         : wide
-          ? 'max-h-[88dvh] w-[calc(100%-40px)] max-w-[min(920px,calc(100vw-40px))] rounded-2xl'
-          : 'max-h-[88dvh] w-[calc(100%-40px)] max-w-[540px] rounded-2xl',
+          ? 'w-[calc(100%-40px)] max-w-[min(920px,calc(100vw-40px))] rounded-2xl max-md:w-[calc(100%-20px)] max-md:max-w-[calc(100vw-20px)] max-md:rounded-xl'
+          : 'w-[calc(100%-40px)] max-w-[540px] rounded-2xl max-md:w-[calc(100%-20px)] max-md:max-w-[calc(100vw-20px)] max-md:rounded-xl',
+      !editor && (tall ? 'min-h-[min(560px,88dvh)] max-h-[min(680px,88dvh)]' : 'max-h-[88dvh]'),
     ]"
     @cancel="onCancel"
     @click="onBackdropClick"
@@ -85,7 +104,7 @@ function onKeydown(event) {
     <header
       :class="[
         'flex flex-none items-center justify-between gap-3 border-b border-line',
-        editor ? 'py-2 pr-2.5 pl-3.5' : 'min-h-13 px-5 py-3',
+        editor ? 'py-2 pr-2.5 pl-3.5' : 'min-h-13 px-5 py-3 max-md:px-4',
       ]"
     >
       <h2 class="min-w-0 truncate text-md font-semibold text-ink-strong">{{ title }}</h2>
@@ -110,7 +129,7 @@ function onKeydown(event) {
         'overscroll-contain',
         editor
           ? 'flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2'
-          : 'max-h-[66dvh] flex-1 space-y-3.5 overflow-y-auto p-5',
+          : ['min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5 max-md:p-4', tall ? '' : 'max-h-[66dvh]'],
       ]"
     >
       <slot />
@@ -120,7 +139,7 @@ function onKeydown(event) {
       v-if="$slots.footer"
       :class="[
         'flex flex-none flex-wrap items-center justify-end gap-2',
-        editor ? 'gap-1.5 p-2' : 'border-t border-line px-5 py-3.5',
+        editor ? 'gap-1.5 p-2' : 'border-t border-line px-5 py-3.5 max-md:px-4',
       ]"
     >
       <slot name="footer" />

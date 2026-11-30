@@ -55,12 +55,15 @@ export function normalizeList(text) {
     })
     .join("\n");
 }
-export function inlineList(text, policy) {
-  return normalizeList(text)
+export function inlineNormalizedList(normalized, policy) {
+  return String(normalized || "")
     .split("\n")
     .filter(Boolean)
     .map((s) => {
       const [type, value, ...flags] = s.split(",");
       return [type, value, policy, ...flags].join(",");
     });
+}
+export function inlineList(text, policy) {
+  return inlineNormalizedList(normalizeList(text), policy);
 }

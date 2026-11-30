@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import { EDITOR_THEMES } from "@/utils/editor-highlight.js";
@@ -19,9 +19,18 @@ const THEME_SWATCHES = {
 
 const store = useStudio();
 const editorRef = ref(null);
+const modalTitle = ref(store.state.modal.title);
 const saving = ref(false);
 const confirmExit = ref(false);
 const editErrors = ref([]);
+let focusTimer = null;
+
+watch(
+  () => store.state.modal.title,
+  (title) => {
+    if (title) modalTitle.value = title;
+  },
+);
 
 const format = computed(() => CLIENTS[store.state.project.client].ext);
 const currentEditorTheme = computed(() => store.prefs.value.editorTheme || "auto");
@@ -41,7 +50,7 @@ const dirty = computed(
 
 function selectTheme(id, close) {
   store.prefs.value.editorTheme = id;
-  store.save({ immediatePersist: true });
+  store.savePrefs();
   close();
 }
 
@@ -49,7 +58,8 @@ function beginEdit() {
   editErrors.value = [];
   store.state.sectionBaseline = store.state.sectionDraft;
   store.state.sectionEditMode = true;
-  setTimeout(() => editorRef.value?.focus(), 0);
+  clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => editorRef.value?.focus(), 0);
 }
 
 async function saveEdit({ closeAfter = false } = {}) {
@@ -145,6 +155,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(focusTimer);
   window.removeEventListener("keydown", onWindowKeydown);
 });
 </script>
@@ -153,7 +164,7 @@ onBeforeUnmount(() => {
   <UiModal
     open
     editor
-    :title="store.state.modal.title"
+    :title="modalTitle"
     @close="requestClose"
   >
     <template #header-actions>

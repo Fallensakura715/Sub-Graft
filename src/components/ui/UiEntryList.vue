@@ -1,28 +1,41 @@
 <script setup>
+import { nextTick } from "vue";
 import { dragSortState } from "@/composables/use-drag-sort.js";
 
 defineProps({
   tag: { type: String, default: "div" },
 });
 
+const entering = new WeakMap();
+let leavePositions;
+
 const prefersReducedMotion = () =>
-  typeof matchMedia === "function" &&
   matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function onBeforeLeave(el) {
+  el.inert = true;
+  el.dataset.listLeaving = "";
   if (prefersReducedMotion()) return;
-  const top = el.offsetTop;
-  const left = el.offsetLeft;
-  const width = el.offsetWidth;
-  const height = el.offsetHeight;
-  el.style.position = "absolute";
-  el.style.top = `${top}px`;
-  el.style.left = `${left}px`;
-  el.style.width = `${width}px`;
-  el.style.height = `${height}px`;
-  el.style.margin = "0";
-  el.style.pointerEvents = "none";
-  el.style.zIndex = "1";
+
+  // Capture the whole list before the first departing row leaves the layout.
+  if (!leavePositions) {
+    leavePositions = new Map([...el.parentElement.children].map((child) => [
+      child,
+      {
+        top: `${child.offsetTop}px`,
+        left: `${child.offsetLeft}px`,
+        width: `${child.offsetWidth}px`,
+        height: `${child.offsetHeight}px`,
+      },
+    ]));
+    void nextTick(() => { leavePositions = undefined; });
+  }
+  Object.assign(el.style, leavePositions.get(el), {
+    position: "absolute",
+    boxSizing: "border-box",
+    margin: "0",
+    pointerEvents: "none",
+  });
 }
 
 function onEnter(el, done) {
@@ -30,52 +43,38 @@ function onEnter(el, done) {
     done();
     return;
   }
-  const anim = el.animate(
-    [
-      { opacity: 0, transform: "translate3d(0, -6px, 0) scale(0.985)" },
-      { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
-    ],
-    { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
-  );
-  anim.onfinish = done;
-  anim.oncancel = done;
+  const animation = el.animate({ opacity: [0, 1] }, {
+    duration: 180,
+    easing: "ease-out",
+  });
+  entering.set(el, animation);
+  animation.onfinish = () => {
+    entering.delete(el);
+    done();
+  };
 }
 
 function onLeave(el, done) {
+  const opacity = getComputedStyle(el).opacity;
+  entering.get(el)?.cancel();
+  entering.delete(el);
   if (prefersReducedMotion()) {
     done();
     return;
   }
-  const isExpanded = el.getBoundingClientRect().height > 72;
-  const keyframes = isExpanded
-    ? [
-        {
-          opacity: 1,
-          clipPath: "inset(0 0 0% 0 round 8px)",
-          transform: "translate3d(0, 0, 0) scale(1)",
-        },
-        {
-          opacity: 0,
-          clipPath: "inset(0 0 100% 0 round 8px)",
-          transform: "translate3d(0, -4px, 0) scale(0.985)",
-        },
-      ]
-    : [
-        { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
-        { opacity: 0, transform: "translate3d(0, -6px, 0) scale(0.97)" },
-      ];
-  const anim = el.animate(keyframes, {
-    duration: 200,
-    easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+  const animation = el.animate({ opacity: [opacity, 0] }, {
+    duration: 140,
+    easing: "ease-out",
   });
-  anim.onfinish = done;
-  anim.oncancel = done;
+  animation.onfinish = done;
+  animation.oncancel = done;
 }
 </script>
 
 <template>
   <TransitionGroup
     :tag="tag"
+    :css="false"
     move-class="studio-list-move"
     class="relative"
     @before-leave="onBeforeLeave"

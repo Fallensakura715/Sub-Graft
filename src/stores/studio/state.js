@@ -53,14 +53,16 @@ export function loadProject() {
   }
 }
 
+export const defaultPreferences = () => ({
+  defaultClient: "mihomo",
+  defaultBackend: LOCAL_BACKEND,
+  theme: "system",
+  backends: [{ id: "local", name: "本地 SubConverter", url: LOCAL_BACKEND }],
+});
+
 export function createStudioState() {
   const initialProject = loadProject();
-  initialProject.preferences ??= {
-    defaultClient: "mihomo",
-    defaultBackend: LOCAL_BACKEND,
-    theme: "system",
-    backends: [{ id: "local", name: "本地 SubConverter", url: LOCAL_BACKEND }],
-  };
+  initialProject.preferences ??= defaultPreferences();
   const savedNav = loadNavState();
   initialProject.client =
     savedNav?.client && CLIENTS[savedNav.client]
@@ -88,7 +90,6 @@ export function createStudioState() {
     appView: initialAppView,
     page: initialPage,
     expandedEntries: new Set(),
-    renamingRuleIds: new Set(),
     workspaceTabs: initialTabs,
     tabVersion: 0,
     addRowPositions: new Map(),
@@ -150,15 +151,8 @@ export function createStudioState() {
   });
 
   const cfg = computed(() => state.project.clients[state.project.client]);
-  const prefs = computed(() => {
-    state.project.preferences ??= {
-      defaultClient: "mihomo",
-      defaultBackend: LOCAL_BACKEND,
-      theme: "system",
-      backends: [{ id: "local", name: "本地 SubConverter", url: LOCAL_BACKEND }],
-    };
-    return state.project.preferences;
-  });
+  const fallbackPrefs = defaultPreferences();
+  const prefs = computed(() => state.project.preferences || fallbackPrefs);
 
   const isBackendDefault = computed(
     () =>

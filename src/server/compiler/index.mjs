@@ -202,7 +202,7 @@ function clearOverriddenComments(comments, client, section) {
 export function compile(
   rawInput,
   client,
-  { mode = "template", resolvedRules = {} } = {},
+  { mode = "template", resolvedRules = {}, remoteSubscriptions = [] } = {},
 ) {
   if (!CLIENTS[client]) throw Error("未知客户端");
   const rawConfig = rawInput;
@@ -211,7 +211,9 @@ export function compile(
     c.nodes = [];
     c.nodeWarnings = [];
   }
-  const report = validate(c, client, mode);
+  const report = validate(c, client, mode, {
+    hasRemoteSubscriptions: remoteSubscriptions.length > 0,
+  });
   if (report.errors.length)
     return { ...report, text: "", extension: CLIENTS[client].ext };
   try {
@@ -221,7 +223,7 @@ export function compile(
     else if (client === "singbox") config = singboxConfig(c, rawConfig, comments);
     else if (client === "xray")
       config = xrayConfig(c, { customRules, rawConfig, comments });
-    else text = iniConfig(c, client, resolvedRules, rawConfig);
+    else text = iniConfig(c, client, resolvedRules, rawConfig, remoteSubscriptions);
 
     if (config) {
       config = mergeFragments(config, c, client);
@@ -285,11 +287,16 @@ export function compile(
           .filter(Boolean);
         if (new Set(tags).size !== tags.length)
           throw sectionError("groups", "Xray 出站标签重复");
-        if (mode === "full" && !(config.outbounds || []).some(isXrayNode))
-          throw sectionError(
-            "convert",
-            "完整配置需要先导入 Xray 节点或添加代理出站。",
-          );
+        if (mode === "full" && !(config.outbounds || []).some(isXrayNode)) {
+          const msg = "当前尚未导入 Xray 节点，已生成不含代理节点的完整配置。";
+          if (!report.warnings.includes(msg)) {
+            report.warnings.push(msg);
+            (report.warningDetails ??= []).push({
+              message: msg,
+              section: "preview",
+            });
+          }
+        }
       }
       if (client === "singbox") {
         if (config.inbounds?.some((i) => i.type === "tun" && "stack" in i))
@@ -339,7 +346,10 @@ export function compile(
         Object.assign(sections, extra);
         text =
           Object.entries(sections)
-            .map(([name, values]) => "[" + name + "]\n" + values.join("\n"))
+            .map(
+              ([name, values]) =>
+                (name ? "[" + name + "]\n" : "") + values.join("\n"),
+            )
             .join("\n\n") + "\n";
       }
     }

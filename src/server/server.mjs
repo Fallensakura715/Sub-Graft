@@ -20,7 +20,7 @@ import { listRepository } from './repositories.mjs';
 import { REPOS, CLIENTS, SUBSCRIPTION_ALL_ID, activeClientConfig } from '../shared/model.js';
 import { createPreset, userDefaultSummary } from './presets.mjs';
 import { isObjectConfig } from '../shared/config-schema.js';
-import { clashToXray } from './xray.mjs';
+import { clashToXray, isXrayNode } from './xray.mjs';
 import { syncSectionToConfig } from './section-sync.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -82,13 +82,15 @@ function validRaw(url, iosNative = false) {
 }
 
 async function body(req) {
-  let text = '', length = 0;
+  const chunks = [];
+  let length = 0;
   for await (const chunk of req) {
-    length += chunk.length;
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    length += buf.length;
     if (length > MAX) throw Error('请求超过 12 MB');
-    text += chunk;
+    chunks.push(buf);
   }
-  return JSON.parse(text || '{}');
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
 }
 
 function json(res, status, value) {
@@ -121,7 +123,11 @@ async function compileRequest(data) {
       }),
     );
   }
-  const result = compile(data.config, data.client, { mode: data.mode || 'template', resolvedRules });
+  const mode = data.mode || 'template';
+  const remoteSubscriptions = mode === 'full' && CLIENTS[data.client]?.remoteSubscriptions
+    ? subscriptionSources(data)
+    : [];
+  const result = compile(data.config, data.client, { mode, resolvedRules, remoteSubscriptions });
   if (data.configText !== undefined) {
     const checked = validateConfigText(data.client, String(data.configText));
     result.errors = [...result.errors, ...checked.errors];
@@ -272,6 +278,20 @@ function validateConversion(data) {
   if (!data.config || typeof data.config !== 'object') throw Error('缺少客户端配置');
 }
 
+function subscriptionSources(data) {
+  const list = Array.isArray(data.sources) && data.sources.length
+    ? data.sources
+    : (Array.isArray(data.urls) ? data.urls : []).map((url) => ({ url }));
+  return list.map((source) => {
+    if (!source?.url) throw Error('订阅来源缺少地址');
+    const address = new URL(source.url);
+    if (!['http:', 'https:'].includes(address.protocol)) {
+      throw Error('订阅地址必须是 HTTP(S)');
+    }
+    return { id: source.id, url: address.href.replaceAll(',', '%2C') };
+  });
+}
+
 async function conversionPreview(data) {
   validateConversion(data);
   if (data.backendDefault && data.client !== 'xray') {
@@ -287,12 +307,12 @@ async function conversionPreview(data) {
     return { text: await fetchText(url), extension: CLIENTS[data.client].ext, errors: [] };
   }
   const config = structuredClone(data.config);
-  if (data.urls.length) {
+  if (data.urls.length && !CLIENTS[data.client].remoteSubscriptions) {
     const result = await convert(data);
     config.nodes = result.nodes;
     config.nodeWarnings = result.warnings;
   }
-  return compileRequest({ client: data.client, config, mode: 'full' });
+  return compileRequest({ client: data.client, config, mode: 'full', urls: data.urls, sources: data.sources });
 }
 
 function validToken(value) {
@@ -502,6 +522,9 @@ export function createServer({
             if (!data.urls.length && !data.config.nodes?.length && data.client === 'xray') {
               const result = await compileRequest({ client: data.client, config: data.config, mode: 'full' });
               if (result.errors.length) throw Error(result.errors.join('；'));
+              if (!(result.config?.outbounds || []).some(isXrayNode)) {
+                throw Error('请先添加订阅或导入节点');
+              }
             }
             const token = validToken(data.token) ? data.token : randomBytes(24).toString('base64url');
             const base = publicBase(data.baseUrl, host, scheme);
@@ -541,6 +564,9 @@ export function createServer({
           }
           if (url.pathname === '/api/backend-check') {
             const backend = new URL(data.backend);
+            if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password) {
+              throw Error('后端地址必须是 HTTP(S)');
+            }
             backend.pathname = backend.pathname.replace(/\/$/, '') + '/version';
             return json(res, 200, { version: (await fetchText(backend)).slice(0, 300) });
           }
@@ -588,8 +614,10 @@ export function createServer({
         '.jpeg': 'image/jpeg',
       };
       const content = await readFile(file);
+      const isHashedAsset = url.pathname.startsWith('/assets/');
       res.writeHead(200, {
         'Content-Type': types[path.extname(file)] || 'application/octet-stream',
+        ...(isHashedAsset ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : {}),
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy':
           "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",

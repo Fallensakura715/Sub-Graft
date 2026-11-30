@@ -29,6 +29,8 @@ const baseline = ref("");
 const text = ref("");
 const busy = ref(false);
 const confirmExit = ref(false);
+let focusTimer = null;
+let unmounted = false;
 
 const format = computed(() => CLIENTS[store.state.project.client].ext);
 const currentEditorTheme = computed(() => store.prefs.value.editorTheme || "auto");
@@ -47,7 +49,7 @@ const modalTitle = computed(() => {
 
 function selectTheme(id, close) {
   store.prefs.value.editorTheme = id;
-  store.save({ immediatePersist: true });
+  store.savePrefs();
   close();
 }
 
@@ -64,40 +66,11 @@ async function save({ closeAfter = false } = {}) {
   }
   busy.value = true;
   try {
-    if (closeAfter) {
-      await store.saveNodesFromEditor(text.value, props.index);
-      baseline.value = text.value;
-      confirmExit.value = false;
-    } else {
-      const d = await store.api("/api/parse-nodes", {
-        client: store.state.project.client,
-        text: text.value,
-      });
-      if (props.index === undefined || props.index === null) {
-        store.cfg.value.nodes = d.nodes;
-        if (!store.state.project.subscriptions.some((s) => s.url)) {
-          store.cfg.value.backendDefault = false;
-          store.cfg.value.templateId ||= "custom";
-          if (store.cfg.value.templateId === "custom") {
-            store.cfg.value.templateName = "自定义配置";
-          }
-        }
-        store.cfg.value.nodeWarnings = d.warnings;
-      } else {
-        const s = store.state.project.subscriptions[props.index];
-        if (s) {
-          (s.nodesByClient ??= {})[store.state.project.client] = d.nodes;
-          (s.nodeCounts ??= {})[store.state.project.client] = d.nodes.length;
-        }
-        store.cfg.value.nodes = store.state.project.subscriptions.flatMap(
-          (item) => item.nodesByClient?.[store.state.project.client] || [],
-        );
-      }
-      baseline.value = text.value;
-      confirmExit.value = false;
-      store.save({ immediatePersist: true });
-      store.toast(`已保存 ${d.nodes.length} 个节点。`);
-    }
+    await store.saveNodesFromEditor(text.value, props.index, {
+      closeModal: closeAfter,
+    });
+    baseline.value = text.value;
+    confirmExit.value = false;
   } catch (err) {
     confirmExit.value = false;
     store.toast(err.message);
@@ -157,13 +130,16 @@ onMounted(async () => {
             store.state.project.client
           ] || [];
     const initial = await store.nodesText(nodes);
+    if (unmounted) return;
     text.value = initial;
     baseline.value = initial;
   }
-  setTimeout(() => editorRef.value?.focus(), 0);
+  focusTimer = setTimeout(() => editorRef.value?.focus(), 0);
 });
 
 onBeforeUnmount(() => {
+  unmounted = true;
+  clearTimeout(focusTimer);
   window.removeEventListener("keydown", onWindowKeydown);
 });
 </script>

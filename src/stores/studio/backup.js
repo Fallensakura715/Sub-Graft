@@ -1,5 +1,6 @@
 import { stripSecrets, validateProject } from "../../shared/model.js";
 import { decryptBackup, download, encryptedBackup } from "../../utils/backup.js";
+import { defaultPreferences } from "./state.js";
 
 export function createBackupController({
   state,
@@ -35,7 +36,9 @@ export function createBackupController({
       openModal("encrypted-import", "解密项目备份");
       return;
     }
-    state.project = validateProject(imported);
+    const validated = validateProject(imported);
+    validated.preferences ??= defaultPreferences();
+    state.project = validated;
     state.appView = "convert";
     state.page = "general";
     state.compileResult = null;
@@ -45,7 +48,9 @@ export function createBackupController({
 
   async function confirmEncryptedImport(password) {
     const data = await decryptBackup(state.pendingImport, password);
-    state.project = validateProject(data);
+    const validated = validateProject(data);
+    validated.preferences ??= defaultPreferences();
+    state.project = validated;
     state.pendingImport = null;
     closeModal();
     state.appView = "convert";

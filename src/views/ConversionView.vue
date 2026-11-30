@@ -1,8 +1,9 @@
 <script setup>
-import { computed, ref, useId } from "vue";
+import { computed, onActivated, ref, useId } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS, clone, templatesFor } from "@/shared/model.js";
 import { sourceDates, sourceStats } from "@/utils/conversion.js";
+import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
@@ -11,14 +12,31 @@ import ClientLogo from "@/components/ui/ClientLogo.vue";
 
 defineOptions({ name: "ConversionView" });
 
+const CLIENT_ENTRIES = Object.entries(CLIENTS);
+
 const store = useStudio();
 const previewBusy = ref(false);
-const importBtnRef = ref(null);
 const linkInputId = useId();
-let importPrevWidth = 0;
+const clientGridRef = ref(null);
+const clientBtnRefs = new Map();
+
+function setClientBtnRef(id, el) {
+  if (el) clientBtnRefs.set(id, el);
+  else clientBtnRefs.delete(id);
+}
 
 const sources = computed(() => store.state.project.subscriptions);
 const client = computed(() => store.state.project.client);
+
+const clientIndicator = useSlidingIndicator(
+  clientGridRef,
+  () => clientBtnRefs.get(client.value) || null,
+  () => [client.value],
+);
+
+onActivated(() => {
+  void clientIndicator.sync(false);
+});
 
 const sourceCards = computed(() =>
   sources.value.map((s, index) => {
@@ -68,39 +86,17 @@ const linkReady = computed(
   () => Boolean(store.conversionUrl.value) && !store.state.linkPending,
 );
 
-const canPreview = computed(() => hasValidUrl.value || store.hasNodes.value);
+const canPreview = computed(
+  () => hasValidUrl.value || store.hasNodes.value || !store.isBackendDefault.value,
+);
 
 const linkPlaceholder = computed(() => {
   if (store.state.linkError) return store.state.linkError;
   if (store.state.linkPending) return "正在生成订阅链接…";
-  return canPreview.value ? "" : "添加订阅链接或导入节点后，链接会显示在这里";
+  return hasValidUrl.value || store.hasNodes.value
+    ? ""
+    : "添加订阅链接或导入节点后，链接会显示在这里";
 });
-
-function onImportBeforeLeave() {
-  const btn = importBtnRef.value?.$el || importBtnRef.value;
-  if (!btn) return;
-  importPrevWidth = btn.getBoundingClientRect().width;
-  btn.style.width = `${importPrevWidth}px`;
-}
-
-function onImportEnter() {
-  const btn = importBtnRef.value?.$el || importBtnRef.value;
-  if (!btn || !importPrevWidth) return;
-  btn.style.width = "auto";
-  const nextWidth = btn.getBoundingClientRect().width;
-  btn.style.width = `${importPrevWidth}px`;
-  void btn.offsetWidth;
-  btn.style.transition = "width 200ms cubic-bezier(0.22, 1, 0.36, 1)";
-  btn.style.width = `${nextWidth}px`;
-}
-
-function onImportAfterEnter() {
-  const btn = importBtnRef.value?.$el || importBtnRef.value;
-  if (!btn) return;
-  btn.style.width = "";
-  btn.style.transition = "";
-  importPrevWidth = 0;
-}
 
 async function refresh(index) {
   try {
@@ -161,15 +157,25 @@ function openQr() {
 
 async function openPreview() {
   previewBusy.value = true;
+  const requestedClient = client.value;
   try {
+    const validSources = sources.value.filter((s) => s.url);
     const d = await store.api("/api/conversion-preview", {
-      client: client.value,
+      client: requestedClient,
       backend: store.state.project.backend,
-      urls: sources.value.map((s) => s.url).filter(Boolean),
+      urls: validSources.map((s) => s.url),
+      ...(validSources.length
+        ? { sources: validSources.map((s) => ({ id: s.id, url: s.url })) }
+        : {}),
       config: clone(store.cfg.value),
       backendDefault: store.isBackendDefault.value,
     });
-    if (d.errors?.length) throw Error(d.errors.join("；"));
+    if (client.value !== requestedClient || store.state.appView !== "convert") return;
+    if (d.errors?.length) {
+      store.state.compileResult = { ...d, client: requestedClient };
+      store.navigate("config", "general");
+      return;
+    }
     store.openModal(
       "conversion-preview",
       `${CLIENTS[client.value].name} · 配置预览`,
@@ -193,76 +199,81 @@ async function doImport() {
 
 <template>
   <div
-    class="flex h-full flex-col gap-3 px-7 pt-5 pb-6 max-[1050px]:px-6 max-md:px-3.5 max-md:pt-3.5 max-md:pb-5"
+    class="flex flex-col gap-3 px-7 pt-5 pb-6 max-[1050px]:px-6 md:h-full max-md:min-h-full max-md:flex-none max-md:px-3.5 max-md:pt-1.5 max-md:pb-3"
   >
     <h1 class="sr-only">订阅转换</h1>
 
     <!-- Subscription sources -->
     <section
       aria-labelledby="source-heading"
-      class="flex min-h-0 flex-1 flex-col"
+      class="flex min-h-0 flex-1 flex-col max-md:min-h-auto"
     >
-      <div class="mb-2 flex min-h-8 items-center justify-between gap-2.5">
+      <div class="relative mb-2 flex min-h-8 items-center justify-between gap-2.5">
         <h2
           id="source-heading"
           class="flex items-center gap-2 text-md font-semibold text-ink-strong"
         >
           <span>订阅源</span>
-          <span
-            class="min-w-5 rounded-sm bg-segment-track px-1.5 py-0.5 text-center text-xs font-medium text-muted tabular-nums"
-          >
+          <span class="studio-badge min-w-5 bg-segment-track text-muted">
             {{ sources.length }}
           </span>
         </h2>
 
-        <div v-if="sources.length" class="flex items-center gap-2">
-          <UiButton
-            variant="ghost"
-            size="sm"
-            :disabled="store.state.refreshingAll"
-            @click="refresh(undefined)"
-          >
-            <UiIcon
-              name="refresh"
-              :size="15"
-              :class="store.state.refreshingAll ? 'animate-spin' : ''"
-            />
-            <span>全部更新</span>
-          </UiButton>
-          <UiButton
-            variant="soft-primary"
-            size="sm"
-            @click="store.openModal('source', '添加订阅', { index: -1 })"
-          >
-            <UiIcon name="plus" :size="15" />
-            <span>添加订阅</span>
-          </UiButton>
-        </div>
+        <Transition name="studio-fade">
+          <div v-if="sources.length" class="absolute right-0 flex items-center gap-2">
+            <UiButton
+              variant="ghost"
+              size="sm"
+              :disabled="store.state.refreshingAll"
+              @click="refresh(undefined)"
+            >
+              <UiIcon
+                name="refresh"
+                :size="15"
+                :class="store.state.refreshingAll ? 'animate-spin' : ''"
+              />
+              <span>全部更新</span>
+            </UiButton>
+            <UiButton
+              variant="soft-primary"
+              size="sm"
+              class="shadow-card"
+              @click="store.openModal('source', '添加订阅', { index: -1 })"
+            >
+              <UiIcon name="plus" :size="15" />
+              <span>添加订阅</span>
+            </UiButton>
+          </div>
+        </Transition>
       </div>
 
-      <Transition name="studio-fade" mode="out-in">
-        <UiEntryList
-          v-if="sourceCards.length"
-          key="source-grid"
-          data-drag-scroll
-          class="-mx-1 grid min-h-30 flex-1 content-start gap-2.5 overflow-x-hidden overflow-y-auto overscroll-contain px-1 py-0.5 [grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))]"
-        >
+      <UiEntryList
+        data-drag-scroll
+        class="-mx-1 grid min-h-32 flex-1 gap-2.5 px-1 py-1 md:overflow-x-hidden md:overflow-y-auto md:overscroll-contain [grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))]"
+        :class="sourceCards.length ? 'content-start' : ''"
+      >
           <article
             v-for="{ source: s, index: i, stats } in sourceCards"
             :key="s.id"
-            data-sort-zone="subscriptions"
-            :data-sort-index="i"
-            data-drag-grid="true"
-            data-drag-single="true"
-            class="grid min-w-0 cursor-grab touch-pan-y select-none gap-1 rounded-lg border border-line/70 bg-surface px-2.5 pt-2 pb-2.5 shadow-card transition-[border-color,box-shadow] duration-150 ease-studio hover:border-line-control hover:shadow-elevated active:cursor-grabbing dark:border-white/[0.06]"
+            :data-sort-zone="sourceCards.length > 1 ? 'subscriptions' : undefined"
+            :data-sort-index="sourceCards.length > 1 ? i : undefined"
+            :data-drag-grid="sourceCards.length > 1 ? 'true' : undefined"
+            class="grid min-w-0 touch-pan-y select-none gap-1 rounded-lg border border-line/70 bg-surface px-2.5 pt-2 pb-2.5 shadow-card transition-[border-color,box-shadow] duration-150 ease-studio hover:border-line-control hover:shadow-elevated dark:border-white/[0.06]"
+            :class="sourceCards.length > 1 ? 'cursor-grab active:cursor-grabbing' : ''"
           >
             <div class="flex items-center justify-between gap-1.5">
-              <h3
-                :title="s.name"
-                class="min-w-0 truncate text-base font-semibold text-ink-strong"
+              <div
+                :data-touch-drag-handle="sourceCards.length > 1 ? '' : undefined"
+                class="flex min-w-0 flex-1 items-center self-stretch"
+                :class="sourceCards.length > 1 ? 'touch-none' : ''"
               >
-                {{ s.name }}
-              </h3>
+                <h3
+                  :title="s.name"
+                  class="min-w-0 truncate text-base/5 font-semibold text-ink-strong"
+                >
+                  {{ s.name }}
+                </h3>
+              </div>
               <div class="flex flex-none items-center gap-0.5" data-no-drag>
                 <button
                   type="button"
@@ -382,9 +393,9 @@ async function doImport() {
                   {{ stats.traffic }}
                 </strong>
                 <div class="mt-0.5 overflow-hidden">
-                  <Transition name="studio-swap" mode="out-in">
+                  <Transition name="studio-subtle-fade" mode="out-in">
                     <small
-                      :key="`${client}:${stats.nodeCount ?? 'pending'}`"
+                      :key="stats.nodeCount ?? 'pending'"
                       class="block text-xs text-muted"
                     >
                       {{
@@ -407,34 +418,30 @@ async function doImport() {
               </span>
             </div>
           </article>
-        </UiEntryList>
-
-        <!-- Empty well -->
+        <!-- Empty state -->
         <div
-          v-else
+          v-if="!sourceCards.length"
           key="source-empty"
-          class="studio-empty grid min-h-28 flex-1 place-items-center py-5"
+          class="col-span-full flex min-h-32 items-center justify-center py-6"
         >
-          <div class="flex flex-col items-center gap-2.5 text-center">
-            <p class="text-sm text-muted">添加订阅链接，自动获取节点与流量信息</p>
-            <UiButton
-              variant="primary"
-              class="px-4 font-semibold"
-              @click="store.openModal('source', '添加订阅', { index: -1 })"
-            >
-              <UiIcon name="plus" :size="16" />
-              <span>添加订阅</span>
-            </UiButton>
-          </div>
+          <UiButton
+            variant="primary"
+            size="lg"
+            class="rounded-xl px-6 text-base leading-none font-semibold"
+            @click="store.openModal('source', '添加订阅', { index: -1 })"
+          >
+            <UiIcon name="plus" :size="18" />
+            <span>添加订阅</span>
+          </UiButton>
         </div>
-      </Transition>
+      </UiEntryList>
 
       <!-- Minimal borderless node status & actions row (original lightweight rhythm) -->
       <div class="flex items-center gap-4 pt-2 text-xs text-muted">
         <span class="min-w-0 flex-1 overflow-hidden tabular-nums">
-          <Transition name="studio-swap" mode="out-in">
+          <Transition name="studio-subtle-fade" mode="out-in">
             <span
-              :key="`${client}:${store.cfg.value.nodes.length}`"
+              :key="store.cfg.value.nodes.length"
               class="inline-block"
             >
               {{ store.cfg.value.nodes.length }} 个可用节点
@@ -467,32 +474,47 @@ async function doImport() {
           <h2 class="text-md font-semibold text-ink-strong">目标客户端</h2>
         </div>
         <div
+          ref="clientGridRef"
           role="group"
           aria-label="目标客户端"
-          class="grid grid-cols-6 gap-2 max-[1050px]:grid-cols-3 max-md:grid-cols-2"
+          class="relative isolate grid grid-cols-6 gap-2 max-[1050px]:grid-cols-3 max-md:grid-cols-3 max-[420px]:grid-cols-2"
         >
+          <span
+            aria-hidden="true"
+            :style="clientIndicator.style.value"
+            :class="[
+              'pointer-events-none absolute top-0 left-0 z-10 rounded-lg border border-accent-border bg-accent-soft/90 shadow-xs dark:bg-accent-soft/85',
+              clientIndicator.visible.value ? 'opacity-100' : 'opacity-0',
+              clientIndicator.animate.value
+                ? 'transition-[transform,width,height,opacity] duration-220 ease-studio'
+                : '',
+            ]"
+          />
           <button
-            v-for="([id, option]) in Object.entries(CLIENTS)"
+            v-for="([id, option]) in CLIENT_ENTRIES"
             :key="id"
+            :ref="(el) => setClientBtnRef(id, el)"
             type="button"
             :aria-pressed="client === id"
             :class="[
-              'relative inline-flex h-13 min-w-0 items-center justify-start gap-2.5 rounded-lg border px-3 py-2 text-left text-sm shadow-card transition-[background-color,border-color,color,transform] duration-150 ease-studio active:scale-[0.985]',
+              'relative inline-flex h-13 min-w-0 items-center justify-start rounded-lg border px-3 py-2 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 ease-studio active:scale-[0.985] max-[420px]:h-12 max-[420px]:px-2.5',
               client === id
-                ? 'border-accent/55 bg-accent-soft font-semibold text-accent dark:text-[#a6c8ff]'
-                : 'border-line/70 bg-surface font-medium text-ink hover:border-line-control hover:bg-hover/40 dark:border-white/[0.06]',
+                ? 'border-transparent bg-transparent font-semibold text-accent dark:text-[#a6c8ff]'
+                : 'border-line/70 bg-surface font-medium text-ink shadow-card hover:border-line-control hover:bg-hover/40 dark:border-white/[0.06]',
             ]"
             @click="store.switchClient(id)"
           >
-            <ClientLogo
-              :client="id"
-              size="lg"
-              :class="[
-                'transition-transform duration-200 ease-studio',
-                client === id ? 'scale-105' : '',
-              ]"
-            />
-            <span class="truncate">{{ option.name }}</span>
+            <span class="relative z-20 flex min-w-0 items-center gap-2.5 max-[420px]:gap-2">
+              <ClientLogo
+                :client="id"
+                size="lg"
+                :class="[
+                  'transition-transform duration-200 ease-studio',
+                  client === id ? 'scale-105' : '',
+                ]"
+              />
+              <span class="truncate">{{ option.name }}</span>
+            </span>
           </button>
         </div>
       </section>
@@ -585,7 +607,7 @@ async function doImport() {
             class="h-5 w-px flex-none bg-line max-md:hidden"
           />
 
-          <!-- Template selector with animated label swap on client switch -->
+          <!-- Template selector -->
           <UiDropdown :min-width="210" class="min-w-0 flex-1">
             <template #trigger="{ toggle, open }">
               <button
@@ -599,9 +621,9 @@ async function doImport() {
                 <UiIcon name="layers" :size="15" class="flex-none text-muted" />
                 <span class="flex-none text-xs font-medium text-muted">模板</span>
                 <span class="relative min-w-0 flex-1 overflow-hidden">
-                  <Transition name="studio-swap" mode="out-in">
+                  <Transition name="studio-subtle-fade" mode="out-in">
                     <strong
-                      :key="`${client}:${templateName}`"
+                      :key="templateName"
                       :title="templateName"
                       class="block truncate text-sm font-semibold text-ink-strong"
                     >
@@ -734,8 +756,8 @@ async function doImport() {
       </section>
 
       <!-- Generated Subscription Link -->
-      <section class="studio-generated mt-2 flex-none px-5 pt-4 pb-5">
-        <div class="mb-3 flex items-center justify-between gap-2">
+      <section class="studio-generated mt-2 flex-none px-5 pt-4 pb-5 max-md:mt-1 max-md:px-3.5 max-md:pt-3.5 max-md:pb-4">
+        <div class="mb-3 flex items-center justify-between gap-2 max-md:mb-2.5">
           <h2 class="flex items-center gap-1.5 text-base font-semibold text-ink-strong">
             <UiIcon name="link" :size="15" class="text-accent" />
             <span>生成的订阅链接</span>
@@ -786,22 +808,15 @@ async function doImport() {
               <UiIcon name="eye" :size="15" />
             </UiButton>
             <UiButton
-              ref="importBtnRef"
               variant="primary"
               size="lg"
               :disabled="!linkReady"
-              class="overflow-hidden max-md:ml-auto"
+              class="max-md:ml-auto max-[420px]:flex-1"
               @click="doImport"
             >
-              <Transition
-                name="studio-swap"
-                mode="out-in"
-                @before-leave="onImportBeforeLeave"
-                @enter="onImportEnter"
-                @after-enter="onImportAfterEnter"
-              >
+              <Transition name="studio-subtle-fade" mode="out-in">
                 <span
-                  :key="client"
+                  :key="client === 'xray' ? 'download' : 'import'"
                   class="inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <template v-if="client === 'xray'">

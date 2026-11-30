@@ -22,6 +22,23 @@ const PreviewView = defineAsyncComponent(() => import("@/views/config/PreviewVie
 
 const store = provideStudio();
 const mainRef = ref(null);
+const mobileNavHidden = ref(false);
+let scrollAnchor = 0;
+
+function updateMobileNavigation(event) {
+  if (!matchMedia("(width < 48rem)").matches) return;
+  const top = Math.max(0, event.currentTarget.scrollTop);
+  if (top <= 12) {
+    mobileNavHidden.value = false;
+    scrollAnchor = top;
+  } else if (top > scrollAnchor + 12) {
+    mobileNavHidden.value = true;
+    scrollAnchor = top;
+  } else if (top < scrollAnchor - 12) {
+    mobileNavHidden.value = false;
+    scrollAnchor = top;
+  }
+}
 
 useDragSort((zone, from, to, meta) => {
   if (meta?.type === "add-row") {
@@ -60,15 +77,16 @@ const configRouteKey = computed(
   () => `${store.state.page}:${store.state.project.client}`,
 );
 
+function resetMainScroll() {
+  mobileNavHidden.value = false;
+  scrollAnchor = 0;
+  if (mainRef.value) mainRef.value.scrollTop = 0;
+}
+
 watch(
-  () => [
-    store.state.appView,
-    store.state.page,
-    store.state.project.client,
-    store.state.tabVersion,
-  ],
+  () => store.state.tabVersion,
   () => {
-    if (mainRef.value) mainRef.value.scrollTop = 0;
+    resetMainScroll();
   },
 );
 
@@ -108,56 +126,72 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="mx-auto flex h-dvh min-h-0 w-[min(960px,calc(100vw-56px))] flex-col justify-center gap-2.5 max-[1050px]:w-[calc(100vw-32px)] max-md:w-[calc(100%-16px)] max-md:justify-start max-md:gap-2 max-md:pt-[calc(8px+env(safe-area-inset-top))] max-md:pb-[calc(66px+env(safe-area-inset-bottom))]"
+    :data-mobile-nav-hidden="mobileNavHidden"
+    class="mx-auto flex h-dvh min-h-0 w-[min(960px,calc(100vw-56px))] flex-col justify-center gap-2.5 max-[1050px]:w-[calc(100vw-32px)] max-md:w-full max-md:justify-start max-md:gap-0 max-md:p-0"
   >
     <AppTopbar />
 
     <div
-      class="isolate flex min-h-0 w-full flex-col overflow-hidden rounded-[var(--radius-frame)] border border-frame-border bg-window shadow-frame md:h-[min(660px,calc(100dvh-132px))] max-md:h-0 max-md:flex-1 max-md:rounded-2xl"
+      class="isolate flex min-h-0 w-full flex-col overflow-hidden rounded-[var(--radius-frame)] border border-frame-border bg-window shadow-frame md:h-[min(660px,calc(100dvh-132px))] max-md:h-full max-md:flex-1 max-md:rounded-none max-md:border-0 max-md:shadow-none"
     >
       <div class="flex h-0 min-h-0 flex-1 flex-col overflow-hidden bg-window md:flex-row">
-        <AppSidebar v-if="store.state.appView === 'config'" />
+        <Transition name="studio-sidebar">
+          <AppSidebar v-if="store.state.appView === 'config'" />
+        </Transition>
 
         <main
           ref="mainRef"
           id="main-content"
+          @scroll.passive="updateMobileNavigation"
           :class="[
-            'min-h-0 min-w-0 flex-1 overscroll-contain',
+            'min-h-0 min-w-0 flex-1 overscroll-contain [overflow-anchor:none]',
             isPreviewPage
-              ? 'flex flex-col overflow-hidden px-6 pt-5 pb-3 max-md:p-3.5'
+              ? 'flex flex-col overflow-hidden px-6 pt-5 pb-3 max-md:px-3.5 max-md:pt-[calc(113px+env(safe-area-inset-top))] max-md:pb-[calc(76px+env(safe-area-inset-bottom))]'
               : store.state.appView === 'convert'
-                ? 'flex flex-col overflow-y-auto md:overflow-hidden'
+                ? 'flex flex-col overflow-y-auto md:overflow-hidden max-md:pt-[calc(52px+env(safe-area-inset-top))] max-md:pb-[calc(82px+env(safe-area-inset-bottom))]'
                 : store.state.appView === 'settings'
-                  ? 'overflow-y-auto px-8 py-6 max-[1050px]:px-6 max-md:px-3.5 max-md:pt-3.5 max-md:pb-5'
-                  : 'overflow-y-auto px-6 py-5 max-md:p-3.5',
+                  ? 'overflow-y-auto px-8 pt-6 pb-14 max-[1050px]:px-6 max-md:px-3.5 max-md:pt-[calc(58px+env(safe-area-inset-top))] max-md:pb-[calc(86px+env(safe-area-inset-bottom))]'
+                  : 'overflow-y-auto px-6 pt-5 pb-14 max-md:px-3.5 max-md:pt-[calc(113px+env(safe-area-inset-top))] max-md:pb-[calc(86px+env(safe-area-inset-bottom))]',
           ]"
         >
-          <!-- Keep ConversionView alive for zero-jank switching -->
-          <KeepAlive>
-            <ConversionView
-              v-if="store.state.appView === 'convert'"
-              class="animate-studio-view flex min-h-0 flex-1 flex-col"
-            />
-          </KeepAlive>
-
-          <div
-            v-if="store.state.appView === 'settings'"
-            class="animate-studio-view"
+          <Transition
+            name="studio-page"
+            mode="out-in"
+            @after-leave="resetMainScroll"
           >
-            <SettingsView />
-          </div>
-
-          <div
-            v-else-if="store.state.appView === 'config'"
-            :key="configRouteKey"
-            :class="[
-              'animate-studio-view',
-              isPreviewPage ? 'flex min-h-0 flex-1 flex-col' : '',
-            ]"
-          >
-            <ValidationBanner />
-            <component :is="activeConfigView" />
-          </div>
+            <KeepAlive include="ConversionView">
+              <ConversionView
+                v-if="store.state.appView === 'convert'"
+                key="convert"
+                class="flex min-h-0 flex-1 flex-col"
+              />
+              <div
+                v-else-if="store.state.appView === 'settings'"
+                key="settings"
+              >
+                <SettingsView />
+              </div>
+              <div
+                v-else-if="store.state.appView === 'config'"
+                key="config"
+                :class="isPreviewPage ? 'flex min-h-0 flex-1 flex-col' : ''"
+              >
+                <ValidationBanner />
+                <Transition
+                  name="studio-section"
+                  mode="out-in"
+                  @after-leave="resetMainScroll"
+                >
+                  <div
+                    :key="configRouteKey"
+                    :class="isPreviewPage ? 'flex min-h-0 flex-1 flex-col' : ''"
+                  >
+                    <component :is="activeConfigView" />
+                  </div>
+                </Transition>
+              </div>
+            </KeepAlive>
+          </Transition>
         </main>
       </div>
     </div>
@@ -173,6 +207,7 @@ onBeforeUnmount(() => {
       :visible="store.state.toast.visible"
       :message="store.state.toast.message"
       :actions="store.state.toast.actions"
+      @dismiss="store.dismissToast()"
     />
   </div>
 </template>

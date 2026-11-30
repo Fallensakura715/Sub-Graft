@@ -1,6 +1,7 @@
 <script setup>
-import { computed } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useStudio } from "@/stores";
+import { revealExpanded } from "@/utils/scroll.js";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps({
@@ -17,96 +18,43 @@ const props = defineProps({
 });
 
 const store = useStudio();
+const cardRef = ref(null);
 const stateKey = computed(() => store.entryKey(props.kind, props.itemId));
 const open = computed(() => store.isExpanded(stateKey.value));
 
-const prefersReducedMotion = () =>
-  typeof matchMedia === "function" &&
-  matchMedia("(prefers-reduced-motion: reduce)").matches;
+const bodyRef = ref(null);
+const renderBody = ref(open.value);
+let userExpanding = false;
 
 function toggle() {
-  store.setExpanded(stateKey.value, !open.value);
+  const nextOpen = !open.value;
+  userExpanding = nextOpen;
+  store.setExpanded(stateKey.value, nextOpen);
 }
 
-function onEnter(el, done) {
-  if (prefersReducedMotion()) {
-    done();
-    return;
-  }
-  const cs = getComputedStyle(el);
-  const targetHeight = el.getBoundingClientRect().height;
-  if (targetHeight < 1) {
-    done();
-    return;
-  }
-  const anim = el.animate(
-    [
-      {
-        height: "0px",
-        paddingTop: "0px",
-        paddingBottom: "0px",
-        borderTopWidth: "0px",
-        opacity: 0,
-        overflow: "hidden",
-        boxSizing: "border-box",
-      },
-      {
-        height: `${targetHeight}px`,
-        paddingTop: cs.paddingTop,
-        paddingBottom: cs.paddingBottom,
-        borderTopWidth: cs.borderTopWidth,
-        opacity: 1,
-        overflow: "hidden",
-        boxSizing: "border-box",
-      },
-    ],
-    { duration: 200, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
-  );
-  anim.onfinish = done;
-  anim.oncancel = done;
-}
+watch(open, async (expanded, _, onCleanup) => {
+  const shouldReveal = expanded && userExpanding;
+  userExpanding = false;
+  if (expanded) renderBody.value = true;
 
-function onLeave(el, done) {
-  if (prefersReducedMotion()) {
-    done();
-    return;
-  }
-  const cs = getComputedStyle(el);
-  const startHeight = el.getBoundingClientRect().height;
-  if (startHeight < 1) {
-    done();
-    return;
-  }
-  const anim = el.animate(
-    [
-      {
-        height: `${startHeight}px`,
-        paddingTop: cs.paddingTop,
-        paddingBottom: cs.paddingBottom,
-        borderTopWidth: cs.borderTopWidth,
-        opacity: 1,
-        overflow: "hidden",
-        boxSizing: "border-box",
-      },
-      {
-        height: "0px",
-        paddingTop: "0px",
-        paddingBottom: "0px",
-        borderTopWidth: "0px",
-        opacity: 0,
-        overflow: "hidden",
-        boxSizing: "border-box",
-      },
-    ],
-    { duration: 200, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
+  let cancelled = false;
+  onCleanup(() => { cancelled = true; });
+  await nextTick();
+  if (cancelled) return;
+  const transition = bodyRef.value?.getAnimations().find(
+    (animation) => animation.transitionProperty === "grid-template-rows",
   );
-  anim.onfinish = done;
-  anim.oncancel = done;
-}
+  await transition?.finished.catch(() => {});
+  if (cancelled) return;
+  if (shouldReveal) revealExpanded(cardRef.value);
+  if (!expanded) renderBody.value = false;
+});
 </script>
 
 <template>
   <article
+    ref="cardRef"
+    data-entry-card=""
     :data-sort-zone="sortZone || undefined"
     :data-sort-index="sortIndex !== undefined ? sortIndex : undefined"
     class="relative overflow-hidden rounded-lg border border-line/70 bg-surface shadow-card transition-[border-color,box-shadow] duration-150 ease-studio hover:border-line-control/75"
@@ -150,7 +98,7 @@ function onLeave(el, done) {
           </span>
           <span
             v-if="nameBadge"
-            class="flex-none rounded-sm bg-badge-bg px-1.5 py-0.5 text-xs leading-none font-semibold text-badge-ink tabular-nums"
+            class="studio-badge"
           >
             {{ nameBadge }}
           </span>
@@ -181,7 +129,7 @@ function onLeave(el, done) {
           </span>
         </span>
 
-        <!-- Segment 3: Never-truncated Target Policy / Trailing Badge (no arrow prefix) -->
+        <!-- Target policy stays visible while the summary truncates. -->
         <span
           v-if="targetBadge"
           :class="[
@@ -202,14 +150,12 @@ function onLeave(el, done) {
       </div>
     </div>
 
-    <Transition :css="false" @enter="onEnter" @leave="onLeave">
-      <div
-        v-if="open"
-        data-no-drag
-        class="space-y-2.5 border-t border-line-subtle bg-surface px-3.5 py-3 text-sm"
-      >
-        <slot />
+    <div ref="bodyRef" class="studio-collapse" :data-open="open ? 'true' : 'false'" data-no-drag>
+      <div class="studio-collapse-inner" :inert="!open">
+        <div v-if="renderBody" class="space-y-2.5 border-t border-line-subtle bg-surface px-3.5 py-3 text-sm">
+          <slot />
+        </div>
       </div>
-    </Transition>
+    </div>
   </article>
 </template>

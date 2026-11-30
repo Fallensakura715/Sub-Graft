@@ -287,6 +287,53 @@ test('apply-section syncs edited section code back into UI config state across c
   }finally{await close(app);}
 });
 
+test('native iOS subscription references work for preview, full compile and published links', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'studio-remote-subscriptions-'));
+  const app = createServer({ publishedPath: path.join(dir, 'published.json') });
+  const url = await listen(app);
+  try {
+    for (const client of ['loon', 'quantumultx']) {
+      const config = createPreset(client, 'realip');
+      config.rules = [];
+      config.groups = [{
+        id: 'proxy', name: '测试代理组', type: 'select',
+        includeSubscriptions: ['second'], filter: 'HK', excludeFilter: '试用',
+        members: ['DIRECT'],
+      }];
+      config.final = '测试代理组';
+      config.nodes = [
+        { name: 'Fetched', _native: 'Fetched = ss,192.0.2.1,443', _subIds: ['second'] },
+        { name: 'Imported', _native: 'Imported = ss,192.0.2.2,443' },
+      ];
+      const urls = ['https://example.test/first', 'https://example.test/second?key=1'];
+      const data = {
+        client, config, urls,
+        sources: [{ id: 'first', url: urls[0] }, { id: 'second', url: urls[1] }],
+        backend: 'http://127.0.0.1:1',
+      };
+      const preview = await (await post(url + '/api/conversion-preview', data)).json();
+      assert.deepEqual(preview.errors, []);
+      assert.ok(preview.text.includes(urls[1]));
+      assert.match(preview.text, /Imported = ss/);
+      assert.doesNotMatch(preview.text, /Fetched = ss/);
+      assert.match(preview.text, client === 'loon'
+        ? /\[Remote Filter\]\nStudio-Filter-1 = NameRegex,Studio-Subscription-2,FilterKey=/
+        : /resource-tag-regex=\^\(\?:Studio-Subscription-2\)\$/);
+      const template = await (await post(url + '/api/compile', data)).json();
+      assert.ok(!template.text.includes(urls[1]));
+      const full = await (await post(url + '/api/compile', { ...data, mode: 'full' })).json();
+      assert.equal(full.text, preview.text);
+      const published = await (await post(url + '/api/conversion-link', data)).json();
+      assert.equal(await (await fetch(published.url)).text(), preview.text);
+      const exported = await (await post(url + '/api/publish', data)).json();
+      assert.equal(await (await fetch(exported.url)).text(), preview.text);
+    }
+  } finally {
+    await close(app);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('conversion-link skips redundant disk writes when payload is unchanged',async()=>{
   const dir=await mkdtemp(path.join(os.tmpdir(),'studio-dedupe-'));
   const file=path.join(dir,'published.json');

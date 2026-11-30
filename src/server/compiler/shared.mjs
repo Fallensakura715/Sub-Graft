@@ -397,22 +397,89 @@ export function validateConf(text) {
   return sections;
 }
 
+const iniKeyOf = (lineStr) =>
+  lineStr.match(/^([\w.-]+)\s*=/)?.[1]?.trim().toLowerCase() || "";
+
+function mergeIniSectionLines(existingLines, incomingLines, sectionName) {
+  const secKey = String(sectionName || "").toLowerCase();
+  const merged = [...existingLines];
+  const keyIndex = new Map();
+  const existingKeyCounts = new Map();
+  const exactSet = new Set();
+
+  for (let idx = 0; idx < merged.length; idx++) {
+    const s = merged[idx].trim();
+    if (!s || /^[#;]/.test(s)) continue;
+    exactSet.add(s);
+    const k = iniKeyOf(s);
+    if (k) {
+      if (!keyIndex.has(k)) keyIndex.set(k, idx);
+      existingKeyCounts.set(k, (existingKeyCounts.get(k) || 0) + 1);
+    }
+  }
+
+  const incomingKeyCounts = new Map();
+  for (const raw of incomingLines) {
+    const s = raw.trim();
+    if (!s || /^[#;]/.test(s)) continue;
+    const k = iniKeyOf(s);
+    if (k) incomingKeyCounts.set(k, (incomingKeyCounts.get(k) || 0) + 1);
+  }
+
+  const isRepeatable = (k) =>
+    secKey === "policy" ||
+    secKey === "server_local" ||
+    (secKey === "dns" && k === "server") ||
+    (incomingKeyCounts.get(k) || 0) > 1 ||
+    (existingKeyCounts.get(k) || 0) > 1;
+
+  for (const raw of incomingLines) {
+    const s = raw.trim();
+    if (!s) continue;
+    if (/^[#;]/.test(s)) {
+      merged.push(s);
+      continue;
+    }
+    const k = iniKeyOf(s);
+    if (!k || isRepeatable(k)) {
+      if (!exactSet.has(s)) {
+        exactSet.add(s);
+        merged.push(s);
+      }
+      continue;
+    }
+    const idx = keyIndex.get(k);
+    if (idx !== undefined) {
+      exactSet.delete(merged[idx].trim());
+      merged[idx] = s;
+      exactSet.add(s);
+    } else {
+      keyIndex.set(k, merged.length);
+      exactSet.add(s);
+      merged.push(s);
+    }
+  }
+
+  return merged;
+}
+
 export function mergeIni(base, extra) {
   const sections = parseIniWithComments(base);
+  const keyMap = new Map(
+    Object.keys(sections).map((name) => [name.toLowerCase(), name]),
+  );
   for (const [k, values] of Object.entries(validateConf(extra))) {
-    sections[k] ??= [];
-    for (const s of values) {
-      const m = s.match(/^([\w.-]+)\s*=/);
-      const index = m
-        ? sections[k].findIndex(
-            (v) =>
-              !/^[#;]/.test(v) &&
-              v.match(/^([^=]+?)\s*=/)?.[1].trim() === m[1].trim(),
-          )
-        : -1;
-      if (index >= 0) sections[k][index] = s;
-      else sections[k].push(s);
+    const lower = k.toLowerCase();
+    const targetKey = keyMap.get(lower) ?? k;
+    if (!keyMap.has(lower)) {
+      keyMap.set(lower, targetKey);
+      sections[targetKey] = [];
     }
+    sections[targetKey] = mergeIniSectionLines(
+      sections[targetKey],
+      values,
+      targetKey,
+    );
   }
   return (
     Object.entries(sections)
@@ -425,6 +492,8 @@ export function overlayIni(
   base,
   generated,
   replaceSections = [
+    "general",
+    "dns",
     "filter_local",
     "filter_remote",
     "policy",
@@ -435,36 +504,31 @@ export function overlayIni(
 ) {
   const baseSections = parseIni(base),
     generatedSections = parseIniWithComments(generated),
+    replaceSet = new Set(replaceSections.map((s) => String(s).toLowerCase())),
+    generatedKeys = new Set(
+      Object.keys(generatedSections).map((n) => n.toLowerCase()),
+    ),
     entries = new Map();
-  for (const [name, values] of Object.entries(baseSections))
-    entries.set(name.toLowerCase(), { name, values });
+  for (const [name, values] of Object.entries(baseSections)) {
+    const key = name.toLowerCase();
+    if (replaceSet.has(key) && !generatedKeys.has(key)) continue;
+    entries.set(key, { name, values });
+  }
   for (const [name, values] of Object.entries(generatedSections)) {
     const key = name.toLowerCase(),
       old = entries.get(key);
-    if (old && !replaceSections.includes(key)) {
-      const merged = [...old.values];
-      for (const value of values) {
-        if (/^[#;]/.test(value)) {
-          merged.push(value);
-          continue;
-        }
-        const m = value.match(/^([^=]+?)\s*=/),
-          index = m
-            ? merged.findIndex(
-                (x) =>
-                  !/^[#;]/.test(x) &&
-                  x.match(/^([^=]+?)\s*=/)?.[1].trim() === m[1].trim(),
-              )
-            : -1;
-        if (index >= 0) merged[index] = value;
-        else merged.push(value);
-      }
-      entries.set(key, { name: old.name, values: merged });
-    } else entries.set(key, { name: old?.name || name, values });
+    if (old && !replaceSet.has(key)) {
+      entries.set(key, {
+        name: old.name,
+        values: mergeIniSectionLines(old.values, values, old.name),
+      });
+    } else {
+      entries.set(key, { name: old?.name || name, values });
+    }
   }
   return (
     [...entries.values()]
-      .map(({ name, values }) => "[" + name + "]\n" + values.join("\n"))
+      .map(({ name, values }) => (name ? "[" + name + "]\n" : "") + values.join("\n"))
       .join("\n\n") + "\n"
   );
 }

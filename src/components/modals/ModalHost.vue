@@ -1,6 +1,15 @@
 <script setup>
-import { defineAsyncComponent } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  onBeforeUnmount,
+  provide,
+  ref,
+  watch,
+} from "vue";
 import { useStudio } from "@/stores";
+
+const MODAL_CLOSE_DELAY_MS = 220;
 
 const SourceModal = defineAsyncComponent(() => import("./SourceModal.vue"));
 const BackendModal = defineAsyncComponent(() => import("./BackendModal.vue"));
@@ -18,50 +27,117 @@ const QrModal = defineAsyncComponent(() => import("./QrModal.vue"));
 const PreviewEditModal = defineAsyncComponent(() => import("./PreviewEditModal.vue"));
 
 const store = useStudio();
+const modalOpen = computed(() => store.state.modal.open);
+const renderedKind = ref("");
+const renderedProps = ref({});
+const renderSeq = ref(0);
+let unmountTimer = null;
+
+provide("studio-modal-open", modalOpen);
+
+watch(
+  [
+    () => store.state.modal.open,
+    () => store.state.modal.kind,
+    () => store.state.modal.props,
+  ],
+  ([isOpen, kind, modalProps]) => {
+    clearTimeout(unmountTimer);
+    unmountTimer = null;
+    if (isOpen && kind) {
+      renderedKind.value = kind;
+      renderedProps.value = { ...(modalProps || {}) };
+      renderSeq.value += 1;
+    } else if (renderedKind.value) {
+      unmountTimer = setTimeout(() => {
+        unmountTimer = null;
+        if (!store.state.modal.open) {
+          renderedKind.value = "";
+          renderedProps.value = {};
+        }
+      }, MODAL_CLOSE_DELAY_MS);
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  clearTimeout(unmountTimer);
+  unmountTimer = null;
+});
 </script>
 
 <template>
-  <template v-if="store.state.modal.open">
+  <template v-if="renderedKind">
     <SourceModal
-      v-if="store.state.modal.kind === 'source'"
-      :index="store.state.modal.props.index ?? -1"
+      v-if="renderedKind === 'source'"
+      :key="renderSeq"
+      :index="renderedProps.index ?? -1"
     />
     <BackendModal
-      v-else-if="store.state.modal.kind === 'backend'"
-      :index="store.state.modal.props.index ?? -1"
+      v-else-if="renderedKind === 'backend'"
+      :key="renderSeq"
+      :index="renderedProps.index ?? -1"
     />
     <NodesModal
-      v-else-if="store.state.modal.kind === 'nodes'"
-      :mode="store.state.modal.props.mode || 'view'"
-      :index="store.state.modal.props.index"
+      v-else-if="renderedKind === 'nodes'"
+      :key="renderSeq"
+      :mode="renderedProps.mode || 'view'"
+      :index="renderedProps.index"
     />
-    <RulePickerModal v-else-if="store.state.modal.kind === 'rule-picker'" />
-    <SectionPreviewModal v-else-if="store.state.modal.kind === 'section-preview'" />
+    <RulePickerModal
+      v-else-if="renderedKind === 'rule-picker'"
+      :key="renderSeq"
+    />
+    <SectionPreviewModal
+      v-else-if="renderedKind === 'section-preview'"
+      :key="renderSeq"
+    />
     <ConversionPreviewModal
-      v-else-if="store.state.modal.kind === 'conversion-preview'"
-      :text="store.state.modal.props.text || ''"
+      v-else-if="renderedKind === 'conversion-preview'"
+      :key="renderSeq"
+      :text="renderedProps.text || ''"
     />
-    <ExportModal v-else-if="store.state.modal.kind === 'export'" />
-    <SaveTemplateModal v-else-if="store.state.modal.kind === 'save-template'" />
-    <ResetTemplateModal v-else-if="store.state.modal.kind === 'reset-template'" />
-    <TemplatePickerModal v-else-if="store.state.modal.kind === 'template-picker'" />
+    <ExportModal
+      v-else-if="renderedKind === 'export'"
+      :key="renderSeq"
+    />
+    <SaveTemplateModal
+      v-else-if="renderedKind === 'save-template'"
+      :key="renderSeq"
+    />
+    <ResetTemplateModal
+      v-else-if="renderedKind === 'reset-template'"
+      :key="renderSeq"
+    />
+    <TemplatePickerModal
+      v-else-if="renderedKind === 'template-picker'"
+      :key="renderSeq"
+    />
     <AddItemModal
-      v-else-if="store.state.modal.kind === 'add-item'"
-      :target="store.state.modal.props.target"
-      :index="store.state.modal.props.index ?? 0"
+      v-else-if="renderedKind === 'add-item'"
+      :key="renderSeq"
+      :target="renderedProps.target"
+      :index="renderedProps.index ?? 0"
     />
     <EncryptedBackupModal
-      v-else-if="store.state.modal.kind === 'encrypted-export'"
+      v-else-if="renderedKind === 'encrypted-export'"
+      :key="renderSeq"
       mode="export"
     />
     <EncryptedBackupModal
-      v-else-if="store.state.modal.kind === 'encrypted-import'"
+      v-else-if="renderedKind === 'encrypted-import'"
+      :key="renderSeq"
       mode="import"
     />
     <QrModal
-      v-else-if="store.state.modal.kind === 'qr'"
-      :url="store.state.modal.props.url || ''"
+      v-else-if="renderedKind === 'qr'"
+      :key="renderSeq"
+      :url="renderedProps.url || ''"
     />
-    <PreviewEditModal v-else-if="store.state.modal.kind === 'preview-edit'" />
+    <PreviewEditModal
+      v-else-if="renderedKind === 'preview-edit'"
+      :key="renderSeq"
+    />
   </template>
 </template>

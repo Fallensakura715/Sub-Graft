@@ -7,9 +7,9 @@ import {
 } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
-import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiField from "@/components/ui/UiField.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
+import UiTagListEditor from "@/components/ui/UiTagListEditor.vue";
 
 const props = defineProps({
   group: { type: Object, required: true },
@@ -22,6 +22,7 @@ const searchId = useId();
 
 const client = computed(() => store.state.project.client);
 const groupKey = computed(() => String(props.group.id ?? props.groupIndex));
+const sortZone = computed(() => `group-subscriptions:${groupKey.value}`);
 const subscriptions = computed(() => store.state.project.subscriptions || []);
 
 const selectedSubs = computed(() =>
@@ -38,15 +39,32 @@ const subById = computed(
   () => new Map(subscriptions.value.map((s) => [s.id, s])),
 );
 
+function nodeSubIds(n) {
+  if (!n || typeof n !== "object") return [];
+  if (Array.isArray(n._subIds) && n._subIds.length) return n._subIds;
+  const legacy = n._subId || n.subId;
+  return legacy ? [legacy] : [];
+}
+
 const manualNodeCount = computed(() => {
   const nodes = store.cfg.value.nodes || [];
   if (!nodes.length) return 0;
   const subIds = new Set(subscriptions.value.map((s) => s.id));
-  const hasTagged = nodes.some((n) => n && (n._subId || n.subId));
+  const hasTagged = nodes.some(
+    (n) =>
+      n &&
+      (Array.isArray(n._subIds)
+        ? n._subIds.length > 0
+        : Boolean(n._subId || n.subId)),
+  );
   if (hasTagged) {
     return nodes.filter((n) => {
-      const sid = n?._subId || n?.subId;
-      return !sid || sid === SUBSCRIPTION_MANUAL_ID || !subIds.has(sid);
+      const ids = nodeSubIds(n);
+      return (
+        !ids.length ||
+        ids.includes(SUBSCRIPTION_MANUAL_ID) ||
+        ids.every((sid) => !subIds.has(sid))
+      );
     }).length;
   }
   const subNodeNames = new Set();
@@ -125,10 +143,54 @@ function subChipCount(id) {
   return count !== null ? `${count}` : "";
 }
 
-function setSelected(next) {
+const textOptions = computed(() => {
+  const ids = new Set([
+    SUBSCRIPTION_ALL_ID,
+    SUBSCRIPTION_MANUAL_ID,
+    ...subscriptions.value.map((sub) => sub.id),
+    ...selectedSubs.value,
+  ]);
+  const labels = [...ids].map((id) => [id, subLabel(id).replace(/[\t\r\n]+/g, " ")]);
+  const counts = new Map();
+  for (const [, label] of labels) counts.set(label, (counts.get(label) || 0) + 1);
+  return new Map(labels.map(([id, label]) => [
+    id, counts.get(label) > 1 ? `${label}\t${id}` : label,
+  ]));
+});
+const subscriptionText = computed(() =>
+  selectedSubs.value.map((id) => textOptions.value.get(id)).join("\n"),
+);
+const subscriptionItems = computed(() => selectedSubs.value.map((id) => ({
+  key: id,
+  label: subLabel(id),
+  detail: subChipCount(id),
+  invalid: !isValidSub(id),
+  title: isValidSub(id) ? "" : "该订阅已被删除，建议移除",
+})));
+
+function parseText(value) {
+  const idsByLabel = new Map([...textOptions.value].map(([id, label]) => [label, id]));
+  const ids = new Set();
+  for (const [index, raw] of value.split(/\r?\n/).entries()) {
+    const label = raw.trim();
+    if (!label) continue;
+    const id = idsByLabel.get(label);
+    if (!id) throw Error(`第 ${index + 1} 行没有匹配的订阅来源。`);
+    ids.add(id);
+  }
+  if (ids.has(SUBSCRIPTION_ALL_ID) && ids.size > 1) {
+    throw Error("选择「全部订阅」时，请只保留这一行。");
+  }
+  return [...ids];
+}
+
+function setSelected(next, typing = false) {
+  const previous = selectedSubs.value;
+  if (next.length === previous.length && next.every((id, i) => id === previous[i])) return;
   props.group.includeSubscriptions = next;
   props.group.includeNodes = next.length > 0;
-  store.save({ markCustom: true });
+  if (typing) store.saveTyping(sortZone.value, { markCustom: true });
+  else store.save({ markCustom: true });
 }
 
 function toggleAll() {
@@ -155,23 +217,24 @@ function removeSub(id) {
 </script>
 
 <template>
-  <div class="flex min-w-0 flex-col gap-2">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="inline-flex items-center gap-1.5 text-sm font-medium text-ink">
-        <span>订阅节点来源</span>
-        <span
-          v-if="selectedSubs.length"
-          class="rounded-sm bg-badge-bg px-1.5 py-0.5 text-xs leading-none font-semibold text-badge-ink tabular-nums"
-        >
-          {{ selectedSet.has(SUBSCRIPTION_ALL_ID) ? "全部" : selectedSubs.length }}
-        </span>
-      </div>
-
-      <div class="flex flex-none items-center gap-1.5">
+  <UiTagListEditor
+    label="订阅节点来源"
+    :items="subscriptionItems"
+    :sort-zone="sortZone"
+    :count-label="selectedSet.has(SUBSCRIPTION_ALL_ID) ? '全部' : ''"
+    empty-label="不引入订阅节点，点击「选择订阅」添加。"
+    :text="subscriptionText"
+    text-hint="每行一个订阅来源。同名时保留名称后的 ID。"
+    :parse-text="parseText"
+    @edit="setSelected($event, true)"
+    @commit="store.endEditGroup()"
+    @remove="removeSub(selectedSubs[$event])"
+  >
+    <template #actions>
         <UiDropdown align="right" :min-width="260">
           <template #trigger="{ toggle, open }">
             <UiButton
-              variant="default"
+              variant="soft-primary"
               size="xs"
               :aria-expanded="open"
               @click="toggle"
@@ -182,7 +245,7 @@ function removeSub(id) {
                 name="chevron"
                 :size="11"
                 :class="[
-                  'text-muted transition-transform duration-200 ease-studio',
+                  'opacity-75 transition-transform duration-200 ease-studio',
                   open ? 'rotate-180' : '',
                 ]"
               />
@@ -190,7 +253,7 @@ function removeSub(id) {
           </template>
 
           <template #menu>
-            <div class="p-1 pb-1.5">
+            <div class="sticky -top-1.5 z-10 -mx-1.5 -mt-1.5 mb-1 border-b border-line-subtle bg-popover px-2 pt-2 pb-1.5">
               <input
                 :id="searchId"
                 :name="searchId"
@@ -202,7 +265,7 @@ function removeSub(id) {
               />
             </div>
 
-            <div class="max-h-64 space-y-1 overflow-y-auto">
+            <div class="space-y-0.5">
               <!-- All subscriptions shortcut -->
               <template v-if="showAllOption">
                 <div class="studio-menu-heading">快捷范围</div>
@@ -210,16 +273,11 @@ function removeSub(id) {
                   type="button"
                   role="menuitemcheckbox"
                   :aria-checked="selectedSet.has(SUBSCRIPTION_ALL_ID)"
-                  :class="[
-                    'studio-menu-item',
-                    selectedSet.has(SUBSCRIPTION_ALL_ID)
-                      ? 'bg-accent-soft font-semibold text-accent'
-                      : '',
-                  ]"
+                  class="studio-menu-item"
                   @click="toggleAll"
                 >
-                  <span class="flex min-w-0 flex-1 items-center justify-between gap-2">
-                    <span class="truncate">全部订阅</span>
+                  <span class="flex min-w-0 flex-1 items-center gap-2">
+                    <span class="min-w-0 flex-1 truncate">全部订阅</span>
                     <small
                       v-if="totalNodeCount"
                       class="flex-none text-xs font-normal text-muted tabular-nums"
@@ -227,12 +285,7 @@ function removeSub(id) {
                       {{ totalNodeCount }} 节点
                     </small>
                   </span>
-                  <UiIcon
-                    v-if="selectedSet.has(SUBSCRIPTION_ALL_ID)"
-                    name="check"
-                    :size="14"
-                    class="shrink-0 text-accent"
-                  />
+                  <UiIcon v-if="selectedSet.has(SUBSCRIPTION_ALL_ID)" name="check" :size="14" class="shrink-0 text-accent" />
                 </button>
               </template>
 
@@ -247,16 +300,11 @@ function removeSub(id) {
                   type="button"
                   role="menuitemcheckbox"
                   :aria-checked="selectedSet.has(s.id)"
-                  :class="[
-                    'studio-menu-item',
-                    selectedSet.has(s.id)
-                      ? 'bg-accent-soft font-semibold text-accent'
-                      : '',
-                  ]"
+                  class="studio-menu-item"
                   @click="toggleSub(s.id)"
                 >
-                  <span class="flex min-w-0 flex-1 items-center justify-between gap-2">
-                    <span class="truncate">{{ s.name || "未命名订阅" }}</span>
+                  <span class="flex min-w-0 flex-1 items-center gap-2">
+                    <span class="min-w-0 flex-1 truncate">{{ s.name || "未命名订阅" }}</span>
                     <small
                       v-if="subNodeCount(s) !== null"
                       class="flex-none text-xs font-normal text-muted tabular-nums"
@@ -264,12 +312,7 @@ function removeSub(id) {
                       {{ subNodeCount(s) }} 节点
                     </small>
                   </span>
-                  <UiIcon
-                    v-if="selectedSet.has(s.id)"
-                    name="check"
-                    :size="14"
-                    class="shrink-0 text-accent"
-                  />
+                  <UiIcon v-if="selectedSet.has(s.id)" name="check" :size="14" class="shrink-0 text-accent" />
                 </button>
               </template>
 
@@ -280,16 +323,11 @@ function removeSub(id) {
                   type="button"
                   role="menuitemcheckbox"
                   :aria-checked="selectedSet.has(SUBSCRIPTION_MANUAL_ID)"
-                  :class="[
-                    'studio-menu-item',
-                    selectedSet.has(SUBSCRIPTION_MANUAL_ID)
-                      ? 'bg-accent-soft font-semibold text-accent'
-                      : '',
-                  ]"
+                  class="studio-menu-item"
                   @click="toggleSub(SUBSCRIPTION_MANUAL_ID)"
                 >
-                  <span class="flex min-w-0 flex-1 items-center justify-between gap-2">
-                    <span class="truncate">手动导入节点</span>
+                  <span class="flex min-w-0 flex-1 items-center gap-2">
+                    <span class="min-w-0 flex-1 truncate">手动导入节点</span>
                     <small
                       v-if="manualNodeCount"
                       class="flex-none text-xs font-normal text-muted tabular-nums"
@@ -297,12 +335,7 @@ function removeSub(id) {
                       {{ manualNodeCount }} 节点
                     </small>
                   </span>
-                  <UiIcon
-                    v-if="selectedSet.has(SUBSCRIPTION_MANUAL_ID)"
-                    name="check"
-                    :size="14"
-                    class="shrink-0 text-accent"
-                  />
+                  <UiIcon v-if="selectedSet.has(SUBSCRIPTION_MANUAL_ID)" name="check" :size="14" class="shrink-0 text-accent" />
                 </button>
               </template>
 
@@ -321,61 +354,6 @@ function removeSub(id) {
             </div>
           </template>
         </UiDropdown>
-      </div>
-    </div>
-
-    <!-- Selected subscription chips -->
-    <UiEntryList v-if="selectedSubs.length" class="flex flex-wrap gap-1.5">
-      <span
-        v-for="id in selectedSubs"
-        :key="id"
-        :title="isValidSub(id) ? subLabel(id) : '该订阅已被删除，建议移除'"
-        :class="[
-          'inline-flex min-h-7 max-w-full items-center gap-1 rounded-md border py-0.5 pr-1 pl-2.5 text-xs font-medium select-none transition-colors duration-150 ease-studio',
-          isValidSub(id)
-            ? 'border-line/85 bg-canvas/75 text-ink-strong hover:border-line-control dark:bg-control/80'
-            : 'border-danger/30 bg-danger-soft text-danger',
-        ]"
-      >
-        <span class="truncate">{{ subLabel(id) }}</span>
-        <span
-          v-if="subChipCount(id)"
-          class="flex-none rounded-sm bg-surface/80 px-1 py-0.25 font-mono text-[11px] leading-none text-muted tabular-nums"
-        >
-          {{ subChipCount(id) }}
-        </span>
-        <button
-          type="button"
-          :aria-label="`移除订阅来源 ${subLabel(id)}`"
-          class="inline-flex size-5 flex-none items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-studio hover:bg-danger-soft hover:text-danger"
-          @click="removeSub(id)"
-        >
-          <UiIcon name="close" :size="12" />
-        </button>
-      </span>
-    </UiEntryList>
-    <p v-else class="text-xs text-muted">
-      不引入订阅节点；点击右侧「选择订阅」按订阅筛选节点。
-    </p>
-
-    <!-- Node regex filters (compiled natively by Mihomo, applied by compiler for sing-box / iOS) -->
-    <div class="grid grid-cols-1 gap-x-3 gap-y-2 pt-0.5 sm:grid-cols-2">
-      <UiField
-        label="节点筛选正则 · filter"
-        :model-value="group.filter"
-        placeholder="例如 (?i)香港|HK，留空不过滤"
-        @update:model-value="group.filter = $event"
-        @typing="store.saveTyping(`group-f:${groupKey}`, { markCustom: true })"
-        @commit="store.endEditGroup()"
-      />
-      <UiField
-        label="排除节点正则 · exclude-filter"
-        :model-value="group.excludeFilter"
-        placeholder="例如 过期|剩余流量，留空不排除"
-        @update:model-value="group.excludeFilter = $event"
-        @typing="store.saveTyping(`group-ef:${groupKey}`, { markCustom: true })"
-        @commit="store.endEditGroup()"
-      />
-    </div>
-  </div>
+    </template>
+  </UiTagListEditor>
 </template>

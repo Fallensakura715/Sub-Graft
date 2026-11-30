@@ -29,7 +29,6 @@
   background-color: var(--ed-bg);
 }
 
-:root[data-theme="dark"] .studio-editor,
 :root[data-theme="dark"] .studio-editor[data-editor-theme="auto"] {
   --ed-bg: #111927;
   --ed-gutter-bg: #0d1420;

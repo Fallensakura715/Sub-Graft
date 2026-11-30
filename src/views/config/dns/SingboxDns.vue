@@ -105,6 +105,13 @@ async function importDnsRuleFragment() {
   const text = await readUpload(".json,.txt");
   if (text !== null) store.addDnsRule(ruleAddPos.value, text);
 }
+
+function toggleDnsEntry(kind, item, idx, checked) {
+  if (checked && item && "enabled" in item) {
+    delete item.enabled;
+  }
+  store.toggleEntryEnabled(kind, item, idx, checked);
+}
 </script>
 
 <template>
@@ -119,9 +126,9 @@ async function importDnsRuleFragment() {
       ]"
     />
 
-    <div :key="activeTab" class="animate-studio-tab space-y-3.5">
-    <!-- Defaults tab -->
-    <UiPanel v-if="activeTab === 'general'" title="默认解析设置">
+    <Transition name="studio-tab" mode="out-in">
+      <!-- Defaults tab -->
+      <UiPanel v-if="activeTab === 'general'" key="general" title="默认解析设置">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
           label="默认服务器 · final"
@@ -190,49 +197,47 @@ async function importDnsRuleFragment() {
       />
     </UiPanel>
 
-    <!-- Servers tab -->
-    <div v-else-if="activeTab === 'servers'" class="studio-tray flex flex-col gap-2">
-      <UiEntryList class="flex flex-col gap-2">
-        <template v-for="entry in serverEntries">
-          <UiAddRow
-            v-if="entry.isAdd"
-            :key="entry.key"
-            sort-zone="dns.servers"
-            :add-index="serverAddPos"
-            aria-label="添加 DNS 服务器"
-            @add="store.addDnsServer(serverAddPos)"
-          />
+      <!-- Servers tab -->
+      <div v-else-if="activeTab === 'servers'" key="servers" class="flex flex-col gap-2">
+        <UiEntryList class="flex flex-col gap-2">
+          <template v-for="entry in serverEntries" :key="entry.key">
+            <UiAddRow
+              v-if="entry.isAdd"
+              sort-zone="dns.servers"
+              :add-index="serverAddPos"
+              aria-label="添加 DNS 服务器"
+              @add="store.addDnsServer(serverAddPos)"
+            />
 
-          <UiEntryCard
-            v-else
-            :key="entry.key"
-            kind="dns.servers"
-            :item-id="entry.item.id ?? entry.idx"
-            :name="String(entry.item.tag || '').trim() || entry.item.type || entry.item.server || 'DNS 服务器'"
-            :type-badge="entry.item.type"
-            :preview="serverPreview(entry.item)"
-            :target-badge="entry.item.detour || ''"
-            :disabled="!isEntryEnabled(c, 'dns.servers', entry.item, entry.idx)"
-            sort-zone="dns.servers"
-            :sort-index="entry.idx"
-          >
-        <template #controls>
-          <UiSwitch
-            :model-value="isEntryEnabled(c, 'dns.servers', entry.item, entry.idx)"
-            label="启用条目"
-            @update:model-value="store.toggleEntryEnabled('dns.servers', entry.item, entry.idx, $event)"
-          />
-          <UiButton
-            variant="danger"
-            size="xs"
-            icon-only
-            title="删除"
-            aria-label="删除 DNS 服务器"
-            @click="store.deleteDnsServer(entry.idx)"
-          >
-            <UiIcon name="trash" :size="14" />
-          </UiButton>
-        </template>
+            <UiEntryCard
+              v-else
+              kind="dns.servers"
+              :item-id="entry.item.id ?? entry.idx"
+              :name="String(entry.item.tag || '').trim() || entry.item.type || entry.item.server || 'DNS 服务器'"
+              :type-badge="entry.item.type"
+              :preview="serverPreview(entry.item)"
+              :target-badge="entry.item.detour || ''"
+              :disabled="!isEntryEnabled(c, 'dns.servers', entry.item, entry.idx)"
+              sort-zone="dns.servers"
+              :sort-index="entry.idx"
+            >
+          <template #controls>
+            <UiSwitch
+              :model-value="isEntryEnabled(c, 'dns.servers', entry.item, entry.idx)"
+              label="启用条目"
+              @update:model-value="toggleDnsEntry('dns.servers', entry.item, entry.idx, $event)"
+            />
+            <UiButton
+              variant="danger"
+              size="xs"
+              icon-only
+              title="删除"
+              aria-label="删除 DNS 服务器"
+              @click="store.deleteDnsServer(entry.idx)"
+            >
+              <UiIcon name="trash" :size="14" />
+            </UiButton>
+          </template>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField
@@ -276,227 +281,235 @@ async function importDnsRuleFragment() {
       </UiEntryList>
     </div>
 
-    <!-- DNS Rules tab -->
-    <div v-else class="studio-tray flex flex-col gap-2">
-      <UiEntryList class="flex flex-col gap-2">
-        <template v-for="entry in ruleEntries">
-          <UiAddRow
-            v-if="entry.isAdd"
-            :key="entry.key"
-            sort-zone="dns.rules"
-            :add-index="ruleAddPos"
-            aria-label="在此添加 DNS 规则"
-            show-fragment-menu
-            @add="store.addDnsRule(ruleAddPos)"
-            @add-custom="store.addDnsRule(ruleAddPos, '')"
-            @import-fragment="importDnsRuleFragment"
-          />
+      <!-- DNS Rules tab -->
+      <div v-else key="rules" class="flex flex-col gap-2">
+        <UiEntryList class="flex flex-col gap-2">
+          <template v-for="entry in ruleEntries" :key="entry.key">
+            <UiAddRow
+              v-if="entry.isAdd"
+              sort-zone="dns.rules"
+              :add-index="ruleAddPos"
+              aria-label="在此添加 DNS 规则"
+              show-fragment-menu
+              @add="store.addDnsRule(ruleAddPos)"
+              @add-custom="store.addDnsRule(ruleAddPos, '')"
+              @import-fragment="importDnsRuleFragment"
+            />
+
+            <UiEntryCard
+              v-else-if="entry.item.type === 'custom'"
+              kind="dns.rules"
+              :item-id="entry.item.id"
+              :name="ruleDisplayName(entry.item, 'singbox', 'dns.rules')"
+              type-badge="JSON"
+              :disabled="!isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
+              sort-zone="dns.rules"
+              :sort-index="entry.idx"
+            >
+            <template #controls>
+              <UiSwitch
+                :model-value="isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
+                label="启用条目"
+                @update:model-value="toggleDnsEntry('dns.rules', entry.item, entry.idx, $event)"
+              />
+              <UiButton
+                variant="danger"
+                size="xs"
+                icon-only
+                title="删除"
+                aria-label="删除 DNS 规则"
+                @click="store.deleteDnsRule(entry.idx)"
+              >
+                <UiIcon name="trash" :size="14" />
+              </UiButton>
+            </template>
+
+            <UiField
+              label="条目名称（选填）"
+              :model-value="entry.item.name"
+              @update:model-value="entry.item.name = $event"
+              @typing="store.saveTyping(`sbdr-n:${entry.item.id}`, { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <div class="space-y-1.5">
+              <span class="block text-sm font-medium text-ink">配置片段</span>
+              <CodeEditor
+                :model-value="entry.item.values"
+                format="json"
+                scope="dns-rule"
+                section="dns"
+                :rows="4"
+                @update:model-value="entry.item.values = $event"
+                @typing="store.saveTyping(`sbdr-v:${entry.item.id}`, { markCustom: true })"
+              />
+            </div>
+          </UiEntryCard>
 
           <UiEntryCard
-            v-else-if="entry.item.type === 'custom'"
+            v-else
             :key="entry.key"
             kind="dns.rules"
             :item-id="entry.item.id"
             :name="ruleDisplayName(entry.item, 'singbox', 'dns.rules')"
-            type-badge="JSON"
+            :type-badge="entry.item.type"
+            :preview="String(entry.item.values || '').replace(/\s+/g, ' ')"
+            :target-badge="dnsRuleTargetBadge(entry.item)"
             :disabled="!isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
             sort-zone="dns.rules"
             :sort-index="entry.idx"
           >
-          <template #controls>
-            <UiSwitch
-              :model-value="isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
-              label="启用条目"
-              @update:model-value="store.toggleEntryEnabled('dns.rules', entry.item, entry.idx, $event)"
-            />
-            <UiButton
-              variant="danger"
-              size="xs"
-              icon-only
-              title="删除"
-              aria-label="删除 DNS 规则"
-              @click="store.deleteDnsRule(entry.idx)"
-            >
-              <UiIcon name="trash" :size="14" />
-            </UiButton>
-          </template>
+            <template #controls>
+              <UiSwitch
+                :model-value="isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
+                label="启用条目"
+                @update:model-value="toggleDnsEntry('dns.rules', entry.item, entry.idx, $event)"
+              />
+              <UiButton
+                variant="danger"
+                size="xs"
+                icon-only
+                title="删除"
+                aria-label="删除 DNS 规则"
+                @click="store.deleteDnsRule(entry.idx)"
+              >
+                <UiIcon name="trash" :size="14" />
+              </UiButton>
+            </template>
 
-          <UiField
-            label="条目名称（选填）"
-            :model-value="entry.item.name"
-            @update:model-value="entry.item.name = $event"
-            @typing="store.saveTyping(`sbdr-n:${entry.item.id}`, { markCustom: true })"
-            @commit="store.endEditGroup()"
-          />
-          <div class="space-y-1.5">
-            <span class="block text-sm font-medium text-ink">配置片段</span>
-            <CodeEditor
-              :model-value="entry.item.values"
-              format="json"
-              scope="dns-rule"
-              section="dns"
-              :rows="4"
-              @update:model-value="entry.item.values = $event"
-              @typing="store.saveTyping(`sbdr-v:${entry.item.id}`, { markCustom: true })"
-            />
-          </div>
-        </UiEntryCard>
-
-        <UiEntryCard
-          v-else
-          :key="entry.key"
-          kind="dns.rules"
-          :item-id="entry.item.id"
-          :name="ruleDisplayName(entry.item, 'singbox', 'dns.rules')"
-          :type-badge="entry.item.type"
-          :preview="String(entry.item.values || '').replace(/\s+/g, ' ')"
-          :target-badge="dnsRuleTargetBadge(entry.item)"
-          :disabled="!isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
-          sort-zone="dns.rules"
-          :sort-index="entry.idx"
-        >
-          <template #controls>
-            <UiSwitch
-              :model-value="isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
-              label="启用条目"
-              @update:model-value="store.toggleEntryEnabled('dns.rules', entry.item, entry.idx, $event)"
-            />
-            <UiButton
-              variant="danger"
-              size="xs"
-              icon-only
-              title="删除"
-              aria-label="删除 DNS 规则"
-              @click="store.deleteDnsRule(entry.idx)"
-            >
-              <UiIcon name="trash" :size="14" />
-            </UiButton>
-          </template>
-
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UiField
-              label="匹配字段"
-              :model-value="entry.item.type"
-              :options="dnsRuleTypeOptions(entry.item)"
-              dropdown
-              @update:model-value="entry.item.type = $event"
-              @commit="store.save({ markCustom: true })"
-            />
-            <UiField
-              label="动作 · action"
-              :model-value="entry.item.action || ''"
-              :options="SINGBOX_DNS_ACTIONS"
-              dropdown
-              clearable
-              placeholder="不填（默认转发）"
-              @update:model-value="entry.item.action = $event"
-              @commit="store.save({ markCustom: true })"
-            />
-            <UiField
-              v-if="(entry.item.action || 'route') === 'route'"
-              label="目标 DNS 服务器 · server"
-              :model-value="entry.item.server || ''"
-              :options="serverTags"
-              dropdown
-              clearable
-              placeholder="选择 DNS 服务器"
-              @update:model-value="entry.item.server = $event"
-              @commit="store.save({ markCustom: true })"
-            />
-            <UiField
-              v-else-if="entry.item.action === 'reject'"
-              label="拒绝方式 · method"
-              :model-value="entry.item.rejectMethod || ''"
-              :options="['default', 'drop', 'reply']"
-              omit-value="default"
-              inline
-              compact
-              @update:model-value="entry.item.rejectMethod = $event"
-              @commit="store.save({ markCustom: true })"
-            />
-            <template v-else-if="entry.item.action === 'predefined'">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <UiField
-                label="响应码 · rcode"
-                :model-value="entry.item.rcode || ''"
-                :options="['NOERROR', 'FORMERR', 'SERVFAIL', 'NXDOMAIN', 'NOTIMP', 'REFUSED']"
+                label="匹配字段"
+                :model-value="entry.item.type"
+                :options="dnsRuleTypeOptions(entry.item)"
                 dropdown
-                clearable
-                placeholder="默认 (NOERROR)"
-                @update:model-value="entry.item.rcode = $event"
+                @update:model-value="entry.item.type = $event"
                 @commit="store.save({ markCustom: true })"
               />
               <UiField
-                label="静态记录 · answer（每行一条）"
-                :model-value="entry.item.answer"
-                area
+                label="动作 · action"
+                :model-value="entry.item.action || ''"
+                :options="SINGBOX_DNS_ACTIONS"
+                dropdown
+                clearable
+                placeholder="不填（默认转发）"
+                @update:model-value="entry.item.action = $event"
+                @commit="store.save({ markCustom: true })"
+              />
+              <UiField
+                v-if="(entry.item.action || 'route') === 'route'"
+                label="目标 DNS 服务器 · server"
+                :model-value="entry.item.server || ''"
+                :options="serverTags"
+                dropdown
+                inline
+                wide
+                clearable
+                placeholder="选择 DNS 服务器"
+                @update:model-value="entry.item.server = $event"
+                @commit="store.save({ markCustom: true })"
+              />
+              <UiField
+                v-else-if="entry.item.action === 'reject'"
+                label="拒绝方式 · method"
+                :model-value="entry.item.rejectMethod || ''"
+                :options="['default', 'drop', 'reply']"
+                omit-value="default"
+                inline
+                compact
+                @update:model-value="entry.item.rejectMethod = $event"
+                @commit="store.save({ markCustom: true })"
+              />
+              <template v-else-if="entry.item.action === 'predefined'">
+                <UiField
+                  label="响应码 · rcode"
+                  :model-value="entry.item.rcode || ''"
+                  :options="['NOERROR', 'FORMERR', 'SERVFAIL', 'NXDOMAIN', 'NOTIMP', 'REFUSED']"
+                  dropdown
+                  clearable
+                  placeholder="默认 (NOERROR)"
+                  @update:model-value="entry.item.rcode = $event"
+                  @commit="store.save({ markCustom: true })"
+                />
+                <UiField
+                  label="静态记录 · answer（每行一条）"
+                  :model-value="entry.item.answer"
+                  area
+                  auto-grow
+                  mono
+                  wide
+                  placeholder="例如 example.com. IN A 127.0.0.1"
+                  @update:model-value="entry.item.answer = $event"
+                  @typing="store.saveTyping(`sbdr-ans:${entry.item.id}`, { markCustom: true })"
+                  @commit="store.endEditGroup()"
+                />
+              </template>
+              <UiField
+                v-if="entry.item.type === 'rule_set'"
+                label="客户端模式 · clash_mode"
+                :model-value="entry.item.nativeRule?.clash_mode || ''"
+                placeholder="留空匹配所有模式"
+                @update:model-value="(entry.item.nativeRule ??= {}).clash_mode = $event; store.saveTyping(`sbdr-mode:${entry.item.id}`, { markCustom: true })"
+                @commit="store.endEditGroup()"
+              />
+              <UiField
+                :label="entry.item.type === 'clash_mode' ? '客户端模式 · clash_mode' : '匹配内容 · 每行一个'"
+                :model-value="entry.item.values"
+                :area="entry.item.type !== 'clash_mode'"
                 auto-grow
                 mono
                 wide
-                placeholder="例如 example.com. IN A 127.0.0.1"
-                @update:model-value="entry.item.answer = $event"
-                @typing="store.saveTyping(`sbdr-ans:${entry.item.id}`, { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-            </template>
-            <UiField
-              label="匹配内容 · 每行一个"
-              :model-value="entry.item.values"
-              area
-              auto-grow
-              mono
-              wide
-              @update:model-value="entry.item.values = $event"
-              @typing="store.saveTyping(`sbdr-v:${entry.item.id}`, { markCustom: true })"
-              @commit="store.endEditGroup()"
-            />
-          </div>
-
-          <UiToggleRow
-            v-if="entry.item.action === 'reject'"
-            label="禁用自动丢弃 · no_drop"
-            :model-value="Boolean(entry.item.noDrop)"
-            @update:model-value="entry.item.noDrop = $event; store.save({ markCustom: true })"
-          />
-          <UiToggleRow
-            label="此规则不缓存 · disable_cache"
-            :model-value="Boolean(entry.item.disableCache)"
-            @update:model-value="entry.item.disableCache = $event; store.save({ markCustom: true })"
-          />
-          <UiToggleRow
-            label="禁用乐观缓存 · disable_optimistic_cache"
-            :model-value="Boolean(entry.item.disableOptimisticCache)"
-            @update:model-value="entry.item.disableOptimisticCache = $event; store.save({ markCustom: true })"
-          />
-
-          <UiDisclosure :disclosure-key="`dns-rule-more-${entry.item.id}`" title="更多规则参数">
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <UiField
-                label="重写 TTL（秒）· rewrite_ttl"
-                :model-value="entry.item.rewriteTtl"
-                type="number"
-                placeholder="留空不重写"
-                @update:model-value="entry.item.rewriteTtl = $event"
-                @typing="store.saveTyping(`sbdr-ttl:${entry.item.id}`, { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                label="客户端子网 · client_subnet"
-                :model-value="entry.item.clientSubnet"
-                placeholder="例如 1.0.1.0/24（可选）"
-                @update:model-value="entry.item.clientSubnet = $event"
-                @typing="store.saveTyping(`sbdr-cs:${entry.item.id}`, { markCustom: true })"
+                @update:model-value="entry.item.values = $event"
+                @typing="store.saveTyping(`sbdr-v:${entry.item.id}`, { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
             </div>
-          </UiDisclosure>
-        </UiEntryCard>
-        </template>
-      </UiEntryList>
 
-      <p class="px-1 pt-0.5 text-xs leading-relaxed text-muted">
-        DNS 规则与流量分流分别管理。规则集 tag 可以在生成配置的 rule_set 中查看。
-      </p>
-    </div>
-    </div>
+            <UiToggleRow
+              v-if="entry.item.action === 'reject'"
+              label="禁用自动丢弃 · no_drop"
+              :model-value="Boolean(entry.item.noDrop)"
+              @update:model-value="entry.item.noDrop = $event; store.save({ markCustom: true })"
+            />
+            <UiToggleRow
+              label="此规则不缓存 · disable_cache"
+              :model-value="Boolean(entry.item.disableCache)"
+              @update:model-value="entry.item.disableCache = $event; store.save({ markCustom: true })"
+            />
+            <UiToggleRow
+              label="禁用乐观缓存 · disable_optimistic_cache"
+              :model-value="Boolean(entry.item.disableOptimisticCache)"
+              @update:model-value="entry.item.disableOptimisticCache = $event; store.save({ markCustom: true })"
+            />
+
+            <UiDisclosure :disclosure-key="`dns-rule-more-${entry.item.id}`" title="更多规则参数">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <UiField
+                  label="重写 TTL（秒）· rewrite_ttl"
+                  :model-value="entry.item.rewriteTtl"
+                  type="number"
+                  placeholder="留空不重写"
+                  @update:model-value="entry.item.rewriteTtl = $event"
+                  @typing="store.saveTyping(`sbdr-ttl:${entry.item.id}`, { markCustom: true })"
+                  @commit="store.endEditGroup()"
+                />
+                <UiField
+                  label="客户端子网 · client_subnet"
+                  :model-value="entry.item.clientSubnet"
+                  placeholder="例如 1.0.1.0/24（可选）"
+                  @update:model-value="entry.item.clientSubnet = $event"
+                  @typing="store.saveTyping(`sbdr-cs:${entry.item.id}`, { markCustom: true })"
+                  @commit="store.endEditGroup()"
+                />
+              </div>
+            </UiDisclosure>
+          </UiEntryCard>
+          </template>
+        </UiEntryList>
+
+        <p class="px-1 pt-0.5 text-xs leading-relaxed text-muted">
+          DNS 规则与流量分流分别管理。规则集 tag 可以在生成配置的 rule_set 中查看。
+        </p>
+      </div>
+    </Transition>
   </div>
 </template>

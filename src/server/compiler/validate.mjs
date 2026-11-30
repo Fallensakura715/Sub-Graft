@@ -20,7 +20,7 @@ import {
   unique,
 } from "./shared.mjs";
 
-export function validate(c, client, mode) {
+export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {}) {
   const issueMap = new Map();
   const warningMap = new Map();
   const addError = (section, message) => {
@@ -34,8 +34,8 @@ export function validate(c, client, mode) {
 
   if (!c.templateId)
     addError("convert", "请先选择现成模板或创建自定义模板。");
-  if (mode === "full" && client !== "xray" && !c.nodes?.length)
-    addError("convert", "完整配置需要先获取或导入节点。");
+  if (mode === "full" && client !== "xray" && !c.nodes?.length && !hasRemoteSubscriptions)
+    addWarning("preview", "当前尚未导入或获取订阅节点，已生成不含节点的完整配置。");
 
   const groupTags = [];
   for (const g of c.groups) {
@@ -66,6 +66,7 @@ export function validate(c, client, mode) {
   const groups = groupTags,
     balancerTags = (c.balancers || []).map((b) => String(b.tag || "").trim()),
     nodeNames = c.nodes.map((n) => n.name || n.tag),
+    nodeNameSet = new Set(nodeNames),
     outboundNames =
       client === "xray"
         ? unique([
@@ -79,8 +80,10 @@ export function validate(c, client, mode) {
         : client === "singbox"
           ? unique([...groups.filter(Boolean), "DIRECT"])
           : [...groups, "DIRECT", "REJECT"],
+    outboundNameSet = new Set(outboundNames),
     rulePolicies =
-      client === "singbox" ? [...outboundNames, "REJECT"] : outboundNames;
+      client === "singbox" ? [...outboundNames, "REJECT"] : outboundNames,
+    rulePolicySet = new Set(rulePolicies);
 
   if (groups.some((x) => !x.trim()) || new Set(groups).size !== groups.length)
     addError("groups", "策略组名称不能为空或重复");
@@ -94,8 +97,8 @@ export function validate(c, client, mode) {
   )
     addError("groups", "DIRECT / REJECT 是保留策略");
   if (
-    new Set(nodeNames).size !== nodeNames.length ||
-    (client !== "xray" && nodeNames.some((n) => rulePolicies.includes(n)))
+    nodeNameSet.size !== nodeNames.length ||
+    (client !== "xray" && nodeNames.some((n) => rulePolicySet.has(n)))
   )
     addError("convert", "节点名称重复或与策略组冲突");
 
@@ -164,7 +167,7 @@ export function validate(c, client, mode) {
       "rules",
       "sing-box 1.13+ 已移除 block 出站，兜底策略不能为 REJECT",
     );
-  else if (!outboundNames.includes(c.final))
+  else if (!outboundNameSet.has(c.final))
     addError("rules", "兜底策略不存在：" + c.final);
 
   const isGroupEntry = (g) =>
@@ -214,7 +217,7 @@ export function validate(c, client, mode) {
             g.name +
             " 不能包含 REJECT 成员；请在分流规则中直接使用 REJECT 动作",
         );
-      } else if (!outboundNames.includes(m) && !nodeNames.includes(m)) {
+      } else if (!outboundNameSet.has(m) && !nodeNameSet.has(m)) {
         addError("groups", "策略组 " + g.name + " 的成员不存在：" + m);
       }
     }
@@ -266,13 +269,13 @@ export function validate(c, client, mode) {
       const action = singboxRuleAction(r);
       if (!singboxValidActions.has(action))
         addError("rules", "规则「" + r.name + "」的动作无效：" + action);
-      if (action === "route" && !outboundNames.includes(r.policy))
+      if (action === "route" && !outboundNameSet.has(r.policy))
         addError("rules", "规则「" + r.name + "」的策略不存在");
       if (
         action === "bypass" &&
         r.policy &&
         r.policy !== "REJECT" &&
-        !outboundNames.includes(r.policy)
+        !outboundNameSet.has(r.policy)
       )
         addError("rules", "规则「" + r.name + "」的策略不存在");
       if (
@@ -284,7 +287,7 @@ export function validate(c, client, mode) {
           "rules",
           "规则「" + r.name + "」的解析服务器不存在：" + r.resolveServer,
         );
-    } else if (!rulePolicies.includes(r.policy)) {
+    } else if (!rulePolicySet.has(r.policy)) {
       addError("rules", "规则「" + r.name + "」的策略不存在");
     }
     if (r.type === "ruleset" && !r.sources.length)
@@ -422,21 +425,23 @@ export function validate(c, client, mode) {
 
   if (client === "singbox") {
     const tags = c.dns.servers.map((s) => s.tag);
+    const dnsServerTags = new Set(tags);
+    const dnsServerByTag = new Map(c.dns.servers.map((s) => [s.tag, s]));
     if (
       !tags.length ||
       tags.some((x) => !x) ||
-      new Set(tags).size !== tags.length
+      dnsServerTags.size !== tags.length
     )
       addError("dns", "DNS 服务器标签不能为空或重复");
-    if (!tags.includes(c.dns.final)) addError("dns", "DNS 默认服务器不存在");
+    if (!dnsServerTags.has(c.dns.final)) addError("dns", "DNS 默认服务器不存在");
     for (const s of c.dns.servers) {
       if (s.type === "fakeip" && !s.inet4 && !s.inet6)
         addError("dns", "FakeIP 至少填写一个地址段");
       if (!["fakeip", "local", "hosts", "dhcp"].includes(s.type) && !s.server)
         addError("dns", "DNS 服务器 " + s.tag + " 缺少地址");
-      if (s.resolver && (!tags.includes(s.resolver) || s.resolver === s.tag))
+      if (s.resolver && (!dnsServerTags.has(s.resolver) || s.resolver === s.tag))
         addError("dns", "DNS 解析器不存在或引用自身：" + s.tag);
-      if (s.detour && !outboundNames.includes(s.detour))
+      if (s.detour && !outboundNameSet.has(s.detour))
         addError("dns", "DNS detour 策略不存在：" + s.detour);
     }
     for (const r of c.dns.rules) {
@@ -451,20 +456,20 @@ export function validate(c, client, mode) {
       if (r.action && !singboxValidDnsActions.has(r.action))
         addError("dns", "DNS 规则的动作无效：" + r.action);
       const dnsAction = r.action || "route";
-      if (dnsAction === "route" && !tags.includes(r.server))
+      if (dnsAction === "route" && !dnsServerTags.has(r.server))
         addError("dns", "DNS 规则的目标服务器不存在");
       if (!lines(r.values).length) addError("dns", "DNS 规则缺少匹配内容");
     }
     if (
       c.dns.servers.some((s) => s.type === "fakeip") &&
       !c.dns.rules.some(
-        (r) => c.dns.servers.find((s) => s.tag === r.server)?.type === "fakeip",
+        (r) => dnsServerByTag.get(r.server)?.type === "fakeip",
       )
     )
       addWarning("dns", "FakeIP 服务器尚未被 DNS 规则引用。");
-    if (c.general?.ntpEnabled && c.general?.ntpDetour && !outboundNames.includes(c.general.ntpDetour))
+    if (c.general?.ntpEnabled && c.general?.ntpDetour && !outboundNameSet.has(c.general.ntpDetour))
       addError("general", "NTP 出站策略不存在：" + c.general.ntpDetour);
-    if (c.panel?.enabled && c.panel?.downloadDetour && !outboundNames.includes(c.panel.downloadDetour))
+    if (c.panel?.enabled && c.panel?.downloadDetour && !outboundNameSet.has(c.panel.downloadDetour))
       addError("panel", "面板下载出站策略不存在：" + c.panel.downloadDetour);
   }
 
@@ -482,7 +487,7 @@ export function validate(c, client, mode) {
       "rules",
       "在线规则集已按当前顺序展开到本地规则；更新仓库后请重新生成配置。",
     );
-  if (client === "singbox" && !outboundNames.includes(c.ruleDownload || "PROXY"))
+  if (client === "singbox" && !outboundNameSet.has(c.ruleDownload || "PROXY"))
     addError("rules", "规则下载策略不存在");
   if (mode === "template")
     addWarning("preview", "无订阅节点的基础模板：生成完整配置前需填充节点。");

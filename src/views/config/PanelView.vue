@@ -17,8 +17,17 @@ const store = useStudio();
 const showSecret = ref(false);
 const secretId = useId();
 const client = computed(() => store.state.project.client);
-const p = computed(() => (store.cfg.value.panel ??= {}));
+const p = computed(() => store.cfg.value.panel || {});
 const isSingbox = computed(() => client.value === "singbox");
+
+function setPanel(key, value) {
+  (store.cfg.value.panel ??= {})[key] = value;
+}
+
+function handleGenerateToken() {
+  store.cfg.value.panel ??= {};
+  store.generatePanelToken();
+}
 
 const detourOptions = computed(() =>
   store.policies({ excludeReject: true }).filter((x) => x !== "DIRECT"),
@@ -42,7 +51,7 @@ const detourOptions = computed(() =>
             :model-value="Boolean(p.enabled)"
             label="启用 Xray 控制 API"
             @update:model-value="
-              p.enabled = $event;
+              setPanel('enabled', $event);
               store.save({ markCustom: true });
             "
           />
@@ -52,7 +61,7 @@ const detourOptions = computed(() =>
             label="API 标签 · tag"
             :model-value="p.apiTag || 'api'"
             placeholder="api"
-            @update:model-value="p.apiTag = $event"
+            @update:model-value="setPanel('apiTag', $event)"
             @typing="store.saveTyping('panel.apiTag', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -60,7 +69,7 @@ const detourOptions = computed(() =>
             label="监听地址 · listen"
             :model-value="p.listen || '127.0.0.1:10085'"
             placeholder="127.0.0.1:10085"
-            @update:model-value="p.listen = $event"
+            @update:model-value="setPanel('listen', $event)"
             @typing="store.saveTyping('panel.listen', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -72,7 +81,7 @@ const detourOptions = computed(() =>
             :rows="3"
             wide
             placeholder="HandlerService&#10;LoggerService&#10;StatsService&#10;RoutingService"
-            @update:model-value="p.services = $event"
+            @update:model-value="setPanel('services', $event)"
             @typing="store.saveTyping('panel.services', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -83,27 +92,27 @@ const detourOptions = computed(() =>
         <UiToggleRow
           label="启用流量统计模块 · stats"
           :model-value="Boolean(p.statsEnabled)"
-          @update:model-value="p.statsEnabled = $event; store.save({ markCustom: true })"
+          @update:model-value="setPanel('statsEnabled', $event); store.save({ markCustom: true })"
         />
         <UiToggleRow
           label="统计入站上行 · statsInboundUplink"
           :model-value="Boolean(p.statsInboundUplink)"
-          @update:model-value="p.statsInboundUplink = $event; store.save({ markCustom: true })"
+          @update:model-value="setPanel('statsInboundUplink', $event); store.save({ markCustom: true })"
         />
         <UiToggleRow
           label="统计入站下行 · statsInboundDownlink"
           :model-value="Boolean(p.statsInboundDownlink)"
-          @update:model-value="p.statsInboundDownlink = $event; store.save({ markCustom: true })"
+          @update:model-value="setPanel('statsInboundDownlink', $event); store.save({ markCustom: true })"
         />
         <UiToggleRow
           label="统计出站上行 · statsOutboundUplink"
           :model-value="Boolean(p.statsOutboundUplink)"
-          @update:model-value="p.statsOutboundUplink = $event; store.save({ markCustom: true })"
+          @update:model-value="setPanel('statsOutboundUplink', $event); store.save({ markCustom: true })"
         />
         <UiToggleRow
           label="统计出站下行 · statsOutboundDownlink"
           :model-value="Boolean(p.statsOutboundDownlink)"
-          @update:model-value="p.statsOutboundDownlink = $event; store.save({ markCustom: true })"
+          @update:model-value="setPanel('statsOutboundDownlink', $event); store.save({ markCustom: true })"
         />
       </UiPanel>
 
@@ -116,7 +125,7 @@ const detourOptions = computed(() =>
           <UiSwitch
             :model-value="Boolean(p.metricsEnabled)"
             label="启用指标导出 · metrics"
-            @update:model-value="p.metricsEnabled = $event; store.save({ markCustom: true })"
+            @update:model-value="setPanel('metricsEnabled', $event); store.save({ markCustom: true })"
           />
         </template>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -124,7 +133,7 @@ const detourOptions = computed(() =>
             label="指标标签 · tag"
             :model-value="p.metricsTag || 'metrics'"
             placeholder="metrics"
-            @update:model-value="p.metricsTag = $event"
+            @update:model-value="setPanel('metricsTag', $event)"
             @typing="store.saveTyping('panel.metricsTag', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -132,7 +141,7 @@ const detourOptions = computed(() =>
             label="监听地址 · listen"
             :model-value="p.metricsListen || '127.0.0.1:11111'"
             placeholder="127.0.0.1:11111"
-            @update:model-value="p.metricsListen = $event"
+            @update:model-value="setPanel('metricsListen', $event)"
             @typing="store.saveTyping('panel.metricsListen', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -151,7 +160,7 @@ const detourOptions = computed(() =>
           <UiSwitch
             :model-value="Boolean(p.enabled)"
             label="启用面板 API"
-            @update:model-value="p.enabled = $event; store.save({ markCustom: true })"
+            @update:model-value="setPanel('enabled', $event); store.save({ markCustom: true })"
           />
         </template>
 
@@ -160,7 +169,7 @@ const detourOptions = computed(() =>
             label="监听地址"
             :model-value="p.listen"
             placeholder="127.0.0.1:9090"
-            @update:model-value="p.listen = $event"
+            @update:model-value="setPanel('listen', $event)"
             @typing="store.saveTyping('panel.listen', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -189,7 +198,7 @@ const detourOptions = computed(() =>
                   aria-label="面板 Token"
                   class="studio-input pr-9"
                   @input="
-                    p.secret = $event.target.value;
+                    setPanel('secret', $event.target.value);
                     store.saveTyping('panel.secret', { markCustom: true });
                   "
                   @blur="store.endEditGroup()"
@@ -204,7 +213,7 @@ const detourOptions = computed(() =>
                   <UiIcon :name="showSecret ? 'eyeOff' : 'eye'" :size="15" />
                 </button>
               </div>
-              <UiButton variant="soft-primary" @click="store.generatePanelToken()">
+              <UiButton variant="soft-primary" @click="handleGenerateToken">
                 生成
               </UiButton>
             </form>
@@ -214,7 +223,7 @@ const detourOptions = computed(() =>
             label="面板目录 · external-ui"
             :model-value="p.ui"
             placeholder="ui"
-            @update:model-value="p.ui = $event"
+            @update:model-value="setPanel('ui', $event)"
             @typing="store.saveTyping('panel.ui', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -222,7 +231,7 @@ const detourOptions = computed(() =>
             label="面板下载地址（可选）"
             :model-value="p.url"
             placeholder="填写你信任的面板压缩包地址"
-            @update:model-value="p.url = $event"
+            @update:model-value="setPanel('url', $event)"
             @typing="store.saveTyping('panel.url', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -237,7 +246,7 @@ const detourOptions = computed(() =>
               inline
               wide
               placeholder="DIRECT"
-              @update:model-value="p.downloadDetour = $event"
+              @update:model-value="setPanel('downloadDetour', $event)"
               @commit="store.save({ markCustom: true })"
             />
             <UiField
@@ -246,7 +255,7 @@ const detourOptions = computed(() =>
               :options="[['rule', 'rule'], ['global', 'global'], ['direct', 'direct']]"
               inline
               omit-value="rule"
-              @update:model-value="p.defaultMode = $event"
+              @update:model-value="setPanel('defaultMode', $event)"
               @commit="store.save({ markCustom: true })"
             />
           </template>
@@ -257,7 +266,7 @@ const detourOptions = computed(() =>
             inline
             wide
             placeholder="例如 xd"
-            @update:model-value="p.uiName = $event"
+            @update:model-value="setPanel('uiName', $event)"
             @typing="store.saveTyping('panel.uiName', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -270,7 +279,7 @@ const detourOptions = computed(() =>
                 label="TLS 监听地址 · external-controller-tls"
                 :model-value="p.tlsListen"
                 placeholder="127.0.0.1:9443"
-                @update:model-value="p.tlsListen = $event"
+                @update:model-value="setPanel('tlsListen', $event)"
                 @typing="store.saveTyping('panel.tlsListen', { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
@@ -278,7 +287,7 @@ const detourOptions = computed(() =>
                 label="Unix Socket · external-controller-unix"
                 :model-value="p.unix"
                 placeholder="mihomo.sock"
-                @update:model-value="p.unix = $event"
+                @update:model-value="setPanel('unix', $event)"
                 @typing="store.saveTyping('panel.unix', { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
@@ -286,7 +295,7 @@ const detourOptions = computed(() =>
                 label="外部 DoH · external-doh-server"
                 :model-value="p.dohServer"
                 placeholder="/dns-query"
-                @update:model-value="p.dohServer = $event"
+                @update:model-value="setPanel('dohServer', $event)"
                 @typing="store.saveTyping('panel.dohServer', { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
@@ -299,7 +308,7 @@ const detourOptions = computed(() =>
               :rows="2"
               wide
               placeholder="*"
-              @update:model-value="p.corsOrigins = $event"
+              @update:model-value="setPanel('corsOrigins', $event)"
               @typing="store.saveTyping('panel.corsOrigins', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
@@ -307,7 +316,7 @@ const detourOptions = computed(() =>
           <UiToggleRow
             label="允许私网 CORS 访问"
             :model-value="Boolean(p.corsPrivateNetwork)"
-            @update:model-value="p.corsPrivateNetwork = $event; store.save({ markCustom: true })"
+            @update:model-value="setPanel('corsPrivateNetwork', $event); store.save({ markCustom: true })"
           />
         </UiDisclosure>
       </UiPanel>
@@ -322,7 +331,7 @@ const detourOptions = computed(() =>
           <UiSwitch
             :model-value="Boolean(p.v2rayApiEnabled)"
             label="启用 V2Ray API"
-            @update:model-value="p.v2rayApiEnabled = $event; store.save({ markCustom: true })"
+            @update:model-value="setPanel('v2rayApiEnabled', $event); store.save({ markCustom: true })"
           />
         </template>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -332,7 +341,7 @@ const detourOptions = computed(() =>
             inline
             wide
             placeholder="127.0.0.1:10085"
-            @update:model-value="p.v2rayListen = $event"
+            @update:model-value="setPanel('v2rayListen', $event)"
             @typing="store.saveTyping('panel.v2rayListen', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -340,7 +349,7 @@ const detourOptions = computed(() =>
         <UiToggleRow
           label="启用流量统计 · stats.enabled"
           :model-value="p.v2rayStatsEnabled !== false"
-          @update:model-value="p.v2rayStatsEnabled = $event; store.save({ markCustom: true })"
+          @update:model-value="setPanel('v2rayStatsEnabled', $event); store.save({ markCustom: true })"
         />
       </UiPanel>
     </template>

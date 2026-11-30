@@ -76,23 +76,41 @@ export function validateProject(p) {
       backends,
     };
   }
-  clean.subscriptions = Array.isArray(p.subscriptions) ? p.subscriptions : [];
-  clean.customTemplates = Array.isArray(p.customTemplates)
-    ? p.customTemplates
-    : [];
+  const ensureIds = (list) =>
+    Array.isArray(list)
+      ? list.map((item) =>
+          item && typeof item === "object"
+            ? { ...item, id: String(item.id || uid()) }
+            : item,
+        )
+      : [];
+  clean.subscriptions = ensureIds(p.subscriptions);
+  clean.customTemplates = ensureIds(p.customTemplates);
   for (const id of Object.keys(CLIENTS)) {
     const saved = p.clients[id];
     if (id === "xray" && saved === undefined) continue;
     if (!saved || !Array.isArray(saved.rules) || !Array.isArray(saved.groups))
       throw Error("缺少客户端配置：" + id);
     const defaults = defaultClient(id);
+    const mergedDns = defaults.dns
+      ? { ...defaults.dns, ...(saved.dns || {}) }
+      : undefined;
+    if (mergedDns) {
+      for (const dnsListKey of ["servers", "rules", "policies"]) {
+        if (Array.isArray(mergedDns[dnsListKey])) {
+          mergedDns[dnsListKey] = ensureIds(mergedDns[dnsListKey]);
+        }
+      }
+    }
     clean.clients[id] = {
       ...defaults,
       ...saved,
+      rules: ensureIds(saved.rules),
+      groups: ensureIds(saved.groups),
       ...(defaults.general
         ? { general: { ...defaults.general, ...(saved.general || {}) } }
         : {}),
-      ...(defaults.dns ? { dns: { ...defaults.dns, ...(saved.dns || {}) } } : {}),
+      ...(mergedDns ? { dns: mergedDns } : {}),
       ...(defaults.inbound
         ? { inbound: { ...defaults.inbound, ...(saved.inbound || {}) } }
         : {}),
@@ -112,7 +130,7 @@ export function validateProject(p) {
         ? { outbound: { ...defaults.outbound, ...(saved.outbound || {}) } }
         : {}),
       ...(defaults.balancers
-        ? { balancers: Array.isArray(saved.balancers) ? saved.balancers : [] }
+        ? { balancers: ensureIds(saved.balancers) }
         : {}),
       ...(id === "singbox"
         ? {

@@ -10,13 +10,12 @@ import UiSelect from "@/components/ui/UiSelect.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import ClientLogo from "@/components/ui/ClientLogo.vue";
 
-const store = useStudio();
-const testingIdx = ref(-1);
-const projectNameId = useId();
+const CLIENT_ENTRIES = Object.entries(CLIENTS);
+const clientOptions = CLIENT_ENTRIES.map(([id, c]) => [id, c.name]);
 
-const clientOptions = computed(() =>
-  Object.entries(CLIENTS).map(([id, c]) => [id, c.name]),
-);
+const store = useStudio();
+const testingId = ref("");
+const projectNameId = useId();
 
 const backendOptions = computed(() =>
   store.prefs.value.backends.map((b) => [b.url, b.name]),
@@ -70,24 +69,23 @@ const currentEditorTheme = computed(() => store.prefs.value.editorTheme || "auto
 
 function setPreference(key, val) {
   store.prefs.value[key] = val;
-  store.save({ immediatePersist: true });
+  store.savePrefs();
 }
 
 function setTheme(mode) {
   store.prefs.value.theme = mode;
   store.applyTheme();
-  store.save({ immediatePersist: true });
+  store.savePrefs();
 }
 
 function setEditorTheme(id) {
   store.prefs.value.editorTheme = id;
-  store.save({ immediatePersist: true });
+  store.savePrefs();
 }
 
-async function testBackend(idx) {
-  const target = store.prefs.value.backends[idx];
+async function testBackend(target) {
   if (!target) return;
-  testingIdx.value = idx;
+  testingId.value = target.id;
   const started = performance.now();
   try {
     const d = await store.api("/api/backend-check", { backend: target.url });
@@ -95,7 +93,7 @@ async function testBackend(idx) {
   } catch (err) {
     store.toast(err.message);
   } finally {
-    testingIdx.value = -1;
+    if (testingId.value === target.id) testingId.value = "";
   }
 }
 
@@ -201,9 +199,13 @@ function deleteSavedTemplate(id) {
 
       <UiEntryList class="flex flex-col">
         <div
-          v-for="(b, i) in store.prefs.value.backends"
+          v-for="(b, idx) in store.prefs.value.backends"
           :key="b.id"
-          class="flex items-center gap-2.5 border-t border-line-subtle py-3 transition-colors duration-150 first:border-t-0 first:pt-0 last:pb-0"
+          :class="[
+            'flex items-center gap-2.5 transition-colors duration-150',
+            idx > 0 ? 'border-t border-line-subtle pt-3' : '',
+            idx < store.prefs.value.backends.length - 1 ? 'pb-3' : '',
+          ]"
         >
           <span
             class="grid size-8 flex-none place-items-center rounded-md bg-accent-soft text-accent"
@@ -220,15 +222,15 @@ function deleteSavedTemplate(id) {
           </div>
           <span
             v-if="b.url === store.prefs.value.defaultBackend"
-            class="inline-flex items-center rounded-sm bg-success-soft px-2 py-0.5 text-xs font-medium whitespace-nowrap text-success"
+            class="studio-badge bg-success-soft px-2 font-medium whitespace-nowrap text-success"
           >
             默认
           </span>
           <UiButton
             variant="ghost"
             size="sm"
-            :disabled="testingIdx === i"
-            @click="testBackend(i)"
+            :disabled="testingId === b.id"
+            @click="testBackend(b)"
           >
             测速
           </UiButton>
@@ -237,7 +239,7 @@ function deleteSavedTemplate(id) {
             size="sm"
             icon-only
             aria-label="编辑后端"
-            @click="store.openModal('backend', '编辑后端', { index: i })"
+            @click="store.openModal('backend', '编辑后端', { index: idx })"
           >
             <UiIcon name="edit" :size="15" />
           </UiButton>
@@ -248,7 +250,7 @@ function deleteSavedTemplate(id) {
             :disabled="store.prefs.value.backends.length === 1"
             aria-label="删除后端"
             title="删除"
-            @click="deleteBackend(i)"
+            @click="deleteBackend(idx)"
           >
             <UiIcon name="trash" :size="15" />
           </UiButton>
@@ -452,7 +454,7 @@ function deleteSavedTemplate(id) {
 
       <div class="grid grid-cols-1 gap-x-5 sm:grid-cols-2">
         <div
-          v-for="([id, client]) in Object.entries(CLIENTS)"
+          v-for="[id, client] in CLIENT_ENTRIES"
           :key="id"
           class="flex items-center gap-2.5 border-b border-line-subtle py-3 transition-colors duration-150"
         >
@@ -478,7 +480,7 @@ function deleteSavedTemplate(id) {
       <h3 class="mt-5 mb-2.5 text-xs font-semibold text-muted">
         我的模板
       </h3>
-      <UiEntryList v-if="store.state.project.customTemplates.length" class="flex flex-col">
+      <UiEntryList class="flex flex-col">
         <div
           v-for="t in store.state.project.customTemplates"
           :key="t.id"
@@ -506,9 +508,14 @@ function deleteSavedTemplate(id) {
           </UiButton>
         </div>
       </UiEntryList>
-      <p v-else class="text-xs leading-relaxed text-muted">
-        还没有个人模板。在配置页面编辑后，可以保存为模板。
-      </p>
+      <Transition name="studio-fade">
+        <p
+          v-if="!store.state.project.customTemplates.length"
+          class="text-xs leading-relaxed text-muted"
+        >
+          还没有个人模板。在配置页面编辑后，可以保存为模板。
+        </p>
+      </Transition>
     </section>
   </div>
 </template>
