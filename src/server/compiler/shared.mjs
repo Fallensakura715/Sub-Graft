@@ -488,7 +488,7 @@ export function mergeIni(base, extra) {
   );
 }
 
-export function overlayIni(
+export function mergeLegacyQuantumultX(
   base,
   generated,
   replaceSections = [

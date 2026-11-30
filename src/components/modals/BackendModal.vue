@@ -1,10 +1,13 @@
 <script setup>
-import { ref, useId } from "vue";
+import { ref, useId, watch } from "vue";
 import { useStudio } from "@/stores";
 import { uid } from "@/shared/model.js";
+import { STORAGE_OPTIONS } from "@/utils/storage.js";
+import StorageFields from "@/components/studio/StorageFields.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
+import UiSelect from "@/components/ui/UiSelect.vue";
 
 const props = defineProps({
   index: { type: Number, default: -1 },
@@ -14,45 +17,54 @@ const store = useStudio();
 const existing = props.index >= 0 ? store.prefs.value.backends[props.index] : null;
 const name = ref(existing?.name || "");
 const url = ref(existing?.url || "");
+const storage = ref(existing?.storage || "default");
+const storageFields = ref(store.getBackendStorageDraft(existing));
 const testing = ref(false);
-const statusText = ref("");
 const nameId = useId();
 const urlId = useId();
 
 async function testBackend() {
   testing.value = true;
-  statusText.value = "";
-  const started = performance.now();
   try {
-    const d = await store.api("/api/backend-check", { backend: url.value.trim() });
-    statusText.value = `${Math.round(performance.now() - started)} ms · ${d.version}`;
+    await store.backendInfo(url.value.trim().replace(/\/$/, ""), true);
+    store.toast("后端连接成功。");
   } catch (err) {
-    statusText.value = err.message;
+    store.toast(err.message);
   } finally {
     testing.value = false;
   }
 }
 
+function selectStorage(mode) {
+  const originalAddress = url.value.trim().replace(/\/$/, "") === existing?.url;
+  storageFields.value = originalAddress ? store.getBackendStorageDraft(existing, mode) : {};
+}
+
+watch(() => url.value.trim().replace(/\/$/, ""), () => selectStorage(storage.value));
+
 function submit() {
   try {
+    if (props.index >= 0 && !existing?.url) throw Error("当前工坊由部署者配置。");
     const rawUrl = url.value.trim();
     let parsed;
     try {
-      parsed = new URL(rawUrl);
+      parsed = new URL(rawUrl || location.origin);
     } catch {
       throw Error("请填写有效的后端地址。");
     }
     if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
       throw Error("后端地址必须为 HTTP(S)。");
     }
+    if (parsed.href !== parsed.origin + "/") throw Error("请填写没有路径的工坊站点地址");
     const backend = {
       id: existing?.id || uid(),
       name: name.value.trim() || parsed.hostname,
-      url: parsed.toString().replace(/\/$/, ""),
+      url: rawUrl ? parsed.origin : "",
+      storage: storage.value,
     };
     const list = store.prefs.value.backends;
+    if (list.some((b, index) => index !== props.index && b.url === backend.url)) throw Error("此后端已存在。");
     if (props.index < 0) {
-      if (list.some((b) => b.url === backend.url)) throw Error("此后端已存在。");
       list.push(backend);
     } else {
       if (store.prefs.value.defaultBackend === list[props.index].url) {
@@ -60,6 +72,7 @@ function submit() {
       }
       list[props.index] = backend;
     }
+    store.setBackendStorageDraft(backend, storageFields.value);
     store.state.project.backend = backend.url;
     store.closeModal();
     store.save({ immediatePersist: true });
@@ -94,16 +107,21 @@ function submit() {
         :name="urlId"
         v-model="url"
         type="url"
-        placeholder="https://sub.example.com"
+        placeholder="https://studio.example.com"
         class="studio-input"
       />
     </label>
+    <div class="space-y-2">
+      <p class="text-sm font-medium text-ink">存储后端</p>
+      <UiSelect v-model="storage" :options="STORAGE_OPTIONS" aria-label="存储后端" @change="selectStorage" />
+      <p v-if="storage === 'default'" class="text-xs text-muted">使用部署者设置的默认库。</p>
+      <StorageFields v-else v-model="storageFields" :mode="storage" />
+    </div>
     <div class="flex items-center gap-3">
       <UiButton size="sm" :disabled="testing" @click="testBackend">
         <UiIcon name="refresh" :size="13" :class="testing ? 'animate-spin' : ''" />
         <span>测试连接</span>
       </UiButton>
-      <span role="status" class="truncate text-xs text-muted">{{ statusText }}</span>
     </div>
 
     <template #footer>

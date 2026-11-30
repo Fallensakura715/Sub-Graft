@@ -37,6 +37,8 @@ watch(
 const format = computed(() => CLIENTS[store.state.project.client].ext);
 const currentEditorTheme = computed(() => store.prefs.value.editorTheme || "auto");
 const dirty = computed(() => draft.value !== baseline.value);
+watch(dirty, (value) => { store.state.editorDirty = value; }, { flush: 'sync' });
+onBeforeUnmount(() => { store.state.editorDirty = false; });
 
 function selectTheme(id, close) {
   store.prefs.value.editorTheme = id;

@@ -274,43 +274,10 @@ export function ruleTypesFor(client) {
   return supported.map((type) => [type, ruleTypeLabel(type, client)]);
 }
 
-export function templatesFor(id) {
-  if (id === "xray")
-    return [
-      {
-        id: "realip",
-        name: "RealIP · Xray 客户端",
-        description: "本机 SOCKS 与 HTTP 入站，使用订阅节点出站与直连分流。",
-        icon: "route",
-        tags: ["SOCKS", "HTTP", "路由"],
-      },
-      {
-        id: "fakeip",
-        name: "FakeIP · Xray 客户端",
-        description: "启用 Xray FakeDNS 虚拟 IP 池与本机 DNS 入站。",
-        icon: "globe",
-        tags: ["FakeDNS", "SOCKS", "HTTP"],
-      },
-    ];
+export function templatesFor() {
   return [
-    {
-      id: "fakeip",
-      name: "FakeIP 分流",
-      description: ["mihomo", "singbox"].includes(id)
-        ? "使用提供的 FakeIP DNS 与分流模板。"
-        : "使用 Apple 客户端 DNS 规则优先分流；具体 FakeIP 能力由客户端实现。",
-      icon: "globe",
-      tags: ["DNS 分流", "策略组", "默认配置"],
-    },
-    {
-      id: "realip",
-      name: "RealIP 分流",
-      description: ["mihomo", "singbox"].includes(id)
-        ? "使用提供的 RealIP DNS 与分流模板。"
-        : "保留真实 DNS 应答，按域名、规则集和策略组分流。",
-      icon: "route",
-      tags: ["DNS 分流", "策略组", "默认配置"],
-    },
+    { id: "routing", name: "分流", description: "按本地网络、域名和地理规则选择出口。", icon: "route", tags: ["策略组", "分流规则"] },
+    { id: "simple", name: "简洁默认", description: "保留基础连接和一个代理入口。", icon: "globe", tags: ["基础配置"] },
   ];
 }
 

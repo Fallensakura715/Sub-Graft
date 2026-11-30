@@ -1,34 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBackendLink, buildImportUrl, sourceStats, sourceDates } from '../src/utils/conversion.js';
-import { newProject, stripSecrets, validateProject } from '../src/shared/model.js';
+import { buildImportUrl, sourceStats, sourceDates } from '../src/utils/subscriptions.js';
+import { newBuiltinBackend, newProject, stripSecrets, validateProject } from '../src/shared/model.js';
 
-test('backend default links encode multiple sources and change target without template parameters', () => {
-  const project = newProject();
-  project.backend = 'https://converter.example/prefix';
-  project.subscriptions = [{url:'https://source.example/sub?a=1&token=secret'},{url:'https://second.example/节点'}];
-  let link = new URL(buildBackendLink(project));
-  assert.equal(link.pathname, '/prefix/sub');
-  assert.equal(link.searchParams.get('url'), project.subscriptions.map(s=>s.url).join('|'));
-  assert.equal(link.searchParams.get('target'), 'clash');
-  assert.equal(link.searchParams.has('config'), false);
-  project.client = 'singbox';
-  assert.equal(new URL(buildBackendLink(project)).searchParams.get('target'), 'singbox');
-  project.subscriptions = [];
-  assert.equal(buildBackendLink(project), '');
-});
-
-test('import protocol can differ from generated config client', () => {
-  const project = newProject();project.subscriptions=[{url:'https://source.example/sub'}];
-  const link = buildBackendLink(project);
-  assert.ok(buildImportUrl(link,'loon').startsWith('loon://'));
-  assert.equal(new URL(link).searchParams.get('target'),'clash');
-  assert.equal(project.client,'mihomo');
-  assert.ok(buildImportUrl(link,'shadowrocket').startsWith('sub://'));
+test('a published link can be imported by supported clients', () => {
+  const link = 'https://studio.example/s/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  assert.ok(buildImportUrl(link, 'loon').startsWith('loon://'));
+  assert.ok(buildImportUrl(link, 'shadowrocket').startsWith('sub://'));
+  assert.equal(buildImportUrl(link, 'xray'), '');
 });
 
 test('subscription stats distinguish missing metadata, remaining traffic, and expired plans', () => {
-  assert.equal(sourceStats({}).traffic, '未提供流量信息');
+  assert.equal(sourceStats({}).traffic, '—');
   const now = Date.now(), total = 10 * 1024 ** 3;
   const stats = sourceStats({info:{total,upload:1024**3,download:1024**3,expire:(now+2*86400000)/1000}},now);
   assert.equal(stats.traffic,'8.0 GB / 10.0 GB');
@@ -39,7 +22,7 @@ test('subscription stats distinguish missing metadata, remaining traffic, and ex
 
 test('preferences survive reload and ordinary backups remove per-source nodes', () => {
   const project=newProject();
-  project.preferences={defaultClient:'loon',defaultBackend:'https://backend.example',theme:'dark',backends:[{id:'test',name:'Private',url:'https://backend.example'}]};
+  project.preferences={defaultClient:'loon',defaultBackend:'https://backend.example',theme:'dark',backends:[newBuiltinBackend(),{id:'test',name:'Private',url:'https://backend.example',storage:'default'}]};
   project.subscriptions=[{url:'https://secret.example',nodesByClient:{mihomo:[{password:'secret-node'}]}}];
   const backup=stripSecrets(project);
   assert.equal(backup.subscriptions[0].url,'');
@@ -52,6 +35,25 @@ test('preferences survive reload and ordinary backups remove per-source nodes', 
   assert.equal(validateProject(project).preferences.editorTheme,undefined);
   project.preferences.surfaceStyle='tray';
   assert.equal(validateProject(project).preferences.surfaceStyle,undefined);
+});
+
+test('restoring backend preferences locks the same-origin backend and keeps custom addresses', () => {
+  const project = newProject();
+  const url = 'https://backend.example';
+  project.preferences = {
+    defaultBackend: url,
+    backends: [
+      { ...newBuiltinBackend(), name: '旧名称', storage: 's3' },
+      { id: 'local', name: '个人后端', url, storage: 'postgres' },
+    ],
+  };
+  const restored = validateProject(project).preferences;
+  assert.deepEqual(restored.backends[0], newBuiltinBackend());
+  const [custom] = restored.backends.slice(1);
+  assert.ok(custom.id && custom.id !== 'local');
+  assert.equal(custom.url, url);
+  assert.equal(custom.storage, 'postgres');
+  assert.equal(restored.defaultBackend, url);
 });
 
 test('subscription dates preserve distinct updated and expiry timestamps', () => {

@@ -6,6 +6,8 @@ export const uid = () =>
 
 export const clone = (v) => JSON.parse(JSON.stringify(v));
 
+export const newBuiltinBackend = () => ({ id: "local", name: "当前工坊", url: "", storage: "default" });
+
 export const lines = (v) =>
   String(v ?? "")
     .split(/[\n,]/)
@@ -213,8 +215,8 @@ export function newXrayExtraInbound(type = "socks", index = 1) {
 
 export function defaultClient(id) {
   const base = {
-    templateId: null,
-    templateName: "尚未选择模板",
+    templateId: "simple",
+    templateName: "简洁默认",
     rules: [],
     entryEnabled: {},
     groups: [
@@ -261,22 +263,13 @@ export function defaultClient(id) {
   if (id === "xray")
     return {
       ...base,
-      templateId: "realip",
-      templateName: "RealIP · Xray 客户端",
-      backendDefault: false,
+      templateId: "simple",
+      templateName: "简洁默认",
       logLevel: "warning",
       groups: [],
       balancers: [],
       final: "PROXY",
-      rules: [
-        {
-          ...newRule(),
-          name: "私有 IP 直连",
-          type: "geoip",
-          values: "private",
-          policy: "DIRECT",
-        },
-      ],
+      rules: [],
       routing: { domainStrategy: "AsIs" },
       general: {
         logAccess: "",
@@ -780,8 +773,8 @@ export function newProject() {
       Object.keys(CLIENTS).map((id) => [id, defaultClient(id)]),
     ),
     subscriptions: [],
-    backend: "http://127.0.0.1:25500",
-    publicBaseUrl: "",
+    backend: "",
+    publicationScope: uid(),
     customTemplates: [],
     updatedAt: new Date().toISOString(),
   };
@@ -800,57 +793,6 @@ export function applyTemplate(project, id) {
   c.nodeWarnings = old.nodeWarnings;
   c.templateId = id;
   c.templateName = custom?.name || t?.name || "自定义配置";
-  if (key === "xray" && !custom) {
-    if (id === "fakeip") {
-      c.dns.fakeDnsEnabled = true;
-      c.inbound.sniffDestOverride = "fakedns+others";
-      c.inbound.sniffRouteOnly = false;
-      c.inbound.dnsInbound = true;
-      c.rules.unshift({
-        ...newRule(),
-        name: "DNS 入站转发",
-        type: "inbound_tag",
-        values: "dns-in",
-        policy: "dns-out",
-      });
-    } else if (id === "custom") {
-      c.rules = [];
-    }
-  }
-  if (!custom && t && key !== "xray") {
-    c.rules = [
-      {
-        ...newRule(),
-        name: "本地网络直连",
-        type: "ip_cidr",
-        values: "10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16",
-        policy: "DIRECT",
-      },
-    ];
-    if (id === "fakeip") {
-      if (key === "mihomo") c.dns.mode = "fake-ip";
-      if (key === "singbox") {
-        c.general.storeFakeIp = true;
-        c.dns.servers.push({
-          id: uid(),
-          tag: "dns-fakeip",
-          type: "fakeip",
-          server: "",
-          inet4: "198.18.0.0/15",
-          inet6: "2001:2::/48",
-        });
-        c.dns.rules.push({
-          id: uid(),
-          type: "query_type",
-          values: "A\nAAAA",
-          server: "dns-fakeip",
-          action: "",
-        });
-      }
-    }
-    if (id === "realip" && key === "mihomo") c.dns.mode = "redir-host";
-    if (id === "realip" && key === "singbox") c.general.storeFakeIp = false;
-  }
   project.clients[key] = c;
   return c;
 }

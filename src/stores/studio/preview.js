@@ -19,7 +19,7 @@ export function createPreviewController({
     return {
       sources: state.project.subscriptions
         .filter((source) => source.url)
-        .map(({ id, url }) => ({ id, url })),
+        .map(({ id, name, url }) => ({ id, name, url })),
     };
   }
 
@@ -184,76 +184,6 @@ export function createPreviewController({
     return result;
   }
 
-  function currentPullUrl() {
-    try {
-      return (
-        sessionStorage.getItem(
-          "subscription-studio-link:" + state.project.client,
-        ) || ""
-      );
-    } catch {
-      return "";
-    }
-  }
-
-  function currentPullToken() {
-    const match = currentPullUrl().match(/\/s\/([A-Za-z0-9_-]{32})$/);
-    return match?.[1] || "";
-  }
-
-  async function publishConfig(baseInput) {
-    const configText =
-      state.page === "preview" &&
-      state.previewDraft &&
-      (state.previewVerified ||
-        state.previewDraft !== state.compileResult?.text)
-        ? state.previewDraft
-        : undefined;
-    const result =
-      configText !== undefined
-        ? await api("/api/compile", {
-            client: state.project.client,
-            config: clone(cfg.value),
-            mode: "full",
-            ...fullPreviewSources(state.project.client, "full"),
-            configText,
-          })
-        : await generatePreview("full", false);
-    if (!result || result.errors?.length)
-      throw Error(result?.errors?.join("；") || "完整配置生成失败");
-    const base = (
-      baseInput ||
-      state.project.publicBaseUrl ||
-      location.origin
-    ).trim();
-    const token = currentPullToken();
-    const published = await api("/api/publish", {
-      client: state.project.client,
-      config: clone(cfg.value),
-      ...fullPreviewSources(state.project.client, "full"),
-      ...(configText !== undefined ? { configText } : {}),
-      token,
-      baseUrl: base,
-    });
-    state.project.publicBaseUrl = base;
-    sessionStorage.setItem(
-      "subscription-studio-link:" + state.project.client,
-      published.url,
-    );
-    toast(token ? "订阅链接已更新。" : "已发布客户端拉取链接。");
-    return published.url;
-  }
-
-  async function revokePullLink() {
-    const token = currentPullToken();
-    if (!token) throw Error("当前没有可撤销的链接");
-    await api("/api/publish/revoke", { token });
-    sessionStorage.removeItem(
-      "subscription-studio-link:" + state.project.client,
-    );
-    toast("订阅链接已撤销。");
-  }
-
   function downloadConfig() {
     if (
       !state.compileResult?.text ||
@@ -302,10 +232,6 @@ export function createPreviewController({
     savePreviewEdit,
     generateSectionPreview,
     applySectionEdit,
-    currentPullUrl,
-    currentPullToken,
-    publishConfig,
-    revokePullLink,
     downloadConfig,
     copyConfig,
     dispose,

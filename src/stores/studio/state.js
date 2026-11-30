@@ -1,9 +1,7 @@
 import { computed, reactive } from "vue";
-import { CLIENTS, newProject, validateProject } from "../../shared/model.js";
-import { buildBackendLink } from "../../utils/conversion.js";
+import { CLIENTS, newBuiltinBackend, newProject, validateProject } from "../../shared/model.js";
 import { availableNavItems } from "../../utils/nav.js";
 
-export const LOCAL_BACKEND = "http://127.0.0.1:25500";
 export const STORAGE_KEY = "subscription-studio-v1";
 export const NAV_STORAGE_KEY = "subscription-studio-nav-v1";
 
@@ -55,9 +53,9 @@ export function loadProject() {
 
 export const defaultPreferences = () => ({
   defaultClient: "mihomo",
-  defaultBackend: LOCAL_BACKEND,
+  defaultBackend: "",
   theme: "system",
-  backends: [{ id: "local", name: "本地 SubConverter", url: LOCAL_BACKEND }],
+  backends: [newBuiltinBackend()],
 });
 
 export function createStudioState() {
@@ -68,7 +66,7 @@ export function createStudioState() {
     savedNav?.client && CLIENTS[savedNav.client]
       ? savedNav.client
       : initialProject.preferences.defaultClient;
-  initialProject.backend = initialProject.preferences.defaultBackend;
+  initialProject.backend ||= initialProject.preferences.defaultBackend;
 
   const initialAppView = VALID_VIEWS.has(savedNav?.appView)
     ? savedNav.appView
@@ -125,10 +123,8 @@ export function createStudioState() {
     sectionBaseline: "",
     sectionEditMode: false,
 
-    // Conversion link state
-    generatedUrl: "",
-    linkPending: false,
-    linkError: "",
+    editorDirty: false,
+    editedSources: new Set(),
     refreshingSourceIds: new Set(),
     refreshingAll: false,
 
@@ -154,12 +150,6 @@ export function createStudioState() {
   const fallbackPrefs = defaultPreferences();
   const prefs = computed(() => state.project.preferences || fallbackPrefs);
 
-  const isBackendDefault = computed(
-    () =>
-      state.project.client !== "xray" &&
-      (cfg.value.backendDefault ?? !cfg.value.templateId),
-  );
-
   const hasNodes = computed(() => {
     const c = cfg.value;
     return Boolean(
@@ -168,16 +158,6 @@ export function createStudioState() {
           (c.sectionOverrides?.groups ||
             c.nativeExtensionEntries?.groups?.some((e) => e.values.trim()))),
     );
-  });
-
-  const conversionUrl = computed(() => {
-    try {
-      return isBackendDefault.value
-        ? buildBackendLink(state.project)
-        : state.generatedUrl;
-    } catch {
-      return "";
-    }
   });
 
   const navList = computed(() => availableNavItems(state.project));
@@ -196,9 +176,7 @@ export function createStudioState() {
     state,
     cfg,
     prefs,
-    isBackendDefault,
     hasNodes,
-    conversionUrl,
     navList,
     validationIssues,
   };

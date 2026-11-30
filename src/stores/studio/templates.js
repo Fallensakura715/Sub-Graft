@@ -33,7 +33,6 @@ export function createTemplateController({
   async function chooseTemplate(id) {
     const key = state.project.client;
     const installed = await installTemplate(id);
-    state.project.clients[key].backendDefault = false;
     if (state.project.client === key) {
       state.compileResult = null;
       state.previewDraft = "";
@@ -47,9 +46,7 @@ export function createTemplateController({
 
   async function resetTemplate(id) {
     const client = state.project.client;
-    const { backendDefault } = cfg.value;
-    const config = await installTemplate(id);
-    config.backendDefault = backendDefault;
+    await installTemplate(id);
     if (state.pendingDnsServer?.client === client) state.pendingDnsServer = null;
     if (state.project.client === client) {
       state.pendingMitmHost = false;
@@ -78,21 +75,18 @@ export function createTemplateController({
     });
     cfg.value.templateId = id;
     cfg.value.templateName = trimmed;
-    cfg.value.backendDefault = false;
     save({ immediatePersist: true });
     toast("已保存并切换至模板「" + trimmed + "」。");
   }
 
   function newBlankTemplate() {
     applyTemplate(state.project, "custom");
-    cfg.value.backendDefault = false;
     save({ immediatePersist: true });
     navigate("config", "general");
   }
 
   async function createFromTemplate(id) {
     await installTemplate(id);
-    cfg.value.backendDefault = false;
     cfg.value.templateName += " · 副本";
     cfg.value.templateId = "custom";
     save({ immediatePersist: true });

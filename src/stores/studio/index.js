@@ -2,13 +2,13 @@ import { inject, provide } from "vue";
 import { apiRequest } from "../../utils/api.js";
 import { createStudioState, loadProject } from "./state.js";
 import { createPersistenceController } from "./persistence.js";
-import { createConversionLinkController } from "./conversion-link.js";
 import { createNavigationController } from "./navigation.js";
 import { createPreviewController } from "./preview.js";
 import { createTemplateController } from "./templates.js";
 import { createSubscriptionController } from "./subscriptions.js";
 import { createRepositoryController } from "./repository.js";
 import { createConfigMutations } from "./config-mutations.js";
+import { createPublicationController } from "./publication.js";
 import { createBackupController } from "./backup.js";
 
 export { loadProject };
@@ -20,9 +20,7 @@ export function createStudioStore() {
     state,
     cfg,
     prefs,
-    isBackendDefault,
     hasNodes,
-    conversionUrl,
     navList,
     validationIssues,
   } = createStudioState();
@@ -43,14 +41,6 @@ export function createStudioStore() {
       duration ?? (state.toast.actions.length ? 4800 : 3600);
     toastTimer = setTimeout(dismissToast, delay);
   }
-
-  const conversionLink = createConversionLinkController({
-    state,
-    cfg,
-    isBackendDefault,
-    hasNodes,
-    api: apiRequest,
-  });
 
   // Late-bound controller references break mutual dependencies cleanly
   let preview;
@@ -73,8 +63,6 @@ export function createStudioStore() {
     prefs,
     toast,
     scheduleCompile: () => preview.scheduleCompile(),
-    updateConversionLink: (immediate) =>
-      conversionLink.updateConversionLink(immediate),
   });
 
   preview = createPreviewController({
@@ -97,15 +85,17 @@ export function createStudioStore() {
     closeModal: navigation.closeModal,
   });
 
+  const publication = createPublicationController({ state, cfg, prefs, toast, api: apiRequest, save: persistence.save, ...navigation });
+
   const subscriptions = createSubscriptionController({
     state,
     cfg,
-    conversionUrl,
     api: apiRequest,
     save: persistence.save,
     toast,
     closeModal: navigation.closeModal,
-    updateConversionLink: conversionLink.updateConversionLink,
+    backendApi: publication.backendApi,
+    getChallenge: publication.getChallenge,
   });
 
   repository = createRepositoryController({
@@ -137,7 +127,6 @@ export function createStudioStore() {
 
   function dispose() {
     persistence.dispose();
-    conversionLink.dispose();
     preview.dispose();
     mutations.dispose();
     clearTimeout(toastTimer);
@@ -150,26 +139,20 @@ export function createStudioStore() {
     state,
     cfg,
     prefs,
-    isBackendDefault,
     hasNodes,
-    conversionUrl,
     navList,
     validationIssues,
     toast,
     dismissToast,
     api: apiRequest,
     ...persistence,
+    ...publication,
     ...navigation,
-    updateConversionLink: conversionLink.updateConversionLink,
     ...mutations,
     generatePreview: preview.generatePreview,
     savePreviewEdit: preview.savePreviewEdit,
     generateSectionPreview: preview.generateSectionPreview,
     applySectionEdit: preview.applySectionEdit,
-    currentPullUrl: preview.currentPullUrl,
-    currentPullToken: preview.currentPullToken,
-    publishConfig: preview.publishConfig,
-    revokePullLink: preview.revokePullLink,
     downloadConfig: preview.downloadConfig,
     copyConfig: preview.copyConfig,
     ...templates,
@@ -179,8 +162,6 @@ export function createStudioStore() {
     deleteSource: subscriptions.deleteSource,
     saveNodesFromEditor: subscriptions.saveNodesFromEditor,
     exportNodes: subscriptions.exportNodes,
-    copyConversionLink: subscriptions.copyConversionLink,
-    importConversionLink: subscriptions.importConversionLink,
     ...repository,
     ...backup,
     dispose,

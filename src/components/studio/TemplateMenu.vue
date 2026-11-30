@@ -39,10 +39,10 @@ async function onChooseTemplate(id) {
     :key="tpl.id"
     type="button"
     role="menuitemradio"
-    :aria-checked="!store.isBackendDefault.value && store.cfg.value.templateId === tpl.id"
+    :aria-checked="store.cfg.value.templateId === tpl.id"
     :class="[
       'studio-menu-item',
-      !store.isBackendDefault.value && store.cfg.value.templateId === tpl.id
+      store.cfg.value.templateId === tpl.id
         ? 'bg-hover font-semibold text-ink-strong'
         : '',
     ]"
@@ -50,7 +50,7 @@ async function onChooseTemplate(id) {
   >
     <span class="truncate">{{ tpl.name }}</span>
     <UiIcon
-      v-if="!store.isBackendDefault.value && store.cfg.value.templateId === tpl.id"
+      v-if="store.cfg.value.templateId === tpl.id"
       name="check"
       :size="14"
       class="shrink-0 text-accent"
@@ -64,10 +64,10 @@ async function onChooseTemplate(id) {
       :key="tpl.id"
       type="button"
       role="menuitemradio"
-      :aria-checked="!store.isBackendDefault.value && store.cfg.value.templateId === tpl.id"
+      :aria-checked="store.cfg.value.templateId === tpl.id"
       :class="[
         'studio-menu-item',
-        !store.isBackendDefault.value && store.cfg.value.templateId === tpl.id
+        store.cfg.value.templateId === tpl.id
           ? 'bg-hover font-semibold text-ink-strong'
           : '',
       ]"
@@ -75,7 +75,7 @@ async function onChooseTemplate(id) {
     >
       <span class="truncate">{{ tpl.name }}</span>
       <UiIcon
-        v-if="!store.isBackendDefault.value && store.cfg.value.templateId === tpl.id"
+        v-if="store.cfg.value.templateId === tpl.id"
         name="check"
         :size="14"
         class="shrink-0 text-accent"

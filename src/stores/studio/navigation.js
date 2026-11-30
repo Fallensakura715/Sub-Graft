@@ -43,7 +43,7 @@ export function createNavigationController({ state, getHandlers }) {
     return true;
   }
 
-  function switchClient(id) {
+  function switchClient(id, { deferSave = false } = {}) {
     if (!CLIENTS[id] || state.project.client === id) return;
     const handlers = getHandlers();
     state.project.client = id;
@@ -66,7 +66,7 @@ export function createNavigationController({ state, getHandlers }) {
     state.selectedFiles.clear();
     state.activeRuleId = null;
     saveNavState(state);
-    handlers.save();
+    if (!deferSave) handlers.save();
   }
 
   function jumpToValidationSection(target) {

@@ -2,6 +2,7 @@ import { CLIENTS } from "./clients.js";
 import {
   defaultClient,
   migrateLegacySingboxInbounds,
+  newBuiltinBackend,
   newMihomoListener,
   newProject,
   newSingboxInbound,
@@ -27,30 +28,26 @@ export function validateProject(p) {
         : [...defaults];
     }
   }
-  clean.backend = String(p.backend || clean.backend);
-  clean.publicBaseUrl = String(p.publicBaseUrl || "");
+  if (typeof p.publicationScope === "string" && /^[\w-]{1,100}$/.test(p.publicationScope)) clean.publicationScope = p.publicationScope;
   if (p.preferences) {
-    const backends = Array.isArray(p.preferences.backends)
+    const builtin = newBuiltinBackend();
+    const customBackends = Array.isArray(p.preferences.backends)
       ? p.preferences.backends
           .filter(
             (b) =>
               b &&
               typeof b.name === "string" &&
               typeof b.url === "string" &&
-              /^https?:\/\//.test(b.url),
+              b.storage && /^https?:\/\//.test(b.url),
           )
           .map((b) => ({
-            id: String(b.id || uid()),
+            id: b.id && b.id !== builtin.id ? String(b.id) : uid(),
             name: b.name.slice(0, 80),
             url: b.url,
+            storage: ["s3", "postgres"].includes(b.storage) ? b.storage : b.storage === "user" ? "s3" : "default",
           }))
       : [];
-    if (!backends.length)
-      backends.push({
-        id: "local",
-        name: "本地 SubConverter",
-        url: "http://127.0.0.1:25500",
-      });
+    const backends = [builtin, ...customBackends];
     const editorThemes = [
       "auto",
       "github-light",
@@ -76,6 +73,7 @@ export function validateProject(p) {
       backends,
     };
   }
+  if (clean.preferences?.backends.some((backend) => backend.url === p.backend)) clean.backend = p.backend;
   const ensureIds = (list) =>
     Array.isArray(list)
       ? list.map((item) =>
@@ -84,10 +82,24 @@ export function validateProject(p) {
             : item,
         )
       : [];
-  clean.subscriptions = ensureIds(p.subscriptions);
+  const usedSubscriptions = new Set();
+  clean.subscriptions = ensureIds(p.subscriptions)
+    .filter((source) => source && typeof source === "object")
+    .map((source, index) => {
+      const base = String(source.name || "").trim().normalize("NFC").slice(0, 74) || "订阅 " + (index + 1);
+      let name = base;
+      for (let suffix = 2; usedSubscriptions.has(name.toLowerCase()); suffix++) name = base + " " + suffix;
+      usedSubscriptions.add(name.toLowerCase());
+      return { ...source, name };
+    });
   clean.customTemplates = ensureIds(p.customTemplates);
   for (const id of Object.keys(CLIENTS)) {
-    const saved = p.clients[id];
+    const saved = p.clients[id] && { ...p.clients[id] };
+    if (saved) delete saved["backend" + "Default"];
+    if (saved && ["fakeip", "realip"].includes(saved.templateId)) {
+      saved.templateId = "custom";
+      saved.templateName ||= "旧版配置";
+    }
     if (id === "xray" && saved === undefined) continue;
     if (!saved || !Array.isArray(saved.rules) || !Array.isArray(saved.groups))
       throw Error("缺少客户端配置：" + id);

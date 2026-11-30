@@ -10,7 +10,7 @@ const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
 const resolveRules=config=>Object.fromEntries(sources(config).map(file=>[file.url,'DOMAIN-SUFFIX,example.org']));
 
 test('entry switches omit disabled rules, groups, DNS entries, and native extensions from compiled output',()=>{
-  const config=createPreset('singbox','realip'), rule=newRule(), group={...config.groups[0],id:'disabled-group',name:'Disabled group'},
+  const config=createPreset('singbox','routing'), rule=newRule(), group={...config.groups[0],id:'disabled-group',name:'Disabled group'},
     server={id:'disabled-server',tag:'disabled-server',type:'local'}, dnsRule={id:'disabled-dns-rule',type:'domain',values:'disabled.example',server:config.dns.final,action:'reject'},
     extension={id:'disabled-extension',name:'Disabled extension',values:'{"route":{"auto_detect_interface":false}}'};
   rule.name='Disabled route';rule.values='disabled-route.example';rule.policy='DIRECT';
@@ -41,7 +41,7 @@ test('entry switches omit disabled rules, groups, DNS entries, and native extens
 });
 
 test('MITM category switches remove prepared rewrite and script entries by section',()=>{
-  const config=createPreset('loon','realip');
+  const config=createPreset('loon','routing');
   config.mitm.rewrite='^https://example.com/old url 302 https://example.com/new';
   config.mitm.script='http-request ^https://example.com/ script-path=example.js';
   prepareMitmEntries(config,'loon');
@@ -55,12 +55,12 @@ test('MITM category switches remove prepared rewrite and script entries by secti
   assert.doesNotMatch(result.text,/example\.com|\[Rewrite\]|\[Script\]/);
 });
 
-test('client catalog exposes independent FakeIP and RealIP templates without Surge',()=>{
+test('client catalog exposes independent routing and simple templates without Surge',()=>{
   assert.deepEqual(Object.keys(CLIENTS),['mihomo','singbox','xray','loon','quantumultx','shadowrocket']);
-  for(const client of clients)for(const mode of ['fakeip','realip']){
+  for(const client of clients)for(const mode of ['routing','simple']){
     const config=createPreset(client,mode);
     assert.equal(config.templateId,mode);
-    assert.ok(config.templateName.includes(mode==='fakeip'?'FakeIP':'RealIP'));
+    assert.equal(config.templateName, mode === 'routing' ? '分流' : '简洁默认');
   }
 });
 
@@ -75,7 +75,7 @@ test('section drag order persists per client and rejects unknown entries',()=>{
 });
 
 test('all client templates compile with the provided default configurations',()=>{
-  for(const client of clients)for(const mode of ['fakeip','realip']){
+  for(const client of clients)for(const mode of ['routing','simple']){
     const config=createPreset(client,mode);
     const result=compile(config,client,{mode:'template',resolvedRules:resolveRules(config)});
     assert.deepEqual(result.errors,[],client+' '+mode);
@@ -84,7 +84,7 @@ test('all client templates compile with the provided default configurations',()=
 });
 
 test('sing-box 1.15 preserves native route and DNS rules and does not emit tun stack',async()=>{
-  const config=createPreset('singbox','fakeip');
+  const config=createPreset('singbox','routing');
   const original=JSON.parse(await readFile(new URL('../public/defaults/singbox-1.15.json',import.meta.url),'utf8'));
   const result=compile(config,'singbox',{mode:'template'});
   assert.deepEqual(result.errors,[]);
@@ -100,12 +100,12 @@ test('sing-box 1.15 preserves native route and DNS rules and does not emit tun s
   assert.equal(config.panel.secret,'');
   assert.ok(!('clash_api' in output.experimental));
 
-  const realip=JSON.parse(compile(createPreset('singbox','realip'),'singbox',{mode:'template'}).text);
+  const realip=compile(createPreset('singbox','simple'),'singbox',{mode:'template'}).config;
   assert.ok(!realip.dns.servers.some(server=>server.type==='fakeip'));
 });
 
 test('sing-box panel fields use the panel editor and only emit the current token when enabled',()=>{
-  const config=createPreset('singbox','realip');
+  const config=createPreset('singbox','routing');
   assert.ok(config.panel.listen);
   assert.ok(config.panel.ui);
   config.panel.enabled=true;
@@ -116,7 +116,7 @@ test('sing-box panel fields use the panel editor and only emit the current token
 });
 
 test('sing-box combines rule_set and scalar clash_mode in route and DNS rules', () => {
-  const config = createPreset('singbox', 'fakeip');
+  const config = createPreset('singbox', 'routing');
   const route = config.rules.find((rule) => rule.type === 'ruleset');
   route.nativeRule.clash_mode = 'rule';
   const dns = config.dns.rules.find((rule) => rule.type === 'rule_set');
@@ -133,7 +133,7 @@ test('sing-box combines rule_set and scalar clash_mode in route and DNS rules', 
 });
 
 test('Mihomo conversion uses its own YAML fields and preserves default groups and rules',()=>{
-  const config=createPreset('mihomo','fakeip');
+  const config=createPreset('mihomo','routing');
   const result=compile(config,'mihomo',{mode:'template'});
   assert.deepEqual(result.errors,[]);
   assert.equal(result.extension,'yaml');
@@ -144,14 +144,14 @@ test('Mihomo conversion uses its own YAML fields and preserves default groups an
 });
 
 test('native JSON/YAML extensions merge into the relevant client output',()=>{
-  const mihomo=createPreset('mihomo','realip');
+  const mihomo=createPreset('mihomo','routing');
   mihomo.nativeExtensions.dns='dns:\n  nameserver:\n    - https://9.9.9.9/dns-query\nprofile:\n  store-selected: true';
   const yaml=compile(mihomo,'mihomo',{mode:'template'});
   assert.deepEqual(yaml.errors,[]);
   assert.deepEqual(yaml.config.dns.nameserver,['https://9.9.9.9/dns-query']);
   assert.equal(yaml.config.profile['store-selected'],true);
 
-  const singbox=createPreset('singbox','realip');
+  const singbox=createPreset('singbox','routing');
   singbox.nativeExtensions.dns='{"dns":{"independent_cache":true}}';
   const json=compile(singbox,'singbox',{mode:'template'});
   assert.deepEqual(json.errors,[]);
@@ -165,7 +165,8 @@ test('deep merge rejects prototype-pollution keys',()=>{
 test('Quantumult X remote HOST aliases compile to native Loon and Shadowrocket rules',()=>{
   const remote='HOST,exact.example.org,old-policy\nhost-suffix,example.com,old-policy\nHOST-KEYWORD,video,old-policy\nIP6-CIDR,2001:db8::/32,old-policy,no-resolve\nDEST-PORT,443,old-policy';
   for(const client of ['loon','shadowrocket']){
-    const config=createPreset(client,'realip');
+    const config=createPreset(client,'routing');
+    config.rules.push({ ...newRule(), type: 'ruleset', policy: 'PROXY', sources: [{ url: 'https://example.org/fixture.list', ext: 'list' }] });
     const resolvedRules=Object.fromEntries(sources(config).map(file=>[file.url,remote]));
     const result=compile(config,client,{resolvedRules});
     assert.deepEqual(result.errors,[],client);
@@ -243,7 +244,7 @@ test('rule choices show supported client field names without a custom rule optio
 });
 
 test('multiple native YAML, JSON, and CONF fragments are validated and compiled in order',()=>{
-  const mihomo=createPreset('mihomo','realip');
+  const mihomo=createPreset('mihomo','routing');
   mihomo.nativeExtensionEntries.dns=[
     {id:'first',name:'上游',values:'dns:\n  nameserver:\n    - https://9.9.9.9/dns-query'},
     {id:'second',name:'缓存',values:'profile:\n  store-selected: true'},
@@ -253,13 +254,13 @@ test('multiple native YAML, JSON, and CONF fragments are validated and compiled 
   assert.deepEqual(yaml.config.dns.nameserver,['https://9.9.9.9/dns-query']);
   assert.equal(yaml.config.profile['store-selected'],true);
 
-  const singbox=createPreset('singbox','realip');
+  const singbox=createPreset('singbox','routing');
   singbox.nativeExtensionEntries.dns=[{id:'first',name:'DNS',values:'{"dns":{"independent_cache":true}}'}];
   const json=compile(singbox,'singbox');
   assert.deepEqual(json.errors,[]);
   assert.equal(JSON.parse(json.text).dns.independent_cache,true);
 
-  const loon=createPreset('loon','realip');
+  const loon=createPreset('loon','routing');
   loon.nativeExtensionEntries.mitm=[{id:'first',name:'Rewrite',values:'[Rewrite]\n^https://example.com/old url 302 https://example.com/new'}];
   const conf=compile(loon,'loon',{resolvedRules:resolveRules(loon)});
   assert.deepEqual(conf.errors,[]);
@@ -277,7 +278,7 @@ test('editable client configurations and native fragments reject malformed forma
 });
 
 test('section extraction keeps native INI groups while excluding unrelated sections',()=>{
-  const config=createPreset('loon','realip');
+  const config=createPreset('loon','routing');
   const compiled=compile(config,'loon',{mode:'template',resolvedRules:resolveRules(config)});
   const dns=extractConfigSection(compiled,'loon','dns');
   const groups=extractConfigSection(compiled,'loon','groups');
@@ -286,14 +287,14 @@ test('section extraction keeps native INI groups while excluding unrelated secti
   assert.doesNotMatch(dns.text,/\[Proxy Group\]/);
   assert.match(groups.text,/\[Proxy Group\]/);
   assert.doesNotMatch(groups.text,/\[General\]/);
-  const singbox=createPreset('singbox','realip');
+  const singbox=createPreset('singbox','routing');
   const mitm=extractConfigSection(compile(singbox,'singbox',{mode:'template',resolvedRules:resolveRules(singbox)}),'singbox','mitm');
   assert.equal(mitm.text,'');
 });
 
 test('section previews expose only native sections for every supported client',()=>{
   for(const client of clients){
-    const config=createPreset(client,'realip');
+    const config=createPreset(client,'routing');
     const compiled=compile(config,client,{mode:'template',resolvedRules:resolveRules(config)});
     assert.deepEqual(compiled.errors,[],client);
     const dns=extractConfigSection(compiled,client,'dns');
@@ -317,7 +318,7 @@ test('section previews expose only native sections for every supported client',(
 
 test('saved section edits replace their native section in generated output and stay out of automatic storage',()=>{
   for(const client of ['singbox','mihomo','loon']){
-    const config=createPreset(client,'realip');
+    const config=createPreset(client,'routing');
     config.sectionOverrides={dns:client==='singbox'?' {"dns":{"servers":[],"final":"custom-dns"}}':client==='mihomo'?'dns:\n  enable: false\n  nameserver: [9.9.9.9]':'[General]\ndns-server = 9.9.9.9'};
     const result=compile(config,client,{mode:'template',resolvedRules:resolveRules(config)});
     assert.deepEqual(result.errors,[],client);
@@ -333,37 +334,6 @@ test('saved section edits replace their native section in generated output and s
     }
     assert.deepEqual(stripSecrets({clients:{[client]:config}}).clients[client].sectionOverrides,{});
   }
-});
-
-test('adjacent Quantumult X static-resource rules share one ordered editable rule',()=>{
-  const config=createPreset('quantumultx','realip');
-  const matches=config.rules.filter(rule=>rule.policy==='漫画静态资源'&&rule.type==='domain_suffix');
-  const [comics]=matches;
-  assert.ok(comics);
-  assert.equal(comics.name,'');
-  assert.ok(comics.values.includes('twmanga.com'));
-  assert.ok(comics.values.includes('manhuagui.com'));
-  assert.equal(matches.length,1);
-  const result=compile(config,'quantumultx');
-  assert.deepEqual(result.errors,[]);
-  assert.ok(result.text.includes('host-suffix,twmanga.com,漫画静态资源'));
-  assert.ok(result.text.includes('host-suffix,manhuagui.com,漫画静态资源'));
-});
-
-test('remote rewrite sources become independent ordered fragments without duplicate or deleted sources',async()=>{
-  const original=parseIni(await readFile(new URL('../public/defaults/ios-default.conf',import.meta.url),'utf8')).rewrite_remote;
-  const config=createPreset('quantumultx','realip');
-  assert.equal(config.nativeExtensionEntries.mitm.length,original.length);
-  assert.ok(!parseIni(config.nativeIni).rewrite_remote);
-  const first=compile(config,'quantumultx');
-  assert.deepEqual(first.errors,[]);
-  assert.deepEqual(parseIni(first.text).rewrite_remote,original);
-  const [removed]=config.nativeExtensionEntries.mitm.splice(1,1);
-  config.nativeExtensionEntries.mitm.reverse();
-  const second=compile(config,'quantumultx');
-  assert.deepEqual(second.errors,[]);
-  assert.deepEqual(parseIni(second.text).rewrite_remote,original.filter((_,index)=>index!==1).reverse());
-  assert.ok(!second.text.includes(removed.values.split('\n')[1]));
 });
 
 test('legacy local rewrite and custom fragments migrate once and preserve separate sources with URL queries',()=>{
@@ -388,7 +358,7 @@ test('legacy local rewrite and custom fragments migrate once and preserve separa
 });
 
 test('sing-box 1.15 omits removed block/dns outbounds, compiles ad blocking via action reject, and reports structured error sections',()=>{
-  for(const mode of ['fakeip','realip']){
+  for(const mode of ['routing','simple']){
     const config=createPreset('singbox',mode);
     const result=compile(config,'singbox',{mode:'template'});
     assert.deepEqual(result.errors,[]);
@@ -396,20 +366,21 @@ test('sing-box 1.15 omits removed block/dns outbounds, compiles ad blocking via 
     assert.ok(!out.outbounds.some(o=>o.type==='block'||o.type==='dns'),`no block/dns outbound in ${mode}`);
     assert.ok(!out.outbounds.some(o=>(o.outbounds||[]).includes('🔴 REJECT')),`no REJECT inside selector in ${mode}`);
     const adsRule=out.route.rules.find(r=>r.rule_set==='Category-Ads-All'||(Array.isArray(r.rule_set)&&r.rule_set.includes('Category-Ads-All')));
-    assert.ok(adsRule,'Category-Ads-All route rule should exist');
-    assert.equal(adsRule.action,'reject');
-    assert.equal(adsRule.outbound,undefined);
+    if (mode === 'routing') {
+      assert.equal(adsRule?.action, 'reject');
+      assert.equal(adsRule.outbound, undefined);
+    } else assert.equal(adsRule, undefined);
   }
 
   // Putting REJECT in a sing-box selector produces structured groups error
-  const badGroup=createPreset('singbox','realip');
+  const badGroup=createPreset('singbox','routing');
   badGroup.groups[0].members.push('REJECT');
   const groupRes=compile(badGroup,'singbox',{mode:'template'});
   assert.ok(groupRes.errors.length>0);
   assert.ok(groupRes.errorDetails.some(d=>d.section==='groups'&&d.message.includes('block')));
 
   // Injecting a block outbound via advanced JSON is also rejected with section: groups
-  const badAdv=createPreset('singbox','realip');
+  const badAdv=createPreset('singbox','routing');
   badAdv.advanced='{"outbounds":[{"type":"block","tag":"blk"}]}';
   const advRes=compile(badAdv,'singbox',{mode:'template'});
   assert.ok(advRes.errors.length>0);
@@ -437,7 +408,7 @@ test('rule type labels drop redundant English/Chinese duplicates and section pre
   assert.equal(ruleTypeField('ruleset','mihomo'),'RULE-SET');
   assert.equal(ruleTypeField('ruleset','singbox'),'rule_set');
 
-  const config=createPreset('mihomo','fakeip');
+  const config=createPreset('mihomo','routing');
   config.panel.enabled=true;
   config.panel.secret='';
   const fullCompiled=compile(config,'mihomo',{mode:'template'});
@@ -627,8 +598,9 @@ test('disabled entries are emitted as comments in YAML, JSONC, and CONF while ex
 });
 
 test('Quantumult X DNS flags, server lines, general fields, and MITM toggle do not duplicate or leak stale nativeIni lines',()=>{
-  const qx=createPreset('quantumultx','realip');
+  const qx=createPreset('quantumultx','routing');
   // Enabled: no-system & no-ipv6 appear exactly ONCE, and all server/policy lines survive intact
+  qx.dns.servers='223.5.5.5\n119.29.29.29\n114.114.114.114';
   qx.dns.noSystem=true;
   qx.dns.noIpv6=true;
   const onRes=compile(qx,'quantumultx',{mode:'template'});
@@ -660,7 +632,7 @@ test('Quantumult X DNS flags, server lines, general fields, and MITM toggle do n
 });
 
 test('sing-box clears stale nativeBase fields on edit/type-switch and full mode compiles with 0 nodes across all 6 clients',()=>{
-  const sb=createPreset('singbox','fakeip');
+  const sb=createPreset('singbox','routing');
   sb.panel.enabled=true;
   sb.panel.ui='';
   sb.panel.url='';
@@ -691,7 +663,7 @@ test('sing-box clears stale nativeBase fields on edit/type-switch and full mode 
 
   // Full mode compiles cleanly with 0 nodes and surfaces a warning instead of an error for all 6 clients
   for(const client of Object.keys(CLIENTS)){
-    const cfg=createPreset(client,'realip');
+    const cfg=createPreset(client,'routing');
     const res=compile(cfg,client,{mode:'full',resolvedRules:resolveRules(cfg)});
     assert.deepEqual(res.errors,[],client+' full mode with 0 nodes should not error');
     assert.ok(res.warnings.length>0,client+' full mode with 0 nodes should warn');

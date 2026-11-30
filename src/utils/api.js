@@ -1,13 +1,13 @@
-export async function apiRequest(path, data) {
+export async function apiRequest(path, data, { base = '', headers = {} } = {}) {
   const res = await fetch(
-    path,
+    base + path,
     data
       ? {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...headers },
           body: JSON.stringify(data),
         }
-      : {},
+      : { headers },
   );
   const raw = await res.text();
   let json;

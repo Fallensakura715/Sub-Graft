@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onActivated, ref, useId } from "vue";
 import { useStudio } from "@/stores";
-import { CLIENTS, clone, templatesFor } from "@/shared/model.js";
-import { sourceDates, sourceStats } from "@/utils/conversion.js";
+import { CLIENTS, templatesFor } from "@/shared/model.js";
+import { sourceDates, sourceStats } from "@/utils/subscriptions.js";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -10,7 +10,7 @@ import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import ClientLogo from "@/components/ui/ClientLogo.vue";
 
-defineOptions({ name: "ConversionView" });
+defineOptions({ name: "SubscriptionsView" });
 
 const CLIENT_ENTRIES = Object.entries(CLIENTS);
 
@@ -55,10 +55,6 @@ const sourceCards = computed(() =>
   }),
 );
 
-const hasValidUrl = computed(() =>
-  sourceCards.value.some((item) => item.hasUrl),
-);
-
 const backends = computed(() => {
   const list = [...store.prefs.value.backends];
   if (!list.some((b) => b.url === store.state.project.backend)) {
@@ -70,11 +66,11 @@ const backends = computed(() => {
 const backendName = computed(
   () =>
     backends.value.find((b) => b.url === store.state.project.backend)?.name ||
-    "转换后端",
+    "工坊后端",
 );
 
 const templateName = computed(() =>
-  store.isBackendDefault.value ? "后端默认" : store.cfg.value.templateName,
+  store.cfg.value.templateName,
 );
 
 const builtInTemplates = computed(() => templatesFor(client.value));
@@ -82,21 +78,7 @@ const customTemplates = computed(() =>
   store.state.project.customTemplates.filter((t) => t.client === client.value),
 );
 
-const linkReady = computed(
-  () => Boolean(store.conversionUrl.value) && !store.state.linkPending,
-);
-
-const canPreview = computed(
-  () => hasValidUrl.value || store.hasNodes.value || !store.isBackendDefault.value,
-);
-
-const linkPlaceholder = computed(() => {
-  if (store.state.linkError) return store.state.linkError;
-  if (store.state.linkPending) return "正在生成订阅链接…";
-  return hasValidUrl.value || store.hasNodes.value
-    ? ""
-    : "添加订阅链接或导入节点后，链接会显示在这里";
-});
+const linkReady = computed(() => Boolean(store.pullUrl.value));
 
 async function refresh(index) {
   try {
@@ -123,35 +105,22 @@ async function chooseTemplate(id, close) {
   }
 }
 
-function setBackendDefault(close) {
-  close();
-  store.cfg.value.backendDefault = true;
-  store.save({ immediatePersist: true });
-}
-
 function newFromTemplate(close) {
   close();
-  if (!store.isBackendDefault.value && store.cfg.value.templateId) {
-    store.cfg.value.templateName = `${store.cfg.value.templateName} · 副本`;
-    store.cfg.value.templateId = "custom";
-    store.save({ immediatePersist: true });
-    store.navigate("config", "general");
-  } else {
-    store.openModal("template-picker", "选择一个模板作为起点");
-  }
+  store.openModal("template-picker", "选择一个模板作为起点");
 }
 
 async function copyLink() {
   try {
-    await store.copyConversionLink();
+    await store.copyPullLink();
   } catch (err) {
     store.toast(err.message);
   }
 }
 
 function openQr() {
-  const url = store.conversionUrl.value;
-  if (!url) return store.toast("请先生成订阅链接。");
+  const url = store.pullUrl.value;
+  if (!url) return store.toast("请先发布订阅链接。");
   store.openModal("qr", "订阅二维码", { url });
 }
 
@@ -159,17 +128,7 @@ async function openPreview() {
   previewBusy.value = true;
   const requestedClient = client.value;
   try {
-    const validSources = sources.value.filter((s) => s.url);
-    const d = await store.api("/api/conversion-preview", {
-      client: requestedClient,
-      backend: store.state.project.backend,
-      urls: validSources.map((s) => s.url),
-      ...(validSources.length
-        ? { sources: validSources.map((s) => ({ id: s.id, url: s.url })) }
-        : {}),
-      config: clone(store.cfg.value),
-      backendDefault: store.isBackendDefault.value,
-    });
+    const d = await store.previewRemote();
     if (client.value !== requestedClient || store.state.appView !== "convert") return;
     if (d.errors?.length) {
       store.state.compileResult = { ...d, client: requestedClient };
@@ -177,7 +136,7 @@ async function openPreview() {
       return;
     }
     store.openModal(
-      "conversion-preview",
+      "compiled-preview",
       `${CLIENTS[client.value].name} · 配置预览`,
       { text: d.text },
     );
@@ -190,7 +149,7 @@ async function openPreview() {
 
 async function doImport() {
   try {
-    await store.importConversionLink();
+    store.importPullLink();
   } catch (err) {
     store.toast(err.message);
   }
@@ -201,7 +160,7 @@ async function doImport() {
   <div
     class="flex flex-col gap-3 px-7 pt-5 pb-6 max-[1050px]:px-6 md:h-full max-md:min-h-full max-md:flex-none max-md:px-3.5 max-md:pt-1.5 max-md:pb-3"
   >
-    <h1 class="sr-only">订阅转换</h1>
+    <h1 class="sr-only">订阅发布</h1>
 
     <!-- Subscription sources -->
     <section
@@ -520,7 +479,7 @@ async function doImport() {
       </section>
 
       <!-- Conversion Toolbar -->
-      <section aria-label="转换选项" class="min-w-0">
+      <section aria-label="发布选项" class="min-w-0">
         <div
           class="studio-panel flex min-w-0 items-center gap-1.5 p-1.5 max-md:grid max-md:grid-cols-2"
         >
@@ -530,7 +489,7 @@ async function doImport() {
               <button
                 type="button"
                 :aria-expanded="open"
-                :aria-label="`转换后端：${backendName}`"
+                :aria-label="`工坊后端：${backendName}`"
                 :data-open="open ? 'true' : 'false'"
                 class="studio-toolbar-btn flex h-9.5 w-full min-w-0 items-center gap-2 rounded-lg border-0 px-3 text-left transition-[background-color,box-shadow,color] duration-150 ease-studio"
                 @click="toggle"
@@ -554,7 +513,7 @@ async function doImport() {
               </button>
             </template>
             <template #menu="{ close }">
-              <div class="studio-menu-heading">转换后端</div>
+              <div class="studio-menu-heading">工坊后端</div>
               <button
                 v-for="b in backends"
                 :key="b.url"
@@ -588,7 +547,7 @@ async function doImport() {
                   class="studio-menu-item justify-start"
                   @click="close(); store.openModal('backend', '添加自定义后端', { index: -1 })"
                 >
-                  自定义转换后端
+                  自定义工坊后端
                 </button>
                 <button
                   type="button"
@@ -642,38 +601,16 @@ async function doImport() {
               </button>
             </template>
             <template #menu="{ close }">
-              <button
-                v-if="client !== 'xray'"
-                type="button"
-                role="menuitemradio"
-                :aria-checked="store.isBackendDefault.value"
-                :class="[
-                  'studio-menu-item mb-1',
-                  store.isBackendDefault.value
-                    ? 'bg-hover font-semibold text-ink-strong'
-                    : '',
-                ]"
-                @click="setBackendDefault(close)"
-              >
-                <span>后端默认</span>
-                <UiIcon
-                  v-if="store.isBackendDefault.value"
-                  name="check"
-                  :size="14"
-                  class="shrink-0 text-accent"
-                />
-              </button>
-
               <div class="studio-menu-heading">内置模板</div>
               <button
                 v-for="t in builtInTemplates"
                 :key="t.id"
                 type="button"
                 role="menuitemradio"
-                :aria-checked="!store.isBackendDefault.value && store.cfg.value.templateId === t.id"
+                :aria-checked="store.cfg.value.templateId === t.id"
                 :class="[
                   'studio-menu-item',
-                  !store.isBackendDefault.value && store.cfg.value.templateId === t.id
+                  store.cfg.value.templateId === t.id
                     ? 'bg-hover font-semibold text-ink-strong'
                     : '',
                 ]"
@@ -681,7 +618,7 @@ async function doImport() {
               >
                 <span class="truncate">{{ t.name }}</span>
                 <UiIcon
-                  v-if="!store.isBackendDefault.value && store.cfg.value.templateId === t.id"
+                  v-if="store.cfg.value.templateId === t.id"
                   name="check"
                   :size="14"
                   class="shrink-0 text-accent"
@@ -695,10 +632,10 @@ async function doImport() {
                   :key="t.id"
                   type="button"
                   role="menuitemradio"
-                  :aria-checked="!store.isBackendDefault.value && store.cfg.value.templateId === t.id"
+                  :aria-checked="store.cfg.value.templateId === t.id"
                   :class="[
                     'studio-menu-item',
-                    !store.isBackendDefault.value && store.cfg.value.templateId === t.id
+                    store.cfg.value.templateId === t.id
                       ? 'bg-hover font-semibold text-ink-strong'
                       : '',
                   ]"
@@ -706,7 +643,7 @@ async function doImport() {
                 >
                   <span class="truncate">{{ t.name }}</span>
                   <UiIcon
-                    v-if="!store.isBackendDefault.value && store.cfg.value.templateId === t.id"
+                    v-if="store.cfg.value.templateId === t.id"
                     name="check"
                     :size="14"
                     class="shrink-0 text-accent"
@@ -760,7 +697,7 @@ async function doImport() {
         <div class="mb-3 flex items-center justify-between gap-2 max-md:mb-2.5">
           <h2 class="flex items-center gap-1.5 text-base font-semibold text-ink-strong">
             <UiIcon name="link" :size="15" class="text-accent" />
-            <span>生成的订阅链接</span>
+            <span>客户端拉取链接</span>
           </h2>
         </div>
 
@@ -770,17 +707,10 @@ async function doImport() {
             :name="linkInputId"
             type="text"
             readonly
-            aria-label="生成的订阅链接"
-            :value="store.conversionUrl.value"
-            :placeholder="linkPlaceholder"
-            :title="store.state.linkError || store.conversionUrl.value || undefined"
-            :aria-invalid="Boolean(store.state.linkError)"
-            :class="[
-              'studio-input h-11 min-h-11 flex-1 truncate font-mono text-[13px]',
-              store.state.linkError
-                ? 'border-danger/60 text-danger placeholder:text-danger'
-                : 'text-ink placeholder:text-muted',
-            ]"
+            aria-label="客户端拉取链接"
+            :value="store.pullUrl.value"
+            placeholder="发布后生成固定链接"
+            class="studio-input h-11 min-h-11 flex-1 truncate font-mono text-[13px]"
           />
           <div class="flex flex-none items-center gap-1.5 max-md:flex-wrap">
             <UiButton size="lg" :disabled="!linkReady" @click="copyLink">
@@ -802,13 +732,12 @@ async function doImport() {
               icon-only
               title="预览配置"
               aria-label="预览配置"
-              :disabled="!canPreview || previewBusy"
+              :disabled="previewBusy"
               @click="openPreview"
             >
               <UiIcon name="eye" :size="15" />
             </UiButton>
             <UiButton
-              variant="primary"
               size="lg"
               :disabled="!linkReady"
               class="max-md:ml-auto max-[420px]:flex-1"
@@ -829,6 +758,9 @@ async function doImport() {
                   </template>
                 </span>
               </Transition>
+            </UiButton>
+            <UiButton variant="primary" size="lg" @click="store.openModal('export', '发布 / 导出配置')">
+              {{ store.record.value ? "管理发布" : "发布" }}
             </UiButton>
           </div>
         </div>

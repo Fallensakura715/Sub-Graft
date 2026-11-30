@@ -12,7 +12,6 @@ export function createPersistenceController({
   prefs,
   toast,
   scheduleCompile,
-  updateConversionLink,
 }) {
   const history = createEditHistory(50);
   let persistTimer = null;
@@ -77,13 +76,13 @@ export function createPersistenceController({
   function writeStorageNow() {
     clearTimeout(persistTimer);
     persistTimer = null;
-    persistDirty = false;
     if (typeof localStorage === "undefined") return;
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify(stripSecrets(state.project)),
       );
+      persistDirty = false;
     } catch {
       toast("浏览器存储不可用，请导出项目文件。");
     }
@@ -111,11 +110,10 @@ export function createPersistenceController({
     if (c && !c.templateId) {
       c.templateId = "custom";
       c.templateName = "自定义配置";
-      c.backendDefault = false;
     }
   }
 
-  /** Persist user preferences without invalidating preview, triggering link sync, or adding an undo step */
+  /** Persist user preferences without invalidating preview, adding an undo step */
   function savePrefs() {
     schedulePersist(true);
   }
@@ -134,10 +132,9 @@ export function createPersistenceController({
     checkpoint();
     schedulePersist(immediatePersist);
     scheduleCompile();
-    updateConversionLink();
   }
 
-  /** Continuous text typing: coalesced history + debounced storage & link sync */
+  /** Continuous text typing: coalesced history + debounced storage */
   function saveTyping(groupKey, { markCustom = false } = {}) {
     if (markCustom) markConfigCustom();
     pendingHistoryGroup = groupKey || "typing";
@@ -149,7 +146,6 @@ export function createPersistenceController({
     }, HISTORY_TYPING_DEBOUNCE_MS);
     schedulePersist(false);
     scheduleCompile();
-    updateConversionLink();
   }
 
   function applyHistorySnapshot(snapshot, label) {
@@ -177,7 +173,6 @@ export function createPersistenceController({
     else scheduleCompile();
     saveNavState(state);
     schedulePersist(true);
-    updateConversionLink();
     syncHistoryFlags();
     const actions = state.canUndo ? [{ label: "撤销", onClick: undo }] : [];
     toast(label, { actions });
@@ -242,6 +237,7 @@ export function createPersistenceController({
     savePrefs,
     saveTyping,
     flushPersist,
+    hasUnsavedDraft: () => state.editorDirty || persistDirty || state.sectionEditMode && state.sectionDraft !== state.sectionBaseline,
     undo,
     redo,
     handleHistoryKeydown,

@@ -3,6 +3,7 @@ import { computed, ref, useId } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import { readUpload } from "@/utils/backup.js";
+import { storageLabel } from "@/utils/storage.js";
 import { EDITOR_THEMES } from "@/utils/editor-highlight.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -16,6 +17,7 @@ const clientOptions = CLIENT_ENTRIES.map(([id, c]) => [id, c.name]);
 const store = useStudio();
 const testingId = ref("");
 const projectNameId = useId();
+const currentOrigin = globalThis.location?.origin || "当前站点";
 
 const backendOptions = computed(() =>
   store.prefs.value.backends.map((b) => [b.url, b.name]),
@@ -88,8 +90,8 @@ async function testBackend(target) {
   testingId.value = target.id;
   const started = performance.now();
   try {
-    const d = await store.api("/api/backend-check", { backend: target.url });
-    store.toast(`${Math.round(performance.now() - started)} ms · ${d.version}`);
+    const d = await store.backendInfo(target.url, true);
+    store.toast(`${Math.round(performance.now() - started)} ms · ${d.database} · ${d.refreshSeconds} 秒缓存 · ${d.unusedDays} 天闲置`);
   } catch (err) {
     store.toast(err.message);
   } finally {
@@ -99,8 +101,9 @@ async function testBackend(target) {
 
 function deleteBackend(idx) {
   const list = store.prefs.value.backends;
-  if (list.length <= 1) return;
+  if (!list[idx]?.url) return;
   const [removed] = list.splice(idx, 1);
+  store.setBackendStorageDraft(removed);
   if (store.prefs.value.defaultBackend === removed.url) {
     store.prefs.value.defaultBackend = list[0].url;
   }
@@ -129,7 +132,6 @@ async function useSavedTemplate(tpl) {
   try {
     store.switchClient(tpl.client);
     await store.installTemplate(tpl.id);
-    store.cfg.value.backendDefault = false;
     store.save({ immediatePersist: true });
     store.navigate("convert");
   } catch (err) {
@@ -185,7 +187,7 @@ function deleteSavedTemplate(id) {
     >
       <div class="mb-4 flex items-center gap-2">
         <UiIcon name="server" :size="16" class="text-muted" />
-        <h2 class="text-md font-semibold text-ink-strong">转换后端</h2>
+        <h2 class="text-md font-semibold text-ink-strong">工坊后端</h2>
         <span class="flex-1" />
         <UiButton
           variant="soft-primary"
@@ -213,11 +215,16 @@ function deleteSavedTemplate(id) {
             <UiIcon name="server" :size="15" />
           </span>
           <div class="min-w-0 flex-1">
-            <strong class="block truncate text-sm font-medium text-ink-strong">
-              {{ b.name }}
-            </strong>
-            <small class="mt-0.5 block break-all text-xs text-muted">
-              {{ b.url }}
+            <div class="flex min-w-0 items-baseline gap-2">
+              <strong class="max-w-[55%] flex-none truncate text-sm font-medium text-ink-strong" :title="b.name">
+                {{ b.name }}
+              </strong>
+              <small class="min-w-0 truncate text-xs text-muted" :title="b.url || currentOrigin">
+                {{ b.url || currentOrigin }}
+              </small>
+            </div>
+            <small class="mt-0.5 block text-xs text-muted">
+              {{ storageLabel(b.storage) }}
             </small>
           </div>
           <span
@@ -235,6 +242,7 @@ function deleteSavedTemplate(id) {
             测速
           </UiButton>
           <UiButton
+            v-if="b.url"
             variant="ghost"
             size="sm"
             icon-only
@@ -244,10 +252,10 @@ function deleteSavedTemplate(id) {
             <UiIcon name="edit" :size="15" />
           </UiButton>
           <UiButton
+            v-if="b.url"
             variant="danger"
             size="sm"
             icon-only
-            :disabled="store.prefs.value.backends.length === 1"
             aria-label="删除后端"
             title="删除"
             @click="deleteBackend(idx)"
