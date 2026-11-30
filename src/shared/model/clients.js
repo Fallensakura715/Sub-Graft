@@ -2,12 +2,13 @@ export const CLIENTS = {
   mihomo: { name: "Mihomo", ext: "yaml", mitm: false, ruleSetNames: true },
   singbox: { name: "sing-box", ext: "json", mitm: false, ruleSetNames: true },
   xray: { name: "Xray", ext: "json", mitm: false },
-  loon: { name: "Loon", ext: "conf", mitm: true },
+  loon: { name: "Loon", ext: "conf", mitm: true, remoteSubscriptions: true },
   quantumultx: {
     name: "Quantumult X",
     ext: "conf",
     mitm: true,
     ruleSetNames: true,
+    remoteSubscriptions: true,
   },
   shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true },
 };

@@ -11,7 +11,7 @@ dialog.studio-modal {
 
 dialog.studio-modal[open] {
   opacity: 1;
-  transform: translateY(0) scale(1);
+  transform: none;
 }
 
 dialog.studio-modal::backdrop {
@@ -45,7 +45,14 @@ dialog.studio-modal[open]::backdrop {
   opacity: 0;
   transition:
     grid-template-rows var(--dur-slow) var(--ease-collapse),
-    opacity var(--dur-normal) var(--ease-collapse);
+    opacity var(--dur-normal) var(--ease-collapse),
+    margin-top var(--dur-slow) var(--ease-collapse),
+    margin-bottom var(--dur-slow) var(--ease-collapse);
+}
+
+.studio-collapse[data-open="false"] {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
 }
 
 .studio-collapse[data-open="true"] {
@@ -143,6 +150,122 @@ body.is-drag-committing .studio-list-move {
   transition: none !important;
 }
 
+/* Top-level view transition (订阅转换 / 配置页面 / 设置) */
+.studio-page-enter-active {
+  transition:
+    opacity 200ms var(--ease-studio),
+    transform 200ms var(--ease-studio);
+}
+
+.studio-page-leave-active {
+  transition:
+    opacity 120ms var(--ease-studio),
+    transform 120ms var(--ease-studio);
+}
+
+.studio-page-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.studio-page-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* Config sub-page transition (section or client switch) */
+.studio-section-enter-active {
+  transition:
+    opacity 180ms var(--ease-studio),
+    transform 180ms var(--ease-studio);
+}
+
+.studio-section-leave-active {
+  transition:
+    opacity 110ms var(--ease-studio),
+    transform 110ms var(--ease-studio);
+}
+
+.studio-section-enter-from {
+  opacity: 0;
+  transform: translateY(5px);
+}
+
+.studio-section-leave-to {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+
+/* Sub-tab transition (fast 110ms leave / 170ms enter) */
+.studio-tab-enter-active {
+  transition:
+    opacity 170ms var(--ease-studio),
+    transform 170ms var(--ease-studio);
+}
+
+.studio-tab-leave-active {
+  transition:
+    opacity 110ms var(--ease-studio),
+    transform 110ms var(--ease-studio);
+}
+
+.studio-tab-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.studio-tab-leave-to {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+
+/* Config sidebar enter/leave transition */
+.studio-sidebar-enter-active,
+.studio-sidebar-leave-active {
+  transition:
+    margin-left 220ms var(--ease-studio),
+    opacity 180ms var(--ease-studio);
+}
+
+.studio-sidebar-enter-from,
+.studio-sidebar-leave-to {
+  margin-left: -12.5rem;
+  opacity: 0;
+}
+
+@media (max-width: 1050px) and (min-width: 768px) {
+  .studio-sidebar-enter-from,
+  .studio-sidebar-leave-to {
+    margin-left: -11.5rem;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .studio-sidebar-enter-active,
+  .studio-sidebar-leave-active {
+    overflow: hidden;
+    transition:
+      max-height 200ms var(--ease-studio),
+      opacity 160ms var(--ease-studio),
+      padding 200ms var(--ease-studio);
+  }
+
+  .studio-sidebar-enter-to,
+  .studio-sidebar-leave-from {
+    max-height: 180px;
+  }
+
+  .studio-sidebar-enter-from,
+  .studio-sidebar-leave-to {
+    margin-left: 0;
+    max-height: 0;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    border-bottom-width: 0;
+    opacity: 0;
+  }
+}
+
 /* Smooth inline label/value swap on client switch */
 .studio-swap-enter-active,
 .studio-swap-leave-active {
@@ -171,7 +294,18 @@ body.is-drag-committing .studio-list-move {
   opacity: 0;
 }
 
-/* Viewport-free floating drag (mounted on document.body, never clipped by containers) */
+/* Subtle opacity-only crossfade with zero vertical jump */
+.studio-subtle-fade-enter-active,
+.studio-subtle-fade-leave-active {
+  transition: opacity 100ms var(--ease-studio);
+}
+
+.studio-subtle-fade-enter-from,
+.studio-subtle-fade-leave-to {
+  opacity: 0;
+}
+
+/* Lift a copy of the dragged item while its source keeps a place in the list. */
 body.is-drag-grabbing,
 body.is-drag-grabbing * {
   cursor: grabbing !important;
@@ -185,13 +319,31 @@ body.is-drag-grabbing * {
 
 .is-dragging-floating {
   box-shadow: var(--shadow-drag-val) !important;
-  border-color: var(--line-control) !important;
-  background: var(--surface) !important;
   opacity: 0.98;
   will-change: transform;
   pointer-events: none !important;
 }
 
-:root[data-theme="dark"] .is-dragging-floating {
-  border-color: rgb(255 255 255 / 0.14) !important;
+@media (width < 48rem) {
+  .studio-mobile-top,
+  .studio-mobile-bottom {
+    transition: transform var(--dur-normal) var(--ease-studio),
+      visibility var(--dur-normal);
+  }
+
+  [data-mobile-nav-hidden="true"] .studio-mobile-top {
+    transform: translateY(calc(-100% - 10px - env(safe-area-inset-top)));
+    visibility: hidden;
+  }
+
+  [data-mobile-nav-hidden="true"] .studio-mobile-bottom {
+    transform: translateY(calc(100% + 10px + env(safe-area-inset-bottom)));
+    visibility: hidden;
+  }
+
+  .studio-client-pill button[role="combobox"] {
+    height: 40px;
+    padding-inline: 14px;
+    border-radius: 9999px;
+  }
 }

@@ -82,29 +82,38 @@ export function createSubscriptionController({
         : [[state.project.subscriptions[index], index]];
     if (!list.length) throw Error("请先添加订阅链接。");
     const key = state.project.client;
-    const failures = [];
+    const backend = state.project.backend;
+    const failureSlots = new Array(list.length).fill(null);
     if (index === undefined) state.refreshingAll = true;
     else state.refreshingSourceIds.add(list[0][0].id);
     try {
-      for (const [s] of list) {
-        try {
-          if (!s.url) throw Error("请先填写订阅链接");
-          const d = await api("/api/convert", {
-            client: key,
-            backend: state.project.backend,
-            urls: [s.url],
-          });
-          s.nodesByClient ??= {};
-          s.nodesByClient[key] = tagNodesWithSub(d.nodes, s.id);
-          s.nodeCounts ??= {};
-          s.nodeCounts[key] = d.nodes.length;
-          s.updatedAt = new Date().toISOString();
-          s.info = d.subscriptionInfo?.[0] || null;
-          s.warnings = d.warnings;
-        } catch (error) {
-          failures.push(s.name + "：" + error.message);
+      const concurrency = Math.min(4, list.length);
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < list.length) {
+          const slot = cursor++;
+          const [s] = list[slot];
+          try {
+            if (!s.url) throw Error("请先填写订阅链接");
+            const d = await api("/api/convert", {
+              client: key,
+              backend,
+              urls: [s.url],
+            });
+            s.nodesByClient ??= {};
+            s.nodesByClient[key] = tagNodesWithSub(d.nodes, s.id);
+            s.nodeCounts ??= {};
+            s.nodeCounts[key] = d.nodes.length;
+            s.updatedAt = new Date().toISOString();
+            s.info = d.subscriptionInfo?.[0] || null;
+            s.warnings = d.warnings;
+          } catch (error) {
+            failureSlots[slot] = s.name + "：" + error.message;
+          }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      const failures = failureSlots.filter(Boolean);
       const merged = mergeSubscriptionNodes(state.project.subscriptions, key);
       state.project.clients[key].nodes = merged;
       state.project.clients[key].nodeWarnings = failures;
@@ -168,7 +177,7 @@ export function createSubscriptionController({
     save({ immediatePersist: true });
   }
 
-  async function saveNodesFromEditor(text, index) {
+  async function saveNodesFromEditor(text, index, { closeModal: shouldClose = true } = {}) {
     const d = await api("/api/parse-nodes", {
       client: state.project.client,
       text,
@@ -194,7 +203,7 @@ export function createSubscriptionController({
         state.project.client,
       );
     }
-    closeModal();
+    if (shouldClose) closeModal();
     save({ immediatePersist: true });
     toast(`已保存 ${d.nodes.length} 个节点。`);
   }

@@ -39,6 +39,15 @@ const resolverGroups = [
   ["directNameservers", "直连解析器", "direct-nameserver", "直连域名"],
   ["fallback", "备用解析器", "fallback", "备用查询"],
 ];
+
+const resolverCounts = computed(() =>
+  Object.fromEntries(
+    resolverGroups.map(([key]) => [
+      key,
+      store.dnsTextServerValues(`dns.${key}`).length,
+    ]),
+  ),
+);
 </script>
 
 <template>
@@ -53,50 +62,53 @@ const resolverGroups = [
       ]"
     />
 
-    <div :key="activeTab" class="animate-studio-tab space-y-3.5">
-      <div
-        v-if="!d.enabled && activeTab !== 'general'"
-        class="rounded-lg bg-accent-soft/75 px-3 py-2 text-xs leading-relaxed text-ink"
-      >
-        当前 Mihomo 内置 DNS 未启用，可在「常规 → 基础设置」中开启。
-      </div>
-
-      <!-- Resolvers tab -->
-      <div
-        v-if="activeTab === 'resolvers'"
-        class="grid grid-cols-1 gap-3 min-[590px]:grid-cols-2"
-      >
-        <section
-          v-for="[key, title, fieldKey, purpose] in resolverGroups"
-          :key="key"
-          class="studio-resolver-group min-w-0"
+    <Transition name="studio-tab" mode="out-in">
+      <div :key="activeTab" class="space-y-3.5">
+        <div
+          v-if="activeTab !== 'general'"
+          class="studio-collapse"
+          :data-open="!d.enabled ? 'true' : 'false'"
         >
-          <header class="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-0.5">
-            <h2 class="text-sm font-semibold text-ink-strong">
-              {{ title }}
-              <span class="ml-1 text-xs font-normal text-muted">
-                {{ fieldKey }}
+          <div class="studio-collapse-inner" :inert="Boolean(d.enabled)">
+            <div class="rounded-lg bg-accent-soft/75 px-3 py-2 text-xs leading-relaxed text-ink">
+              当前 Mihomo 内置 DNS 未启用，可在「常规 → 基础设置」中开启。
+            </div>
+          </div>
+        </div>
+
+        <!-- Resolvers tab -->
+        <div
+          v-if="activeTab === 'resolvers'"
+          class="grid grid-cols-1 gap-3 min-[590px]:grid-cols-2"
+        >
+          <section
+            v-for="[key, title, fieldKey, purpose] in resolverGroups"
+            :key="key"
+            class="studio-resolver-group min-w-0"
+          >
+            <header class="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-0.5">
+              <h2 class="text-sm font-semibold text-ink-strong">
+                {{ title }}
+                <span class="ml-1 text-xs font-normal text-muted">
+                  {{ fieldKey }}
+                </span>
+              </h2>
+              <span class="studio-badge">
+                {{ resolverCounts[key] }}
               </span>
-            </h2>
-            <span
-              class="min-w-5 rounded-sm bg-badge-bg px-1.5 text-center text-xs font-medium text-badge-ink tabular-nums"
-            >
-              {{ store.dnsTextServerValues(`dns.${key}`).length }}
-            </span>
-            <small class="ml-auto text-xs text-muted">{{ purpose }}</small>
-          </header>
-          <DnsTextServerList :path="`dns.${key}`" :label="title" />
-        </section>
-      </div>
+              <small class="ml-auto text-xs text-muted">{{ purpose }}</small>
+            </header>
+            <DnsTextServerList :path="`dns.${key}`" :label="title" />
+          </section>
+        </div>
 
       <!-- Policies tab -->
       <UiPanel v-else-if="activeTab === 'policies'" title="按域名指定解析器" list>
         <div class="flex flex-col gap-2">
           <UiEntryList class="flex flex-col gap-2">
-            <template v-for="entry in policyEntries">
+            <template v-for="entry in policyEntries" :key="entry.key">
               <UiAddRow
                 v-if="entry.isAdd"
-                :key="entry.key"
                 sort-zone="dns.policies"
                 :add-index="policyAddPos"
                 aria-label="添加域名解析策略"
@@ -105,7 +117,6 @@ const resolverGroups = [
 
               <UiEntryCard
                 v-else
-                :key="entry.key"
                 kind="dns.policies"
                 :item-id="entry.item.id"
                 :name="ruleDisplayName(entry.item, 'mihomo', 'dns.policies')"
@@ -239,63 +250,65 @@ const resolverGroups = [
         </UiPanel>
 
         <div
-          class="studio-collapse"
+          class="studio-collapse -mx-0.5"
           :data-open="d.enabled && d.mode === 'fake-ip' ? 'true' : 'false'"
         >
           <div
             class="studio-collapse-inner"
             :inert="!(d.enabled && d.mode === 'fake-ip')"
           >
-            <UiPanel title="FakeIP 地址与过滤">
-              <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
-                <UiField
-                  label="IPv4 地址段 · fake-ip-range"
-                  :model-value="d.fakeip"
-                  placeholder="198.18.0.1/16"
-                  @update:model-value="d.fakeip = $event"
-                  @typing="store.saveTyping('dns.fakeip', { markCustom: true })"
-                  @commit="store.endEditGroup()"
-                />
-                <UiField
-                  label="IPv6 地址段（可选）"
-                  :model-value="d.fakeip6"
-                  placeholder="fc00::/18"
-                  @update:model-value="d.fakeip6 = $event"
-                  @typing="store.saveTyping('dns.fakeip6', { markCustom: true })"
-                  @commit="store.endEditGroup()"
-                />
-                <UiField
-                  label="FakeIP TTL（秒）"
-                  :model-value="d.fakeIpTtl"
-                  type="number"
-                  inline
-                  wide
-                  narrow
-                  placeholder="默认 1"
-                  @update:model-value="d.fakeIpTtl = $event"
-                  @typing="store.saveTyping('dns.fakeTtl', { markCustom: true })"
-                  @commit="store.endEditGroup()"
-                />
-                <UiField
-                  label="过滤模式 · fake-ip-filter-mode"
-                  :model-value="d.fakeFilterMode || 'blacklist'"
-                  :options="['blacklist', 'whitelist', 'rule']"
-                  inline
-                  @update:model-value="d.fakeFilterMode = $event"
-                  @commit="store.save({ markCustom: true })"
-                />
-                <UiField
-                  label="FakeIP 过滤列表 · fake-ip-filter"
-                  :model-value="d.fakeFilter"
-                  area
-                  auto-grow
-                  wide
-                  @update:model-value="d.fakeFilter = $event"
-                  @typing="store.saveTyping('dns.fakeFilter', { markCustom: true })"
-                  @commit="store.endEditGroup()"
-                />
-              </div>
-            </UiPanel>
+            <div class="p-0.5">
+              <UiPanel title="FakeIP 地址与过滤">
+                <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
+                  <UiField
+                    label="IPv4 地址段 · fake-ip-range"
+                    :model-value="d.fakeip"
+                    placeholder="198.18.0.1/16"
+                    @update:model-value="d.fakeip = $event"
+                    @typing="store.saveTyping('dns.fakeip', { markCustom: true })"
+                    @commit="store.endEditGroup()"
+                  />
+                  <UiField
+                    label="IPv6 地址段（可选）"
+                    :model-value="d.fakeip6"
+                    placeholder="fc00::/18"
+                    @update:model-value="d.fakeip6 = $event"
+                    @typing="store.saveTyping('dns.fakeip6', { markCustom: true })"
+                    @commit="store.endEditGroup()"
+                  />
+                  <UiField
+                    label="FakeIP TTL（秒）"
+                    :model-value="d.fakeIpTtl"
+                    type="number"
+                    inline
+                    wide
+                    narrow
+                    placeholder="默认 1"
+                    @update:model-value="d.fakeIpTtl = $event"
+                    @typing="store.saveTyping('dns.fakeTtl', { markCustom: true })"
+                    @commit="store.endEditGroup()"
+                  />
+                  <UiField
+                    label="过滤模式 · fake-ip-filter-mode"
+                    :model-value="d.fakeFilterMode || 'blacklist'"
+                    :options="['blacklist', 'whitelist', 'rule']"
+                    inline
+                    @update:model-value="d.fakeFilterMode = $event"
+                    @commit="store.save({ markCustom: true })"
+                  />
+                  <UiField
+                    label="FakeIP 过滤列表 · fake-ip-filter"
+                    :model-value="d.fakeFilter"
+                    area
+                    auto-grow
+                    wide
+                    @update:model-value="d.fakeFilter = $event"
+                    @typing="store.saveTyping('dns.fakeFilter', { markCustom: true })"
+                    @commit="store.endEditGroup()"
+                  />
+                </div>
+              </UiPanel>
+            </div>
           </div>
         </div>
 
@@ -312,65 +325,76 @@ const resolverGroups = [
             @commit="store.endEditGroup()"
           />
 
-          <UiDisclosure
-            v-if="d.enabled"
-            disclosure-key="mihomo-fallback-filter"
-            title="Fallback 过滤规则 · fallback-filter"
+          <div
+            class="studio-collapse -mx-1.5"
+            :data-open="d.enabled ? 'true' : 'false'"
           >
-            <p v-if="!String(d.fallback || '').trim()" class="text-xs leading-relaxed text-muted">
-              需先在「解析器」标签页填写备用解析器（fallback），以下过滤规则才会输出并生效。
-            </p>
-            <UiToggleRow
-              label="按 GeoIP 判定是否走备用解析 · geoip"
-              :model-value="d.fallbackGeoip !== false"
-              @update:model-value="d.fallbackGeoip = $event; store.save({ markCustom: true })"
-            />
-            <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
-              <UiField
-                label="GeoIP 国家代码 · geoip-code"
-                :model-value="d.fallbackGeoipCode || 'CN'"
-                inline
-                wide
-                narrow
-                placeholder="CN"
-                @update:model-value="d.fallbackGeoipCode = $event"
-                @typing="store.saveTyping('dns.fbCode', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                label="GeoSite 分类（每行一个）"
-                :model-value="d.fallbackGeosite"
-                area
-                :rows="2"
-                placeholder="gfw"
-                @update:model-value="d.fallbackGeosite = $event"
-                @typing="store.saveTyping('dns.fbGs', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                label="IP CIDR（每行一个）"
-                :model-value="d.fallbackIpcidr"
-                area
-                :rows="2"
-                placeholder="240.0.0.0/4"
-                @update:model-value="d.fallbackIpcidr = $event"
-                @typing="store.saveTyping('dns.fbIp', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                label="强制走备用域名（每行一个）"
-                :model-value="d.fallbackDomain"
-                area
-                :rows="2"
-                placeholder="+.google.com"
-                @update:model-value="d.fallbackDomain = $event"
-                @typing="store.saveTyping('dns.fbDom', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
+            <div class="studio-collapse-inner" :inert="!d.enabled">
+              <div class="px-1.5">
+                <div class="border-t border-line-subtle pt-2">
+                  <UiDisclosure
+                    disclosure-key="mihomo-fallback-filter"
+                    title="Fallback 过滤规则 · fallback-filter"
+                  >
+                    <p v-if="!String(d.fallback || '').trim()" class="text-xs leading-relaxed text-muted">
+                      需先在「解析器」标签页填写备用解析器（fallback），以下过滤规则才会输出并生效。
+                    </p>
+                    <UiToggleRow
+                      label="按 GeoIP 判定是否走备用解析 · geoip"
+                      :model-value="d.fallbackGeoip !== false"
+                      @update:model-value="d.fallbackGeoip = $event; store.save({ markCustom: true })"
+                    />
+                    <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
+                      <UiField
+                        label="GeoIP 国家代码 · geoip-code"
+                        :model-value="d.fallbackGeoipCode || 'CN'"
+                        inline
+                        wide
+                        narrow
+                        placeholder="CN"
+                        @update:model-value="d.fallbackGeoipCode = $event"
+                        @typing="store.saveTyping('dns.fbCode', { markCustom: true })"
+                        @commit="store.endEditGroup()"
+                      />
+                      <UiField
+                        label="GeoSite 分类（每行一个）"
+                        :model-value="d.fallbackGeosite"
+                        area
+                        :rows="2"
+                        placeholder="gfw"
+                        @update:model-value="d.fallbackGeosite = $event"
+                        @typing="store.saveTyping('dns.fbGs', { markCustom: true })"
+                        @commit="store.endEditGroup()"
+                      />
+                      <UiField
+                        label="IP CIDR（每行一个）"
+                        :model-value="d.fallbackIpcidr"
+                        area
+                        :rows="2"
+                        placeholder="240.0.0.0/4"
+                        @update:model-value="d.fallbackIpcidr = $event"
+                        @typing="store.saveTyping('dns.fbIp', { markCustom: true })"
+                        @commit="store.endEditGroup()"
+                      />
+                      <UiField
+                        label="强制走备用域名（每行一个）"
+                        :model-value="d.fallbackDomain"
+                        area
+                        :rows="2"
+                        placeholder="+.google.com"
+                        @update:model-value="d.fallbackDomain = $event"
+                        @typing="store.saveTyping('dns.fbDom', { markCustom: true })"
+                        @commit="store.endEditGroup()"
+                      />
+                    </div>
+                  </UiDisclosure>
+                </div>
+              </div>
             </div>
-          </UiDisclosure>
+          </div>
         </UiPanel>
       </template>
-    </div>
+      </div>
+    </Transition>
   </div>
 </template>

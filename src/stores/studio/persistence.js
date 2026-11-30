@@ -1,7 +1,7 @@
 import { stripSecrets } from "../../shared/model.js";
 import { createEditHistory } from "../../utils/history.js";
 import { availableNavItems } from "../../utils/nav.js";
-import { STORAGE_KEY, saveNavState } from "./state.js";
+import { STORAGE_KEY, defaultPreferences, saveNavState } from "./state.js";
 
 const PERSIST_DEBOUNCE_MS = 600;
 const HISTORY_TYPING_DEBOUNCE_MS = 350;
@@ -115,10 +115,22 @@ export function createPersistenceController({
     }
   }
 
+  /** Persist user preferences without invalidating preview, triggering link sync, or adding an undo step */
+  function savePrefs() {
+    schedulePersist(true);
+  }
+
   /** Discrete change (button click, toggle, select, reorder, delete, import) */
-  function save({ markCustom = false, immediatePersist = false } = {}) {
+  function save({
+    markCustom = false,
+    immediatePersist = false,
+    prefsOnly = false,
+  } = {}) {
+    if (prefsOnly) {
+      savePrefs();
+      return;
+    }
     if (markCustom) markConfigCustom();
-    flushHistory();
     checkpoint();
     schedulePersist(immediatePersist);
     scheduleCompile();
@@ -143,6 +155,7 @@ export function createPersistenceController({
   function applyHistorySnapshot(snapshot, label) {
     const { preview, ...projectState } = snapshot;
     const changedClient = state.project.client !== snapshot.project.client;
+    projectState.project.preferences ??= defaultPreferences();
     state.project = projectState.project;
     state.pendingDnsServer = projectState.pendingDnsServer ?? null;
     state.pendingMitmHost = Boolean(projectState.pendingMitmHost);
@@ -166,9 +179,7 @@ export function createPersistenceController({
     schedulePersist(true);
     updateConversionLink();
     syncHistoryFlags();
-    const actions = [];
-    if (state.canUndo) actions.push({ label: "撤销", onClick: () => undo() });
-    if (state.canRedo) actions.push({ label: "重做", onClick: () => redo() });
+    const actions = state.canUndo ? [{ label: "撤销", onClick: undo }] : [];
     toast(label, { actions });
   }
 
@@ -228,6 +239,7 @@ export function createPersistenceController({
     checkpoint,
     endEditGroup,
     save,
+    savePrefs,
     saveTyping,
     flushPersist,
     undo,

@@ -29,6 +29,11 @@ export function createStudioStore() {
 
   let toastTimer = null;
 
+  function dismissToast() {
+    clearTimeout(toastTimer);
+    state.toast.visible = false;
+  }
+
   function toast(message, { actions = [], duration } = {}) {
     state.toast.message = String(message || "");
     state.toast.actions = Array.isArray(actions) ? actions : [];
@@ -36,9 +41,7 @@ export function createStudioStore() {
     clearTimeout(toastTimer);
     const delay =
       duration ?? (state.toast.actions.length ? 4800 : 3600);
-    toastTimer = setTimeout(() => {
-      state.toast.visible = false;
-    }, delay);
+    toastTimer = setTimeout(dismissToast, delay);
   }
 
   const conversionLink = createConversionLinkController({
@@ -82,7 +85,6 @@ export function createStudioStore() {
     checkpoint: persistence.checkpoint,
     save: persistence.save,
     closeModal: navigation.closeModal,
-    showValidationTarget: navigation.showValidationTarget,
   });
 
   const templates = createTemplateController({
@@ -137,6 +139,7 @@ export function createStudioStore() {
     persistence.dispose();
     conversionLink.dispose();
     preview.dispose();
+    mutations.dispose();
     clearTimeout(toastTimer);
   }
 
@@ -153,6 +156,7 @@ export function createStudioStore() {
     navList,
     validationIssues,
     toast,
+    dismissToast,
     api: apiRequest,
     ...persistence,
     ...navigation,

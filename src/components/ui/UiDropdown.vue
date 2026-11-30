@@ -15,6 +15,7 @@ const menuRef = ref(null);
 const menuStyle = ref({});
 let closeTimer = null;
 let frameId = 0;
+let repositionFrameId = 0;
 let listenersBound = false;
 
 function bindWindowListeners() {
@@ -23,7 +24,7 @@ function bindWindowListeners() {
   window.addEventListener("pointerdown", onOutside, true);
   window.addEventListener("keydown", onKeydown, true);
   window.addEventListener("resize", onViewport);
-  window.addEventListener("scroll", onViewport, true);
+  window.addEventListener("scroll", onViewport, { capture: true, passive: true });
 }
 
 function unbindWindowListeners() {
@@ -75,6 +76,8 @@ function position() {
 function close(immediate = false) {
   if (!open.value) return;
   cancelAnimationFrame(frameId);
+  cancelAnimationFrame(repositionFrameId);
+  repositionFrameId = 0;
   clearTimeout(closeTimer);
   unbindWindowListeners();
   visible.value = false;
@@ -136,11 +139,16 @@ function onKeydown(event) {
 
 function onViewport(event) {
   if (
-    open.value &&
-    !(event?.target instanceof Node && menuRef.value?.contains(event.target))
+    !open.value ||
+    (event?.target instanceof Node && menuRef.value?.contains(event.target))
   ) {
-    position();
+    return;
   }
+  if (repositionFrameId) return;
+  repositionFrameId = requestAnimationFrame(() => {
+    repositionFrameId = 0;
+    if (open.value) position();
+  });
 }
 
 onBeforeUnmount(() => {

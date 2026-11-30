@@ -1,5 +1,3 @@
-import { clone } from "../../shared/model.js";
-
 const LINK_DEBOUNCE_MS = 800;
 
 export function createConversionLinkController({
@@ -37,20 +35,23 @@ export function createConversionLinkController({
       if (seq !== linkSequence) return;
       const client = state.project.client;
       const validSources = state.project.subscriptions.filter((s) => s.url);
-      const payload = {
-        token: linkTokens.get(client),
+      const basePayload = {
         client,
         backend: state.project.backend,
         urls: validSources.map((s) => s.url),
         sources: validSources.map((s) => ({ id: s.id, url: s.url })),
-        config: clone(cfg.value),
+        config: cfg.value,
         baseUrl: state.project.publicBaseUrl,
       };
-      const fingerprint = JSON.stringify({ ...payload, token: undefined });
+      const fingerprint = JSON.stringify(basePayload);
       if (fingerprint === linkFingerprint && state.generatedUrl) {
         state.linkPending = false;
         return;
       }
+      const payload = {
+        token: linkTokens.get(client),
+        ...basePayload,
+      };
       state.linkPending = true;
       state.generatedUrl = "";
       try {

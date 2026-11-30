@@ -1,13 +1,17 @@
 <script setup>
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { useStudio } from "@/stores";
 import { REPOS, compatible, configuredRuleSources } from "@/shared/model.js";
-import { ruleDisplayName } from "@/utils/format-label.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
 const store = useStudio();
+const pickingRule = Boolean(store.state.activeRuleId);
+const selectedUrls = ref(new Set(store.state.selectedFiles));
+watch(() => new Set(store.state.selectedFiles), (urls) => {
+  if (store.state.modal.open) selectedUrls.value = urls;
+});
 
 const repoOptions = REPOS.map((r) => [r.id, r.label]);
 const extOptions = [
@@ -39,28 +43,33 @@ const githubUrl = computed(() => {
   return `https://github.com/${repo.owner}/${repo.repo}/tree/${encodeURIComponent(repo.branch)}${tail}`;
 });
 
-const activeRuleTitle = computed(() => {
-  if (!store.state.activeRuleId) return "";
-  const rule = store.cfg.value.rules.find(
-    (r) => r.id === store.state.activeRuleId,
-  );
-  return rule ? ruleDisplayName(rule, store.state.project.client) : "";
+const configuredFiles = computed(() => {
+  const client = store.state.project.client;
+  return configuredRuleSources(store.cfg.value)
+    .filter((file) => /^https?:\/\//i.test(file.url))
+    .map((file) => ({ file, isCompatible: compatible(file, client) }));
 });
-
-const configuredFiles = computed(() => configuredRuleSources(store.cfg.value));
 
 const filteredFiles = computed(() => {
   const q = store.state.repoSearch.toLowerCase();
-  return store.state.repoFiles.filter((f) => {
+  const client = store.state.project.client;
+  const ext = store.state.repoExt;
+  const out = [];
+  for (const file of store.state.repoFiles) {
+    if (q && !file.path.toLowerCase().includes(q)) continue;
+    const isCompatible = compatible(file, client);
     const extOk =
-      store.state.repoExt === "all"
+      ext === "all"
         ? true
-        : store.state.repoExt === "compatible"
-          ? compatible(f, store.state.project.client)
-          : f.ext === store.state.repoExt;
-    return extOk && f.path.toLowerCase().includes(q);
-  });
+        : ext === "compatible"
+          ? isCompatible
+          : file.ext === ext;
+    if (extOk) out.push({ file, isCompatible });
+  }
+  return out;
 });
+
+const visibleFiles = computed(() => filteredFiles.value.slice(0, 250));
 
 const quickFolders = computed(() =>
   ["meta", "sing"].includes(store.state.repoId)
@@ -89,10 +98,12 @@ function openFolder(folder) {
   void store.loadRepo();
 }
 
-function toggleFile(file, checked) {
-  store.state.selectionFiles.set(file.url, file);
-  if (checked) store.state.selectedFiles.add(file.url);
-  else store.state.selectedFiles.delete(file.url);
+function toggleFile(file) {
+  if (store.state.selectedFiles.delete(file.url)) return;
+  if (!store.state.selectionFiles.has(file.url)) {
+    store.state.selectionFiles.set(file.url, file);
+  }
+  store.state.selectedFiles.add(file.url);
 }
 
 function confirm() {
@@ -108,51 +119,58 @@ function confirm() {
   <UiModal
     open
     wide
-    :title="store.state.activeRuleId ? '选择规则集' : '在线规则仓库'"
+    tall
+    :title="pickingRule ? '选择规则集' : '在线规则仓库'"
     @close="store.closeModal()"
   >
-    <!-- Already configured sources (when picking for an existing rule) -->
-    <section
-      v-if="store.state.activeRuleId"
-      class="rounded-lg bg-canvas"
-    >
-      <div class="flex items-center justify-between border-b border-line-subtle px-3 py-2">
+    <section v-if="pickingRule" class="rounded-lg border border-line bg-surface">
+      <div class="flex min-h-10 items-center justify-between border-b border-line-subtle px-3 py-2">
         <h3 class="text-xs font-semibold text-ink-strong">已添加的规则集</h3>
-        <span class="rounded-full bg-badge-bg px-2 py-0.5 text-xs text-badge-ink">
+        <span class="studio-badge">
           {{ configuredFiles.length }} 个
         </span>
       </div>
-      <div v-if="configuredFiles.length" class="max-h-36 divide-y divide-line-subtle overflow-y-auto">
-        <label
-          v-for="file in configuredFiles"
+      <div
+        v-if="configuredFiles.length"
+        class="divide-y divide-line-subtle"
+      >
+        <div
+          v-for="{ file, isCompatible } in configuredFiles"
           :key="file.url"
-          class="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-xs hover:bg-hover/50"
+          class="flex min-h-10 items-center gap-2.5 px-3 text-xs/5 hover:bg-hover/35"
         >
-          <input
-            type="checkbox"
-            :checked="store.state.selectedFiles.has(file.url)"
-            class="size-3.5 accent-accent"
-            @change="toggleFile(file, $event.target.checked)"
-          />
-          <span class="min-w-0 flex-1 truncate">
-            <span class="font-medium text-ink-strong">{{ file.name }}</span>
-            <small class="ml-1.5 text-muted">{{ file.path }}</small>
-          </span>
+          <label class="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 has-disabled:cursor-default has-disabled:opacity-55">
+            <input
+              type="checkbox"
+              :checked="selectedUrls.has(file.url)"
+              :disabled="!isCompatible && !selectedUrls.has(file.url)"
+              :aria-label="file.name || file.path"
+              class="size-3.5 shrink-0 accent-accent"
+              @change="toggleFile(file)"
+            />
+            <span class="min-w-0 flex-1 truncate" :title="file.path || file.url">
+              <span class="font-medium text-ink-strong">{{ file.name || file.path }}</span>
+              <span class="ml-1.5 text-muted">{{ file.path }}</span>
+            </span>
+            <span class="studio-ext-tag">{{ file.ext }}</span>
+            <span v-if="!isCompatible && !selectedUrls.has(file.url)" class="shrink-0 text-muted">不兼容</span>
+          </label>
           <a
             :href="file.url"
             target="_blank"
             rel="noopener noreferrer"
             class="shrink-0 text-accent hover:underline"
-            @click.stop
           >
             原文件 ↗
           </a>
-        </label>
+        </div>
       </div>
-      <p v-else class="px-3 py-2 text-xs text-muted">尚未添加规则集。</p>
+      <p v-else class="px-3 py-3 text-xs/5 text-muted">
+        尚未添加远程规则集。请在「在线规则集」中添加文件。
+      </p>
     </section>
 
-    <!-- Repo toolbar -->
+    <template v-else>
     <div class="space-y-2.5">
       <div class="flex flex-wrap items-center gap-2">
         <div class="w-56">
@@ -204,11 +222,7 @@ function confirm() {
       </div>
 
       <p class="rounded-md bg-canvas px-3 py-1.5 text-xs text-muted">
-        {{
-          store.state.activeRuleId
-            ? `将选中的文件追加到「${activeRuleTitle}」中使用。`
-            : "选择多个文件后，创建一条包含多个规则集的规则。"
-        }}
+        选择多个文件后，创建一条包含多个规则集的规则。
       </p>
     </div>
 
@@ -271,62 +285,52 @@ function confirm() {
 
       <div
         v-if="filteredFiles.length"
-        class="max-h-72 divide-y divide-line-subtle overflow-y-auto rounded-lg border border-line"
+        class="divide-y divide-line-subtle rounded-lg border border-line bg-surface"
       >
-        <label
-          v-for="f in filteredFiles.slice(0, 250)"
+        <div
+          v-for="{ file: f, isCompatible } in visibleFiles"
           :key="f.url"
-          :class="[
-            'flex items-center gap-2.5 px-3 py-1.5 text-xs',
-            compatible(f, store.state.project.client)
-              ? 'cursor-pointer hover:bg-hover/50'
-              : 'opacity-55',
-          ]"
+          class="flex min-h-10 items-center gap-2.5 px-3 text-xs/5 hover:bg-hover/35"
         >
-          <input
-            type="checkbox"
-            :checked="store.state.selectedFiles.has(f.url)"
-            :disabled="!compatible(f, store.state.project.client)"
-            class="size-3.5 accent-accent"
-            @change="toggleFile(f, $event.target.checked)"
-          />
-          <span class="min-w-0 flex-1 truncate">
-            <span class="font-medium text-ink-strong">{{ f.name }}</span>
-            <small class="ml-1.5 text-muted">{{ f.path }}</small>
-          </span>
+          <label class="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 has-disabled:cursor-default has-disabled:opacity-55">
+            <input
+              type="checkbox"
+              :checked="selectedUrls.has(f.url)"
+              :disabled="!isCompatible"
+              :aria-label="f.name || f.path"
+              class="size-3.5 shrink-0 accent-accent"
+              @change="toggleFile(f)"
+            />
+            <span class="min-w-0 flex-1 truncate" :title="f.path">
+              <span class="font-medium text-ink-strong">{{ f.name }}</span>
+              <span class="ml-1.5 text-muted">{{ f.path }}</span>
+            </span>
+            <span class="studio-ext-tag">{{ f.ext }}</span>
+            <span v-if="!isCompatible" class="shrink-0 text-muted">不兼容</span>
+          </label>
           <a
             :href="f.url"
             target="_blank"
             rel="noopener noreferrer"
             class="shrink-0 text-accent hover:underline"
-            @click.stop
           >
             原文件 ↗
           </a>
-          <span
-            :class="[
-              'studio-ext-tag',
-              compatible(f, store.state.project.client)
-                ? ''
-                : '!bg-canvas !text-muted',
-            ]"
-          >
-            <span>{{ f.ext }}{{ compatible(f, store.state.project.client) ? "" : " · 不兼容" }}</span>
-          </span>
-        </label>
+        </div>
       </div>
       <div v-else class="py-6 text-center text-xs text-muted">
         没有符合筛选条件的文件。
       </div>
     </div>
+    </template>
 
     <template #footer>
       <span class="mr-auto text-xs font-medium text-muted">
-        已选 {{ store.state.selectedFiles.size }} 个文件
+        已选 {{ selectedUrls.size }} 个文件
       </span>
       <UiButton @click="store.closeModal()">取消</UiButton>
       <UiButton variant="primary" @click="confirm">
-        {{ store.state.activeRuleId ? "确认选择" : "添加到规则" }}
+        {{ pickingRule ? "确认选择" : "添加到规则" }}
       </UiButton>
     </template>
   </UiModal>

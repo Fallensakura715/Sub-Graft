@@ -28,6 +28,7 @@ const menuRef = ref(null);
 const menuStyle = ref({});
 let closeTimer = null;
 let frameId = 0;
+let repositionFrameId = 0;
 let listenersBound = false;
 
 const normalized = computed(() =>
@@ -73,14 +74,19 @@ function bindWindowListeners() {
   if (listenersBound) return;
   listenersBound = true;
   window.addEventListener("pointerdown", onOutside, true);
+  window.addEventListener("keydown", onWindowKeydown, true);
   window.addEventListener("resize", onViewportChange);
-  window.addEventListener("scroll", onViewportChange, true);
+  window.addEventListener("scroll", onViewportChange, {
+    capture: true,
+    passive: true,
+  });
 }
 
 function unbindWindowListeners() {
   if (!listenersBound) return;
   listenersBound = false;
   window.removeEventListener("pointerdown", onOutside, true);
+  window.removeEventListener("keydown", onWindowKeydown, true);
   window.removeEventListener("resize", onViewportChange);
   window.removeEventListener("scroll", onViewportChange, true);
 }
@@ -122,6 +128,8 @@ function positionMenu() {
 function closeMenu(immediate = false) {
   if (!open.value) return;
   cancelAnimationFrame(frameId);
+  cancelAnimationFrame(repositionFrameId);
+  repositionFrameId = 0;
   clearTimeout(closeTimer);
   unbindWindowListeners();
   visible.value = false;
@@ -218,6 +226,15 @@ function handleKeydown(event) {
   }
 }
 
+function onWindowKeydown(event) {
+  if (open.value && event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMenu();
+    triggerRef.value?.focus({ preventScroll: true });
+  }
+}
+
 function onOutside(event) {
   if (!open.value) return;
   if (
@@ -231,11 +248,16 @@ function onOutside(event) {
 
 function onViewportChange(event) {
   if (
-    open.value &&
-    !(event?.target instanceof Node && menuRef.value?.contains(event.target))
+    !open.value ||
+    (event?.target instanceof Node && menuRef.value?.contains(event.target))
   ) {
-    positionMenu();
+    return;
   }
+  if (repositionFrameId) return;
+  repositionFrameId = requestAnimationFrame(() => {
+    repositionFrameId = 0;
+    if (open.value) positionMenu();
+  });
 }
 
 onBeforeUnmount(() => {
@@ -256,9 +278,9 @@ onBeforeUnmount(() => {
         'flex w-full min-w-0 items-center justify-between gap-2 text-left whitespace-nowrap transition-colors duration-150 ease-studio disabled:opacity-45',
         bare
           ? [
-              'rounded-lg border border-transparent bg-transparent py-1.5 font-bold tracking-tight text-black hover:bg-hover dark:text-white',
+              'rounded-lg border border-transparent bg-transparent font-bold tracking-tight text-black hover:bg-hover dark:text-white',
               showClear ? 'pr-8 pl-2.5' : 'px-2.5',
-              size === 'sm' ? 'min-h-8 text-base' : 'min-h-9 text-lg',
+              size === 'sm' ? 'min-h-8 py-1.5 text-base' : 'studio-desktop-control text-lg',
               open && visible ? 'bg-hover' : '',
             ]
           : [
@@ -326,23 +348,19 @@ onBeforeUnmount(() => {
         :class="[
           'studio-menu-item',
           clientPicker ? 'min-h-9 text-sm' : '',
-          effective === val
-            ? 'bg-hover font-semibold text-ink-strong'
-            : idx === activeIndex
-              ? 'bg-hover text-ink-strong'
-              : '',
+          idx === activeIndex ? 'bg-hover text-ink-strong' : '',
         ]"
         @click="selectValue(val)"
         @mouseenter="activeIndex = idx"
       >
-        <span class="flex min-w-0 flex-1 items-baseline gap-2">
-          <span class="min-w-0 truncate">{{ label }}</span>
-          <small
+        <span class="flex min-w-0 flex-1 items-center gap-2">
+          <span class="min-w-0 truncate leading-5">{{ label }}</span>
+          <span
             v-if="clientPicker && CLIENTS[val]?.ext"
-            class="flex-none text-xs font-normal tracking-wide text-muted uppercase"
+            class="studio-ext-tag normal-case"
           >
-            {{ CLIENTS[val].ext }}
-          </small>
+            .{{ CLIENTS[val].ext }}
+          </span>
         </span>
         <UiIcon
           v-if="effective === val"

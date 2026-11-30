@@ -1,4 +1,4 @@
-import { clone } from "../../shared/model.js";
+import { CLIENTS, clone } from "../../shared/model.js";
 import { download } from "../../utils/backup.js";
 
 export function createPreviewController({
@@ -9,10 +9,19 @@ export function createPreviewController({
   checkpoint,
   save,
   closeModal,
-  showValidationTarget,
 }) {
   let compileTimer = null;
   let compileSeq = 0;
+  let sectionPreviewSeq = 0;
+
+  function fullPreviewSources(client, mode) {
+    if (mode !== "full" || !CLIENTS[client].remoteSubscriptions) return {};
+    return {
+      sources: state.project.subscriptions
+        .filter((source) => source.url)
+        .map(({ id, url }) => ({ id, url })),
+    };
+  }
 
   function resetCompileTimer() {
     compileSeq++;
@@ -47,6 +56,7 @@ export function createPreviewController({
         client: key,
         config: configPayload,
         mode,
+        ...fullPreviewSources(key, mode),
       });
       if (seq !== compileSeq || key !== state.project.client) return null;
       state.compileResult = { ...result, mode, client: key };
@@ -54,12 +64,7 @@ export function createPreviewController({
       state.previewEdited = false;
       state.committedPreview = undefined;
       state.previewVerified = "";
-      if (result.errors?.length) {
-        showValidationTarget(result.errorDetails || []);
-      }
-      if (notify) {
-        toast(result.errors?.length ? "请先修正配置问题。" : "配置已生成。");
-      }
+      if (notify && !result.errors?.length) toast("配置已生成。");
       return result;
     } catch (error) {
       if (seq !== compileSeq) return null;
@@ -76,7 +81,7 @@ export function createPreviewController({
       state.previewVerified = "";
       return state.compileResult;
     } finally {
-      state.compileBusy = false;
+      if (seq === compileSeq) state.compileBusy = false;
     }
   }
 
@@ -89,6 +94,7 @@ export function createPreviewController({
       client: key,
       config: clone(cfg.value),
       mode,
+      ...fullPreviewSources(key, mode),
       configText: text,
     });
     if (key !== state.project.client) return result;
@@ -108,7 +114,7 @@ export function createPreviewController({
 
   async function generateSectionPreview(section) {
     const client = state.project.client;
-    const seq = ++compileSeq;
+    const seq = ++sectionPreviewSeq;
     state.previewSection = section;
     state.sectionEditMode = false;
     state.sectionPreviewResult = { errors: [], warnings: [], text: "" };
@@ -122,7 +128,7 @@ export function createPreviewController({
         section,
       });
       if (
-        seq !== compileSeq ||
+        seq !== sectionPreviewSeq ||
         client !== state.project.client ||
         state.previewSection !== section
       )
@@ -132,7 +138,7 @@ export function createPreviewController({
       state.sectionBaseline = state.sectionDraft;
       return result;
     } catch (error) {
-      if (seq !== compileSeq) return null;
+      if (seq !== sectionPreviewSeq) return null;
       state.sectionPreviewResult = {
         errors: [error.message],
         warnings: [],
@@ -209,6 +215,7 @@ export function createPreviewController({
             client: state.project.client,
             config: clone(cfg.value),
             mode: "full",
+            ...fullPreviewSources(state.project.client, "full"),
             configText,
           })
         : await generatePreview("full", false);
@@ -223,6 +230,7 @@ export function createPreviewController({
     const published = await api("/api/publish", {
       client: state.project.client,
       config: clone(cfg.value),
+      ...fullPreviewSources(state.project.client, "full"),
       ...(configText !== undefined ? { configText } : {}),
       token,
       baseUrl: base,
@@ -284,6 +292,7 @@ export function createPreviewController({
   function dispose() {
     clearTimeout(compileTimer);
     compileSeq++;
+    sectionPreviewSeq++;
   }
 
   return {

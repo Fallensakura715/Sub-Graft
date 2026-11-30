@@ -32,12 +32,8 @@ const entries = computed(() => {
 
 <template>
   <UiEntryList
-    v-if="entries.length"
     :aria-label="`${title} 自定义配置`"
-    :class="[
-      'flex flex-col gap-2',
-      embedded ? '' : 'studio-tray',
-    ]"
+    class="space-y-2"
   >
     <UiEntryCard
       v-for="{ item, originalIndex } in entries"

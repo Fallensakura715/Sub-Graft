@@ -12,6 +12,11 @@ const store = useStudio();
 
 const clientMeta = computed(() => CLIENTS[store.state.project.client]);
 const errors = computed(() => store.state.compileResult?.errors || []);
+const errorIssues = computed(() =>
+  store.validationIssues.value.length
+    ? store.validationIssues.value
+    : errors.value.map((message) => ({ message, section: "" })),
+);
 const warnings = computed(() => store.state.compileResult?.warnings || []);
 const previewMode = computed(() => store.state.compileResult?.mode || "template");
 const canEdit = computed(
@@ -91,11 +96,11 @@ function onDownload() {
           <UiIcon name="fileCode" :size="15" class="flex-none text-muted" />
           <span class="flex min-w-0 items-baseline whitespace-nowrap">
             <span class="min-w-0 truncate">{{ clientMeta.name }}</span>
-            <span class="flex-none font-normal text-muted">.{{ clientMeta.ext }}</span>
+            <span class="flex-none font-sans text-xs font-normal text-muted">.{{ clientMeta.ext }}</span>
           </span>
           <span
             v-if="store.state.previewEdited"
-            class="ml-1 rounded-sm bg-badge-bg px-1.5 py-0.5 text-xs font-medium text-badge-ink"
+            class="studio-badge ml-1 rounded-sm bg-badge-bg px-1.5 text-xs font-medium text-badge-ink"
           >
             已手动修改
           </span>
@@ -134,32 +139,44 @@ function onDownload() {
       </div>
 
       <!-- Compile Errors & Warnings -->
-      <ul
-        v-if="errors.length || warnings.length"
-        aria-label="配置提示"
-        class="m-0 grid max-h-28 flex-none list-none gap-px overflow-auto overscroll-contain border-b border-line bg-line-subtle p-0"
-      >
-        <li
-          v-for="(msg, i) in errors"
-          :key="'e' + i"
-          class="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 border-l-2 border-danger bg-danger-soft px-3 py-1.5 text-xs leading-snug break-words text-danger"
+      <Transition name="studio-fade">
+        <ul
+          v-if="errorIssues.length || warnings.length"
+          aria-label="配置提示"
+          class="m-0 grid max-h-28 flex-none list-none gap-px overflow-auto overscroll-contain border-b border-line bg-line-subtle p-0"
         >
-          <strong class="rounded-sm bg-danger/15 px-1.5 py-0.5 text-xs font-semibold text-danger">
-            错误
-          </strong>
-          <span>{{ msg }}</span>
-        </li>
-        <li
-          v-for="(msg, i) in warnings"
-          :key="'w' + i"
-          class="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 border-l-2 border-accent bg-accent-soft/65 px-3 py-1.5 text-xs leading-snug break-words text-ink"
-        >
-          <strong class="rounded-sm bg-accent-soft px-1.5 py-0.5 text-xs font-semibold text-accent">
-            提示
-          </strong>
-          <span>{{ msg }}</span>
-        </li>
-      </ul>
+          <li
+            v-for="(issue, i) in errorIssues"
+            :key="'e' + i"
+            class="flex items-center gap-2 border-l-2 border-danger bg-danger-soft px-3 py-1.5 text-xs leading-snug break-words text-danger"
+          >
+            <strong class="studio-badge flex-none rounded-sm bg-danger/15 px-1.5 text-xs font-semibold text-danger">
+              错误
+            </strong>
+            <span class="min-w-0 flex-1">{{ issue.message }}</span>
+            <UiButton
+              v-if="issue.section"
+              variant="ghost"
+              size="xs"
+              class="flex-none text-danger hover:bg-danger/10 hover:text-danger"
+              @click="store.jumpToValidationSection(issue.section)"
+            >
+              <span>定位</span>
+              <UiIcon name="arrow" :size="12" />
+            </UiButton>
+          </li>
+          <li
+            v-for="(msg, i) in warnings"
+            :key="'w' + i"
+            class="flex items-center gap-2 border-l-2 border-accent bg-accent-soft/65 px-3 py-1.5 text-xs leading-snug break-words text-ink"
+          >
+            <strong class="studio-badge flex-none rounded-sm bg-accent-soft px-1.5 text-xs font-semibold text-accent">
+              提示
+            </strong>
+            <span class="min-w-0 flex-1">{{ msg }}</span>
+          </li>
+        </ul>
+      </Transition>
 
       <CodeEditor
         :model-value="store.state.compileBusy ? '正在生成配置…' : store.state.previewDraft"

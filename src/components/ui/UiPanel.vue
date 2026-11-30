@@ -16,8 +16,7 @@ defineProps({
 <template>
   <section
     :class="[
-      'overflow-hidden',
-      list ? 'studio-list-panel' : 'studio-panel',
+      list ? 'studio-list-panel' : 'studio-panel overflow-hidden',
     ]"
   >
     <header

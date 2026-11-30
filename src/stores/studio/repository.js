@@ -16,6 +16,8 @@ export function createRepositoryController({
   openModal,
   closeModal,
 }) {
+  let repoSeq = 0;
+
   function clearRulePicker() {
     state.activeRuleId = null;
     state.selectedFiles.clear();
@@ -23,32 +25,34 @@ export function createRepositoryController({
   }
 
   async function loadRepo() {
+    const seq = ++repoSeq;
+    const id = state.repoId;
+    const folder = state.repoFolder;
     state.repoBusy = true;
     state.repoError = "";
     try {
-      const id = state.repoId;
       const data = await api(
         "/api/rules?repo=" +
           encodeURIComponent(id) +
-          (state.repoFolder
+          (folder
             ? "&folder=" +
-              encodeURIComponent(
-                state.repoFolder === "__root__" ? "" : state.repoFolder,
-              )
+              encodeURIComponent(folder === "__root__" ? "" : folder)
             : ""),
       );
-      if (id !== state.repoId) return;
+      if (seq !== repoSeq || id !== state.repoId) return;
       state.repoFiles = data.files;
       state.repoFolders = data.folders || [];
       state.repoFolder = data.folder;
       state.repoLoaded = id;
-      for (const file of state.repoFiles)
-        state.selectionFiles.set(file.url, file);
+      if (state.modal.kind === "rule-picker" && !state.activeRuleId) {
+        for (const file of state.repoFiles) state.selectionFiles.set(file.url, file);
+      }
       toast("已读取 " + data.files.length + " 个仓库文件");
     } catch (error) {
+      if (seq !== repoSeq) return;
       state.repoError = error.message;
     } finally {
-      state.repoBusy = false;
+      if (seq === repoSeq) state.repoBusy = false;
     }
   }
 
@@ -59,13 +63,12 @@ export function createRepositoryController({
     state.selectedFiles = new Set((rule?.sources || []).map((f) => f.url));
     state.selectionFiles = new Map(
       [
-        ...configuredRuleSources(cfg.value),
-        ...state.repoFiles,
+        ...(rule ? configuredRuleSources(cfg.value) : state.repoFiles),
         ...(rule?.sources || []),
       ].map((f) => [f.url, f]),
     );
     openModal("rule-picker", ruleId ? "选择规则集" : "在线规则仓库");
-    if (!state.repoLoaded && !state.repoBusy) void loadRepo();
+    if (!rule && !state.repoLoaded && !state.repoBusy) void loadRepo();
   }
 
   function confirmRuleSources() {

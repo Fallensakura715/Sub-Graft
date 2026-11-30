@@ -93,11 +93,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- Desktop: left vertical sidebar. Mobile: compact top section strip (no stacked bottom nav). -->
+  <!-- Desktop: left vertical sidebar. Mobile: compact top section strip below floating pills. -->
   <aside
-    class="animate-studio-sidebar relative flex w-full shrink-0 flex-row items-center gap-1 border-b border-line/80 bg-sidebar px-2 py-1.5 md:z-10 md:w-50 md:flex-col md:items-stretch md:overflow-y-auto md:border-r md:border-b-0 md:px-3 md:pt-4 md:pb-3 md:shadow-sidebar max-[1050px]:md:w-46"
+    class="studio-mobile-top relative flex w-full shrink-0 flex-row items-center gap-1 border-b border-line/80 bg-sidebar/95 px-2.5 pt-[calc(58px+env(safe-area-inset-top))] pb-2 backdrop-blur-md max-md:fixed max-md:inset-x-0 max-md:top-0 max-md:z-10 md:z-10 md:w-50 md:flex-col md:items-stretch md:overflow-y-auto md:border-r md:border-b-0 md:bg-sidebar md:px-3 md:pt-4 md:pb-3 md:shadow-sidebar md:backdrop-blur-none max-[1050px]:md:w-46"
   >
-    <!-- Bold black top-left workspace client switcher (desktop) -->
+    <!-- Workspace client switcher (desktop) -->
     <div class="mb-2.5 hidden min-w-0 items-center pb-1 md:flex">
       <UiSelect
         :model-value="store.state.project.client"
@@ -179,7 +179,7 @@ onBeforeUnmount(() => {
             :aria-label="`当前模板：${activeTemplateLabel}`"
             :title="`切换或管理模板：${activeTemplateLabel}`"
             :class="[
-              'relative flex min-h-9 w-full items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-sm transition-colors duration-150 ease-studio',
+              'studio-desktop-control relative flex w-full items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 text-left text-sm transition-colors duration-150 ease-studio',
               open
                 ? 'bg-accent-soft font-semibold text-accent'
                 : 'font-medium text-muted hover:bg-hover/70 hover:text-ink-strong',
@@ -187,15 +187,15 @@ onBeforeUnmount(() => {
             @click="toggle"
           >
             <span class="relative min-w-0 flex-1 overflow-hidden">
-              <Transition name="studio-swap" mode="out-in">
-                <span :key="`${store.state.project.client}:${activeTemplateLabel}`" class="block truncate">
+              <Transition name="studio-subtle-fade" mode="out-in">
+                <span :key="activeTemplateLabel" class="block truncate">
                   {{ activeTemplateLabel }}
                 </span>
               </Transition>
             </span>
             <UiIcon
               name="chevronsUpDown"
-              :size="14"
+              :size="15"
               :class="[
                 'flex-none transition-colors duration-150 ease-studio',
                 open ? 'text-accent' : 'text-muted',

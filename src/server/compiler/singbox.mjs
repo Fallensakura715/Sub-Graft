@@ -64,6 +64,8 @@ function buildSingboxDnsServer(s, { outboundRef, dnsRef }) {
     delete o.path;
     delete o.domain_resolver;
     delete o.detour;
+    delete o.inet4_range;
+    delete o.inet6_range;
     delete o.predefined;
     delete o.interface;
     return o;
@@ -102,6 +104,8 @@ function buildSingboxDnsServer(s, { outboundRef, dnsRef }) {
     else delete o.domain_resolver;
     return o;
   }
+  delete o.inet4_range;
+  delete o.inet6_range;
   delete o.predefined;
   delete o.interface;
   o.server = s.server;
@@ -136,7 +140,12 @@ function buildSingboxDnsRule(r, { d, dnsRef }) {
   if (r.type !== "native") {
     for (const key of matchKeys) delete o[key];
     const values = lines(r.values);
-    o[r.type] = values.map((v) => (r.type === "port" ? +v : v));
+    if (r.type === "clash_mode") o.clash_mode = values[0];
+    else o[r.type] = values.map((v) => (r.type === "port" ? +v : v));
+    if (r.type === "rule_set" && typeof r.nativeRule?.clash_mode === "string") {
+      const mode = r.nativeRule.clash_mode.trim();
+      if (mode) o.clash_mode = mode;
+    }
   }
   delete o.strategy;
   const prevServer = o.server;
@@ -190,7 +199,13 @@ function buildSingboxRouteRule(r, { c, outboundRef, dnsRef }) {
     ];
   if (r.type !== "native") {
     for (const key of keys) delete o[key];
-    if (r.type === "ruleset") o.rule_set = (r.sources || []).map(fileTag);
+    if (r.type === "ruleset") {
+      o.rule_set = (r.sources || []).map(fileTag);
+      if (typeof r.nativeRule?.clash_mode === "string") {
+        const mode = r.nativeRule.clash_mode.trim();
+        if (mode) o.clash_mode = mode;
+      }
+    } else if (r.type === "clash_mode") o.clash_mode = lines(r.values)[0];
     else if (r.type !== "all")
       o[r.type] = lines(r.values).map((v) => (r.type === "port" ? +v : v));
   }
@@ -321,7 +336,10 @@ function buildSingboxInbound(item) {
   if (item.type === "custom") {
     return parseJsonc(String(item.values || "").trim());
   }
-  const baseInb = structuredClone(item.native || {});
+  const baseInb =
+    item.native && (!item.native.type || item.native.type === item.type)
+      ? structuredClone(item.native)
+      : {};
   if (item.type === "tun") {
     const tun = {
       ...baseInb,
@@ -532,13 +550,33 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
     }
   }
 
+  const referencedRuleSetTags = new Set();
+  const collectRuleSetTags = (ruleList) => {
+    for (const rule of ruleList || []) {
+      if (!rule || typeof rule !== "object") continue;
+      if (typeof rule.rule_set === "string" && rule.rule_set) {
+        referencedRuleSetTags.add(rule.rule_set);
+      } else if (Array.isArray(rule.rule_set)) {
+        for (const tag of rule.rule_set) {
+          if (typeof tag === "string" && tag) referencedRuleSetTags.add(tag);
+        }
+      }
+      if (Array.isArray(rule.rules)) collectRuleSetTags(rule.rules);
+    }
+  };
+  collectRuleSetTags(routeRules);
+  collectRuleSetTags(dnsRules);
+
+  const baseRuleSets = base.route?.rule_set || [];
+  const baseRuleSetByTag = new Map(baseRuleSets.map((x) => [x.tag, x]));
   const configuredSources = sources(c),
     sourceTags = new Set(configuredSources.map((f) => f.tag)),
     sets = [
-      ...(base.route?.rule_set || []).filter((x) => !sourceTags.has(x.tag)),
+      ...baseRuleSets.filter(
+        (x) => !sourceTags.has(x.tag) && referencedRuleSetTags.has(x.tag),
+      ),
       ...configuredSources.map((f) => {
-        const old =
-          (base.route?.rule_set || []).find((x) => x.tag === f.tag) || {};
+        const old = baseRuleSetByTag.get(f.tag) || {};
         return {
           ...old,
           type: "remote",
@@ -601,12 +639,14 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
       server: gen.ntpServer || "time.apple.com",
       server_port: optInt(gen.ntpPort) ?? 123,
       interval: gen.ntpInterval || "30m",
-      ...(gen.ntpWriteToSystem ? { write_to_system: true } : {}),
-      ...(gen.ntpDetour ? { detour: outboundRef(gen.ntpDetour) } : {}),
-      ...(gen.ntpDomainResolver
-        ? { domain_resolver: dnsRef(gen.ntpDomainResolver) }
-        : {}),
     };
+    if (gen.ntpWriteToSystem) out.ntp.write_to_system = true;
+    else delete out.ntp.write_to_system;
+    if (gen.ntpDetour) out.ntp.detour = outboundRef(gen.ntpDetour);
+    else delete out.ntp.detour;
+    if (gen.ntpDomainResolver)
+      out.ntp.domain_resolver = dnsRef(gen.ntpDomainResolver);
+    else delete out.ntp.domain_resolver;
   } else delete out.ntp;
 
   if (gen.certStore) {
@@ -739,25 +779,29 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
     ...(base.experimental || {}),
     cache_file: cacheFile,
   };
-  if (p.enabled)
-    out.experimental.clash_api = {
+  if (p.enabled) {
+    const clashApi = {
       ...(out.experimental.clash_api || {}),
       external_controller: p.listen,
       secret: p.secret,
-      ...(p.ui ? { external_ui: p.ui } : {}),
-      ...(p.url ? { external_ui_download_url: p.url } : {}),
-      ...(p.downloadDetour
-        ? { external_ui_download_detour: outboundRef(p.downloadDetour) }
-        : {}),
-      ...(p.defaultMode ? { default_mode: p.defaultMode } : {}),
-      ...(lines(p.corsOrigins).length
-        ? { access_control_allow_origin: lines(p.corsOrigins) }
-        : {}),
-      ...(p.corsPrivateNetwork
-        ? { access_control_allow_private_network: true }
-        : {}),
     };
-  else delete out.experimental.clash_api;
+    if (p.ui) clashApi.external_ui = p.ui;
+    else delete clashApi.external_ui;
+    if (p.url) clashApi.external_ui_download_url = p.url;
+    else delete clashApi.external_ui_download_url;
+    if (p.downloadDetour)
+      clashApi.external_ui_download_detour = outboundRef(p.downloadDetour);
+    else delete clashApi.external_ui_download_detour;
+    if (p.defaultMode) clashApi.default_mode = p.defaultMode;
+    else delete clashApi.default_mode;
+    const corsOrigins = lines(p.corsOrigins);
+    if (corsOrigins.length) clashApi.access_control_allow_origin = corsOrigins;
+    else delete clashApi.access_control_allow_origin;
+    if (p.corsPrivateNetwork)
+      clashApi.access_control_allow_private_network = true;
+    else delete clashApi.access_control_allow_private_network;
+    out.experimental.clash_api = clashApi;
+  } else delete out.experimental.clash_api;
 
   if (p.v2rayApiEnabled)
     out.experimental.v2ray_api = {

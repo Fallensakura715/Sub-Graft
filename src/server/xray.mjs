@@ -253,7 +253,10 @@ export function xrayConfig(
       );
     }
   }
-  const fakeDns = Boolean(d.fakeDnsEnabled || config.xrayFakeDns);
+  const fakeDns =
+    d.fakeDnsEnabled !== undefined
+      ? Boolean(d.fakeDnsEnabled)
+      : Boolean(config.xrayFakeDns);
   if (fakeDns && !dnsServers.some((s) => s === "fakedns" || s?.address === "fakedns")) {
     dnsServers.unshift("fakedns");
     shiftArrayComments(comments, "dns.servers", 1);

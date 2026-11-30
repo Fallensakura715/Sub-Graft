@@ -121,6 +121,10 @@ function fromSingbox(mode, client) {
         url: sourcePanel.external_ui_download_url || c.panel.url,
         downloadDetour: sourcePanel.external_ui_download_detour || "",
         defaultMode: sourcePanel.default_mode || "",
+        corsOrigins: listValue(sourcePanel.access_control_allow_origin),
+        corsPrivateNetwork: Boolean(
+          sourcePanel.access_control_allow_private_network,
+        ),
         secret: "",
       };
       sourcePanel.secret = "";
@@ -252,7 +256,7 @@ function fromSingbox(mode, client) {
       })),
       rules: base.dns.rules.map((r) => {
         const type =
-            routeType(r) ||
+            (r.rule_set !== undefined && r.clash_mode !== undefined ? "rule_set" : routeType(r)) ||
             ["query_type", "rule_set", "clash_mode"].find(
               (k) => r[k] !== undefined,
             ) ||
@@ -715,29 +719,17 @@ function fromIOS(mode, client) {
       policies: d.filter((x) => /^server\s*=.*\//i.test(x)).join("\n"),
     };
     const mitm = sections.mitm || [],
-      host =
-        mitm
-          .find((x) => /^hostname\s*=/i.test(x))
-          ?.replace(/^hostname\s*=\s*/i, "")
-          .trim() || "";
+      mitmKv = iniMap(mitm),
+      host = mitmKv.hostname || "";
     c.mitm = {
       ...c.mitm,
       enabled: !!host,
       hostname: host,
-      p12:
-        mitm
-          .find((x) => /^p12\s*=/i.test(x))
-          ?.split("=")
-          .slice(1)
-          .join("=")
-          .trim() || "",
-      passphrase:
-        mitm
-          .find((x) => /^passphrase\s*=/i.test(x))
-          ?.split("=")
-          .slice(1)
-          .join("=")
-          .trim() || "",
+      skipCertVerify: /^true$/i.test(
+        mitmKv["skip-server-cert-verify"] ?? mitmKv.skip_validating_cert ?? "",
+      ),
+      p12: mitmKv.p12 || "",
+      passphrase: mitmKv.passphrase || "",
       rewrite: (sections.rewrite_local || []).join("\n"),
     };
   }
@@ -760,15 +752,15 @@ function fromIOS(mode, client) {
       ipMode: "v4-only",
     };
     const mitm = sections.mitm || [],
-      host =
-        mitm
-          .find((x) => /^hostname\s*=/i.test(x))
-          ?.replace(/^hostname\s*=\s*/i, "")
-          .trim() || "";
+      mitmKv = iniMap(mitm),
+      host = mitmKv.hostname || "";
     c.mitm = {
       ...c.mitm,
       enabled: !!host,
       hostname: host,
+      skipCertVerify: /^true$/i.test(
+        mitmKv["skip-server-cert-verify"] ?? mitmKv.skip_validating_cert ?? "",
+      ),
       rewrite: (sections.rewrite_local || []).join("\n"),
     };
     c.nodeWarnings = [

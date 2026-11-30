@@ -25,6 +25,25 @@ export function createConfigMutations({
   syncSubscriptionNodes,
 }) {
   const entryKey = (kind, id) => state.project.client + ":" + kind + ":" + id;
+  const collapseCleanupTimers = new Set();
+
+  function deferExpandedDelete(key) {
+    if (!state.expandedEntries.has(key)) return;
+    const timer = setTimeout(() => {
+      collapseCleanupTimers.delete(timer);
+      state.expandedEntries.delete(key);
+    }, 250);
+    collapseCleanupTimers.add(timer);
+  }
+
+  function shiftAddPositionAfterDelete(zone, deletedIndex) {
+    if (deletedIndex < 0) return;
+    const mapKey = state.project.client + ":" + zone;
+    const stored = state.addRowPositions.get(mapKey);
+    if (stored !== undefined && stored > deletedIndex) {
+      state.addRowPositions.set(mapKey, stored - 1);
+    }
+  }
 
   function isExpanded(key) {
     return state.expandedEntries.has(key);
@@ -104,9 +123,10 @@ export function createConfigMutations({
   }
 
   function deleteRule(id) {
-    state.renamingRuleIds.delete(id);
-    state.expandedEntries.delete(entryKey("rules", id));
+    const idx = cfg.value.rules.findIndex((r) => r.id === id);
+    deferExpandedDelete(entryKey("rules", id));
     cfg.value.rules = cfg.value.rules.filter((r) => r.id !== id);
+    shiftAddPositionAfterDelete("rules", idx);
     save({ markCustom: true });
   }
 
@@ -125,10 +145,11 @@ export function createConfigMutations({
   }
 
   function deleteNativeExtension(key, id) {
-    cfg.value.nativeExtensionEntries[key] = (
-      cfg.value.nativeExtensionEntries[key] || []
-    ).filter((item) => item.id !== id);
-    state.expandedEntries.delete(entryKey("extensions:" + key, id));
+    const list = cfg.value.nativeExtensionEntries[key] || [];
+    const idx = list.findIndex((item) => item.id === id);
+    cfg.value.nativeExtensionEntries[key] = list.filter((item) => item.id !== id);
+    deferExpandedDelete(entryKey("extensions:" + key, id));
+    shiftAddPositionAfterDelete("extensions:" + key, idx);
     save({ markCustom: true });
   }
 
@@ -190,8 +211,9 @@ export function createConfigMutations({
   function deleteGroup(index) {
     const removed = cfg.value.groups[index];
     if (removed)
-      state.expandedEntries.delete(entryKey("groups", removed.id ?? index));
+      deferExpandedDelete(entryKey("groups", removed.id ?? index));
     cfg.value.groups.splice(index, 1);
+    shiftAddPositionAfterDelete("groups", index);
     save({ markCustom: true });
   }
 
@@ -213,8 +235,9 @@ export function createConfigMutations({
   function deleteBalancer(index) {
     const removed = cfg.value.balancers?.[index];
     if (removed)
-      state.expandedEntries.delete(entryKey("balancers", removed.id ?? index));
+      deferExpandedDelete(entryKey("balancers", removed.id ?? index));
     cfg.value.balancers?.splice(index, 1);
+    shiftAddPositionAfterDelete("balancers", index);
     save({ markCustom: true });
   }
 
@@ -240,10 +263,11 @@ export function createConfigMutations({
   function deleteDnsServer(index) {
     const removed = cfg.value.dns.servers[index];
     if (removed)
-      state.expandedEntries.delete(
+      deferExpandedDelete(
         entryKey("dns.servers", removed.id ?? index),
       );
     cfg.value.dns.servers.splice(index, 1);
+    shiftAddPositionAfterDelete("dns.servers", index);
     save({ markCustom: true });
   }
 
@@ -272,8 +296,9 @@ export function createConfigMutations({
   function deleteDnsRule(index) {
     const removed = cfg.value.dns.rules[index];
     if (removed)
-      state.expandedEntries.delete(entryKey("dns.rules", removed.id));
+      deferExpandedDelete(entryKey("dns.rules", removed.id));
     cfg.value.dns.rules.splice(index, 1);
+    shiftAddPositionAfterDelete("dns.rules", index);
     save({ markCustom: true });
   }
 
@@ -288,8 +313,9 @@ export function createConfigMutations({
   function deleteDnsPolicy(index) {
     const removed = cfg.value.dns.policies[index];
     if (removed)
-      state.expandedEntries.delete(entryKey("dns.policies", removed.id));
+      deferExpandedDelete(entryKey("dns.policies", removed.id));
     cfg.value.dns.policies.splice(index, 1);
+    shiftAddPositionAfterDelete("dns.policies", index);
     save({ markCustom: true });
   }
 
@@ -344,8 +370,9 @@ export function createConfigMutations({
   function deleteInboundItem(listKey, index) {
     const removed = cfg.value[listKey]?.[index];
     if (removed)
-      state.expandedEntries.delete(entryKey(listKey, removed.id ?? index));
+      deferExpandedDelete(entryKey(listKey, removed.id ?? index));
     cfg.value[listKey]?.splice(index, 1);
+    shiftAddPositionAfterDelete(listKey, index);
     save({ markCustom: true });
   }
 
@@ -388,6 +415,21 @@ export function createConfigMutations({
     if (zone === "rules") {
       reorder(cfg.value.rules, from, to);
       if (commit) commitReorder(zone);
+      return;
+    }
+    if (zone === "rule-picker" && state.activeRuleId) {
+      const urls = [...state.selectedFiles];
+      reorder(urls, from, to);
+      state.selectedFiles = new Set(urls);
+      return;
+    }
+    if (zone.startsWith("rule-sources:")) {
+      const id = zone.slice("rule-sources:".length);
+      const rule = cfg.value.rules.find((item) => String(item.id) === id);
+      if (rule) {
+        reorder(rule.sources, from, to);
+        if (commit) commitReorder(zone);
+      }
       return;
     }
     if (
@@ -456,6 +498,11 @@ export function createConfigMutations({
     }
   }
 
+  function dispose() {
+    for (const timer of collapseCleanupTimers) clearTimeout(timer);
+    collapseCleanupTimers.clear();
+  }
+
   return {
     entryKey,
     isExpanded,
@@ -489,5 +536,6 @@ export function createConfigMutations({
     commitReorder,
     reorderZone,
     prepareMitm: () => prepareMitmEntries(cfg.value, state.project.client),
+    dispose,
   };
 }

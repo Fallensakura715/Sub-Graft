@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useStudio } from "@/stores";
-import { isEntryEnabled } from "@/shared/model.js";
+import { entryStateKey, isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName, withAddRow } from "@/utils/format-label.js";
 import { readUpload } from "@/utils/backup.js";
 import UiPanel from "@/components/ui/UiPanel.vue";
@@ -42,6 +42,16 @@ const listenerEntries = computed(() =>
   ),
 );
 
+function toggleListenerEnabled(item, idx, checked) {
+  const next = Boolean(checked);
+  item.enabled = next;
+  const key = entryStateKey("listeners", item, idx);
+  if (next && c.value.entryEnabled && Object.hasOwn(c.value.entryEnabled, key)) {
+    delete c.value.entryEnabled[key];
+  }
+  store.save({ markCustom: true });
+}
+
 async function importCustomListener() {
   const text = await readUpload(".yaml,.yml,.txt");
   if (text !== null) {
@@ -62,9 +72,27 @@ async function importCustomListener() {
         />
       </template>
 
+      <div class="studio-collapse" :data-open="i.mixed ? 'true' : 'false'">
+        <div class="studio-collapse-inner" :inert="!i.mixed">
+          <div class="px-0.5 pb-1">
+            <UiField
+              label="Mixed 端口 · mixed-port"
+              :model-value="i.port"
+              type="number"
+              inline
+              wide
+              narrow
+              placeholder="7890"
+              @update:model-value="i.port = $event"
+              @typing="store.saveTyping('mi.port', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+          </div>
+        </div>
+      </div>
+
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField label="监听地址 · bind-address" :model-value="i.listen" placeholder="127.0.0.1 或 *" @update:model-value="i.listen = $event" @typing="store.saveTyping('mi.lis', { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField v-if="i.mixed" label="Mixed 端口 · mixed-port" :model-value="i.port" type="number" placeholder="7890" @update:model-value="i.port = $event" @typing="store.saveTyping('mi.port', { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField label="监听地址 · bind-address" :model-value="i.listen" inline wide placeholder="127.0.0.1 或 *" @update:model-value="i.listen = $event" @typing="store.saveTyping('mi.lis', { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField label="认证用户名（可选）" :model-value="i.username" sensitive @update:model-value="i.username = $event" @typing="store.saveTyping('mi.user', { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField label="认证密码" :model-value="i.password" type="password" sensitive @update:model-value="i.password = $event" @typing="store.saveTyping('mi.pw', { markCustom: true })" @commit="store.endEditGroup()" />
       </div>
@@ -77,12 +105,16 @@ async function importCustomListener() {
           <UiField label="SOCKS5 端口 · socks-port" :model-value="i.socksPort" type="number" placeholder="可选" @update:model-value="i.socksPort = $event" @typing="store.saveTyping('mi.sp', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="Redir 端口 · redir-port" :model-value="i.redirPort" type="number" placeholder="Linux 可选" @update:model-value="i.redirPort = $event" @typing="store.saveTyping('mi.rp', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="TProxy 端口 · tproxy-port" :model-value="i.tproxyPort" type="number" placeholder="Linux 可选" @update:model-value="i.tproxyPort = $event" @typing="store.saveTyping('mi.tp', { markCustom: true })" @commit="store.endEditGroup()" />
-          <template v-if="i.allowLan">
-            <UiField label="允许局域网网段 · lan-allowed-ips" :model-value="i.lanAllowedIps" area :rows="2" placeholder="0.0.0.0/0" @update:model-value="i.lanAllowedIps = $event" @typing="store.saveTyping('mi.lai', { markCustom: true })" @commit="store.endEditGroup()" />
-            <UiField label="禁止局域网网段 · lan-disallowed-ips" :model-value="i.lanDisallowedIps" area :rows="2" placeholder="192.168.0.3/32" @update:model-value="i.lanDisallowedIps = $event" @typing="store.saveTyping('mi.ldi', { markCustom: true })" @commit="store.endEditGroup()" />
-          </template>
-          <UiField label="跳过认证网段 · skip-auth-prefixes" :model-value="i.skipAuthPrefixes" area :rows="2" wide placeholder="127.0.0.1/8" @update:model-value="i.skipAuthPrefixes = $event" @typing="store.saveTyping('mi.sap', { markCustom: true })" @commit="store.endEditGroup()" />
         </div>
+        <div class="studio-collapse" :data-open="i.allowLan ? 'true' : 'false'">
+          <div class="studio-collapse-inner" :inert="!i.allowLan">
+            <div class="grid grid-cols-1 gap-3 px-0.5 pb-1 sm:grid-cols-2">
+              <UiField label="允许局域网网段 · lan-allowed-ips" :model-value="i.lanAllowedIps" area :rows="2" placeholder="0.0.0.0/0" @update:model-value="i.lanAllowedIps = $event" @typing="store.saveTyping('mi.lai', { markCustom: true })" @commit="store.endEditGroup()" />
+              <UiField label="禁止局域网网段 · lan-disallowed-ips" :model-value="i.lanDisallowedIps" area :rows="2" placeholder="192.168.0.3/32" @update:model-value="i.lanDisallowedIps = $event" @typing="store.saveTyping('mi.ldi', { markCustom: true })" @commit="store.endEditGroup()" />
+            </div>
+          </div>
+        </div>
+        <UiField label="跳过认证网段 · skip-auth-prefixes" :model-value="i.skipAuthPrefixes" area :rows="2" wide placeholder="127.0.0.1/8" @update:model-value="i.skipAuthPrefixes = $event" @typing="store.saveTyping('mi.sap', { markCustom: true })" @commit="store.endEditGroup()" />
         <UiToggleRow label="入站 TCP Fast Open · inbound-tfo" :model-value="Boolean(i.inboundTfo)" @update:model-value="i.inboundTfo = $event; store.save({ markCustom: true })" />
         <UiToggleRow label="入站 MPTCP · inbound-mptcp" :model-value="Boolean(i.inboundMptcp)" @update:model-value="i.inboundMptcp = $event; store.save({ markCustom: true })" />
       </UiDisclosure>
@@ -136,10 +168,9 @@ async function importCustomListener() {
     >
       <div class="flex flex-col gap-2">
         <UiEntryList class="flex flex-col gap-2">
-          <template v-for="entry in listenerEntries">
+          <template v-for="entry in listenerEntries" :key="entry.key">
             <UiAddRow
               v-if="entry.isAdd"
-              :key="entry.key"
               sort-zone="listeners"
               :add-index="listenerAddPos"
               aria-label="在此添加监听入站"
@@ -156,7 +187,6 @@ async function importCustomListener() {
 
             <UiEntryCard
               v-else-if="entry.item.type === 'custom'"
-              :key="entry.key"
               kind="listeners"
               :item-id="entry.item.id ?? entry.idx"
               :name="fragmentDisplayName(entry.item)"
@@ -166,7 +196,11 @@ async function importCustomListener() {
               :sort-index="entry.idx"
             >
               <template #controls>
-                <UiSwitch :model-value="entry.item.enabled !== false" label="启用监听" @update:model-value="entry.item.enabled = $event; store.save({ markCustom: true })" />
+                <UiSwitch
+                  :model-value="isEntryEnabled(c, 'listeners', entry.item, entry.idx)"
+                  label="启用监听"
+                  @update:model-value="toggleListenerEnabled(entry.item, entry.idx, $event)"
+                />
                 <UiButton variant="danger" size="xs" icon-only title="删除" aria-label="删除监听" @click="store.deleteInboundItem('listeners', entry.idx)">
                   <UiIcon name="trash" :size="14" />
                 </UiButton>
@@ -177,7 +211,6 @@ async function importCustomListener() {
 
             <UiEntryCard
               v-else
-              :key="entry.key"
               kind="listeners"
               :item-id="entry.item.id ?? entry.idx"
               :name="String(entry.item.name || '').trim() || LISTENER_LABELS[entry.item.type] || entry.item.type"
@@ -189,7 +222,11 @@ async function importCustomListener() {
               :sort-index="entry.idx"
             >
               <template #controls>
-                <UiSwitch :model-value="entry.item.enabled !== false" label="启用监听" @update:model-value="entry.item.enabled = $event; store.save({ markCustom: true })" />
+                <UiSwitch
+                  :model-value="isEntryEnabled(c, 'listeners', entry.item, entry.idx)"
+                  label="启用监听"
+                  @update:model-value="toggleListenerEnabled(entry.item, entry.idx, $event)"
+                />
                 <UiButton variant="danger" size="xs" icon-only title="删除" aria-label="删除监听" @click="store.deleteInboundItem('listeners', entry.idx)">
                   <UiIcon name="trash" :size="14" />
                 </UiButton>

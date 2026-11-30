@@ -77,7 +77,19 @@ const groupAddPos = computed(() =>
   store.addPosition("groups", c.value.groups.length, 0),
 );
 const groupEntries = computed(() =>
-  withAddRow(c.value.groups, groupAddPos.value, (g, idx) => g.id ?? idx),
+  withAddRow(c.value.groups, groupAddPos.value, (g, idx) => g.id ?? idx).map(
+    (entry) => {
+      if (entry.isAdd) return entry;
+      const typeBadge = groupTypeBadge(entry.item);
+      return {
+        ...entry,
+        enabled: isEntryEnabled(c.value, "groups", entry.item, entry.idx),
+        typeBadge,
+        displayName: String(entry.item.name || "").trim() || typeBadge,
+        preview: groupPreview(entry.item),
+      };
+    },
+  ),
 );
 
 function isSingboxGroup(g) {
@@ -187,14 +199,19 @@ function groupTypeBadge(g) {
   return g.type;
 }
 
-function groupPreview(g) {
-  if (isSingboxCustom(g)) {
-    const raw = String(g.values || "").trim();
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          return [
+const customPreviewCache = new WeakMap();
+
+function customOutboundPreview(g) {
+  const raw = String(g.values || "").trim();
+  const cached = customPreviewCache.get(g);
+  if (cached && cached.raw === raw) return cached.preview;
+  let preview = "自定义 JSON 出站";
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        preview =
+          [
             parsed.type,
             parsed.server
               ? `${parsed.server}${parsed.server_port ? `:${parsed.server_port}` : ""}`
@@ -202,12 +219,18 @@ function groupPreview(g) {
           ]
             .filter(Boolean)
             .join(" · ") || "自定义 JSON 出站";
-        }
-      } catch {
-        // Ignore parse error in preview text
       }
+    } catch {
+      // Ignore parse error in preview text
     }
-    return "自定义 JSON 出站";
+  }
+  customPreviewCache.set(g, { raw, preview });
+  return preview;
+}
+
+function groupPreview(g) {
+  if (isSingboxCustom(g)) {
+    return customOutboundPreview(g);
   }
 
   if (isSingboxDirect(g)) {
@@ -303,27 +326,28 @@ function onGroupTypeChange(g, nextType) {
       </template>
     </UiTabs>
 
-    <div :key="activeTab" class="animate-studio-tab">
-      <template v-if="activeTab === 'remote'">
+    <Transition name="studio-tab" mode="out-in">
+      <div v-if="activeTab === 'remote'" key="remote">
         <NativeExtensionsPanel
           section-key="groups"
           title="远程代理"
           :filter-fn="isRemote"
         />
-        <div
-          v-if="!hasRemoteEntries"
-          class="studio-empty"
-        >
-          没有远程代理配置。点击右上角的「添加」录入原生配置片段。
-        </div>
-      </template>
+        <Transition name="studio-fade">
+          <div
+            v-if="!hasRemoteEntries"
+            class="studio-empty"
+          >
+            没有远程代理配置。点击右上角的「添加」录入原生配置片段。
+          </div>
+        </Transition>
+      </div>
 
-      <div v-else class="studio-tray flex flex-col gap-2">
+      <div v-else key="local" class="flex flex-col gap-2">
         <UiEntryList class="flex flex-col gap-2">
-          <template v-for="entry in groupEntries">
+          <template v-for="entry in groupEntries" :key="entry.key">
             <UiAddRow
               v-if="entry.isAdd"
-              :key="entry.key"
               sort-zone="groups"
               :add-index="groupAddPos"
               aria-label="添加策略组"
@@ -332,19 +356,18 @@ function onGroupTypeChange(g, nextType) {
 
             <UiEntryCard
               v-else
-              :key="entry.key"
               kind="groups"
               :item-id="entry.item.id ?? entry.idx"
-              :name="String(entry.item.name || '').trim() || groupTypeBadge(entry.item)"
-              :type-badge="groupTypeBadge(entry.item)"
-              :preview="groupPreview(entry.item)"
-              :disabled="!isEntryEnabled(c, 'groups', entry.item, entry.idx)"
+              :name="entry.displayName"
+              :type-badge="entry.typeBadge"
+              :preview="entry.preview"
+              :disabled="!entry.enabled"
               sort-zone="groups"
               :sort-index="entry.idx"
             >
               <template #controls>
                 <UiSwitch
-                  :model-value="isEntryEnabled(c, 'groups', entry.item, entry.idx)"
+                  :model-value="entry.enabled"
                   label="启用条目"
                   @update:model-value="store.toggleEntryEnabled('groups', entry.item, entry.idx, $event)"
                 />
@@ -893,6 +916,6 @@ function onGroupTypeChange(g, nextType) {
           embedded
         />
       </div>
-    </div>
+    </Transition>
   </div>
 </template>

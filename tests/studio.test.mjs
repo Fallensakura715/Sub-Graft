@@ -41,6 +41,36 @@ test("studio store instances keep project and UI state independent", () => {
   }
 });
 
+test("rule picker uses configured files and saves their selected order on confirmation", (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const store = createStudioStore();
+  try {
+    const files = ["alpha", "beta", "gamma"].map((name) => ({
+      name,
+      url: `https://example.test/${name}.mrs`,
+      ext: "mrs",
+    }));
+    const rule = { ...newRule(), type: "ruleset", sources: files.slice(0, 2) };
+    const other = { ...newRule(), type: "ruleset", sources: files.slice(2) };
+    store.cfg.value.rules = [rule, other];
+    store.state.repoFiles = [
+      { name: "cached", url: "https://example.test/cached.mrs", ext: "mrs" },
+    ];
+    store.openRulePicker(rule.id);
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.deepEqual([...store.state.selectionFiles.keys()], files.map((file) => file.url));
+    store.state.selectedFiles.add(files[2].url);
+    store.reorderZone("rule-picker", 2, 0);
+    assert.deepEqual(rule.sources.map((file) => file.name), ["alpha", "beta"]);
+    store.confirmRuleSources();
+    assert.deepEqual(rule.sources.map((file) => file.name), ["gamma", "alpha", "beta"]);
+    store.reorderZone(`rule-sources:${rule.id}`, 0, 2);
+    assert.deepEqual(rule.sources.map((file) => file.name), ["alpha", "beta", "gamma"]);
+  } finally {
+    store.dispose();
+  }
+});
+
 test("encrypted backups round-trip project data and reject an incorrect password", async () => {
   const project = { name: "Backup fixture", nodes: [{ password: "fixture-secret" }] };
   const password = "fixture-passphrase";
@@ -445,7 +475,7 @@ test("preview modal editing validates before saving, undo/redo shortcuts surface
     assert.equal(store.state.previewDraft, "saved: true\n");
     assert.equal(store.state.previewEdited, true);
 
-    // History shortcut toast carries clickable undo/redo actions
+    // The history toast offers Undo and keyboard shortcuts still support Redo.
     store.state.project.name = "First";
     store.save();
     store.state.project.name = "Second";
@@ -453,11 +483,12 @@ test("preview modal editing validates before saving, undo/redo shortcuts surface
     assert.equal(store.undo(), true);
     assert.equal(store.state.project.name, "First");
     assert.equal(store.state.toast.visible, true);
-    assert.ok(store.state.toast.actions.some((a) => a.label === "撤销"));
-    assert.ok(store.state.toast.actions.some((a) => a.label === "重做"));
-    store.state.toast.actions.find((a) => a.label === "重做").onClick();
+    assert.deepEqual(store.state.toast.actions.map((a) => a.label), ["撤销"]);
+    assert.equal(store.redo(), true);
     assert.equal(store.state.project.name, "Second");
-    assert.ok(store.state.toast.actions.some((a) => a.label === "撤销"));
+    assert.deepEqual(store.state.toast.actions.map((a) => a.label), ["撤销"]);
+    store.state.toast.actions[0].onClick();
+    assert.equal(store.state.project.name, "First");
 
     // Draggable add-row position per client & zone
     assert.equal(store.addPosition("rules", 3, 0), 0);
@@ -567,6 +598,58 @@ test("inbounds precedes groups without TUN prefix, Ctrl+S save keeps modal open,
     assert.equal(rebuilt, sample, `lossless ${format} tokenization`);
   }
 });
+
+test("savePrefs preserves compileResult without undo steps, full preview stays on preview page, and in-place node save preserves _subIds", async (t) => {
+  const store = createStudioStore();
+  try {
+    store.state.appView = "config";
+    store.state.page = "preview";
+    store.state.compileResult = {
+      text: "mode: rule\n",
+      mode: "full",
+      client: "mihomo",
+      errors: [],
+      warnings: [],
+    };
+    const prevUndo = store.state.canUndo;
+    store.prefs.value.editorTheme = "nord";
+    store.savePrefs();
+    assert.equal(store.state.compileResult?.text, "mode: rule\n");
+    assert.equal(store.state.canUndo, prevUndo);
+
+    // Full preview returning an error stays on preview instead of forcing navigation back to convert
+    t.mock.method(globalThis, "fetch", async (url) => {
+      if (url === "/api/compile") {
+        return Response.json({
+          text: "",
+          errors: ["规则策略不存在"],
+          errorDetails: [{ message: "规则策略不存在", section: "convert" }],
+          warnings: [],
+        });
+      }
+      if (url === "/api/parse-nodes") {
+        return Response.json({
+          nodes: [{ name: "Manual-1", type: "ss", server: "1.1.1.1", port: 443 }],
+          warnings: [],
+        });
+      }
+      return Response.json({});
+    });
+    await store.generatePreview("full", false);
+    assert.equal(store.state.appView, "config");
+    assert.equal(store.state.page, "preview");
+
+    // In-place node editor save keeps modal open and tags manual nodes with _subIds
+    store.openModal("nodes", "导入节点");
+    await store.saveNodesFromEditor("proxies: []", undefined, { closeModal: false });
+    assert.equal(store.state.modal.open, true);
+    assert.equal(store.cfg.value.nodes.length, 1);
+    assert.deepEqual(store.cfg.value.nodes[0]._subIds, ["__manual__"]);
+  } finally {
+    store.dispose();
+  }
+});
+
 
 
 

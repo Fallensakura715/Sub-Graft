@@ -1,11 +1,13 @@
 <script setup>
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import UiIcon from "./UiIcon.vue";
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
   message: { type: String, default: "" },
   actions: { type: Array, default: () => [] },
 });
+const emit = defineEmits(["dismiss"]);
 
 const toastRef = ref(null);
 const rendered = ref(false);
@@ -61,25 +63,35 @@ onBeforeUnmount(() => {
     role="status"
     aria-live="polite"
     :class="[
-      'fixed inset-auto bottom-6 left-1/2 z-[10000] m-0 flex max-w-[90vw] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-line bg-popover px-4 py-2 text-sm font-medium text-ink-strong shadow-elevated transition-[opacity,transform] duration-200 ease-studio max-md:bottom-[calc(70px+env(safe-area-inset-bottom))]',
-      actions.length ? 'pointer-events-auto pr-2.5' : 'pointer-events-none py-2.5',
+      'fixed inset-auto bottom-6 left-1/2 z-[10000] m-0 flex max-w-[90vw] -translate-x-1/2 items-center gap-1 rounded-xl border border-line bg-popover py-2 pr-2 pl-3.5 text-sm/5 font-medium text-ink-strong shadow-elevated transition-[opacity,transform] duration-200 ease-studio max-md:bottom-[calc(78px+env(safe-area-inset-bottom))]',
+      active ? 'pointer-events-auto' : 'pointer-events-none',
       active ? 'translate-y-0 opacity-100' : 'translate-y-1.5 opacity-0',
     ]"
   >
-    <span>{{ message }}</span>
+    <span class="min-w-0 wrap-anywhere">{{ message }}</span>
     <span
       v-if="actions.length"
-      class="flex flex-none items-center gap-1 border-l border-line pl-2"
+      class="flex flex-none items-center gap-0.5"
     >
       <button
         v-for="(act, idx) in actions"
         :key="idx"
         type="button"
-        class="inline-flex min-h-7 items-center rounded-md px-2 py-0.5 text-xs font-semibold text-accent transition-colors duration-150 ease-studio hover:bg-accent-soft dark:text-[#a6c8ff]"
+        :tabindex="active ? 0 : -1"
+        class="inline-flex min-h-8 items-center justify-center rounded-md px-1.5 text-xs/4 font-semibold text-accent transition-colors duration-150 ease-studio hover:bg-accent-soft dark:text-[#a6c8ff]"
         @click="act.onClick?.()"
       >
         {{ act.label }}
       </button>
     </span>
+    <button
+      type="button"
+      aria-label="关闭提示"
+      :tabindex="active ? 0 : -1"
+      class="inline-flex size-8 flex-none items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-ink-strong"
+      @click="emit('dismiss')"
+    >
+      <UiIcon name="close" :size="15" />
+    </button>
   </div>
 </template>

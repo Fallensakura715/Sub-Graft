@@ -10,7 +10,11 @@ import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
 const store = useStudio();
 const c = computed(() => store.cfg.value);
-const g = computed(() => (c.value.general ??= {}));
+const g = computed(() => c.value.general || {});
+
+function setGen(key, value) {
+  (c.value.general ??= {})[key] = value;
+}
 
 const detourOptions = computed(() =>
   store.policies({ excludeReject: true }).filter((x) => x !== "DIRECT"),
@@ -29,7 +33,7 @@ const resolverOptions = computed(() =>
       <UiToggleRow
         label="禁用日志 · disabled"
         :model-value="Boolean(g.logDisabled)"
-        @update:model-value="g.logDisabled = $event; store.save({ markCustom: true })"
+        @update:model-value="setGen('logDisabled', $event); store.save({ markCustom: true })"
       />
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
@@ -44,7 +48,7 @@ const resolverOptions = computed(() =>
           label="日志输出文件 · output"
           :model-value="g.logOutput"
           placeholder="留空输出到控制台"
-          @update:model-value="g.logOutput = $event"
+          @update:model-value="setGen('logOutput', $event)"
           @typing="store.saveTyping('g.logOut', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
@@ -52,7 +56,7 @@ const resolverOptions = computed(() =>
       <UiToggleRow
         label="日志时间戳 · timestamp"
         :model-value="g.logTimestamp !== false"
-        @update:model-value="g.logTimestamp = $event; store.save({ markCustom: true })"
+        @update:model-value="setGen('logTimestamp', $event); store.save({ markCustom: true })"
       />
     </UiPanel>
 
@@ -66,7 +70,7 @@ const resolverOptions = computed(() =>
         <UiSwitch
           :model-value="g.cacheEnabled !== false"
           label="启用缓存文件"
-          @update:model-value="g.cacheEnabled = $event; store.save({ markCustom: true })"
+          @update:model-value="setGen('cacheEnabled', $event); store.save({ markCustom: true })"
         />
       </template>
 
@@ -75,7 +79,7 @@ const resolverOptions = computed(() =>
           label="缓存文件路径 · path"
           :model-value="g.cachePath"
           placeholder="cache.db"
-          @update:model-value="g.cachePath = $event"
+          @update:model-value="setGen('cachePath', $event)"
           @typing="store.saveTyping('g.cPath', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
@@ -83,7 +87,7 @@ const resolverOptions = computed(() =>
           label="缓存 ID · cache_id"
           :model-value="g.cacheId"
           placeholder="多实例隔离标识（可选）"
-          @update:model-value="g.cacheId = $event"
+          @update:model-value="setGen('cacheId', $event)"
           @typing="store.saveTyping('g.cId', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
@@ -91,12 +95,12 @@ const resolverOptions = computed(() =>
       <UiToggleRow
         label="持久化 DNS 缓存 · store_dns"
         :model-value="Boolean(g.storeDns)"
-        @update:model-value="g.storeDns = $event; store.save({ markCustom: true })"
+        @update:model-value="setGen('storeDns', $event); store.save({ markCustom: true })"
       />
       <UiToggleRow
         label="持久化 FakeIP 缓存 · store_fakeip"
         :model-value="Boolean(g.storeFakeIp)"
-        @update:model-value="g.storeFakeIp = $event; store.save({ markCustom: true })"
+        @update:model-value="setGen('storeFakeIp', $event); store.save({ markCustom: true })"
       />
       <UiDisclosure disclosure-key="singbox-cache-more" title="更多缓存文件参数">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -104,7 +108,7 @@ const resolverOptions = computed(() =>
             label="缓冲区大小 · buffer_size"
             :model-value="g.cacheBufferSize"
             placeholder="例如 64k（可选）"
-            @update:model-value="g.cacheBufferSize = $event"
+            @update:model-value="setGen('cacheBufferSize', $event)"
             @typing="store.saveTyping('g.cBuf', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -112,7 +116,7 @@ const resolverOptions = computed(() =>
             label="刷盘间隔 · flush_interval"
             :model-value="g.cacheFlushInterval"
             placeholder="例如 1m（可选）"
-            @update:model-value="g.cacheFlushInterval = $event"
+            @update:model-value="setGen('cacheFlushInterval', $event)"
             @typing="store.saveTyping('g.cFlush', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
@@ -132,7 +136,7 @@ const resolverOptions = computed(() =>
           ]"
           omit-value="system"
           label="证书来源 · store"
-          @update:model-value="g.certStore = $event; store.save({ markCustom: true })"
+          @update:model-value="setGen('certStore', $event); store.save({ markCustom: true })"
         />
       </template>
     </UiPanel>
@@ -146,7 +150,7 @@ const resolverOptions = computed(() =>
         <UiSwitch
           :model-value="Boolean(g.ntpEnabled)"
           label="启用 NTP 同步"
-          @update:model-value="g.ntpEnabled = $event; store.save({ markCustom: true })"
+          @update:model-value="setGen('ntpEnabled', $event); store.save({ markCustom: true })"
         />
       </template>
 
@@ -155,7 +159,7 @@ const resolverOptions = computed(() =>
           label="服务器地址 · server"
           :model-value="g.ntpServer"
           placeholder="time.apple.com"
-          @update:model-value="g.ntpServer = $event"
+          @update:model-value="setGen('ntpServer', $event)"
           @typing="store.saveTyping('g.sbNtpSrv', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
@@ -164,7 +168,7 @@ const resolverOptions = computed(() =>
           :model-value="g.ntpPort ?? 123"
           type="number"
           placeholder="123"
-          @update:model-value="g.ntpPort = $event"
+          @update:model-value="setGen('ntpPort', $event)"
           @typing="store.saveTyping('g.sbNtpPort', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
@@ -172,7 +176,7 @@ const resolverOptions = computed(() =>
           label="同步间隔 · interval"
           :model-value="g.ntpInterval"
           placeholder="30m"
-          @update:model-value="g.ntpInterval = $event"
+          @update:model-value="setGen('ntpInterval', $event)"
           @typing="store.saveTyping('g.sbNtpInt', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
@@ -183,7 +187,7 @@ const resolverOptions = computed(() =>
           dropdown
           clearable
           placeholder="DIRECT"
-          @update:model-value="g.ntpDetour = $event"
+          @update:model-value="setGen('ntpDetour', $event)"
           @commit="store.save({ markCustom: true })"
         />
         <UiField
@@ -195,14 +199,14 @@ const resolverOptions = computed(() =>
           inline
           wide
           placeholder="跟随路由默认"
-          @update:model-value="g.ntpDomainResolver = $event"
+          @update:model-value="setGen('ntpDomainResolver', $event)"
           @commit="store.save({ markCustom: true })"
         />
       </div>
       <UiToggleRow
         label="同步写入系统时间 · write_to_system"
         :model-value="Boolean(g.ntpWriteToSystem)"
-        @update:model-value="g.ntpWriteToSystem = $event; store.save({ markCustom: true })"
+        @update:model-value="setGen('ntpWriteToSystem', $event); store.save({ markCustom: true })"
       />
     </UiPanel>
   </div>

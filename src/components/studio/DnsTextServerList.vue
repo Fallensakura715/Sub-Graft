@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useStudio } from "@/stores";
 import { entryStateKey, isEntryEnabled } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
@@ -17,6 +17,18 @@ const props = defineProps({
 
 const store = useStudio();
 const draftValues = ref({});
+const savedRowIds = ref([]);
+const pendingRowId = ref(null);
+let nextLocalId = 0;
+let prevValues = [];
+
+function allocRowId() {
+  return `dns-row-${++nextLocalId}`;
+}
+
+function sameArray(a, b) {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
 
 const kind = computed(() => "dns.textServers:" + props.path);
 
@@ -35,24 +47,98 @@ const pendingIndex = computed(() =>
     : null,
 );
 
+watch(
+  () => [store.state.project.client, props.path],
+  () => {
+    draftValues.value = {};
+    pendingRowId.value = null;
+    const current = savedValues.value;
+    savedRowIds.value = current.map(() => allocRowId());
+    prevValues = [...current];
+  },
+  { immediate: true, flush: "sync" },
+);
+
+watch(
+  savedValues,
+  (next) => {
+    if (sameArray(next, prevValues) && savedRowIds.value.length === next.length) {
+      return;
+    }
+    const oldIds = savedRowIds.value;
+    const buckets = new Map();
+    for (let i = 0; i < prevValues.length; i++) {
+      const val = prevValues[i];
+      const id = oldIds[i];
+      if (!id) continue;
+      let q = buckets.get(val);
+      if (!q) {
+        q = [];
+        buckets.set(val, q);
+      }
+      q.push(id);
+    }
+
+    if (next.length === prevValues.length) {
+      const clonedBuckets = new Map(
+        [...buckets.entries()].map(([k, q]) => [k, [...q]]),
+      );
+      const reordered = [];
+      let isPermutation = true;
+      for (const val of next) {
+        const q = clonedBuckets.get(val);
+        if (q && q.length) {
+          reordered.push(q.shift());
+        } else {
+          isPermutation = false;
+          break;
+        }
+      }
+      savedRowIds.value = isPermutation
+        ? reordered
+        : next.map((_, i) => oldIds[i] || allocRowId());
+    } else {
+      savedRowIds.value = next.map((val) => {
+        const q = buckets.get(val);
+        return q && q.length ? q.shift() : allocRowId();
+      });
+    }
+    prevValues = [...next];
+  },
+  { flush: "sync" },
+);
+
+watch(
+  pendingIndex,
+  (idx) => {
+    if (idx === null) {
+      pendingRowId.value = null;
+    } else if (!pendingRowId.value) {
+      pendingRowId.value = allocRowId();
+    }
+  },
+  { immediate: true, flush: "sync" },
+);
+
 const rows = computed(() => {
-  const seen = new Map();
   const list = savedValues.value.map((val, rawIdx) => {
-    const occ = seen.get(val) || 0;
-    seen.set(val, occ + 1);
+    const rowId = savedRowIds.value[rawIdx] || `saved-fallback:${rawIdx}`;
     return {
       value: val,
       rawIdx,
       isPending: false,
-      key: `saved:${val}:${occ}`,
+      rowId,
+      key: rowId,
     };
   });
   if (pendingIndex.value !== null) {
+    const rowId = pendingRowId.value || `pending-fallback:${pendingIndex.value}`;
     list.splice(pendingIndex.value, 0, {
       value: "",
       rawIdx: pendingIndex.value,
       isPending: true,
-      key: `pending:${pendingIndex.value}`,
+      rowId,
+      key: rowId,
     });
   }
   return list;
@@ -67,12 +153,14 @@ const entries = computed(() =>
 
 function addPending() {
   const pos = addPos.value;
+  const rowId = allocRowId();
+  pendingRowId.value = rowId;
   store.state.pendingDnsServer = {
     client: store.state.project.client,
     path: props.path,
     index: pos,
   };
-  store.setExpanded(store.entryKey(kind.value, `pending:${pos}`), true);
+  store.setExpanded(store.entryKey(kind.value, rowId), true);
   store.checkpoint();
 }
 
@@ -83,9 +171,15 @@ function commitRow(row, rawText) {
     const oldVal = row.isPending ? "" : values[row.rawIdx];
     if (row.isPending) {
       values.splice(row.rawIdx, 0, value);
+      const nextIds = [...savedRowIds.value];
+      nextIds.splice(row.rawIdx, 0, row.rowId);
+      savedRowIds.value = nextIds;
+      prevValues = [...values];
+      pendingRowId.value = null;
       store.state.pendingDnsServer = null;
     } else {
       values[row.rawIdx] = value;
+      prevValues = [...values];
     }
     if (oldVal && oldVal !== value) {
       const oldStateKey = entryStateKey(kind.value, oldVal, row.rawIdx);
@@ -96,20 +190,27 @@ function commitRow(row, rawText) {
         delete map[oldStateKey];
       }
     }
+    delete draftValues.value[row.rowId];
     store.setDnsTextServerValues(props.path, values);
-    delete draftValues.value[row.key];
     store.save({ markCustom: true });
   } else if (!row.isPending) {
-    delete draftValues.value[row.key];
+    delete draftValues.value[row.rowId];
   }
 }
 
 function deleteRow(row) {
+  delete draftValues.value[row.rowId];
+  store.setExpanded(store.entryKey(kind.value, row.rowId), false);
   if (row.isPending) {
+    pendingRowId.value = null;
     store.state.pendingDnsServer = null;
   } else {
     const values = [...savedValues.value];
     values.splice(row.rawIdx, 1);
+    const nextIds = [...savedRowIds.value];
+    nextIds.splice(row.rawIdx, 1);
+    savedRowIds.value = nextIds;
+    prevValues = [...values];
     store.setDnsTextServerValues(props.path, values);
   }
   store.save({ markCustom: true });
@@ -119,10 +220,9 @@ function deleteRow(row) {
 <template>
   <div class="flex flex-col gap-1.5" :aria-label="label">
     <UiEntryList class="flex flex-col gap-1.5">
-      <template v-for="entry in entries">
+      <template v-for="entry in entries" :key="entry.key">
         <UiAddRow
           v-if="entry.isAdd"
-          :key="entry.key"
           :sort-zone="pendingIndex !== null ? '' : kind"
           :add-index="addPos"
           aria-label="添加 DNS 服务器"
@@ -131,10 +231,9 @@ function deleteRow(row) {
 
         <UiEntryCard
           v-else
-          :key="entry.key"
           :kind="kind"
-          :item-id="entry.item.isPending ? `pending:${entry.item.rawIdx}` : entry.item.value"
-          :name="(draftValues[entry.item.key] ?? entry.item.value) || '新 DNS 服务器'"
+          :item-id="entry.item.rowId"
+          :name="(draftValues[entry.item.rowId] ?? entry.item.value) || '新 DNS 服务器'"
           :preview="entry.item.value ? '' : '填写解析器地址'"
           :disabled="entry.item.value ? !isEntryEnabled(store.cfg.value, kind, entry.item.value, entry.item.rawIdx) : false"
           :sort-zone="entry.item.isPending ? '' : kind"
@@ -162,13 +261,13 @@ function deleteRow(row) {
           <label class="flex flex-col gap-1.5">
             <span class="text-sm font-medium text-ink">服务器地址</span>
             <input
-              :id="`dns-srv-${path}-${entry.item.key}`"
-              :name="`dns-srv-${path}-${entry.item.key}`"
+              :id="`dns-srv-${path}-${entry.item.rowId}`"
+              :name="`dns-srv-${path}-${entry.item.rowId}`"
               type="text"
-              :value="draftValues[entry.item.key] ?? entry.item.value"
+              :value="draftValues[entry.item.rowId] ?? entry.item.value"
               placeholder="例如 https://1.1.1.1/dns-query"
               class="studio-input"
-              @input="draftValues[entry.item.key] = $event.target.value"
+              @input="draftValues[entry.item.rowId] = $event.target.value"
               @change="commitRow(entry.item, $event.target.value)"
             />
           </label>
