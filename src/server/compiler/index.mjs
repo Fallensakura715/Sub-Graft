@@ -20,10 +20,10 @@ import {
   fullConfigSections,
   groupIncludedSubscriptions,
   mergeIni,
-  overlayIni,
   parseConfigSection,
   parseDurationSeconds,
   parseIni,
+  mergeLegacyQuantumultX,
   parseIniWithComments,
   parseJsonc,
   sectionError,
@@ -38,8 +38,8 @@ import {
 import { validate } from "./validate.mjs";
 import { mihomoConfig } from "./mihomo.mjs";
 import { singboxConfig } from "./singbox.mjs";
-import { convertListToQX, iniConfig } from "./ios.mjs";
-import { clashToSingbox, parseNodes } from "./nodes.mjs";
+import { iniConfig } from "./ios.mjs";
+import { parseNodes } from "./nodes.mjs";
 
 export {
   validateConfigText,
@@ -53,10 +53,7 @@ export {
   sources,
   parseIni,
   mergeIni,
-  overlayIni,
-  convertListToQX,
   parseNodes,
-  clashToSingbox,
   stripJsonComments,
   parseJsonc,
   compileNodeRegex,
@@ -318,8 +315,7 @@ export function compile(
           ? stringifyYamlWithComments(config, comments, { client })
           : stringifyJsonWithComments(config, comments, { client }) + "\n";
     } else {
-      if (client === "quantumultx" && c.nativeIni)
-        text = overlayIni(c.nativeIni, text);
+      if (client === "quantumultx" && c.nativeIni) text = mergeLegacyQuantumultX(c.nativeIni, text);
       for (const [section, fragment] of [
         ...Object.entries(c.nativeExtensions || {}),
         ...Object.entries(c.nativeExtensionEntries || {}).flatMap(

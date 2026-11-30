@@ -1,30 +1,5 @@
 import { CLIENTS } from "../shared/model.js";
 
-export const converterTargets = {
-  mihomo: "clash",
-  singbox: "singbox",
-  loon: "loon",
-  quantumultx: "quanx",
-  shadowrocket: "surge",
-};
-
-export function buildBackendLink(project) {
-  if (project.client === "xray") return "";
-  const sources = project.subscriptions
-    .map((source) => source.url?.trim())
-    .filter(Boolean);
-  if (!sources.length) return "";
-  const url = new URL(project.backend);
-  url.pathname = url.pathname.replace(/\/$/, "") + "/sub";
-  url.search = "";
-  url.hash = "";
-  url.searchParams.set("target", converterTargets[project.client]);
-  url.searchParams.set("url", sources.join("|"));
-  url.searchParams.set("emoji", "true");
-  if (project.client === "shadowrocket") url.searchParams.set("ver", "4");
-  return url.toString();
-}
-
 export function buildImportUrl(url, client, name = "订阅工坊") {
   if (!url || !CLIENTS[client] || client === "xray") return "";
   const encoded = encodeURIComponent(url),
@@ -53,11 +28,11 @@ export function sourceStats(source, now = Date.now()) {
   return {
     traffic:
       remaining === null
-        ? "未提供流量信息"
+        ? "—"
         : `${bytes(remaining)} / ${bytes(info.total)}`,
     expiry:
       expiry === null
-        ? "未提供到期时间"
+        ? "—"
         : expiry <= 0
           ? "已到期"
           : `${expiry} 天后到期`,

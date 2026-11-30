@@ -35,7 +35,7 @@ onMounted(async () => {
 
 async function copy() {
   try {
-    await store.copyConversionLink();
+    await store.copyPullLink();
   } catch (err) {
     store.toast(err.message);
   }

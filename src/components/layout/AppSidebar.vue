@@ -38,9 +38,7 @@ const groupCount = computed(() =>
 const currentTpl = computed(() => selectedTemplate(store.state.project));
 
 const activeTemplateLabel = computed(() =>
-  store.isBackendDefault.value
-    ? "后端默认"
-    : currentTpl.value?.name || store.cfg.value.templateName || "自定义配置",
+  currentTpl.value?.name || store.cfg.value.templateName || "自定义配置",
 );
 
 function navCount(id) {

@@ -27,7 +27,7 @@ function countLines(text) {
 const props = defineProps({
   modelValue: { type: String, default: "" },
   format: { type: String, default: "yaml" }, // yaml | json | conf
-  scope: { type: String, default: "fragment" }, // preview | section-preview | rule | dns-rule | fragment | node-import | conversion-preview
+  scope: { type: String, default: "fragment" }, // preview | section-preview | rule | dns-rule | fragment | node-import | compiled-preview
   section: { type: String, default: "" },
   readonly: { type: Boolean, default: false },
   rows: { type: Number, default: 8 },
@@ -169,7 +169,7 @@ function focusErrors(errors) {
 }
 
 function scheduleCheck(text) {
-  if (props.readonly || props.scope === "conversion-preview" || props.scope === "node-import") {
+  if (props.readonly || props.scope === "compiled-preview" || props.scope === "node-import") {
     return;
   }
   clearTimeout(validationTimer);
@@ -599,7 +599,7 @@ defineExpose({
     </div>
 
     <div
-      v-if="!readonly && scope !== 'conversion-preview' && scope !== 'node-import'"
+      v-if="!readonly && scope !== 'compiled-preview' && scope !== 'node-import'"
       class="flex min-h-8 flex-none items-center justify-between gap-2 border-t border-line bg-surface px-3 py-1 text-xs"
     >
       <span

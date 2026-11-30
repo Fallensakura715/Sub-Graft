@@ -1,5 +1,5 @@
 <script setup>
-import { ref, useId } from "vue";
+import { onBeforeUnmount, ref, useId, watch } from "vue";
 import { useStudio } from "@/stores";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -12,12 +12,17 @@ const store = useStudio();
 const existing = props.index >= 0 ? store.state.project.subscriptions[props.index] : null;
 const name = ref(existing?.name || "");
 const url = ref(existing?.url || "");
+const remote = ref(existing?.remote || false);
 const nameId = useId();
 const urlId = useId();
+watch([name, url, remote], () => {
+  store.state.editorDirty = name.value !== (existing?.name || '') || url.value !== (existing?.url || '') || remote.value !== Boolean(existing?.remote);
+}, { flush: 'sync' });
+onBeforeUnmount(() => { store.state.editorDirty = false; });
 
 function submit() {
   try {
-    store.saveSource(props.index, { name: name.value, url: url.value });
+    store.saveSource(props.index, { name: name.value, url: url.value, remote: remote.value });
   } catch (err) {
     store.toast(err.message);
   }
@@ -54,6 +59,10 @@ function submit() {
         placeholder="https://example.com/subscribe?token=…"
         class="studio-input"
       />
+    </label>
+    <label v-if="store.state.project.client === 'shadowrocket'" class="flex items-center gap-2 text-sm text-ink">
+      <input v-model="remote" type="checkbox" />
+      上游支持 Shadowrocket 远程订阅，由客户端直拉
     </label>
     <p class="text-xs leading-relaxed text-muted">订阅链接仅保留在当前会话中；普通备份不会包含链接。</p>
 

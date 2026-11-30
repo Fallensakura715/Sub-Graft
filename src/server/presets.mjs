@@ -1,31 +1,11 @@
-import path from "node:path";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import path from "node:path";
 import {
-  SUBSCRIPTION_ALL_ID,
-  defaultClient,
-  newRule,
-  newSingboxInbound,
-  uid,
-  prepareMitmEntries,
-  templatesFor,
+  CLIENTS, SUBSCRIPTION_ALL_ID, defaultClient, newRule, newSingboxInbound, uid,
 } from "../shared/model.js";
-import { parseIni } from "./compiler.mjs";
-import {
-  extractSingboxDialerFields,
-  parseDurationSeconds,
-} from "./compiler/shared.mjs";
+import { extractSingboxDialerFields, parseDurationSeconds } from "./compiler/shared.mjs";
 
-const defaultsDir = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../public/defaults",
-);
-const [singboxDefault, iosDefault] = await Promise.all([
-  readFile(path.join(defaultsDir, "singbox-1.15.json"), "utf8").then(
-    JSON.parse,
-  ),
-  readFile(path.join(defaultsDir, "ios-default.conf"), "utf8"),
-]);
+const singboxDefault = JSON.parse(await readFile(new URL("../../public/defaults/singbox-1.15.json", import.meta.url), "utf8"));
 const tagAlias = (tag) =>
   tag === "🟢 DIRECT" ? "DIRECT" : tag === "🔴 REJECT" ? "REJECT" : tag;
 const routeType = (rule) =>
@@ -43,7 +23,6 @@ const routeType = (rule) =>
   ].find((k) => rule[k] !== undefined);
 const listValue = (v) =>
   Array.isArray(v) ? v.join("\n") : typeof v === "string" ? v : "";
-const modeName = (mode) => (mode === "fakeip" ? "FakeIP 分流" : "RealIP 分流");
 function ruleSources(base, routeRule, client) {
   const tags = Array.isArray(routeRule.rule_set)
     ? routeRule.rule_set
@@ -96,20 +75,8 @@ function ruleSources(base, routeRule, client) {
     };
   });
 }
-function fromSingbox(mode, client) {
+function routingSingbox(client) {
   const base = structuredClone(singboxDefault);
-  if (mode === "realip") {
-    const fake = base.dns.servers.find((s) => s.type === "fakeip")?.tag;
-    base.dns.servers = base.dns.servers.filter((s) => s.type !== "fakeip");
-    base.dns.rules = base.dns.rules.filter(
-      (r) => !r.rule_set?.includes("FakeIP-DNS"),
-    );
-    for (const rule of base.dns.rules)
-      if (rule.server === fake)
-        rule.server = rule.clash_mode === "global" ? "Remote-DNS" : "Local-DNS";
-    if (base.experimental?.cache_file)
-      base.experimental.cache_file.store_fakeip = false;
-  }
   if (client === "singbox") {
     const c = defaultClient(client);
     const sourcePanel = base.experimental?.clash_api;
@@ -139,10 +106,7 @@ function fromSingbox(mode, client) {
       cachePath: base.experimental?.cache_file?.path || "",
       cacheId: base.experimental?.cache_file?.cache_id || "",
       storeDns: Boolean(base.experimental?.cache_file?.store_dns),
-      storeFakeIp:
-        mode === "realip"
-          ? false
-          : Boolean(base.experimental?.cache_file?.store_fakeip),
+      storeFakeIp: Boolean(base.experimental?.cache_file?.store_fakeip),
       cacheBufferSize: base.experimental?.cache_file?.buffer_size ?? "",
       cacheFlushInterval: base.experimental?.cache_file?.flush_interval || "",
     };
@@ -158,8 +122,8 @@ function fromSingbox(mode, client) {
       defaultNetworkStrategy: base.route?.default_network_strategy || "",
       defaultInterface: base.route?.default_interface || "",
     };
-    c.templateId = mode;
-    c.templateName = modeName(mode);
+    c.templateId = 'routing';
+    c.templateName = "分流";
     c.nativeBase = base;
     const isVisualRouteRule = (rule) =>
       Boolean(rule.outbound) ||
@@ -375,8 +339,8 @@ function fromSingbox(mode, client) {
     return c;
   }
   const c = defaultClient("mihomo");
-  c.templateId = mode;
-  c.templateName = modeName(mode);
+  c.templateId = 'routing';
+  c.templateName = "分流";
   c.logLevel = base.log?.level || "info";
   c.nativeSource = "singbox";
   c.nodeWarnings = [
@@ -467,7 +431,7 @@ function fromSingbox(mode, client) {
     serverTags.find((s) => s.type === "tls" && s.server === "1.1.1.1")
       ?.server || "1.1.1.1";
   c.dns.enabled = true;
-  c.dns.mode = mode === "fakeip" ? "fake-ip" : "redir-host";
+  c.dns.mode = "fake-ip";
   c.dns.fakeip =
     serverTags.find((s) => s.type === "fakeip")?.inet4_range || "198.18.0.1/16";
   c.dns.fakeip6 =
@@ -516,309 +480,36 @@ function fromSingbox(mode, client) {
   c.inbound.routeExclude = (tun?.route_exclude_address || []).join("\n");
   return c;
 }
-function parsePolicy(line) {
-  const eq = line.indexOf("=");
-  if (eq < 1) return null;
-  const type = line.slice(0, eq).trim(),
-    parts = line
-      .slice(eq + 1)
-      .split(",")
-      .map((x) => x.trim()),
-    name = parts.shift();
-  if (!name) return null;
-  const meta = parts.filter((x) => /^[\w-]+\s*=/.test(x)),
-    members = parts.filter((x) => x && !/^[\w-]+\s*=/.test(x));
-  return {
-    id: uid(),
-    name,
-    type:
-      type === "url-latency-benchmark"
-        ? "url-test"
-        : type === "available"
-          ? "fallback"
-          : type === "round-robin"
-            ? "load-balance"
-            : "select",
-    members: members.map((x) =>
-      x === "direct"
-        ? "DIRECT"
-        : x === "reject"
-          ? "REJECT"
-          : x.toUpperCase() === "PROXY"
-            ? "PROXY"
-            : x,
-    ),
-    includeSubscriptions: meta.some((x) =>
-      /resource-tag-regex|server-tag-regex/.test(x),
-    )
-      ? [SUBSCRIPTION_ALL_ID]
-      : [],
-    filter: "",
-    excludeFilter: "",
-    sourceMeta: meta,
-    url: "https://www.gstatic.com/generate_204",
-    interval: Number(
-      meta.find((x) => x.startsWith("check-interval="))?.split("=")[1] || 300,
-    ),
-    tolerance:
-      meta.find((x) => x.startsWith("tolerance="))?.split("=")[1] ?? "",
-    nativeQx: line,
-  };
+
+function routingDefaults(client) {
+  const config = defaultClient(client);
+  const policy = client === "xray" ? "PROXY" : config.groups[0].name;
+  config.rules = [
+    { ...newRule(), name: "本地网络直连", type: "ip_cidr", values: "10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16", policy: "DIRECT" },
+    { ...newRule(), name: "国内域名直连", type: "domain_suffix", values: "cn", policy: "DIRECT" },
+    { ...newRule(), name: "中国 IP 直连", type: "geoip", values: "CN", policy: "DIRECT" },
+  ];
+  if (client === 'xray') {
+    config.dns.fakeDnsEnabled = true;
+    config.inbound.sniffDestOverride = 'fakedns+others';
+    config.inbound.sniffRouteOnly = false;
+    config.inbound.dnsInbound = true;
+    config.rules.unshift({ ...newRule(), name: 'DNS 入站转发', type: 'inbound_tag', values: 'dns-in', policy: 'dns-out' });
+  }
+  config.final = policy;
+  return config;
 }
-function iniMap(entries = []) {
-  const map = {};
-  for (const raw of entries) {
-    const m = /^([^=]+?)\s*=\s*(.*)$/.exec(raw);
-    if (m) map[m[1].trim().toLowerCase()] = m[2].trim();
-  }
-  return map;
-}
-function fromIOS(mode, client) {
-  const sections = parseIni(iosDefault),
-    c = defaultClient(client),
-    groupLines = sections.policy || [],
-    groups = groupLines.map(parsePolicy).filter(Boolean);
-  const originalFinal = (sections.filter_local || []).find((x) =>
-      /^final\s*,/i.test(x),
-    ),
-    final = originalFinal?.split(",").slice(1).join(",").trim() || "PROXY";
-  for (const group of groups) {
-    if (group.members.some((x) => x.toLowerCase() === "proxy"))
-      group.includeSubscriptions = [SUBSCRIPTION_ALL_ID];
-    group.members = group.members.filter((x) => x.toLowerCase() !== "proxy");
-  }
-  const groupsByName = new Set(groups.map((g) => g.name));
-  if (!groupsByName.has(final))
-    groups.push({
-      id: uid(),
-      name: final,
-      type: "select",
-      includeSubscriptions: [SUBSCRIPTION_ALL_ID],
-      filter: "",
-      excludeFilter: "",
-      members: ["DIRECT"],
-      url: "https://www.gstatic.com/generate_204",
-      interval: 300,
-    });
-  const policy = (x) => {
-    const value = String(x || "").trim();
-    if (value.toLowerCase() === "direct") return "DIRECT";
-    if (value.toLowerCase() === "reject") return "REJECT";
-    if (value.toLowerCase() === "proxy") return final;
-    if (groupsByName.has(value)) return value;
-    return (
-      [...groupsByName].find(
-        (name) => name.toLowerCase() === value.toLowerCase(),
-      ) || final
-    );
-  };
-  c.templateId = mode;
-  c.templateName = modeName(mode);
-  c.nativeIni = iosDefault;
-  c.groups = groups;
-  const remote = (sections.filter_remote || []).map((raw, index) => {
-    const url = raw.split(",")[0].trim(),
-      get = (name) =>
-        raw
-          .match(new RegExp("(?:^|,)\\s*" + name + "\\s*=\\s*([^,]+)"))?.[1]
-          ?.trim(),
-      tag = get("tag") || "远程规则 " + (index + 1),
-      selectedPolicy = policy(get("force-policy") || "proxy");
-    return {
-      ...newRule(),
-      id: uid(),
-      name: tag,
-      type: "ruleset",
-      enabled: get("enabled") !== "false",
-      policy: selectedPolicy,
-      sources: [
-        {
-          tag,
-          name: tag,
-          path: url,
-          ext: /\.list(?:$|\?)/i.test(url) ? "list" : "list",
-          url,
-          iosNative: true,
-          raw,
-        },
-      ],
-    };
-  });
-  const local = [];
-  for (const raw of (sections.filter_local || []).filter(
-    (raw) => !/^final\s*,/i.test(raw),
-  )) {
-    const parts = raw.split(",").map((x) => x.trim()),
-      type = parts.shift().toLowerCase(),
-      value = parts.shift() || "",
-      target = policy(parts.shift() || "proxy"),
-      mapped = {
-        host: "domain",
-        "host-suffix": "domain_suffix",
-        "host-keyword": "domain_keyword",
-        "ip-cidr": "ip_cidr",
-        "ip6-cidr": "ip_cidr",
-        geoip: "geoip",
-        "user-agent": "user_agent",
-        "dest-port": "port",
-      }[type],
-      previous = local.at(-1);
-    if (mapped && previous?.type === mapped && previous.policy === target) {
-      previous.values += "\n" + value;
-      continue;
-    }
-    local.push({
-      ...newRule(),
-      type: mapped || "native",
-      values: value,
-      policy: target,
-      nativeRule: { raw, type, value, policy: target },
-    });
-  }
-  c.rules = [...remote, ...local];
-  c.final = policy(final);
-  if (client === "quantumultx") {
-    const gen = iniMap(sections.general);
-    c.general = {
-      ...c.general,
-      serverCheckUrl: gen.server_check_url || c.general.serverCheckUrl,
-      serverCheckTimeout: gen.server_check_timeout || "",
-      networkCheckUrl: gen.network_check_url || "",
-      geoLocationChecker: gen.geo_location_checker || "",
-      resourceParserUrl: gen.resource_parser_url || "",
-      profileImgUrl: gen.profile_img_url || "",
-      excludedRoutes: gen.excluded_routes || "",
-      dnsExclusionList: gen.dns_exclusion_list || "",
-      udpDropList: gen.udp_drop_list || "",
-      udpWhitelist: gen.udp_whitelist || "",
-      runningModeTrigger: gen.running_mode_trigger || "",
-    };
-    const d = sections.dns || [],
-      servers = d
-        .filter((x) => /^server\s*=/i.test(x) && !/\//.test(x))
-        .map((x) => x.replace(/^server\s*=\s*/i, "").trim())
-        .filter(Boolean),
-      doh =
-        d
-          .find((x) => /^doh-server\s*=/i.test(x))
-          ?.replace(/^doh-server\s*=\s*/i, "")
-          .trim() || "",
-      doq =
-        d
-          .find((x) => /^doq-server\s*=/i.test(x))
-          ?.replace(/^doq-server\s*=\s*/i, "")
-          .trim() || "";
-    c.dns = {
-      ...c.dns,
-      servers: servers.join("\n") || "223.5.5.5\n119.29.29.29",
-      doh,
-      doq,
-      noSystem: d.includes("no-system"),
-      noIpv6: d.includes("no-ipv6"),
-      preferDoh3: d.includes("prefer-doh3"),
-      policies: d.filter((x) => /^server\s*=.*\//i.test(x)).join("\n"),
-    };
-    const mitm = sections.mitm || [],
-      mitmKv = iniMap(mitm),
-      host = mitmKv.hostname || "";
-    c.mitm = {
-      ...c.mitm,
-      enabled: !!host,
-      hostname: host,
-      skipCertVerify: /^true$/i.test(
-        mitmKv["skip-server-cert-verify"] ?? mitmKv.skip_validating_cert ?? "",
-      ),
-      p12: mitmKv.p12 || "",
-      passphrase: mitmKv.passphrase || "",
-      rewrite: (sections.rewrite_local || []).join("\n"),
-    };
-  }
-  if (client === "loon" || client === "shadowrocket") {
-    c.nativeIni = "";
-    const d = sections.dns || [],
-      servers = d
-        .filter((x) => /^server\s*=/i.test(x) && !/\//.test(x))
-        .map((x) => x.replace(/^server\s*=\s*/i, "").trim());
-    c.dns = {
-      ...c.dns,
-      servers: servers.join(", ") || "223.5.5.5, 1.1.1.1",
-      doh:
-        d
-          .find((x) => /^doh-server\s*=/i.test(x))
-          ?.replace(/^doh-server\s*=\s*/i, "")
-          .split(",")[0]
-          .trim() || "",
-      hosts: "",
-      ipMode: "v4-only",
-    };
-    const mitm = sections.mitm || [],
-      mitmKv = iniMap(mitm),
-      host = mitmKv.hostname || "";
-    c.mitm = {
-      ...c.mitm,
-      enabled: !!host,
-      hostname: host,
-      skipCertVerify: /^true$/i.test(
-        mitmKv["skip-server-cert-verify"] ?? mitmKv.skip_validating_cert ?? "",
-      ),
-      rewrite: (sections.rewrite_local || []).join("\n"),
-    };
-    c.nodeWarnings = [
-      "Quantumult X 默认配置中的远程 rewrite/script 定义不会移植为其他客户端的语法；本地 DNS、策略组与分流已转换。",
-    ];
-  }
-  return c;
-}
-function fromXray(mode) {
-  const c = defaultClient("xray");
-  c.templateId = mode;
-  c.templateName = templatesFor("xray").find(
-    (template) => template.id === mode,
-  ).name;
-  if (mode === "fakeip") {
-    c.dns.fakeDnsEnabled = true;
-    c.inbound.sniffDestOverride = "fakedns+others";
-    c.inbound.sniffRouteOnly = false;
-    c.inbound.dnsInbound = true;
-    c.rules.unshift({
-      ...newRule(),
-      name: "DNS 入站转发",
-      type: "inbound_tag",
-      values: "dns-in",
-      policy: "dns-out",
-    });
-  }
-  return c;
-}
+
 export function createPreset(client, mode) {
-  if (!["fakeip", "realip"].includes(mode)) throw Error("模板类型无效");
-  if (client === "xray") return fromXray(mode);
-  if (client === "singbox" || client === "mihomo")
-    return fromSingbox(mode, client);
-  if (
-    client === "quantumultx" ||
-    client === "loon" ||
-    client === "shadowrocket"
-  )
-    return prepareMitmEntries(fromIOS(mode, client), client);
-  throw Error("不支持的客户端");
-}
-export function userDefaultSummary() {
-  return {
-    singbox: {
-      dnsServers: singboxDefault.dns.servers.length,
-      dnsRules: singboxDefault.dns.rules.length,
-      groups: singboxDefault.outbounds.filter((o) =>
-        ["selector", "urltest"].includes(o.type),
-      ).length,
-      routes: singboxDefault.route.rules.filter((r) => r.outbound).length,
-      ruleSets: singboxDefault.route.rule_set.length,
-    },
-    ios: {
-      groups: (parseIni(iosDefault).policy || []).length,
-      remoteRules: (parseIni(iosDefault).filter_remote || []).length,
-      localRules: (parseIni(iosDefault).filter_local || []).length,
-      remoteRewrites: (parseIni(iosDefault).rewrite_remote || []).length,
-    },
-  };
+  if (!Object.hasOwn(CLIENTS, client)) throw Error("不支持的客户端");
+  if (!["routing", "simple"].includes(mode)) throw Error("模板类型无效");
+  const config = mode === "simple"
+    ? defaultClient(client)
+    : ["mihomo", "singbox"].includes(client)
+      ? routingSingbox(client)
+      : routingDefaults(client);
+  if (mode === "simple") config.rules = [];
+  config.templateId = mode;
+  config.templateName = mode === "routing" ? "分流" : "简洁默认";
+  return config;
 }

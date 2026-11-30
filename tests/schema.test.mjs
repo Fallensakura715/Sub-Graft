@@ -69,16 +69,16 @@ test("Xray client presets, visual fields, routing rules, balancers and secrets c
   const project = newProject();
   delete project.clients.xray;
   const migrated = validateProject(project);
-  assert.equal(migrated.clients.xray.templateId, "realip");
+  assert.equal(migrated.clients.xray.templateId, "simple");
   assert.deepEqual(migrated.uiOrder.xray.inboundEntries, ["socks", "http", "tun", "dns"]);
   assert.ok(ruleTypesFor("xray").some(([t]) => t === "geosite"));
 
-  const realip = createPreset("xray", "realip");
+  const realip = createPreset("xray", "simple");
   const base = compile(realip, "xray").config;
   assert.deepEqual(base.inbounds.map(inbound => [inbound.protocol, inbound.listen]), [["socks", "127.0.0.1"], ["http", "127.0.0.1"]]);
   assert.equal(base.fakedns, undefined);
 
-  const fakeip = createPreset("xray", "fakeip");
+  const fakeip = createPreset("xray", "routing");
   const fakeCompiled = compile(fakeip, "xray");
   assert.deepEqual(fakeCompiled.errors, []);
   assert.equal(fakeCompiled.config.dns.servers[0], "fakedns");
@@ -164,7 +164,7 @@ test("visualized schema fields compile accurately for Mihomo, sing-box, and iOS 
   assert.deepEqual(mOut.config["external-controller-cors"]["allow-origins"], ["*"]);
 
   // sing-box 1.15
-  const sb = createPreset("singbox", "realip");
+  const sb = createPreset("singbox", "simple");
   sb.general.certStore = "mozilla";
   sb.general.ntpEnabled = true;
   sb.general.storeDns = true;
@@ -224,7 +224,7 @@ test("visualized schema fields compile accurately for Mihomo, sing-box, and iOS 
 
 test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance, and client fixes", () => {
   // 1. sing-box multi-inbounds, cache decoupling, hosts/dhcp DNS, and stale-key cleanup
-  const sb = createPreset("singbox", "fakeip");
+  const sb = createPreset("singbox", "routing");
   assert.equal(sb.general.cacheEnabled, true);
   assert.equal(sb.general.storeDns, true);
   assert.equal(sb.general.storeFakeIp, true);
@@ -291,7 +291,7 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
   assert.equal(sbPanelSec.experimental?.cache_file, undefined);
 
   // 2. Mihomo listeners, profile false, use providers, and singbox->mihomo nameserver-policy fix
-  const mh = createPreset("mihomo", "fakeip");
+  const mh = createPreset("mihomo", "routing");
   for (const policy of mh.dns.policies) {
     assert.doesNotMatch(policy.servers, /^Local-DNS/);
   }
@@ -317,7 +317,7 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
   assert.equal(mhOut.config.listeners[0].users[0].password, "secret-mh-pass");
 
   // 3. Xray extraInbounds + custom tags + policy split
-  const xr = createPreset("xray", "realip");
+  const xr = createPreset("xray", "simple");
   xr.inbound.socksTag = "my-socks";
   xr.extraInbounds.push({
     id: "x1",

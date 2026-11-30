@@ -10,7 +10,7 @@ import TemplateMenu from "@/components/studio/TemplateMenu.vue";
 const store = useStudio();
 
 const tabs = [
-  ["convert", "link", "订阅转换"],
+  ["convert", "link", "订阅发布"],
   ["config", "layers", "配置页面"],
   ["settings", "settings", "设置"],
 ];
@@ -22,9 +22,7 @@ const clientOptions = computed(() =>
 const currentTpl = computed(() => selectedTemplate(store.state.project));
 
 const activeTemplateLabel = computed(() =>
-  store.isBackendDefault.value
-    ? "后端默认"
-    : currentTpl.value?.name || store.cfg.value.templateName || "自定义配置",
+  currentTpl.value?.name || store.cfg.value.templateName || "自定义配置",
 );
 
 const indicatorTransform = computed(() => {

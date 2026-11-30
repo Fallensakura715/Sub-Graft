@@ -5,7 +5,7 @@ import { useDragSort } from "@/composables/use-drag-sort.js";
 import { useScrollReveal } from "@/composables/use-scroll-reveal.js";
 import AppTopbar from "@/components/layout/AppTopbar.vue";
 import AppSidebar from "@/components/layout/AppSidebar.vue";
-import ConversionView from "@/views/ConversionView.vue";
+import SubscriptionsView from "@/views/SubscriptionsView.vue";
 import ValidationBanner from "@/components/studio/ValidationBanner.vue";
 import ModalHost from "@/components/modals/ModalHost.vue";
 import UiToast from "@/components/ui/UiToast.vue";
@@ -96,10 +96,16 @@ const systemTheme =
     : null;
 const syncTheme = () => store.applyTheme();
 const flushBeforeUnload = () => store.flushPersist();
+const confirmBeforeUnload = (event) => {
+  store.flushPersist();
+  if (store.hasUnsavedDraft() || store.hasVolatileDraft()) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+};
 
 onMounted(() => {
   store.applyTheme();
-  store.updateConversionLink(true);
   if (
     store.state.appView === "config" &&
     store.state.page === "preview" &&
@@ -111,7 +117,7 @@ onMounted(() => {
   window.addEventListener("keydown", store.handleHistoryKeydown);
   window.addEventListener("focusout", store.endEditGroup);
   window.addEventListener("pagehide", flushBeforeUnload);
-  window.addEventListener("beforeunload", flushBeforeUnload);
+  window.addEventListener("beforeunload", confirmBeforeUnload);
 });
 
 onBeforeUnmount(() => {
@@ -119,7 +125,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", store.handleHistoryKeydown);
   window.removeEventListener("focusout", store.endEditGroup);
   window.removeEventListener("pagehide", flushBeforeUnload);
-  window.removeEventListener("beforeunload", flushBeforeUnload);
+  window.removeEventListener("beforeunload", confirmBeforeUnload);
   store.dispose();
 });
 </script>
@@ -159,8 +165,8 @@ onBeforeUnmount(() => {
             mode="out-in"
             @after-leave="resetMainScroll"
           >
-            <KeepAlive include="ConversionView">
-              <ConversionView
+            <KeepAlive include="SubscriptionsView">
+              <SubscriptionsView
                 v-if="store.state.appView === 'convert'"
                 key="convert"
                 class="flex min-h-0 flex-1 flex-col"

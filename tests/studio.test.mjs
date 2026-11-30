@@ -91,18 +91,18 @@ test("template installation updates the requested client when client changes whi
   const originalFetch = globalThis.fetch;
   globalThis.fetch = () => new Promise((resolve) => (resolveResponse = resolve));
   try {
-    const pending = store.installTemplate("fakeip");
+    const pending = store.installTemplate("routing");
     store.state.project.client = "loon";
     resolveResponse(
       new Response(
-        JSON.stringify({ config: { templateId: "fakeip", templateName: "FakeIP" } }),
+        JSON.stringify({ config: { templateId: "routing", templateName: "分流" } }),
         { status: 200 },
       ),
     );
     await pending;
-    assert.equal(store.state.project.clients.mihomo.templateId, "fakeip");
+    assert.equal(store.state.project.clients.mihomo.templateId, "routing");
     assert.deepEqual(store.state.project.clients.mihomo.nodes, original.nodes);
-    assert.equal(store.state.project.clients.loon.templateId, null);
+    assert.equal(store.state.project.clients.loon.templateId, "simple");
   } finally {
     globalThis.fetch = originalFetch;
     store.dispose();
@@ -112,8 +112,7 @@ test("template installation updates the requested client when client changes whi
 test("restoring the selected template preserves project sources and nodes, and invalidates edited previews", async (t) => {
   const store = createStudioStore();
   Object.assign(store.cfg.value, {
-    templateId: "realip",
-    backendDefault: false,
+    templateId: "routing",
     rules: [],
     nodes: [{ name: "Retained node" }],
   });
@@ -125,14 +124,13 @@ test("restoring the selected template preserves project sources and nodes, and i
     previewDraft: "old output",
   });
   t.mock.method(globalThis, "fetch", async (path) => {
-    assert.equal(path, "/api/default-template?client=mihomo&mode=realip");
-    return Response.json({ config: createPreset("mihomo", "realip") });
+    assert.equal(path, "/api/default-template?client=mihomo&mode=routing");
+    return Response.json({ config: createPreset("mihomo", "routing") });
   });
   try {
     await store.resetTemplate(selectedTemplate(store.state.project).id);
     assert.ok(store.cfg.value.rules.length > 0);
     assert.deepEqual(store.cfg.value.nodes, [{ name: "Retained node" }]);
-    assert.equal(store.cfg.value.backendDefault, false);
     assert.deepEqual(store.state.project.subscriptions, [
       { url: "https://example.test/sub" },
     ]);
@@ -351,7 +349,7 @@ test("structured validationIssues routes accurately without regex guessing and j
   }
 });
 
-test("saving a custom template stays on the current config page, peeking config preserves backendDefault, and setPath blocks prototype pollution", () => {
+test("saving a custom template stays on the current config page, peeking config preserves template state, and setPath blocks prototype pollution", () => {
   const store = createStudioStore();
   try {
     store.state.appView = "config";
@@ -361,12 +359,9 @@ test("saving a custom template stays on the current config page, peeking config 
     assert.equal(store.state.page, "dns");
     assert.equal(store.state.project.customTemplates.length, 1);
 
-    // Peeking at config view does not overwrite backendDefault
     store.state.project.clients.mihomo.templateId = null;
-    store.state.project.clients.mihomo.backendDefault = true;
     store.navigate("config");
     assert.equal(store.state.appView, "config");
-    assert.equal(store.state.project.clients.mihomo.backendDefault, true);
     assert.equal(store.state.project.clients.mihomo.templateId, null);
 
     // Prototype pollution guard on intermediate and leaf keys

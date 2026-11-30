@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import { readUpload } from "@/utils/backup.js";
@@ -35,6 +35,7 @@ let unmounted = false;
 const format = computed(() => CLIENTS[store.state.project.client].ext);
 const currentEditorTheme = computed(() => store.prefs.value.editorTheme || "auto");
 const dirty = computed(() => text.value !== baseline.value);
+watch(dirty, (value) => { store.state.editorDirty = value; }, { flush: 'sync' });
 
 const modalTitle = computed(() => {
   if (props.mode === "import") {
@@ -138,6 +139,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  store.state.editorDirty = false;
   unmounted = true;
   clearTimeout(focusTimer);
   window.removeEventListener("keydown", onWindowKeydown);

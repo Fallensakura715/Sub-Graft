@@ -4,9 +4,9 @@ Guidance for coding agents working in `subscription-studio` (订阅工坊).
 
 ## Project Overview
 
-Subscription Studio is a local-first web application and Node.js HTTP server that edits structured proxy configuration projects and compiles native configs for six clients: `mihomo` (YAML), `singbox` 1.15 (JSON), `loon` (CONF), `quantumultx` (CONF), `shadowrocket` (CONF), and `xray` (JSON). It integrates with SubConverter for node fetching, browses allowlisted GitHub ruleset repositories, and publishes static or dynamic `/s/<token>` pull links.
+Subscription Studio is a local-first web application and Node.js HTTP server that edits structured proxy configuration projects and compiles native configs for six clients: `mihomo` (YAML), `singbox` 1.15 (JSON), `loon` (CONF), `quantumultx` (CONF), `shadowrocket` (CONF), and `xray` (JSON). It embeds Sub-Store's standalone node parser and converter, browses allowlisted GitHub ruleset repositories, and explicitly publishes dynamic `/s/<token>` pull links.
 
-- **Stack**: Plain ES Modules (`"type": "module"`), Node.js `>=20.19.0`, `pnpm` (`pnpm@11.25.0`), Vue 3 SFC (`<script setup>`), Vite 6, Tailwind CSS v4 (`@tailwindcss/vite`), `yaml`, `qrcode-generator`. No TypeScript, no ESLint/Prettier config, no external test runner.
+- **Stack**: Plain ES Modules (`"type": "module"`), Node.js `>=24.11.0`, `pnpm` (`pnpm@11.25.0`), Vue 3 SFC (`<script setup>`), Vite 6, Tailwind CSS v4 (`@tailwindcss/vite`), `yaml`, `qrcode-generator`. No TypeScript, no ESLint/Prettier config, no external test runner.
 - **Language**: All user-facing UI labels, toasts, validation messages, and server error strings are in **Simplified Chinese (`zh-CN`)**.
 
 ## Commands
@@ -38,7 +38,7 @@ src/
     motion.css                Dialog, collapse, popover, drag-lifting, and view/tab/sidebar/completion animations
   stores/                     Reactive application state (per-instance factory, no module-level workspace state)
     index.js                  Barrel export (createStudioStore, provideStudio, useStudio, loadProject, setPath)
-    studio/                   Domain-split store controllers (index.js, state.js, persistence.js, navigation.js, conversion-link.js, preview.js, templates.js, subscriptions.js, repository.js, config-mutations.js, backup.js)
+    studio/                   Domain-split store controllers (index.js, state.js, persistence.js, navigation.js, publication.js, preview.js, templates.js, subscriptions.js, repository.js, config-mutations.js, backup.js)
   composables/                Vue-lifecycle composables (use-* kebab-case)
     use-drag-sort.js          Pointer drag-and-drop reordering composable for sortable cards/lists
     use-sliding-indicator.js  Sliding active-item pill indicator composable
@@ -47,7 +47,7 @@ src/
     api.js                    JSON fetch wrapper (apiRequest)
     object-path.js            setPath (with prototype pollution guards) & uniqueLabel
     history.js                In-memory Undo/Redo stack (past + future, edit grouping)
-    conversion.js             SubConverter URL builder, client import URL schemes, subscription stats/dates
+    subscriptions.js          Client import URL schemes, subscription stats/dates
     backup.js                 Download/upload helpers & PBKDF2-SHA-256 + AES-256-GCM encrypted backups
     remote.js                 Native fragment local/remote classifier
     format-label.js           Label key splitting & entry display name helpers
@@ -60,7 +60,7 @@ src/
     layout/                   Shell layout components (AppTopbar.vue, AppSidebar.vue)
     modals/                   Dedicated modal SFCs + lazy-loading ModalHost.vue
   views/                      Page-level views
-    ConversionView.vue        Subscription sources, target clients, backend/template picker, generated link
+    SubscriptionsView.vue     Subscription sources, target clients, backend/template picker, publish and pull links
     SettingsView.vue          Preferences, backends, theme picker, backups, project configs & custom templates
     config/                   Config workspace pages split by feature & client
       GeneralView.vue         + general/{MihomoGeneral,SingboxGeneral,XrayGeneral,IosGeneral}.vue
@@ -81,13 +81,13 @@ src/
     compiler.mjs              Barrel re-export for src/server/compiler/*
     compiler/                 Split by responsibility (index.mjs, shared.mjs, validate.mjs, mihomo.mjs, singbox.mjs, ios.mjs, nodes.mjs)
     xray.mjs                  Xray compilation, node parsing, clashToXray
-    presets.mjs               Builds fakeip/realip presets from public/defaults/
+    presets.mjs               Builds independent routing and simple client presets
     repositories.mjs          GitHub Git Trees browser for allowlisted REPOS (5-min in-memory cache)
     rule-adapter.mjs          Lossless list normalization and inlining for iOS clients
     section-sync.mjs          Parses edited section code back into structured client config (/api/apply-section)
   scripts/dev.mjs             Dual-process dev launcher
 public/
-  defaults/                   Source default templates (singbox-1.15.json, ios-default.conf)
+  defaults/                   Native sing-box routing defaults (singbox-1.15.json)
   client-icons/               Client icon assets and license notes
 tests/                        Node built-in test suites (*.test.mjs)
 ```
@@ -100,19 +100,19 @@ tests/                        Node built-in test suites (*.test.mjs)
 - **Reactive store isolation**: `createStudioStore()` in `src/stores/studio/index.js` (re-exported via `src/stores/index.js`) creates per-instance `reactive()` state provided via `provideStudio()` / `useStudio()`. Do not introduce module-level mutable workspace state (verified by `tests/studio.test.mjs`).
 - **Debounced persistence, history & conversion link sync**:
   - Use `store.save({ markCustom })` for discrete changes (toggles, selects, add/delete, reorder).
-  - Use `store.saveTyping(groupKey, { markCustom })` for continuous text input so edit history, `localStorage` persistence (600 ms), and `/api/conversion-link` sync (800 ms) are debounced without serializing the full project on every keystroke; `flushPersist()` runs on `pagehide`/`beforeunload`.
+  - Use `store.saveTyping(groupKey, { markCustom })` for continuous text input so edit history and `localStorage` persistence (600 ms) are debounced without serializing the full project on every keystroke; `flushPersist()` runs on `pagehide`/`beforeunload`.
   - Both Undo (`Ctrl/Cmd+Z`) and Redo (`Ctrl/Cmd+Shift+Z` / `Ctrl+Y`) are supported via keyboard shortcuts and topbar buttons.
 - **Structured validation errors**: `validate()` and `compile()` return both `errors: string[]` and `errorDetails: Array<{ message, section }>`. UI validation jumps use `errorDetails[].section` directly—never guess sections by matching Chinese strings with regex.
 - **Design tokens & theming**: Use Tailwind v4 semantic utilities defined in `src/styles/tokens.css` (`bg-surface`, `bg-canvas`, `text-ink-strong`, `text-muted`, `border-line`, `bg-accent`, `rounded-lg`, etc.) so both light and `[data-theme="dark"]` themes stay consistent. Reuse icons from `UiIcon.vue`.
 
 ## Domain & Compiler Invariants
 
-- **Six supported clients only**: `mihomo`, `singbox`, `loon`, `quantumultx`, `shadowrocket`, `xray` (there is no `surge` client; `shadowrocket` uses SubConverter `target=surge&ver=4` internally).
+- **Six supported clients only**: `mihomo`, `singbox`, `loon`, `quantumultx`, `shadowrocket`, `xray`.
 - **Client format boundaries**:
   - `isObjectConfig(client)` distinguishes object configs (`mihomo`, `singbox`, `xray`) from INI `.conf` clients (`loon`, `quantumultx`, `shadowrocket`).
   - `singbox` targets **1.15**: do not emit `stack` on TUN inbounds; do not emit removed `block` or `dns` special outbound types (use route rule `action: "reject"` instead, and never include `REJECT` as a selector/urltest outbound member); preserve native route anchors (`sniff`, `resolve`) and separate DNS servers/rules.
   - `mihomo` rulesets use `.mrs`/`.yaml`/`.yml`/`.list`/`.txt`; `singbox` uses `.srs`/`.json`; iOS clients use `.list`. Never rename extensions to disguise an incompatible ruleset format.
-  - `xray` has no SubConverter "backend default" mode and no URL-scheme import (downloads JSON directly). SubConverter node conversion uses the Clash target adapted via `clashToXray()`.
+  - `xray` downloads JSON directly. Sub-Store normalizes nodes for adaptation via `clashToXray()`.
   - `MITM` features apply only where `CLIENTS[id].mitm` is `true` (`loon`, `quantumultx`, `shadowrocket`).
 - **Non-destructive entry toggles**: Disabled rules, groups, balancers, DNS rows, native extensions, inbounds, and MITM items remain in project state via `entryEnabled` (keyed with `entryStateKey()`) and are filtered out by `activeClientConfig()` during compilation.
 - **Schemas power both compiler and editor**: When adding/changing client config fields or sections, keep `src/shared/model/*`, `src/shared/config-schema.js`, `src/shared/schemas/*`, `src/server/compiler/*` (or `xray.mjs`), `src/server/section-sync.mjs`, and `src/views/config/*` in sync so section previews, reverse-sync, validation, and editor autocompletion agree.
@@ -124,17 +124,18 @@ tests/                        Node built-in test suites (*.test.mjs)
   - Preserve same-origin / `Sec-Fetch-Site: cross-site` rejection and `application/json` checks on `/api/*`.
   - Preserve `validRaw()` HTTPS + allowlisted `REPOS` checks for remote ruleset fetching.
   - Preserve the 12 MB payload cap (`MAX`), `AbortSignal.timeout`, and `dist/` path-traversal containment.
-  - Preserve atomic `0o600` writes for `.runtime/published.json` and 32-char token validation (`validToken`).
+  - Keep separate hashed management and read tokens, encrypted payloads, and versioned refresh leases in the publishing backend.
 - **Prototype pollution**: Keep `__proto__`, `prototype`, and `constructor` guards in `deepMerge()` (`src/server/compiler/shared.mjs`) and `setPath()` (`src/utils/object-path.js`).
 
 ## Testing & Verification
 
-Run `pnpm test` after every change. Tests use `node:test` and `node:assert/strict` with ephemeral `createServer()` instances (port `0`) and mocked `globalThis.fetch`—no live network or SubConverter instance is required.
+Run `pnpm test` after every change. Tests use `node:test` and `node:assert/strict` with ephemeral `createServer()` instances (port `0`) and mocked `globalThis.fetch`—no live network or external conversion service is required.
 
 - `tests/compiler.test.mjs` — compilation for all clients/presets, sing-box 1.15 `block` removal & structured `errorDetails`, `activeClientConfig`, `deepMerge`, custom rules, section previews/overrides, MITM migration.
 - `tests/schema.test.mjs` — `editorCompletion`, `schemaAt`, Xray presets/compilation/secrets, visualized schema fields.
-- `tests/server.test.mjs` — HTTP API endpoints, ruleset allowlist, SubConverter fallback, publish/revoke, conversion link write deduplication, editor validation, apply-section sync.
-- `tests/conversion.test.mjs` — backend links, client import URLs, subscription stats/dates, preferences & `stripSecrets`.
+- `tests/server.test.mjs` — HTTP API endpoints, ruleset allowlist, native configuration editing, editor validation, apply-section sync.
+- `tests/subscriptions.test.mjs` — client import URLs, subscription stats/dates, preferences & `stripSecrets`.
+- `tests/publications.test.mjs` — dynamic pulling, refresh leases, statistics, tokens, quotas, and cleanup.
 - `tests/studio.test.mjs` — studio store isolation, encrypted backups, template install/reset, edit history Undo/Redo, debounced typing persistence, structured validation routing, prototype pollution guards.
 
 When changing frontend code, CSS, or Vite config, also run `pnpm build` to verify the production bundle compiles cleanly.

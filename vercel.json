@@ -1,0 +1,22 @@
+{
+  "framework": "vite",
+  "buildCommand": "pnpm build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/studio.mjs": {
+      "includeFiles": "{public/defaults/**,src/server/storage/schema.sql,src/server/vendor/proxy-utils.esm.mjs}",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "/api/studio?__studio_path=:path*" }
+  ],
+  "crons": [{ "path": "/api/cleanup", "schedule": "0 3 * * *" }],
+  "headers": [{
+    "source": "/",
+    "headers": [
+      { "key": "Referrer-Policy", "value": "no-referrer" },
+      { "key": "X-Content-Type-Options", "value": "nosniff" }
+    ]
+  }]
+}

@@ -15,7 +15,7 @@ const format = computed(() => CLIENTS[store.state.project.client].ext);
 
 async function copy() {
   try {
-    await store.copyConversionLink();
+    await store.copyPullLink();
   } catch (err) {
     store.toast(err.message);
   }
@@ -32,7 +32,7 @@ async function copy() {
     <CodeEditor
       :model-value="props.text"
       :format="format"
-      scope="conversion-preview"
+      scope="compiled-preview"
       readonly
       :rows="18"
       tall
@@ -42,7 +42,7 @@ async function copy() {
       <UiButton @click="store.closeModal()">关闭</UiButton>
       <UiButton
         variant="primary"
-        :disabled="!store.conversionUrl.value"
+        :disabled="!store.pullUrl.value"
         @click="copy"
       >
         复制链接

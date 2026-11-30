@@ -5,7 +5,6 @@ import {
   uid,
 } from "../../shared/model.js";
 import { download } from "../../utils/backup.js";
-import { buildImportUrl } from "../../utils/conversion.js";
 
 function stripNodeMeta(node) {
   if (!node || typeof node !== "object") return node;
@@ -27,9 +26,10 @@ function tagNodesWithSub(nodes, subId) {
   });
 }
 
-function mergeSubscriptionNodes(subs, clientKey) {
+function mergeSubscriptionNodes(subs, clientKey, existing = []) {
   const byContent = new Map();
-  for (const sub of subs || []) {
+  const manual = existing.filter((node) => !node._subId && !node._subIds?.length || node._subIds?.includes(SUBSCRIPTION_MANUAL_ID));
+  for (const sub of [{ id: SUBSCRIPTION_MANUAL_ID, nodesByClient: { [clientKey]: manual } }, ...subs]) {
     const list = sub.nodesByClient?.[clientKey] || [];
     for (const raw of list) {
       const clean = stripNodeMeta(raw);
@@ -54,12 +54,12 @@ function mergeSubscriptionNodes(subs, clientKey) {
 export function createSubscriptionController({
   state,
   cfg,
-  conversionUrl,
   api,
   save,
   toast,
   closeModal,
-  updateConversionLink,
+  backendApi,
+  getChallenge,
 }) {
   async function nodesText(nodes) {
     const cleanNodes = (nodes || []).map(stripNodeMeta);
@@ -82,39 +82,29 @@ export function createSubscriptionController({
         : [[state.project.subscriptions[index], index]];
     if (!list.length) throw Error("请先添加订阅链接。");
     const key = state.project.client;
-    const backend = state.project.backend;
     const failureSlots = new Array(list.length).fill(null);
     if (index === undefined) state.refreshingAll = true;
     else state.refreshingSourceIds.add(list[0][0].id);
     try {
-      const concurrency = Math.min(4, list.length);
-      let cursor = 0;
-      const worker = async () => {
-        while (cursor < list.length) {
-          const slot = cursor++;
-          const [s] = list[slot];
-          try {
-            if (!s.url) throw Error("请先填写订阅链接");
-            const d = await api("/api/convert", {
-              client: key,
-              backend,
-              urls: [s.url],
-            });
-            s.nodesByClient ??= {};
-            s.nodesByClient[key] = tagNodesWithSub(d.nodes, s.id);
-            s.nodeCounts ??= {};
-            s.nodeCounts[key] = d.nodes.length;
-            s.updatedAt = new Date().toISOString();
-            s.info = d.subscriptionInfo?.[0] || null;
-            s.warnings = d.warnings;
-          } catch (error) {
-            failureSlots[slot] = s.name + "：" + error.message;
-          }
+      const sources = list.map(([{ id, name, url, remote }]) => ({ id, name, url, remote })).filter((source) => source.url);
+      const challenge = sources.length ? await getChallenge() : undefined;
+      const response = sources.length ? await backendApi("/api/source", { client: key, sources, challenge }) : { entries: [] };
+      for (const [[source], slot] of list.map((entry, i) => [entry, i])) {
+        const result = response.entries.find(({ id }) => id === source.id);
+        if (!source.url || !result || result.error) {
+          failureSlots[slot] = source.name + "：" + (result?.error || "请先填写订阅链接");
+          continue;
         }
-      };
-      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+        source.nodesByClient ??= {};
+        source.nodesByClient[key] = tagNodesWithSub(result.nodes, source.id);
+        source.nodeCounts ??= {};
+        source.nodeCounts[key] = result.nodes.length || undefined;
+        source.updatedAt = new Date().toISOString();
+        source.info = result.info;
+        source.warnings = result.warnings;
+      }
       const failures = failureSlots.filter(Boolean);
-      const merged = mergeSubscriptionNodes(state.project.subscriptions, key);
+      const merged = mergeSubscriptionNodes(state.project.subscriptions, key, state.project.clients[key].nodes);
       state.project.clients[key].nodes = merged;
       state.project.clients[key].nodeWarnings = failures;
       save({ immediatePersist: true });
@@ -129,7 +119,7 @@ export function createSubscriptionController({
     }
   }
 
-  function saveSource(index, { name, url: rawUrl }) {
+  function saveSource(index, { name, url: rawUrl, remote }) {
     const trimmedUrl = String(rawUrl || "").trim();
     let parsed;
     try {
@@ -139,13 +129,15 @@ export function createSubscriptionController({
     }
     if (!["http:", "https:"].includes(parsed.protocol))
       throw Error("订阅链接需要使用 HTTP 或 HTTPS。");
-    const entry = {
-      id: uid(),
-      name:
-        String(name || "").trim() ||
-        "订阅 " + (state.project.subscriptions.length + 1),
-      url: trimmedUrl,
-    };
+    const used = new Set(state.project.subscriptions.filter((_, i) => i !== index).map((source) => String(source.name || "").normalize("NFC").toLowerCase()));
+    let label = String(name || "").trim().normalize("NFC");
+    if (!label) {
+      let n = state.project.subscriptions.length + 1;
+      do { label = "订阅 " + n++; } while (used.has(label.toLowerCase()));
+    }
+    if (label.length > 80) throw Error("订阅名称最多 80 个字符");
+    if (used.has(label.toLowerCase())) throw Error("订阅名称不能重复");
+    const entry = { id: uid(), name: label, url: trimmedUrl, remote: Boolean(remote) };
     if (index >= 0) {
       const prev = state.project.subscriptions[index];
       state.project.subscriptions[index] = {
@@ -159,20 +151,23 @@ export function createSubscriptionController({
       cfg.value.nodes = mergeSubscriptionNodes(
         state.project.subscriptions,
         state.project.client,
+        cfg.value.nodes,
       );
     } else {
       state.project.subscriptions.push(entry);
     }
+    state.editedSources.add(state.project.client);
     closeModal();
     save({ immediatePersist: true });
-    updateConversionLink(true);
   }
 
   function deleteSource(index) {
+    state.editedSources.add(state.project.client);
     state.project.subscriptions.splice(index, 1);
     cfg.value.nodes = mergeSubscriptionNodes(
       state.project.subscriptions,
       state.project.client,
+      cfg.value.nodes,
     );
     save({ immediatePersist: true });
   }
@@ -183,13 +178,7 @@ export function createSubscriptionController({
       text,
     });
     if (index === undefined || index === null) {
-      cfg.value.nodes = tagNodesWithSub(d.nodes, SUBSCRIPTION_MANUAL_ID);
-      if (!state.project.subscriptions.some((s) => s.url)) {
-        cfg.value.backendDefault = false;
-        cfg.value.templateId ||= "custom";
-        if (cfg.value.templateId === "custom")
-          cfg.value.templateName = "自定义配置";
-      }
+      cfg.value.nodes = mergeSubscriptionNodes(state.project.subscriptions, state.project.client, tagNodesWithSub(d.nodes, SUBSCRIPTION_MANUAL_ID));
       cfg.value.nodeWarnings = d.warnings;
     } else {
       const s = state.project.subscriptions[index];
@@ -201,8 +190,10 @@ export function createSubscriptionController({
       cfg.value.nodes = mergeSubscriptionNodes(
         state.project.subscriptions,
         state.project.client,
+        cfg.value.nodes,
       );
     }
+    state.editedSources.add(state.project.client);
     if (shouldClose) closeModal();
     save({ immediatePersist: true });
     toast(`已保存 ${d.nodes.length} 个节点。`);
@@ -222,36 +213,6 @@ export function createSubscriptionController({
     );
   }
 
-  async function copyConversionLink() {
-    const url = conversionUrl.value;
-    if (!url || state.linkPending) throw Error("请先添加订阅，等待链接生成。");
-    await navigator.clipboard.writeText(url);
-    toast("订阅链接已复制。");
-  }
-
-  async function importConversionLink() {
-    const url = conversionUrl.value;
-    if (!url) throw Error("请先生成订阅链接。");
-    if (state.project.client === "xray") {
-      const validSources = state.project.subscriptions.filter((s) => s.url);
-      const result = await api("/api/conversion-preview", {
-        client: "xray",
-        config: clone(cfg.value),
-        backend: state.project.backend,
-        urls: validSources.map((s) => s.url),
-        sources: validSources.map((s) => ({ id: s.id, url: s.url })),
-      });
-      if (result.errors?.length) throw Error(result.errors.join("；"));
-      download("xray.json", result.text, "application/json");
-    } else {
-      location.href = buildImportUrl(
-        url,
-        state.project.client,
-        state.project.name,
-      );
-    }
-  }
-
   function syncSubscriptionNodes() {
     for (const clientKey of Object.keys(state.project.clients)) {
       if (
@@ -262,6 +223,7 @@ export function createSubscriptionController({
         state.project.clients[clientKey].nodes = mergeSubscriptionNodes(
           state.project.subscriptions,
           clientKey,
+          state.project.clients[clientKey].nodes,
         );
       }
     }
@@ -274,8 +236,6 @@ export function createSubscriptionController({
     deleteSource,
     saveNodesFromEditor,
     exportNodes,
-    copyConversionLink,
-    importConversionLink,
     syncSubscriptionNodes,
   };
 }
