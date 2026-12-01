@@ -1,10 +1,21 @@
-{
+import { protectionRequested } from './src/server/protection-options.mjs';
+
+const protectionIncluded = protectionRequested(process.env);
+const coreFiles = [
+  'public/defaults/**',
+  'src/server/storage/schema.sql',
+  'src/server/vendor/proxy-utils.esm.mjs',
+];
+const protectionEntry = 'deploy/private-protection/index.mjs';
+
+export const config = {
   "framework": "vite",
   "buildCommand": "pnpm build",
   "outputDirectory": "dist",
   "functions": {
     "api/studio.mjs": {
-      "includeFiles": "{public/defaults/**,src/server/storage/schema.sql,src/server/vendor/proxy-utils.esm.mjs,deploy/private-protection/index.mjs}",
+      "includeFiles": `{${[...coreFiles, ...(protectionIncluded ? [protectionEntry] : [])].join(',')}}`,
+      ...(!protectionIncluded && { excludeFiles: protectionEntry }),
       "maxDuration": 60
     }
   },
@@ -20,4 +31,4 @@
       { "key": "X-Content-Type-Options", "value": "nosniff" }
     ]
   }]
-}
+};

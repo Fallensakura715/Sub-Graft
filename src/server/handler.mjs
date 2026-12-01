@@ -319,11 +319,11 @@ export function createHandler(options) {
             const browser = req.headers['x-studio-browser'];
             const owner = createHash('sha256').update(validToken(browser) ? browser : ip).digest('hex');
             const result = await publications.publish(data, { management, owner, ip, browser });
-            return json(res, management === undefined ? 201 : 200, {
+            return json(res, result.readToken && !result.reused ? 201 : 200, {
               ...result, ...(result.readToken && { url: publicUrl + '/s/' + result.readToken }),
             });
           }
-          if (['/api/publish/revoke', '/api/publish/rotate', '/api/publish/status', '/api/publish/draft', '/api/publish/rotate-management'].includes(url.pathname)) {
+          if (['/api/publish/revoke', '/api/publish/rotate', '/api/publish/status', '/api/publish/draft', '/api/publish/rotate-management', '/api/publish/workspace'].includes(url.pathname)) {
             const action = url.pathname.split('/').at(-1);
             const result = await publications.manage(action, management, ip, data);
             return json(res, 200, { ...result, ...(result.readToken && { url: publicUrl + '/s/' + result.readToken }) });

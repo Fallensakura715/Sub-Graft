@@ -23,6 +23,20 @@ CREATE TABLE IF NOT EXISTS studio_publication (
 CREATE INDEX IF NOT EXISTS studio_publication_owner ON studio_publication (owner);
 CREATE INDEX IF NOT EXISTS studio_publication_activity ON studio_publication (last_used, created);
 
+CREATE TABLE IF NOT EXISTS studio_workspace (
+  id TEXT PRIMARY KEY,
+  manage_digest TEXT UNIQUE NOT NULL,
+  owner TEXT NOT NULL,
+  touched BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS studio_workspace_publication (
+  workspace_id TEXT NOT NULL REFERENCES studio_workspace (id) ON DELETE CASCADE,
+  client TEXT NOT NULL,
+  publication_id TEXT UNIQUE NOT NULL REFERENCES studio_publication (id) ON DELETE CASCADE,
+  PRIMARY KEY (workspace_id, client)
+);
+
 CREATE TABLE IF NOT EXISTS subgraft_source_snapshot (
   id TEXT PRIMARY KEY,
   version TEXT NOT NULL,

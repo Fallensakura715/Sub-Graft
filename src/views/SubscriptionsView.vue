@@ -93,7 +93,7 @@ async function publish(challenge) {
   const target = publishTarget.value;
   publishBusy.value = true;
   try {
-    if ((!store.record.value || store.record.value.stale) && !challenge) {
+    if ((!store.record.value || store.record.value.stale) && !store.workspaceToken.value && !challenge) {
       const info = await store.backendInfo();
       if (target !== publishTarget.value || store.state.appView !== "convert") return;
       challengeSiteKey.value = store.requiredSiteKey(info);

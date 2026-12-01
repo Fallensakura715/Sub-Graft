@@ -26,8 +26,8 @@ pnpm start
 
 1. 添加上游订阅或手工节点，按需编辑所选客户端。
 2. 点击「生成链接」，使用所选后端的默认发布存储。后端要求人机验证时，验证组件会出现在首页。生成的 `/s/<token>` 链接可直接导入客户端。
-3. 同一浏览器在同一后端的每个客户端各有一个发布。首页会显示该客户端已保存的链接。「更新配置」沿用原链接，「重新生成链接」会立即使原链接失效。
-4. 在「设置 → 令牌同步 → 管理发布」切换已发布的客户端、重新生成链接、更换存储或换发管理令牌。令牌框自动填入当前客户端的令牌，点击眼睛可查看。选择发布后端，输入管理令牌并点击「使用令牌并同步配置」，即可载入拉取链接、配置和订阅。同步成功后，该浏览器会保存输入的令牌。
+3. 同一套配置在同一后端使用一个管理令牌。六个客户端各自发布，各有独立订阅链接。「更新配置」沿用原链接。在「设置 → 令牌同步 → 管理发布」选中客户端后点「换发当前链接」，旧链接立即失效。
+4. 在另一台设备上选择同一发布后端，输入管理令牌并点击「使用令牌并同步配置」，可载入所有已发布客户端的配置和链接。令牌会存入当前浏览器。「换发管理令牌」会使旧管理令牌失效，现有配置和订阅链接继续有效。旧版用户可在保存了旧令牌的浏览器里同步，合并可验证的旧版发布。
 
 更新订阅时，后端对每个上游链接拉取一次，并加密保存一份订阅原文及流量信息。六端的节点列表从同一份快照按各端兼容的协议转换。Loon、Quantumult X 和 Shadowrocket 的发布配置写入上游订阅链接，由客户端直接拉取。Mihomo、sing-box 和 Xray 的发布配置包含转换后的节点。后端支持 Base64 节点订阅，节点导入也可粘贴 Base64 内容。客户端统计头会在只有一个来源且上游提供统计时透传。
 
@@ -35,7 +35,7 @@ pnpm start
 
 每份发布保留当前配置及最近一次成功产物。生成失败时，有成功产物可供回退。首次构建失败返回 503。公共版默认复用最近 60 秒的成功产物。快照更新后，客户端下次拉取时会使用新快照生成配置。所有拉取响应均使用 `Cache-Control: no-store`。
 
-限流和 Turnstile 由可选的私有部署模块提供。默认源码及 Docker 镜像只包含接入点。发布数量和存储容量上限仍由核心服务执行。需要启用防护的部署可在构建前放入 `deploy/private-protection/`，在运行环境设置 `SUBGRAFT_PROTECTION=1`，并参照随模块提供的部署说明。旧部署若启用了限流或 Turnstile，需要一并安装该模块。
+限流和 Turnstile 的源码位于 `deploy/private-protection/`。Vercel 默认构建的函数和页面均不包含防护实现。默认 Docker 镜像也省略防护模块。发布数量和存储容量上限仍由核心服务执行。启用方法见[部署防护说明](deploy/private-protection/README.md)。
 
 ## 存储
 
@@ -58,10 +58,12 @@ pnpm start
 ## Vercel + Supabase
 
 1. 创建 Supabase 项目。将专用服务端数据库连接地址配置为 `SUBGRAFT_DATABASE_URL`，可使用兼容 IPv4 的 Supabase 会话连接池。设置 `SUBGRAFT_DB_DRIVER=postgres`。主库迁移位于 `src/server/storage/schema.sql`，服务启动时执行建表，并在 Postgres 上为发布相关表启用行级安全策略。连接角色需要建表与增删改查权限。
-2. 使用仓库的 `vercel.json` 部署 Vite 页面和 Node.js Function。设置 `SUBGRAFT_PUBLIC_URL`、`SUBGRAFT_STORAGE_KEY` 和 `CRON_SECRET`。每日清理任务使用平台提供的 Bearer 认证。
+2. 在 Vercel 导入原仓库或 fork。仓库的 `vercel.mjs` 会构建 Vite 页面和 Node.js Function。设置 `SUBGRAFT_PUBLIC_URL`、`SUBGRAFT_STORAGE_KEY` 和 `CRON_SECRET`。每日清理任务使用平台提供的 Bearer 认证。
 3. `/s/<token>` 由同一个 Vercel Function 处理。旧部署可将原公开域名直接接到 Vercel 并移除旧 Worker 路由。保留 PostgreSQL 主库、加密密钥和公开域名即可沿用原拉取链接。拉取路径包含读令牌，配置日志转发时应排除该路径及认证头。
 4. 按 `.env.example` 调整配额。公共模式默认每个浏览器最多 6 份发布，全站最多 500 份。未成功拉取的发布默认保留 7 天，成功拉取后的闲置期限默认 30 天。自带存储可设 `SUBGRAFT_ALLOW_USER_STORAGE=0` 关闭。
 5. 前端与发布后端分开部署时，在 `SUBGRAFT_ALLOWED_ORIGINS` 填入前端 HTTPS 源地址，用逗号分隔。在「设置 → 发布后端」管理服务地址及默认存储。
+
+自用项目可以在 Vercel 的 Production 环境设置 `SUBGRAFT_PROTECTION=1`、`SUBGRAFT_RATE_LIMIT=1`、`SUBGRAFT_TURNSTILE=1`、`TURNSTILE_SITE_KEY` 和 `TURNSTILE_SECRET_KEY`，再触发一次部署。将生产域名加到 Turnstile 小组件的允许主机名。之后推送生产分支会自动构建带防护的版本。公开部署入口只需提供核心服务变量。
 
 ## Cloudflare Workers + D1
 
@@ -75,7 +77,7 @@ pnpm start
    pnpm dlx wrangler d1 execute DB --remote --file deploy/d1-objects.sql
    ```
 
-   已有 D1 部署升级时，重新执行第一条命令创建订阅快照表。
+   已有 D1 部署升级时，重新执行第一条命令创建订阅快照及配置管理表。
 
 3. 在 `wrangler.toml` 的 `[vars]` 中设置 `SUBGRAFT_PUBLIC_URL` 为实际 HTTPS 域名。使用 `pnpm dlx wrangler secret put SUBGRAFT_STORAGE_KEY` 保存存储密钥。仅通过 Cron 清理时可留空 `CRON_SECRET`。本地开发用 `.dev.vars`，并以本地地址访问 `/api/*`。
 4. 执行 `pnpm build` 和 `pnpm dlx wrangler deploy`。本地使用 `pnpm dlx wrangler dev`。Wrangler 会在打包前校验并生成内嵌的 Sub-Store 模块。

@@ -23,10 +23,11 @@ const asNew = ref(false);
 const stale = ref(false);
 const storage = ref(store.record.value?.storage || store.storedBackend.value?.storage || "default");
 const existingStorage = computed(() => store.record.value?.storage);
+const managementToken = computed(() => store.workspaceToken.value || store.record.value?.managementToken);
 const hasPublication = computed(() => Boolean(store.record.value));
 const publishedClients = store.publishedClients;
 const needsChallenge = computed(() => Boolean(info.value?.turnstileSiteKey &&
-  (!hasPublication.value || asNew.value) && !store.hasVerification()));
+  !store.workspaceToken.value && (!hasPublication.value || asNew.value) && !store.hasVerification()));
 const replaceBinding = ref(false);
 const creds = ref(store.getBackendStorageDraft(store.storedBackend.value, storage.value));
 const editStorage = computed(() => ["s3", "postgres"].includes(storage.value) &&
@@ -86,7 +87,7 @@ function publish() {
 }
 
 async function copyManagementToken() {
-  await navigator.clipboard.writeText(store.record.value.managementToken);
+  await navigator.clipboard.writeText(managementToken.value);
   store.toast("管理令牌已复制");
 }
 
@@ -146,18 +147,20 @@ async function exportKind(mode) {
       </label>
       <div class="flex flex-wrap gap-2">
         <UiButton v-if="pullUrl" size="sm" @click="perform(store.copyPullLink)">复制链接</UiButton>
-        <UiButton size="sm" :disabled="busy || store.syncing.value" @click="perform(() => store.manage('rotate'))">重新生成链接</UiButton>
+        <UiButton size="sm" :disabled="busy || store.syncing.value" @click="perform(() => store.manage('rotate'))">换发当前链接</UiButton>
         <UiButton size="sm" :disabled="busy || store.syncing.value"
           @click="perform(() => store.syncPublication({ restoreSources: true, refresh: true }))">同步订阅和节点</UiButton>
         <UiButton size="sm" :disabled="busy" @click="store.openModal('export', '更新配置')">更换发布存储</UiButton>
         <UiButton size="sm" variant="danger-tint" :disabled="busy"
           @click="perform(async () => { await store.manage('revoke'); store.closeModal(); })">撤销发布</UiButton>
       </div>
+    </template>
+    <template v-if="manage && managementToken">
       <section class="space-y-2 border-t border-line-subtle pt-3">
         <div class="flex flex-col gap-1.5">
-          <span class="text-sm font-medium text-ink">管理令牌</span>
+          <span class="text-sm font-medium text-ink">配置管理令牌</span>
           <div class="relative">
-            <input :value="store.record.value.managementToken" :type="tokenVisible ? 'text' : 'password'" aria-label="管理令牌" readonly
+            <input :value="managementToken" :type="tokenVisible ? 'text' : 'password'" aria-label="管理令牌" readonly
               class="studio-input w-full bg-canvas pr-10 font-mono text-xs" autocomplete="off" />
             <button type="button" class="absolute inset-y-1 right-1 grid w-8 place-items-center rounded-sm text-muted hover:bg-hover hover:text-ink"
               :aria-label="tokenVisible ? '隐藏令牌' : '显示令牌'" :aria-pressed="tokenVisible"
@@ -171,7 +174,7 @@ async function exportKind(mode) {
           <UiButton size="sm" :disabled="busy" @click="confirmTokenRotation = !confirmTokenRotation">换发管理令牌</UiButton>
         </div>
         <div v-if="confirmTokenRotation" class="flex flex-wrap items-center gap-2">
-          <p class="text-xs text-muted">旧管理令牌将失效</p>
+          <p class="text-xs text-muted">旧管理令牌将失效，现有订阅链接继续有效。</p>
           <UiButton size="sm" variant="danger-tint" :disabled="busy" @click="perform(rotateManagementToken)">确认换发</UiButton>
         </div>
       </section>

@@ -1,13 +1,13 @@
-# SubGraft 私有部署防护
+# SubGraft 可选部署防护
 
-将此目录保存在私有仓库或部署文件中，并在部署检出目录下放到 `deploy/private-protection/`。公开仓库和默认 Docker 构建会忽略整个目录。
+防护源码随仓库提供，部署密钥通过项目环境变量设置。Vercel 的默认部署产物和默认 Docker 镜像均省略防护实现。
 
 - `index.mjs` 实现请求限流、管理操作限流、上游刷新预算和 Turnstile 服务端验证。
 - `TurnstileModal.vue` 供 Vite 构建验证组件。设置 `VITE_SUBGRAFT_TURNSTILE=0` 可以构建仅启用限流的前端。
 
 ## 环境变量
 
-在后端设置以下变量来显式启用两项功能。密钥通过运行环境注入。
+在部署环境设置以下变量以启用两项功能。构建带 Turnstile 的页面时也应提供这些开关。密钥通过部署环境注入。
 
 ```dotenv
 SUBGRAFT_PROTECTION=1
@@ -32,9 +32,9 @@ TURNSTILE_SECRET_KEY=
 
 ## 部署
 
-**Node.js**。放入目录后运行 `pnpm build`，再用上述环境变量启动。SQLite 和 PostgreSQL 会自动创建或复用 `studio_quota` 表。
+**Node.js**。设置上述环境变量后运行 `pnpm build` 并启动服务。本地也可通过 `.env` 设置。SQLite 和 PostgreSQL 会自动创建或复用 `studio_quota` 表。
 
-**Docker**。先在宿主机放入私有目录并执行 `pnpm build`。用默认镜像启动时，在原有数据卷之外将这两个目录只读挂载。下面的命令从仓库根目录的 Bash 或兼容 shell 执行。
+**Docker**。先在宿主机设置防护变量并执行 `pnpm build`。用默认镜像启动时，在原有数据卷之外将这两个目录只读挂载。下面的命令从仓库根目录的 Bash 或兼容 shell 执行。
 
 ```sh
 docker run --rm -p 127.0.0.1:3210:3210 --env-file .env \
@@ -44,9 +44,9 @@ docker run --rm -p 127.0.0.1:3210:3210 --env-file .env \
   subgraft
 ```
 
-**Vercel**。在私有 CI 中先运行 `vercel pull --environment=production`，把模块放到构建目录，再运行 `vercel build --prod` 和 `vercel deploy --prebuilt --prod`。Vite 构建会包含小组件，`vercel.json` 会将模块入口加入函数文件。使用部署环境变量和 Secrets 启用后端防护。
+**Vercel**。直接连接 Git 仓库。在项目的 Production 环境添加上述变量并重新部署。`vercel.mjs` 按项目变量决定是否打包防护后端，Vite 按构建开关选择是否打包小组件。之后推送生产分支即可自动部署。其他人 fork 并部署时，未配置这些变量就会构建核心版。
 
-**Workers**。把模块放进私有构建目录。首次启用限流时，在应用主库迁移后执行这两条命令，再按项目的 Workers 步骤构建和部署。把 `--remote` 换为 `--local` 可用于本地 D1。
+**Workers**。首次启用限流时，在应用主库迁移后执行这两条命令，再按项目的 Workers 步骤构建和部署。把 `--remote` 换为 `--local` 可用于本地 D1。
 
 ```sh
 node -e "import('./deploy/private-protection/index.mjs').then(({quotaSchema}) => console.log(quotaSchema.join(';\n') + ';'))" > protection-schema.sql

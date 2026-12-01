@@ -1,6 +1,6 @@
 import { defineAsyncComponent } from "vue";
-import { turnstileEnabled } from "@/utils/api.js";
 
-const widgets = import.meta.glob("../../../deploy/private-protection/TurnstileModal.vue");
-const loadWidget = Object.values(widgets)[0];
-export const TurnstileModal = turnstileEnabled && loadWidget ? defineAsyncComponent(loadWidget) : null;
+const loadWidget = __SUBGRAFT_TURNSTILE__
+  ? Object.values(import.meta.glob("../../../deploy/private-protection/TurnstileModal.vue"))[0]
+  : null;
+export const TurnstileModal = loadWidget ? defineAsyncComponent(loadWidget) : null;
