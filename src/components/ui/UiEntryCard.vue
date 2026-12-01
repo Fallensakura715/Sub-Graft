@@ -133,11 +133,11 @@ watch(open, async (expanded, _, onCleanup) => {
         <span
           v-if="targetBadge"
           :class="[
-            'ml-1 inline-flex flex-none items-center rounded-md bg-badge-bg px-2 py-0.5 text-xs leading-snug font-medium whitespace-nowrap text-badge-ink transition-opacity duration-150',
+            'ml-1 inline-grid flex-none auto-rows-[1lh] place-items-center rounded-md bg-badge-bg px-2 py-0.5 text-center text-xs leading-snug font-medium whitespace-nowrap text-badge-ink transition-opacity duration-150',
             disabled ? 'opacity-50' : '',
           ]"
         >
-          {{ targetBadge }}
+          <span class="studio-badge-label">{{ targetBadge }}</span>
         </span>
       </button>
 

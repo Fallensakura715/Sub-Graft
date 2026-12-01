@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, useId } from "vue";
 import { useStudio } from "@/stores";
+import { subscriptionNodes } from "@/stores/studio/subscriptions.js";
 import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
@@ -69,7 +70,7 @@ const manualNodeCount = computed(() => {
   }
   const subNodeNames = new Set();
   for (const s of subscriptions.value) {
-    for (const n of s.nodesByClient?.[client.value] || []) {
+    for (const n of subscriptionNodes(s, client.value) || []) {
       const name = String(n?.name || n?.tag || "").trim();
       if (name) subNodeNames.add(name);
     }
@@ -113,7 +114,7 @@ const filteredManual = computed(
 
 function subNodeCount(s) {
   const count =
-    s.nodeCounts?.[client.value] ?? s.nodesByClient?.[client.value]?.length;
+    s.nodeCounts?.[client.value] ?? subscriptionNodes(s, client.value)?.length;
   return typeof count === "number" ? count : null;
 }
 

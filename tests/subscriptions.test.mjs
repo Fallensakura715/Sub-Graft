@@ -16,6 +16,9 @@ test('subscription stats distinguish missing metadata, remaining traffic, and ex
   const stats = sourceStats({info:{total,upload:1024**3,download:1024**3,expire:(now+2*86400000)/1000}},now);
   assert.equal(stats.traffic,'8.0 GB / 10.0 GB');
   assert.equal(stats.percent,80);
+  assert.equal(stats.upload,'1.0 GB');
+  assert.equal(stats.download,'1.0 GB');
+  assert.equal(sourceStats({info:{upload:0,download:512}}).download,'512 B');
   assert.equal(stats.expiry,'2 天后到期');
   assert.equal(sourceStats({info:{expire:(now-1000)/1000}},now).expiry,'已到期');
 });
@@ -23,21 +26,26 @@ test('subscription stats distinguish missing metadata, remaining traffic, and ex
 test('preferences survive reload and ordinary backups remove per-source nodes', () => {
   const project=newProject();
   project.preferences={defaultClient:'loon',defaultBackend:'https://backend.example',theme:'dark',backends:[newBuiltinBackend(),{id:'test',name:'Private',url:'https://backend.example',storage:'default'}]};
-  project.subscriptions=[{url:'https://secret.example',nodesByClient:{mihomo:[{password:'secret-node'}]}}];
+  project.subscriptions=[{url:'https://secret.example',nodes:[{password:'secret-snapshot'}],nodesByClient:{mihomo:[{password:'secret-node'}]}}];
   const backup=stripSecrets(project);
   assert.equal(backup.subscriptions[0].url,'');
+  assert.equal(backup.subscriptions[0].nodes,undefined);
   assert.deepEqual(backup.subscriptions[0].nodesByClient,{});
   assert.deepEqual(validateProject(backup).preferences,project.preferences);
 
-  project.preferences.editorTheme='one-dark';
-  assert.equal(validateProject(stripSecrets(project)).preferences.editorTheme,'one-dark');
+  for (const theme of ['auto', 'one-dark', 'solarized-light', 'one-monokai']) {
+    project.preferences.editorTheme=theme;
+    assert.equal(validateProject(stripSecrets(project)).preferences.editorTheme,theme);
+  }
+  project.preferences.editorTheme='github-light';
+  assert.equal(validateProject(stripSecrets(project)).preferences.editorTheme,'auto');
   project.preferences.editorTheme='invalid-theme';
   assert.equal(validateProject(project).preferences.editorTheme,undefined);
   project.preferences.surfaceStyle='tray';
   assert.equal(validateProject(project).preferences.surfaceStyle,undefined);
 });
 
-test('restoring backend preferences locks the same-origin backend and keeps custom addresses', () => {
+test('restoring backend preferences locks the built-in identity and keeps selected storage', () => {
   const project = newProject();
   const url = 'https://backend.example';
   project.preferences = {
@@ -48,7 +56,7 @@ test('restoring backend preferences locks the same-origin backend and keeps cust
     ],
   };
   const restored = validateProject(project).preferences;
-  assert.deepEqual(restored.backends[0], newBuiltinBackend());
+  assert.deepEqual(restored.backends[0], { ...newBuiltinBackend(), storage: 's3' });
   const [custom] = restored.backends.slice(1);
   assert.ok(custom.id && custom.id !== 'local');
   assert.equal(custom.url, url);

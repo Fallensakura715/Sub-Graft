@@ -4,6 +4,23 @@ import { availableNavItems } from "../../utils/nav.js";
 
 export const STORAGE_KEY = "subscription-studio-v1";
 export const NAV_STORAGE_KEY = "subscription-studio-nav-v1";
+const BACKEND_PROMPT_KEY = "subscription-studio-backend-prompt-v1";
+
+export function shouldShowBackendPrompt() {
+  try {
+    const status = localStorage.getItem(BACKEND_PROMPT_KEY);
+    if (status) return status === "pending";
+    if (localStorage.getItem(STORAGE_KEY)) return false;
+    localStorage.setItem(BACKEND_PROMPT_KEY, "pending");
+  } catch {}
+  return true;
+}
+
+export function dismissBackendPrompt() {
+  try {
+    localStorage.setItem(BACKEND_PROMPT_KEY, "dismissed");
+  } catch {}
+}
 
 const VALID_VIEWS = new Set(["convert", "config", "settings"]);
 
@@ -65,8 +82,7 @@ export function createStudioState() {
   initialProject.client =
     savedNav?.client && CLIENTS[savedNav.client]
       ? savedNav.client
-      : initialProject.preferences.defaultClient;
-  initialProject.backend ||= initialProject.preferences.defaultBackend;
+      : initialProject.client;
 
   const initialAppView = VALID_VIEWS.has(savedNav?.appView)
     ? savedNav.appView
@@ -94,7 +110,6 @@ export function createStudioState() {
     pendingDnsServer: null,
     pendingMitmHost: false,
     pendingMitmHostIndex: null,
-    pendingImport: null,
 
     // Repository / rule picker state
     repoId: initialProject.client === "singbox" ? "sing" : "meta",

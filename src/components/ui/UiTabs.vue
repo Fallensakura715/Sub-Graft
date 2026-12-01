@@ -60,14 +60,14 @@ const indicator = useSlidingIndicator(
         role="tab"
         :aria-selected="activeId === id"
         :class="[
-          'relative z-10 inline-flex min-h-7.5 items-center rounded-[6px] border-0 bg-transparent px-3 py-1 text-sm whitespace-nowrap transition-colors duration-150 ease-studio',
+          'relative z-10 inline-flex min-h-7.5 items-center justify-center rounded-[6px] border-0 bg-transparent px-3 py-1 text-center text-sm whitespace-nowrap transition-colors duration-150 ease-studio',
           activeId === id
             ? 'font-semibold text-segment-ink'
             : 'font-medium text-muted hover:text-ink-strong',
         ]"
         @click="emit('update:modelValue', id)"
       >
-        <span class="inline-flex items-baseline">
+        <span class="inline-flex items-center">
           <FormattedLabel :text="label" />
         </span>
       </button>

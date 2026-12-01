@@ -1,18 +1,17 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID } from '../shared/model.js';
+import { CLIENTS, SUBSCRIPTION_MANUAL_ID } from '../shared/model.js';
 import { parseNodes } from './compiler.mjs';
 import { clashToXray } from './xray.mjs';
 import { upstreamRequest, upstreamUrl } from './upstream.mjs';
 
 const targets = { mihomo: 'ClashMeta', singbox: 'sing-box', loon: 'Loon', quantumultx: 'QX', shadowrocket: 'Surge' };
 const statKeys = ['upload', 'download', 'total', 'expire'];
-const artifact = new URL('./vendor/proxy-utils.esm.mjs', import.meta.url);
 const digest = '02bf720da79b1840fa5fcef2ad7d2ef5ebaeb9e9712f7f5ccfb6d6c0e85e1a69';
 let utilityPromise;
 
 async function loadUtilities() {
-  const code = await readFile(artifact);
+  const code = await readFile(new URL('./vendor/proxy-utils.esm.mjs', import.meta.url));
   if (createHash('sha256').update(code).digest('hex') !== digest) throw Error('节点转换模块校验失败');
   // Disable the upstream host runtime and its input logging in this embedded instance.
   const prelude = 'const process = undefined; const Promise = class extends globalThis.Promise {}; const console = {log(){},info(){},warn(){},error(){},debug(){}};\n';
@@ -35,7 +34,7 @@ export function userinfoHeader(info) {
   return info && statKeys.filter((key) => Object.hasOwn(info, key)).map((key) => key + '=' + info[key]).join('; ');
 }
 
-export function normalizeSources(sources, options) {
+export function normalizeSources(sources, options, { allowInvalidUrls = false, keepNodes = false } = {}) {
   if (!Array.isArray(sources) || sources.length > options.maxSources) throw Error('订阅来源超过配置上限');
   const names = new Set();
   const ids = new Set();
@@ -46,31 +45,80 @@ export function normalizeSources(sources, options) {
         /[\r\n]/.test(name) || ids.has(id) || names.has(name.toLowerCase())) throw Error('订阅名称和来源标识必须唯一');
     ids.add(id);
     names.add(name.toLowerCase());
-    const { url } = upstreamUrl(source?.url, options.policy);
-    return { id, name, url: url.href.replaceAll(',', '%2C'), ...(source.remote === true ? { remote: true } : {}) };
+    try {
+      const { url } = upstreamUrl(source?.url, { ...options.policy, ignoreFragment: true });
+      const normalized = { id, name, url: url.href.replaceAll(',', '%2C') };
+      if (keepNodes && source.info && typeof source.info === 'object') {
+        normalized.info = parseUserinfo(userinfoHeader(source.info));
+      }
+      if (keepNodes && Number.isFinite(Date.parse(source.updatedAt))) {
+        normalized.updatedAt = new Date(source.updatedAt).toISOString();
+      }
+      if (keepNodes && source.nodes !== undefined) {
+        if (!Array.isArray(source.nodes) || source.nodes.length > 4000 ||
+            source.nodes.some((node) => !node || typeof node !== 'object' || Array.isArray(node))) {
+          throw Error('保存的节点格式无效或数量过多');
+        }
+        normalized.nodes = source.nodes;
+      }
+      return normalized;
+    } catch (error) {
+      if (!allowInvalidUrls) throw Error('订阅「' + name + '」：' + error.message);
+      return { id, name, error: error.message };
+    }
   });
 }
 
-export async function parseUpstream(text, client) {
+function decodeSubscription(text) {
+  const encoded = text.replace(/\s/g, '');
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) return text;
+  const bytes = Buffer.from(encoded, 'base64');
+  if (!bytes.length || ![bytes.toString('base64').replace(/=+$/, ''), bytes.toString('base64url')]
+    .includes(encoded.replace(/=+$/, '')) || (encoded.includes('=') && encoded.length % 4 !== 0)) {
+    throw Error('订阅 Base64 编码无效');
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim();
+  } catch {
+    throw Error('订阅 Base64 内容不是有效的 UTF-8 文本');
+  }
+}
+
+export async function parseUpstream(text, client, utilities = () => (utilityPromise ??= loadUtilities())) {
   const target = targets[client];
   if (!target && client !== 'xray') throw Error('未知客户端');
-  try {
-    if (!/^[a-z][\w+.-]*:\/\//im.test(text)) return parseNodes(text, client);
-    throw Error();
-  } catch {
+  text = decodeSubscription(text.trim());
+  if (!/^[a-z][\w+.-]*:\/\//im.test(text)) {
     try {
-      const { parse, produce } = await (utilityPromise ??= loadUtilities());
-      const parsed = parse(text);
-      if (!parsed.length) throw Error();
-      if (parsed.length > 4000) throw Error();
-      const produceTarget = client === 'xray' ? 'ClashMeta' : target;
-      const nodes = parseNodes(produce(parsed, produceTarget), client === 'xray' ? 'mihomo' : client);
-      if (nodes.length !== parsed.length) throw Error();
-      return client === 'xray' ? clashToXray(nodes) : nodes;
-    } catch (error) {
-      const types = error?.message?.match(/未适配的 Xray 参数 ([\w.-]+)/)?.[1];
-      throw Error(types ? 'Xray 暂不支持参数或协议 ' + types : '无法解析订阅节点，或来源含目标客户端不支持的协议');
+      return { nodes: parseNodes(text, client), warnings: [] };
+    } catch {}
+  }
+  try {
+    const { parse, produce } = await utilities();
+    const parsed = parse(text);
+    if (!parsed.length || parsed.length > 4000) throw Error();
+    const produceTarget = client === 'xray' ? 'ClashMeta' : target;
+    const produced = parseNodes(produce(parsed, produceTarget), client === 'xray' ? 'mihomo' : client);
+    let nodes = produced;
+    if (client === 'xray') {
+      nodes = [];
+      let rejected;
+      for (const node of produced) {
+        try {
+          nodes.push(...clashToXray([node]));
+        } catch (error) {
+          rejected ??= error;
+        }
+      }
+      if (!nodes.length) throw rejected;
     }
+    const skipped = parsed.length - nodes.length;
+    if (skipped < 0) throw Error();
+    const warnings = skipped ? [`已跳过 ${skipped} 个无法转换为 ${CLIENTS[client].name} 格式的节点。`] : [];
+    return { nodes, warnings };
+  } catch (error) {
+    const types = error?.message?.match(/未适配的 Xray 参数 ([\w.-]+)/)?.[1];
+    throw Error(types ? 'Xray 暂不支持参数或协议 ' + types : '无法解析订阅节点，或来源含目标客户端不支持的协议');
   }
 }
 
@@ -123,52 +171,69 @@ export function mergeNodes(client, entries, reserved = []) {
   });
 }
 
-export function isRemoteSource(client, source, config = {}) {
-  if (client === 'loon' || client === 'quantumultx') return true;
-  return client === 'shadowrocket' && source.remote && !(config.groups || []).some((group) =>
-    (group.filter || group.excludeFilter) && group.includeSubscriptions?.some((id) => id === source.id || id === SUBSCRIPTION_ALL_ID));
-}
-
-export async function refreshSource(client, source, options, direct) {
+export async function fetchSource(url, options) {
   const request = options.request || upstreamRequest;
   const params = {
-    method: direct ? 'HEAD' : 'GET', maxBytes: options.upstreamBytes, signal: options.signal,
-    policy: options.policy, headers: { 'Accept-Encoding': 'identity', 'User-Agent': 'Subscription-Studio/1' },
+    method: 'GET', maxBytes: options.upstreamBytes, signal: AbortSignal.timeout(options.upstreamTimeout),
+    // Some providers only send subscription-userinfo to recognized clients.
+    policy: options.policy, headers: { 'Accept-Encoding': 'identity', 'User-Agent': 'clash.meta/v1.19.34' },
   };
   let response;
   try {
-    response = await request(source.url, params);
-    if (response.status < 200 || response.status >= 300) throw Error();
-  } catch {
-    if (direct) return { ...source, nodes: [], info: null };
-    throw Error('订阅「' + source.name + '」拉取失败');
+    response = await request(url, params);
+  } catch {}
+  if (!response || response.status < 200 || response.status >= 300) {
+    const status = response ? '（上游 HTTP ' + response.status + '）' : '';
+    throw Error('拉取失败' + status);
   }
-  const info = parseUserinfo(response.headers['subscription-userinfo']);
-  try {
-    const nodes = direct ? [] : await parseUpstream(response.text, client);
-    return { ...source, nodes, info, warnings: [] };
-  } catch (error) {
-    throw Error('订阅「' + source.name + '」' + error.message);
-  }
+  return {
+    text: response.text,
+    info: parseUserinfo(response.headers?.['subscription-userinfo']),
+    updatedAt: new Date().toISOString(),
+  };
 }
 
-export async function compilePublished(data, options, compileRequest) {
-  const signal = AbortSignal.timeout(options.upstreamTimeout);
-  const remote = data.sources.filter((source) => isRemoteSource(data.client, source, data.config));
-  const fetched = [];
-  for (let i = 0; i < data.sources.length; i += options.concurrency) {
-    fetched.push(...await Promise.all(data.sources.slice(i, i + options.concurrency).map((source) =>
-      refreshSource(data.client, source, { ...options, signal }, remote.includes(source)))));
+export async function mapSources(sources, concurrency, process) {
+  const results = [];
+  for (let i = 0; i < sources.length; i += concurrency) {
+    results.push(...await Promise.all(sources.slice(i, i + concurrency).map(process)));
   }
+  return results;
+}
+
+export async function compilePublished(data, options, compileRequest, getSnapshot) {
+  const direct = CLIENTS[data.client].remoteSubscriptions === true;
+  const remote = direct ? data.sources : [];
+  const fetched = await mapSources(data.sources, options.concurrency, async (source) => {
+    try {
+      const snapshot = await getSnapshot(source);
+      // Clients with native subscriptions read the URL themselves.
+      const converted = direct ? { nodes: [], warnings: [] } : await parseUpstream(snapshot.text, data.client, options.loadUtilities);
+      return { ...source, ...converted, info: snapshot.info, updatedAt: snapshot.updatedAt, version: snapshot.version };
+    } catch (error) {
+      if (!direct) {
+        if (error.status) throw error;
+        throw Error('订阅「' + source.name + '」' + error.message);
+      }
+      return { ...source, nodes: [], warnings: [error.message], info: null, version: '' };
+    }
+  });
   const manual = (data.config.nodes || []).filter((node) => {
     const ids = node?._subIds || (node?._subId ? [node._subId] : []);
     return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !data.sources.some((source) => source.id === id));
   });
   const config = {
     ...data.config,
+    nodeWarnings: [
+      ...(data.config.nodeWarnings || []),
+      ...fetched.flatMap(({ name, warnings }) => warnings.map((warning) => name + '：' + warning)),
+    ],
     nodes: mergeNodes(data.client, [{ id: SUBSCRIPTION_MANUAL_ID, name: '手工节点', nodes: manual }, ...fetched],
       ['DIRECT', 'REJECT', ...(data.config.groups || []).map(({ name }) => name)]),
   };
   const result = await compileRequest({ ...data, config, mode: 'full', sources: remote });
-  return { ...result, info: data.sources.length === 1 ? fetched[0]?.info : null };
+  const sourceStats = fetched.filter(({ updatedAt }) => updatedAt)
+    .map(({ id, info, nodes, updatedAt }) => ({ id, info, nodeCount: nodes.length, updatedAt }));
+  const sourceVersions = new Map(fetched.map(({ url, version }) => [url, version]));
+  return { ...result, info: data.sources.length === 1 ? fetched[0]?.info : null, sourceStats, sourceVersions };
 }

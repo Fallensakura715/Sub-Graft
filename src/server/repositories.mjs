@@ -42,7 +42,7 @@ async function tree(repo, ref) {
     {
       headers: {
         Accept: "application/vnd.github+json",
-        "User-Agent": "Subscription-Studio",
+        "User-Agent": "SubGraft",
       },
       signal: AbortSignal.timeout(30000),
     },

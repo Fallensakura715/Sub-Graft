@@ -124,7 +124,7 @@ export function stripSecrets(project) {
   const p = clone(rest);
   p.subscriptions = (rawSubscriptions || []).map((s) => {
     if (!s || typeof s !== "object") return s;
-    const { url: _url, nodesByClient: _nodesByClient, ...subRest } = s;
+    const { url: _url, nodes: _nodes, nodesByClient: _nodesByClient, liveNodesByClient: _liveNodes, ...subRest } = s;
     return {
       ...clone(subRest),
       url: "",

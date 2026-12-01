@@ -1,5 +1,6 @@
 .git
 .runtime
+deploy/private-protection
 dist
 node_modules
 .env

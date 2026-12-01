@@ -1,0 +1,177 @@
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
+const minute = 60000;
+const hour = 60 * minute;
+const day = 24 * hour;
+const verificationLifetime = 5 * minute;
+export const challengeOrigin = 'https://challenges.cloudflare.com';
+const digest = (value) => createHash('sha256').update(value).digest('hex');
+const validToken = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{32}$/.test(value);
+const secretsEqual = (a, b) => timingSafeEqual(Buffer.from(digest(a)), Buffer.from(digest(b)));
+
+function serviceError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+export const quotaSchema = [
+  `CREATE TABLE IF NOT EXISTS studio_quota (
+    id TEXT PRIMARY KEY,
+    expires BIGINT NOT NULL,
+    count INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS studio_quota_expiry ON studio_quota (expires)',
+];
+
+function integer(env, key, defaultValue, min = 1) {
+  if (!env[key]) return defaultValue;
+  const value = Number(env[key]);
+  if (!Number.isSafeInteger(value) || value < min) throw Error(key + ' 设置无效');
+  return value;
+}
+
+export function createProtection({ publicMode, publicUrl, allowedOrigins, driver }, env) {
+  const rateLimit = env.SUBGRAFT_RATE_LIMIT || '';
+  if (!['', '0', '1'].includes(rateLimit)) throw Error('SUBGRAFT_RATE_LIMIT 须为 0 或 1');
+  const turnstile = env.SUBGRAFT_TURNSTILE ? env.SUBGRAFT_TURNSTILE === '1' : publicMode;
+  if (env.SUBGRAFT_TURNSTILE && !['0', '1'].includes(env.SUBGRAFT_TURNSTILE)) throw Error('SUBGRAFT_TURNSTILE 须为 0 或 1');
+  if (turnstile && (!env.TURNSTILE_SECRET_KEY || !env.TURNSTILE_SITE_KEY)) {
+    throw Error('启用 Turnstile 需要配置站点密钥和服务端密钥');
+  }
+  if (turnstile && !publicUrl && !allowedOrigins.length) {
+    throw Error('启用 Turnstile 需要配置公开站点地址或允许来源');
+  }
+  const options = {
+    publicUrl, allowedOrigins,
+    turnstileSecret: turnstile ? env.TURNSTILE_SECRET_KEY : '',
+    createPerIp: integer(env, 'SUBGRAFT_CREATE_PER_IP_HOUR', 10),
+    globalPerMinute: integer(env, 'SUBGRAFT_REQUESTS_GLOBAL_PER_MINUTE', 300),
+    apiPerIp: integer(env, 'SUBGRAFT_REQUESTS_PER_IP_MINUTE', 50),
+    managementPerIp: integer(env, 'SUBGRAFT_MANAGEMENT_PER_IP_MINUTE', 20),
+    managementPerPublication: integer(env, 'SUBGRAFT_MANAGEMENT_PER_PUBLICATION_MINUTE', 10),
+    managementRotations: integer(env, 'SUBGRAFT_MANAGEMENT_ROTATIONS_PER_HOUR', 4),
+    readsPerLink: integer(env, 'SUBGRAFT_REQUESTS_PER_LINK_MINUTE', 30),
+    refreshPerDay: integer(env, 'SUBGRAFT_UPSTREAM_REQUESTS_PER_DAY', 1500),
+  };
+  const requestLimits = rateLimit === '1' || rateLimit !== '0' && publicMode;
+
+  async function budget(tx, key, interval, limit, cost, now) {
+    const end = Math.floor(now / interval) * interval + interval;
+    const id = key + ':' + end;
+    const [row] = await tx.all('SELECT count FROM studio_quota WHERE id = ?', id);
+    if (Number(row?.count || 0) + cost > limit) return false;
+    await tx.all('INSERT INTO studio_quota (id, expires, count) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET count = studio_quota.count + EXCLUDED.count',
+      id, end, cost);
+    return true;
+  }
+
+  async function rate(tx, key, interval, limit, now) {
+    if (!await budget(tx, key, interval, limit, 1, now)) throw serviceError(429, '请求过于频繁，请稍后重试');
+  }
+
+  function signVerification(browser, expires) {
+    return createHmac('sha256', options.turnstileSecret)
+      .update(`subgraft-turnstile:${options.publicUrl}:${browser}:${expires}`).digest('hex');
+  }
+
+  async function verifyChallenge({ challenge: proof, verification }, browser) {
+    const canShare = validToken(browser) && options.turnstileSecret;
+    if (canShare && typeof verification === 'string' && /^\d{13}\.[a-f0-9]{64}$/.test(verification)) {
+      const [expires, signature] = verification.split('.');
+      if (Number(expires) > Date.now() && secretsEqual(signature, signVerification(browser, expires))) return;
+    }
+    if (typeof proof !== 'string' || !proof || proof.length > 2048) throw serviceError(403, '请完成人机验证');
+    try {
+      const verify = async () => {
+        const res = await fetch(challengeOrigin + '/turnstile/v0/siteverify', {
+          method: 'POST', body: new URLSearchParams({ secret: options.turnstileSecret, response: proof }),
+          redirect: 'manual', signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) return false;
+        const result = await res.json();
+        return result.success && options.allowedOrigins.concat(options.publicUrl || []).some((origin) => {
+          return origin && new URL(origin).hostname === result.hostname;
+        });
+      };
+      if (await verify(proof)) {
+        if (!canShare) return;
+        const expires = Date.now() + verificationLifetime;
+        return { token: `${expires}.${signVerification(browser, expires)}`, expires };
+      }
+    } catch {}
+    throw serviceError(403, '人机验证失败，请重试');
+  }
+
+  async function chargeApi(open, ip, create = false) {
+    const { db } = await open();
+    const now = Date.now();
+    await chargeGlobal(db, now);
+    await db.transaction(async (tx) => {
+      await rate(tx, 'ip:' + digest(ip), minute, options.apiPerIp, now);
+      if (create) await rate(tx, 'new:' + digest(ip), hour, options.createPerIp, now);
+    });
+  }
+
+  async function chargeGlobal(db, now) {
+    await db.transaction(async (tx) => {
+      const minuteEnd = Math.floor(now / minute) * minute + minute;
+      const [current] = await tx.all('SELECT id FROM studio_quota WHERE id = ?', 'all:' + minuteEnd);
+      if (!current) await cleanup(tx, now);
+      await rate(tx, 'all', minute, options.globalPerMinute, now);
+    });
+  }
+
+  async function initialize(db) {
+    await db.transaction(async (tx) => {
+      for (const statement of quotaSchema) await tx.all(statement);
+      if (driver === 'postgres') await tx.all('ALTER TABLE studio_quota ENABLE ROW LEVEL SECURITY');
+    });
+  }
+
+  async function authorizeManagement(db, ip, now, lookup) {
+    await db.transaction((tx) => rate(tx, 'manage-ip:' + digest(ip), minute, options.managementPerIp, now));
+    return db.transaction(async (tx) => {
+      const row = await lookup(tx);
+      await rate(tx, 'manage-pub:' + row.id, minute, options.managementPerPublication, now);
+      return row;
+    });
+  }
+
+  async function chargeRotation(tx, id, now) {
+    if (!await budget(tx, 'manage-rotate:' + id, hour, options.managementRotations, 1, now)) {
+      throw serviceError(429, '管理令牌换发过于频繁，请稍后重试');
+    }
+  }
+
+  async function chargeUpstream(tx, now) {
+    if (!await budget(tx, 'upstream', day, options.refreshPerDay, 1, now)) {
+      throw serviceError(429, '今日刷新次数已达上限');
+    }
+  }
+
+  function chargePull(tx, id, now) {
+    return rate(tx, 'read:' + id, minute, options.readsPerLink, now);
+  }
+
+  function cleanup(tx, now) {
+    return tx.all('DELETE FROM studio_quota WHERE expires <= ?', now);
+  }
+
+  return {
+    ...(turnstile && {
+      turnstileSiteKey: env.TURNSTILE_SITE_KEY,
+      verifyChallenge,
+    }),
+    ...(rateLimit !== '0' && {
+      ...(driver !== 'd1' && { initialize }),
+      authorizeManagement,
+      chargeRotation,
+      cleanup,
+    }),
+    ...(requestLimits && {
+      chargeApi,
+      chargePull,
+      chargeUpstream,
+      requestsPerLinkMinute: options.readsPerLink,
+    }),
+  };
+}

@@ -2,20 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
-import { EDITOR_THEMES } from "@/utils/editor-highlight.js";
+import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import CodeEditor from "@/components/studio/CodeEditor.vue";
-
-const THEME_SWATCHES = {
-  auto: "linear-gradient(135deg, #f8fafd 50%, #111927 50%)",
-  "github-light": "#ffffff",
-  "one-dark": "#282c34",
-  nord: "#2e3440",
-  "tokyo-night": "#1a1b26",
-};
 
 const store = useStudio();
 const editorRef = ref(null);
@@ -33,7 +25,7 @@ watch(
 );
 
 const format = computed(() => CLIENTS[store.state.project.client].ext);
-const currentEditorTheme = computed(() => store.prefs.value.editorTheme || "auto");
+const currentEditorTheme = computed(() => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME);
 const previewErrors = computed(() => store.state.sectionPreviewResult?.errors || []);
 const errors = computed(() =>
   editErrors.value.length ? editErrors.value : previewErrors.value,
@@ -230,8 +222,8 @@ onBeforeUnmount(() => {
             <span class="flex min-w-0 flex-1 items-center gap-2">
               <span
                 aria-hidden="true"
-                class="size-3.5 shrink-0 rounded-full border border-line-control/80"
-                :style="{ background: THEME_SWATCHES[id] }"
+                class="studio-editor-swatch size-3.5 shrink-0 rounded-full border border-line-control/80"
+                :data-editor-theme="id"
               />
               <span class="min-w-0 flex-1 truncate">
                 <span class="block truncate leading-tight">{{ label }}</span>
@@ -316,7 +308,6 @@ onBeforeUnmount(() => {
       aria-modal="true"
       aria-labelledby="section-unsaved-title"
       class="absolute inset-0 z-40 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
-      @click.self="confirmExit = false"
     >
       <div class="w-full max-w-sm rounded-2xl border border-line bg-modal p-5 shadow-modal">
         <h3 id="section-unsaved-title" class="text-md font-semibold text-ink-strong">

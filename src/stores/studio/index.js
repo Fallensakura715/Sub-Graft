@@ -13,7 +13,7 @@ import { createBackupController } from "./backup.js";
 
 export { loadProject };
 
-export const STUDIO_KEY = Symbol("subscription-studio");
+export const SUBGRAFT_KEY = Symbol("SubGraft");
 
 export function createStudioStore() {
   const {
@@ -33,7 +33,7 @@ export function createStudioStore() {
   }
 
   function toast(message, { actions = [], duration } = {}) {
-    state.toast.message = String(message || "");
+    state.toast.message = String(message || "").replaceAll("。", " ").replace(/\.(?=\s*$)/, "").trim();
     state.toast.actions = Array.isArray(actions) ? actions : [];
     state.toast.visible = true;
     clearTimeout(toastTimer);
@@ -121,8 +121,6 @@ export function createStudioStore() {
     state,
     save: persistence.save,
     toast,
-    openModal: navigation.openModal,
-    closeModal: navigation.closeModal,
   });
 
   function dispose() {
@@ -170,12 +168,12 @@ export function createStudioStore() {
 
 export function provideStudio() {
   const store = createStudioStore();
-  provide(STUDIO_KEY, store);
+  provide(SUBGRAFT_KEY, store);
   return store;
 }
 
 export function useStudio() {
-  const store = inject(STUDIO_KEY);
+  const store = inject(SUBGRAFT_KEY);
   if (!store) throw new Error("useStudio() must be used inside provideStudio()");
   return store;
 }

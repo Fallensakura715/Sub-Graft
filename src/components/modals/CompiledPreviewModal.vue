@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
+import { DEFAULT_EDITOR_THEME } from "@/shared/editor-themes.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import CodeEditor from "@/components/studio/CodeEditor.vue";
@@ -32,6 +33,7 @@ async function copy() {
     <CodeEditor
       :model-value="props.text"
       :format="format"
+      :theme="DEFAULT_EDITOR_THEME"
       scope="compiled-preview"
       readonly
       :rows="18"

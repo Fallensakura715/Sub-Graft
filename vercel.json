@@ -4,12 +4,13 @@
   "outputDirectory": "dist",
   "functions": {
     "api/studio.mjs": {
-      "includeFiles": "{public/defaults/**,src/server/storage/schema.sql,src/server/vendor/proxy-utils.esm.mjs}",
+      "includeFiles": "{public/defaults/**,src/server/storage/schema.sql,src/server/vendor/proxy-utils.esm.mjs,deploy/private-protection/index.mjs}",
       "maxDuration": 60
     }
   },
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/studio?__studio_path=:path*" }
+    { "source": "/api/:path*", "destination": "/api/studio?__studio_path=:path*" },
+    { "source": "/s/:token", "destination": "/api/studio?__studio_read=:token" }
   ],
   "crons": [{ "path": "/api/cleanup", "schedule": "0 3 * * *" }],
   "headers": [{

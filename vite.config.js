@@ -1,10 +1,18 @@
+import { existsSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import vue from "@vitejs/plugin-vue";
 import tailwindcss from "@tailwindcss/vite";
 
-export default defineConfig({
+const turnstileWidget = new URL("./deploy/private-protection/TurnstileModal.vue", import.meta.url);
+
+export default defineConfig(({ mode }) => ({
   plugins: [vue(), tailwindcss()],
+  define: {
+    __SUBGRAFT_TURNSTILE__: JSON.stringify(
+      existsSync(turnstileWidget) && loadEnv(mode, process.cwd()).VITE_SUBGRAFT_TURNSTILE !== "0",
+    ),
+  },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
@@ -22,4 +30,4 @@ export default defineConfig({
   build: {
     outDir: "dist",
   },
-});
+}));

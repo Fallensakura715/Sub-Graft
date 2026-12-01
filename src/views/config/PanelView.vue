@@ -176,7 +176,7 @@ const detourOptions = computed(() =>
 
           <div class="flex min-w-0 flex-col gap-1.5">
             <label :for="secretId" class="text-sm font-medium text-ink">
-              <FormattedLabel text="访问 Token · secret" />
+              <FormattedLabel text="访问令牌 · secret" />
             </label>
             <form class="flex items-center gap-2" @submit.prevent>
               <input

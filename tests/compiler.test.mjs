@@ -60,7 +60,7 @@ test('client catalog exposes independent routing and simple templates without Su
   for(const client of clients)for(const mode of ['routing','simple']){
     const config=createPreset(client,mode);
     assert.equal(config.templateId,mode);
-    assert.equal(config.templateName, mode === 'routing' ? '分流' : '简洁默认');
+    assert.equal(config.templateName, mode === 'routing' ? '完整分流+去广告' : '默认分流');
   }
 });
 

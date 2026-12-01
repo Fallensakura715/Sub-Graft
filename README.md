@@ -1,6 +1,6 @@
-# 订阅工坊
+# SubGraft
 
-订阅工坊编辑结构化配置并编译为 Mihomo YAML、sing-box 1.15 JSON、Loon CONF、Quantumult X CONF、Shadowrocket CONF 或 Xray JSON。每个客户端均有「分流」和「简洁默认」两套独立模板。选中模板会载入该模板的配置。自己的配置可保存为个人模板。
+SubGraft 编辑结构化配置并编译为 Mihomo YAML、sing-box 1.15 JSON、Loon CONF、Quantumult X CONF、Shadowrocket CONF 或 Xray JSON。每个客户端均有「完整分流+去广告」和「默认分流」两套独立模板。选中模板会载入该模板的配置。自己的配置可保存为个人模板。
 
 ## 本地运行
 
@@ -14,55 +14,82 @@ pnpm build
 pnpm start
 ```
 
-开发和生产页面默认位于 `http://127.0.0.1:3210`。开发环境的 API 监听 3211，由 Vite 代理。部署选项见 `.env.example`。本地可复制成 `.env`，`pnpm dev` 和 `pnpm start` 会在启动时读取。修改 `.env` 后重启工坊。发布主库及本地加密密钥默认写入 `.runtime`。备份 SQLite 文件时应同时备份相邻的 `.key` 或部署环境中的加密密钥。
+开发和生产页面默认位于 `http://127.0.0.1:3210`。开发环境的 API 监听 3211，由 Vite 代理。部署选项见 `.env.example`。本地可复制成 `.env`，`pnpm dev` 和 `pnpm start` 会在启动时读取。修改 `.env` 后重启 SubGraft。发布主库及本地加密密钥默认写入 `.runtime`。备份 SQLite 文件时应同时备份相邻的 `.key` 或部署环境中的加密密钥。
+
+`VITE_SUBGRAFT_BACKEND_NAME` 和 `VITE_SUBGRAFT_BACKEND_URL` 设置内置后端的公开名称和 API 站点地址。URL 填 HTTP(S) 站点地址，例如 `https://api.example.com`。变量留空时，名称显示为「内置后端」，地址使用当前页面的站点地址。Vite 在开发启动或构建时读取这两个变量。如果前端与 API 使用不同站点，在后端的 `SUBGRAFT_ALLOWED_ORIGINS` 中加入前端站点地址。
+
+已有部署升级时，将自定义环境变量和构建参数名称中的 `STUDIO_` 改为 `SUBGRAFT_`，保留原来的值，包括存储加密密钥。变量清单见 `.env.example`。
+
+首次打开页面时可以选择内置后端或填写自定义后端。确认使用内置后端时，页面会根据后端设置显示人机验证。勾选「不再提示」并完成选择后，下次直接进入首页。需要验证的操作会在点击时提示，例如刷新远程订阅、远程预览和首次生成拉取链接。
 
 ## 发布与管理
 
 1. 添加上游订阅或手工节点，按需编辑所选客户端。
-2. 点击「发布」并选择存储。将生成的 `/s/<token>` 链接导入客户端。
-3. 更改配置后点击「更新发布」。同一后端上的配置、来源或存储更新沿用原链接。换发和撤销会使旧链接失效。
-4. 在发布窗口查看、复制或换发管理 token。另一台设备选择同一工坊后端后，可通过「管理另一端已发布的配置」输入管理 token 或导入凭据文件。附上原拉取链接即可在新设备继续使用该链接。换发管理 token 会使旧管理凭据失效，客户端链接仍可拉取。管理接口按 IP 和发布分别限流，换发另计小时额度。
+2. 点击「生成链接」，使用所选后端的默认发布存储。后端要求人机验证时，验证组件会出现在首页。生成的 `/s/<token>` 链接可直接导入客户端。
+3. 同一浏览器在同一后端的每个客户端各有一个发布。首页会显示该客户端已保存的链接。「更新配置」沿用原链接，「重新生成链接」会立即使原链接失效。
+4. 在「设置 → 令牌同步 → 管理发布」切换已发布的客户端、重新生成链接、更换存储或换发管理令牌。令牌框自动填入当前客户端的令牌，点击眼睛可查看。选择发布后端，输入管理令牌并点击「使用令牌并同步配置」，即可载入拉取链接、配置和订阅。同步成功后，该浏览器会保存输入的令牌。
 
-客户端拉取时，工坊获取节点并编译完整配置。Loon 和 Quantumult X 的远程来源由客户端获取。Shadowrocket 的来源支持显式选择客户端直拉。由客户端获取的来源只用 HEAD 查询统计。网页可逐源刷新统计。客户端统计头仅在一个远程来源有有效数据时透传。
+更新订阅时，后端对每个上游链接拉取一次，并加密保存一份订阅原文及流量信息。六端的节点列表从同一份快照按各端兼容的协议转换。Loon、Quantumult X 和 Shadowrocket 的发布配置写入上游订阅链接，由客户端直接拉取。Mihomo、sing-box 和 Xray 的发布配置包含转换后的节点。后端支持 Base64 节点订阅，节点导入也可粘贴 Base64 内容。客户端统计头会在只有一个来源且上游提供统计时透传。
 
-每份发布保留当前配置及最近一次成功产物。刷新失败或预算不足会回退到已有产物和对应统计。首次构建失败返回 503。公共版默认复用最近 60 秒的成功结果。自托管默认每轮重新拉取，并合并重叠请求。所有拉取响应均使用 `Cache-Control: no-store`。
+生成链接或更新配置时，后端加密保存拉取令牌、上游链接和发布配置。打开或刷新网页时，已关联的发布自动同步链接、订阅和流量信息。网页同步、预览及客户端拉取都会复用近 60 秒内的上游快照。较长的 `SUBGRAFT_REFRESH_SECONDS` 设置会延长复用时间。点击「更新订阅」可立即刷新快照。
 
-历史发布链接升级后需要重新签发。运行 `pnpm cleanup:legacy` 查看旧记录数。重新签发并检查新链接后，运行 `pnpm cleanup:legacy --delete` 删除旧 `.runtime/published.json`。相同命令二次运行会提示没有旧发布文件。
+每份发布保留当前配置及最近一次成功产物。生成失败时，有成功产物可供回退。首次构建失败返回 503。公共版默认复用最近 60 秒的成功产物。快照更新后，客户端下次拉取时会使用新快照生成配置。所有拉取响应均使用 `Cache-Control: no-store`。
+
+限流和 Turnstile 由可选的私有部署模块提供。默认源码及 Docker 镜像只包含接入点。发布数量和存储容量上限仍由核心服务执行。需要启用防护的部署可在构建前放入 `deploy/private-protection/`，在运行环境设置 `SUBGRAFT_PROTECTION=1`，并参照随模块提供的部署说明。旧部署若启用了限流或 Turnstile，需要一并安装该模块。
 
 ## 存储
 
 | 选择 | 配置和产物的存放位置 |
 | --- | --- |
-| 默认 | 使用部署者配置的工坊主库。可设置 `STUDIO_DEFAULT_DATABASE_URL` 指定独立 PostgreSQL 库，或设置 `STUDIO_DEFAULT_STORAGE=s3` 使用部署者配置的私有桶 |
+| 默认 | 使用部署者配置的发布主库。可设置 `SUBGRAFT_DEFAULT_DATABASE_URL` 指定独立 PostgreSQL 库，或设置 `SUBGRAFT_DEFAULT_STORAGE=s3` 使用部署者配置的私有桶 |
 | S3 兼容 API | 用户填写端点、私有桶、区域和访问密钥，支持 R2 和 Supabase Storage |
 | PostgreSQL 数据库 URL | 用户填写包含数据库名、角色和密码的连接 URL |
 
-主库保存发布索引、配额、令牌摘要和加密后的连接凭据。配置、上游订阅和产物在保存前加密。远端存储切换保留链接。撤销、过期和迁移产生的远端对象由清理任务重试删除。请为工坊分配专用桶或前缀的读、写、删权限。用户自带存储与主库发布共享发布名额和刷新预算。使用公共工坊编译时，后台可在运行时读取节点和配置。
+主库保存发布索引、令牌摘要和加密后的连接凭据。配置、上游订阅和产物在保存前加密。远端存储切换保留链接。撤销、过期和迁移产生的远端对象由清理任务重试删除。请为发布后端分配专用桶或前缀的读、写、删权限。用户自带存储与主库发布共享发布名额。使用公共后端编译时，后端可在运行时读取节点和配置。
 
-部署者设置 `STUDIO_DEFAULT_DATABASE_URL` 时，在该连接串指定的数据库执行 `deploy/user-supabase.sql`，再将连接串保存到服务端 Secrets。这个数据库保存选择「默认」的发布配置、上游订阅与编译产物。新发布直接写入该库，已有的默认发布在点击「更新发布」时迁移，原拉取链接继续可用。
+部署者设置 `SUBGRAFT_DEFAULT_DATABASE_URL` 时，在该连接串指定的数据库执行 `deploy/user-supabase.sql`，再将连接串保存到服务端 Secrets。这个数据库保存选择「默认」的发布配置、上游订阅与编译产物。新发布直接写入该库，已有的默认发布在点击「更新配置」时迁移，原拉取链接继续可用。
 
-自带 PostgreSQL 支持 Supabase、Neon 和部署者通过 `STUDIO_POSTGRES_STORAGE_HOSTS` 加入的主机。连接需能从工坊访问并通过 TLS 证书校验，端口为 5432 或 6543。常见的 `sslmode=require` 可以保留，工坊始终校验证书和主机名。连接串的其他查询参数不适用。按 `deploy/user-supabase.sql` 在 URL 指定的数据库建表并用专用角色连接。
+自带 PostgreSQL 支持 Supabase、Neon 和部署者通过 `SUBGRAFT_POSTGRES_STORAGE_HOSTS` 加入的主机。连接需能从发布后端访问并通过 TLS 证书校验，端口为 5432 或 6543。常见的 `sslmode=require` 可以保留，后端始终校验证书和主机名。连接串的其他查询参数不适用。按 `deploy/user-supabase.sql` 在 URL 指定的数据库建表并用专用角色连接。
+
+添加或编辑后端时，「测试连接」和「保存并使用」会验证所选发布存储。独立数据库和对象存储使用临时对象检查写入、读回和删除权限。
 
 发送存储凭据应使用 HTTPS。加密使用 AES-256-GCM，部署密钥用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` 生成。密钥应存入部署平台的 Secrets，并在重部署时保留。普通项目备份会剔除上游地址、节点和凭据。
 
 ## Vercel + Supabase
 
-1. 创建 Supabase 项目。将专用服务端数据库连接地址配置为 `STUDIO_DATABASE_URL`，可使用兼容 IPv4 的 Supabase 会话连接池。设置 `STUDIO_DB_DRIVER=postgres`。主库迁移位于 `src/server/storage/schema.sql`，服务启动时执行建表，并在 Postgres 上为工坊表启用 RLS。连接角色需要建表与增删改查权限。
-2. 使用仓库的 `vercel.json` 部署 Vite 页面和 Node.js Function。设置 `STUDIO_PUBLIC_URL`、`STUDIO_STORAGE_KEY`、`TURNSTILE_SITE_KEY`、`TURNSTILE_SECRET_KEY` 和 `CRON_SECRET`。公开域名须在 Turnstile 允许来源中。每日清理任务使用平台提供的 Bearer 认证。
-3. 在公开域名部署 `deploy/pull-worker.mjs`。设置 `STUDIO_VERCEL_ORIGIN` 为 Vercel 原始站点地址，将同一份随机 `STUDIO_PULL_PROXY_SECRET` 配到 Worker 和 Vercel。Worker 将拉取请求转发到固定的 `/api/pull` 路径。禁用边缘入口原始请求 URL 的访问日志和请求头采集。Vercel 的函数及其日志转发也应排除请求头和请求体采集。部署后以测试链接检查入口及函数访问日志。
-4. 按配额调整 `.env.example` 中的限制。公共模式默认每个浏览器最多 5 份发布，全站最多 500 份。未成功拉取的发布默认保留 7 天，成功拉取后的闲置期限默认 30 天。客户端成功收到产物才更新使用时间。自带存储默认开放，可设 `STUDIO_ALLOW_USER_STORAGE=0` 关闭。
-5. 若把前端与工坊后端放在不同域名，在后端的 `STUDIO_ALLOWED_ORIGINS` 填入前端 HTTPS Origin，用逗号分隔。前端在「设置 → 工坊后端」配置服务地址及默认存储。
+1. 创建 Supabase 项目。将专用服务端数据库连接地址配置为 `SUBGRAFT_DATABASE_URL`，可使用兼容 IPv4 的 Supabase 会话连接池。设置 `SUBGRAFT_DB_DRIVER=postgres`。主库迁移位于 `src/server/storage/schema.sql`，服务启动时执行建表，并在 Postgres 上为发布相关表启用行级安全策略。连接角色需要建表与增删改查权限。
+2. 使用仓库的 `vercel.json` 部署 Vite 页面和 Node.js Function。设置 `SUBGRAFT_PUBLIC_URL`、`SUBGRAFT_STORAGE_KEY` 和 `CRON_SECRET`。每日清理任务使用平台提供的 Bearer 认证。
+3. `/s/<token>` 由同一个 Vercel Function 处理。旧部署可将原公开域名直接接到 Vercel 并移除旧 Worker 路由。保留 PostgreSQL 主库、加密密钥和公开域名即可沿用原拉取链接。拉取路径包含读令牌，配置日志转发时应排除该路径及认证头。
+4. 按 `.env.example` 调整配额。公共模式默认每个浏览器最多 6 份发布，全站最多 500 份。未成功拉取的发布默认保留 7 天，成功拉取后的闲置期限默认 30 天。自带存储可设 `SUBGRAFT_ALLOW_USER_STORAGE=0` 关闭。
+5. 前端与发布后端分开部署时，在 `SUBGRAFT_ALLOWED_ORIGINS` 填入前端 HTTPS 源地址，用逗号分隔。在「设置 → 发布后端」管理服务地址及默认存储。
+
+## Cloudflare Workers + D1
+
+`workers.js` 处理 `/api/*`、`/s/*` 及定时清理，`wrangler.toml` 将 `dist/` 作为静态页面一起部署。D1 仅在此部署方式中用作发布主库。Node、Docker 和 Vercel 继续使用原有数据库配置。
+
+1. 安装项目依赖，运行 `pnpm dlx wrangler d1 create subgraft`，将返回的 `database_id` 填入 `wrangler.toml`，绑定名保留 `DB`。
+2. 连续执行以下命令初始化数据库。用 `--local` 替换 `--remote` 可初始化本地数据库。
+
+   ```sh
+   pnpm dlx wrangler d1 execute DB --remote --file src/server/storage/schema.sql
+   pnpm dlx wrangler d1 execute DB --remote --file deploy/d1-objects.sql
+   ```
+
+   已有 D1 部署升级时，重新执行第一条命令创建订阅快照表。
+
+3. 在 `wrangler.toml` 的 `[vars]` 中设置 `SUBGRAFT_PUBLIC_URL` 为实际 HTTPS 域名。使用 `pnpm dlx wrangler secret put SUBGRAFT_STORAGE_KEY` 保存存储密钥。仅通过 Cron 清理时可留空 `CRON_SECRET`。本地开发用 `.dev.vars`，并以本地地址访问 `/api/*`。
+4. 执行 `pnpm build` 和 `pnpm dlx wrangler deploy`。本地使用 `pnpm dlx wrangler dev`。Wrangler 会在打包前校验并生成内嵌的 Sub-Store 模块。
 
 ## Docker
 
 ```sh
-docker build -t subscription-studio .
-docker volume create subscription-studio
-docker run --rm -p 127.0.0.1:3210:3210 -v subscription-studio:/data --name subscription-studio subscription-studio
+docker build -t subgraft .
+docker volume create subgraft
+docker run --rm -p 127.0.0.1:3210:3210 -v subgraft:/data --name subgraft subgraft
 ```
 
-如需覆盖配置，可为 `docker run` 加 `--env-file .env`。继续将 `STUDIO_SQLITE_PATH` 设置在挂载目录，或者切到 PostgreSQL。公开访问时在反向代理启用 HTTPS，并关闭拉取路径和认证头的访问日志。
+升级现有部署时，在 `-v` 中继续使用原来的数据卷名。通过 `docker build --build-arg` 传入内置后端的两个 `VITE_SUBGRAFT_BACKEND_*` 变量，运行时后端配置可通过 `docker run --env-file .env` 传入。继续将 `SUBGRAFT_SQLITE_PATH` 设置在挂载目录，或者切到 PostgreSQL。公开访问时在反向代理启用 HTTPS，并关闭拉取路径和认证头的访问日志。
 
 ## 节点解析
 
-工坊使用固定版本的 Sub-Store 官方独立模块，Xray 节点复用工坊的出站适配。同名节点在合并时追加来源名，同一来源重名时追加序号。许可、源码与校验值见 `src/server/vendor/NOTICE.md`。
+SubGraft 使用固定版本的 Sub-Store 官方独立模块，并为 Xray 节点转换出站配置。同名节点在合并时追加来源名，同一来源重名时追加序号。许可、源码与校验值见 `src/server/vendor/NOTICE.md`。

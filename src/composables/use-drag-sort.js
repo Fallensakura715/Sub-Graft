@@ -42,6 +42,7 @@ function createFloatingCopy(card, rect) {
   clone.removeAttribute("data-sort-index");
   clone.removeAttribute("data-sort-add");
   clone.removeAttribute("data-drag-grid");
+  clone.removeAttribute("data-drag-grid-motion");
   clone.removeAttribute("data-drag-single");
   clone.setAttribute("aria-hidden", "true");
   clone.inert = true;
@@ -168,7 +169,8 @@ export function useDragSort(onCommit) {
     return top;
   }
 
-  function previewGridOrder({ peers, card, fromPos, targetPos }) {
+  function previewGridOrder(activeDrag, restore = false) {
+    const { peers, card, fromPos, targetPos, gridOrders, fullGridTranslation } = activeDrag;
     const siblings = peers.filter((peer) => peer !== card);
     const animate = !prefersReducedMotion();
     const before = animate ? siblings.map((peer) => peer.getBoundingClientRect()) : [];
@@ -178,10 +180,12 @@ export function useDragSort(onCommit) {
 
     // Let the browser lay out the real widths and heights before measuring the move.
     const ordered = [...peers];
-    ordered.splice(fromPos, 1);
-    ordered.splice(targetPos, 0, card);
+    if (!restore) {
+      ordered.splice(fromPos, 1);
+      ordered.splice(targetPos, 0, card);
+    }
     ordered.forEach((peer, position) => {
-      peer.style.order = position;
+      peer.style.order = restore ? gridOrders[position] : position;
     });
     if (!animate) return;
 
@@ -195,11 +199,12 @@ export function useDragSort(onCommit) {
         resized: previous.width !== next.width || previous.height !== next.height,
       };
     });
-    // Parallel moves of unchanged boxes can glide the full distance. When a
-    // row wraps, clip the shorter slide to each destination so paths never cross.
+    // Wrapping tag lists clip crossing or resizing moves. Subscription cards
+    // glide the full distance, including across rows.
     const parallel = moves.every(({ dx }) => Math.abs(dx) < 0.5) ||
       moves.every(({ dy }) => Math.abs(dy) < 0.5);
-    gridMotionClipped = interruptedWrap || !parallel || moves.some(({ resized }) => resized);
+    gridMotionClipped = !fullGridTranslation &&
+      (interruptedWrap || !parallel || moves.some(({ resized }) => resized));
     const limit = (value) => Math.max(-12, Math.min(12, value));
 
     for (const { peer, dx, dy } of moves) {
@@ -495,6 +500,7 @@ export function useDragSort(onCommit) {
       zone,
       card,
       isGrid: card.dataset.dragGrid === "true",
+      fullGridTranslation: card.dataset.dragGridMotion === "translate",
       allowSingle,
       pointerId: event.pointerId,
       originX: event.clientX,
@@ -613,7 +619,13 @@ export function useDragSort(onCommit) {
     const dropDy = activeDrag.currentDy;
 
     // A committed grid keeps gliding as Vue adopts the preview order.
-    if (activeDrag.isGrid && (!changed || !onCommit)) cancelGridAnimations();
+    if (activeDrag.isGrid && (!changed || !onCommit)) {
+      if (activeDrag.fullGridTranslation && !immediate) {
+        previewGridOrder(activeDrag, true);
+      } else {
+        cancelGridAnimations();
+      }
+    }
 
     // Keep the source hidden briefly while the lifted copy settles.
     const shouldAnimate =

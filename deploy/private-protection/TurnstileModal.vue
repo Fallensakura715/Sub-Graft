@@ -23,6 +23,7 @@ onMounted(async () => {
     widget = window.turnstile.render(node.value, {
       sitekey: props.siteKey,
       callback: props.complete,
+      "expired-callback": () => { if (props.inline) props.complete(""); },
       "error-callback": () => { error.value = "人机验证失败，请关闭后重试"; },
     });
   } catch (err) {

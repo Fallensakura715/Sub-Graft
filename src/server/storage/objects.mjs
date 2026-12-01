@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
@@ -19,13 +19,16 @@ export async function openVault({ key, sqlitePath, driver, publicMode }) {
       material = await readFile(filename);
     }
   }
-  if (material?.length !== 32) throw Error('STUDIO_STORAGE_KEY 必须为 Base64 编码的 32 字节密钥');
+  if (material?.length !== 32) throw Error('SUBGRAFT_STORAGE_KEY 必须为 Base64 编码的 32 字节密钥');
   return {
+    sourceKey(url) {
+      return createHmac('sha256', material).update('subgraft-source\0').update(url).digest('hex');
+    },
     seal(value, context) {
       const nonce = randomBytes(12);
       const cipher = createCipheriv('aes-256-gcm', material, nonce);
       cipher.setAAD(Buffer.from(context));
-      const encrypted = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
+      const encrypted = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(value))), cipher.final()]);
       return Buffer.concat([nonce, cipher.getAuthTag(), encrypted]).toString('base64');
     },
     read(blob, context) {
@@ -111,7 +114,9 @@ export function createObjectStorage(options) {
         ssl: { rejectUnauthorized: true, servername: binding.host },
         socket: async () => {
           const signal = AbortSignal.timeout(5000);
-          const pinned = await publicAddress(binding.host, false, signal);
+          const pinned = await (options.resolvePublicAddress
+            ? options.resolvePublicAddress(binding.host, signal)
+            : publicAddress(binding.host, false, signal));
           const socket = createConnection({ host: pinned.address, port: binding.port });
           try {
             await once(socket, 'connect', { signal });
@@ -145,7 +150,7 @@ export function createObjectStorage(options) {
       host: endpoint.host, path: objectPath, service: 's3', region: binding.region,
       method, body, headers: body === undefined ? {} : { 'Content-Type': 'application/octet-stream' },
     }, binding);
-    const result = await upstreamRequest(new URL(objectPath, endpoint), {
+    const result = await (options.request || upstreamRequest)(new URL(objectPath, endpoint), {
       method, body, headers: signed.headers, maxBytes: options.maxArtifactBytes * 3,
       redirectLimit: 0, policy: options.policy,
     });

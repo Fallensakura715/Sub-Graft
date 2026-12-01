@@ -68,8 +68,12 @@ test("sing-box presents both composed DNS rule and route rule forms", () => {
 test("Xray client presets, visual fields, routing rules, balancers and secrets compile cleanly", () => {
   const project = newProject();
   delete project.clients.xray;
+  Object.assign(project.clients.mihomo, { templateId: "routing", templateName: "分流" });
+  project.clients.singbox.templateName = "简洁默认";
   const migrated = validateProject(project);
   assert.equal(migrated.clients.xray.templateId, "simple");
+  assert.equal(migrated.clients.mihomo.templateName, "完整分流+去广告");
+  assert.equal(migrated.clients.singbox.templateName, "默认分流");
   assert.deepEqual(migrated.uiOrder.xray.inboundEntries, ["socks", "http", "tun", "dns"]);
   assert.ok(ruleTypesFor("xray").some(([t]) => t === "geosite"));
 

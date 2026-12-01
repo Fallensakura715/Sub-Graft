@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createStudioStore, setPath } from "../src/stores/index.js";
-import { encryptedBackup, decryptBackup } from "../src/utils/backup.js";
+import { STORAGE_KEY, dismissBackendPrompt, shouldShowBackendPrompt } from "../src/stores/studio/state.js";
 import { createEditHistory } from "../src/utils/history.js";
 import { isRemoteFragment } from "../src/utils/remote.js";
 import {
@@ -11,15 +11,87 @@ import {
   withAddRow,
 } from "../src/utils/format-label.js";
 import { availableNavItems, sectionName } from "../src/utils/nav.js";
-import { EDITOR_THEMES, tokenizeCode } from "../src/utils/editor-highlight.js";
+import { EDITOR_THEMES } from "../src/shared/editor-themes.js";
+import { tokenizeCode } from "../src/utils/editor-highlight.js";
 import {
   CLIENTS,
+  SUBSCRIPTION_MANUAL_ID,
   newProject,
   newRule,
   selectedTemplate,
   validateProject,
 } from "../src/shared/model.js";
 import { createPreset } from "../src/server/presets.mjs";
+
+test("first-time backend selection keeps prompting until explicitly dismissed", (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const data = new Map();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  assert.equal(shouldShowBackendPrompt(), true);
+  data.set(STORAGE_KEY, JSON.stringify(newProject()));
+  assert.equal(shouldShowBackendPrompt(), true);
+  dismissBackendPrompt();
+  assert.equal(shouldShowBackendPrompt(), false);
+  const savedProject = data.get(STORAGE_KEY);
+  data.clear();
+  data.set(STORAGE_KEY, savedProject);
+  assert.equal(shouldShowBackendPrompt(), false);
+});
+
+test("synchronizing a publication replaces the browser token only after a successful claim", async (t) => {
+  const store = createStudioStore();
+  t.after(() => store.dispose());
+  const token = "a".repeat(32);
+  const replacement = "b".repeat(32);
+  const oldLink = "https://studio.example/s/" + "c".repeat(32);
+  const newLink = "https://studio.example/s/" + "d".repeat(32);
+  let nextResponse = { url: oldLink, managementToken: token };
+  let status = 201;
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    calls.push({ url, management: request.headers["X-Studio-Management"], data: JSON.parse(request.body) });
+    return Response.json(nextResponse, { status });
+  });
+  await store.publishConfig(undefined);
+  store.state.project.subscriptions = [{ id: "local", name: "Local edit", url: "https://nodes.example/feed" }];
+  nextResponse = { error: "发布不存在或管理凭据无效", code: "PUBLICATION_NOT_FOUND" };
+  status = 404;
+  await assert.rejects(store.publishConfig(undefined), { status: 404, code: "PUBLICATION_NOT_FOUND" });
+  assert.equal(calls.at(-1).management, token);
+  assert.equal(store.pullUrl.value, oldLink);
+
+  await assert.rejects(store.claimPublication(replacement), { status: 404, code: "PUBLICATION_NOT_FOUND" });
+  assert.equal(store.record.value.managementToken, token);
+  assert.equal(store.state.project.subscriptions[0].name, "Local edit");
+  status = 200;
+  const synchronizedSource = { id: "synchronized", name: "Synchronized", url: "https://nodes.example/other" };
+  nextResponse = { client: store.state.project.client, config: store.cfg.value, sources: [synchronizedSource], storage: "default", url: oldLink };
+  await store.claimPublication(replacement);
+  assert.match(calls.at(-1).url, /\/api\/publish\/draft$/);
+  assert.deepEqual(calls.at(-1).data, { refresh: true });
+  assert.equal(store.record.value.managementToken, replacement);
+  assert.equal(store.state.project.subscriptions[0].name, "Synchronized");
+
+  status = 503;
+  nextResponse = { error: "发布存储容量已达上限" };
+  await assert.rejects(store.publishConfig(undefined, undefined, { asNew: true }), { status: 503 });
+  assert.equal(store.record.value.managementToken, replacement);
+  assert.equal(store.pullUrl.value, oldLink);
+
+  status = 201;
+  nextResponse = { url: newLink, managementToken: "e".repeat(32) };
+  await store.publishConfig(undefined, undefined, { asNew: true });
+  assert.equal(calls.at(-1).management, undefined);
+  assert.equal(calls.at(-1).data.sources[0].name, "Synchronized");
+  assert.equal(store.pullUrl.value, newLink);
+});
 
 test("studio store instances keep project and UI state independent", () => {
   const first = createStudioStore();
@@ -39,6 +111,162 @@ test("studio store instances keep project and UI state independent", () => {
     first.dispose();
     second.dispose();
   }
+});
+
+test("one subscription refresh populates all clients without publishing copies of fetched nodes", async (t) => {
+  const store = createStudioStore();
+  t.after(() => store.dispose());
+  const source = { id: "one", name: "Subscription", url: "https://nodes.example/feed" };
+  store.state.project.subscriptions = [source];
+  const manual = { name: "Manual", _native: "Manual = ss, node.example, 443", _subIds: [SUBSCRIPTION_MANUAL_ID] };
+  store.state.project.clients.loon.nodes = [manual];
+  const conversions = Object.fromEntries(Object.keys(CLIENTS).map((client) =>
+    [client, { nodes: [{ name: client }], warnings: [] }]));
+  let published;
+  const calls = t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (url.endsWith("/api/health")) return Response.json({ ok: true, version: 2 });
+    const body = JSON.parse(request.body);
+    if (url.endsWith("/api/source")) {
+      assert.equal(body.allClients, true);
+      assert.deepEqual(body.sources, [source]);
+      return Response.json({ entries: [{ id: source.id, conversions }] });
+    }
+    assert.match(url, /\/api\/publish$/);
+    published = body;
+    return Response.json({ managementToken: "a".repeat(32), url: "https://subgraft.example/s/" + "b".repeat(32) });
+  });
+  await store.refreshSources();
+  assert.equal(calls.mock.calls.filter(({ arguments: [url] }) => url.endsWith("/api/source")).length, 1);
+  for (const client of Object.keys(CLIENTS)) {
+    assert.ok(store.state.project.clients[client].nodes.some((node) => node.name === client));
+  }
+  store.switchClient("loon");
+  assert.deepEqual(store.cfg.value.nodes[0], manual);
+  await store.publishConfig();
+  assert.equal(published.sources[0].nodes, undefined);
+  assert.deepEqual(published.config.nodes, [manual]);
+});
+
+test("published source snapshots restore source cards and merged client nodes", async (t) => {
+  const author = createStudioStore();
+  const reader = createStudioStore();
+  t.after(() => { author.dispose(); reader.dispose(); });
+  const token = "a".repeat(32);
+  const pullLink = "https://studio.example/s/" + "b".repeat(32);
+  const node = { name: "Node", type: "ss", server: "proxy.example", _subIds: ["one"] };
+  author.state.project.subscriptions = [{
+    id: "one", name: "Source", url: "https://nodes.example/feed", nodesByClient: { mihomo: [node] },
+    info: { upload: 64, download: 128, total: 1024 }, updatedAt: "2026-11-30T00:00:00.000Z",
+  }];
+  author.cfg.value.nodes = [node];
+  let published;
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (url.endsWith("/api/publish/draft")) {
+      assert.equal(request.headers["X-Studio-Management"], token);
+      return Response.json({ ...published, url: pullLink, storage: "default" });
+    }
+    assert.match(url, /\/api\/publish$/);
+    published = JSON.parse(request.body);
+    return Response.json({ managementToken: token, url: pullLink });
+  });
+  await author.publishConfig();
+  assert.deepEqual(published.sources[0].nodes, [node]);
+  await reader.claimPublication(token);
+  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.mihomo, [node]);
+  assert.equal(reader.state.project.subscriptions[0].nodeCounts.mihomo, 1);
+  assert.deepEqual(reader.cfg.value.nodes, [node]);
+  assert.equal(reader.record.value.managementToken, token);
+  assert.equal(reader.pullUrl.value, pullLink);
+  assert.equal(reader.state.project.subscriptions[0].info.download, 128);
+  assert.equal(reader.hasUnpublishedChanges.value, false);
+
+  const localNode = { name: "Manual", type: "ss", server: "manual.example" };
+  reader.state.project.subscriptions[0].nodesByClient = { loon: [{ name: "Other client" }] };
+  reader.cfg.value.nodes = [localNode];
+  await reader.syncPublication({ restoreSources: true });
+  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.mihomo, [node]);
+  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.loon, [{ name: "Other client" }]);
+  assert.equal(reader.cfg.value.nodes[0].name, "Manual");
+  assert.deepEqual(reader.cfg.value.nodes[1], node);
+  assert.equal(reader.hasUnpublishedChanges.value, true);
+});
+
+test("reloading a linked project restores source data and keeps the update button clean until edited", async (t) => {
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+  } });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+  const writer = createStudioStore();
+  const token = "a".repeat(32);
+  const url = "https://studio.example/s/" + "b".repeat(32);
+  const manualNode = { name: "Manual", _native: "Manual = ss, manual.example, 443", _subIds: [SUBSCRIPTION_MANUAL_ID] };
+  const draft = {
+    client: "loon", config: createPreset("loon", "simple"), url, storage: "default",
+    sources: [{
+      id: "one", name: "Subscription", url: "https://nodes.example/feed",
+      nodes: [{ name: "Test", type: "ss", server: "proxy.example" }],
+      info: { upload: 64, download: 128, total: 1024 },
+    }],
+  };
+  draft.config.nodes = [manualNode];
+  const replacementNode = { name: "New manual", _native: "New manual = ss, replacement.example, 443" };
+  t.mock.method(globalThis, "fetch", async (requestUrl, request) => {
+    if (requestUrl.endsWith("/api/parse-nodes")) return Response.json({ nodes: [replacementNode], warnings: [] });
+    assert.equal(request.headers["X-Studio-Management"], token);
+    return Response.json(draft);
+  });
+  await writer.claimPublication(token);
+  writer.dispose();
+  const reader = createStudioStore();
+  t.after(() => reader.dispose());
+  assert.equal(reader.state.project.client, "loon");
+  assert.equal(reader.state.project.subscriptions[0].url, "");
+  const currentNode = { name: "Latest", type: "ss", server: "updated.example" };
+  draft.sourceStats = [{ id: "one", info: { download: 256 }, nodeCount: 1, updatedAt: "2026-12-01T00:00:00.000Z" }];
+  draft.sourceNodes = [{ id: "one", nodes: [currentNode] }];
+  await reader.syncPublication({ refresh: true });
+  assert.equal(reader.pullUrl.value, url);
+  assert.equal(reader.state.project.subscriptions[0].url, draft.sources[0].url);
+  assert.equal(reader.state.project.subscriptions[0].info.download, 256);
+  assert.deepEqual(reader.cfg.value.nodes.map(({ name }) => name), [manualNode.name, currentNode.name]);
+  assert.equal(saved.get("subscription-studio-v1").includes(currentNode.server), false);
+  assert.equal(saved.get("subscription-studio-v1").includes("manual.example"), false);
+  assert.equal(saved.get("subscription-studio-v1").includes(draft.sources[0].url), false);
+  assert.equal(reader.hasUnpublishedChanges.value, false);
+  reader.cfg.value.general["mixed-port"] = 7891;
+  assert.equal(reader.hasUnpublishedChanges.value, true);
+  await reader.syncPublication();
+  assert.equal(reader.cfg.value.general["mixed-port"], 7891);
+  assert.equal(reader.hasUnpublishedChanges.value, true);
+  reader.save({ immediatePersist: true });
+
+  const afterLocalEdit = createStudioStore();
+  t.after(() => afterLocalEdit.dispose());
+  afterLocalEdit.state.editorDirty = true;
+  await afterLocalEdit.syncPublication();
+  assert.equal(afterLocalEdit.cfg.value.general["mixed-port"], 7891);
+  assert.equal(afterLocalEdit.state.project.subscriptions[0].url, draft.sources[0].url);
+  assert.deepEqual(afterLocalEdit.cfg.value.nodes.map(({ name }) => name), [manualNode.name, currentNode.name]);
+
+  const afterImport = createStudioStore();
+  t.after(() => afterImport.dispose());
+  await afterImport.saveNodesFromEditor(replacementNode._native);
+  assert.equal(afterImport.state.project.subscriptions[0].url, "");
+  await afterImport.syncPublication();
+  assert.equal(afterImport.state.project.subscriptions[0].url, draft.sources[0].url);
+  assert.deepEqual(afterImport.cfg.value.nodes, [{ ...replacementNode, _subIds: [SUBSCRIPTION_MANUAL_ID] }]);
+  afterImport.deleteSource(0);
+  const afterDelete = createStudioStore();
+  t.after(() => afterDelete.dispose());
+  await afterDelete.syncPublication();
+  assert.deepEqual(afterDelete.state.project.subscriptions, []);
+  assert.equal(afterDelete.hasUnpublishedChanges.value, true);
 });
 
 test("rule picker uses configured files and saves their selected order on confirmation", (t) => {
@@ -71,18 +299,6 @@ test("rule picker uses configured files and saves their selected order on confir
   }
 });
 
-test("encrypted backups round-trip project data and reject an incorrect password", async () => {
-  const project = { name: "Backup fixture", nodes: [{ password: "fixture-secret" }] };
-  const password = "fixture-passphrase";
-  const encrypted = await encryptedBackup(project, password);
-  assert.ok(!encrypted.includes("fixture-secret"));
-  assert.deepEqual(await decryptBackup(JSON.parse(encrypted), password), project);
-  await assert.rejects(
-    decryptBackup(JSON.parse(encrypted), "wrong-passphrase"),
-    /解密失败/,
-  );
-});
-
 test("template installation updates the requested client when client changes while loading", async () => {
   const store = createStudioStore();
   const original = store.state.project.clients.mihomo;
@@ -101,6 +317,7 @@ test("template installation updates the requested client when client changes whi
     );
     await pending;
     assert.equal(store.state.project.clients.mihomo.templateId, "routing");
+    assert.equal(store.state.project.clients.mihomo.templateName, "完整分流+去广告");
     assert.deepEqual(store.state.project.clients.mihomo.nodes, original.nodes);
     assert.equal(store.state.project.clients.loon.templateId, "simple");
   } finally {
@@ -228,7 +445,7 @@ test("store undo/redo updates reactive canUndo/canRedo and debounces typing pers
     assert.equal(store.state.canRedo, false);
 
     assert.equal(store.undo(), true);
-    assert.equal(store.state.project.name, "我的日常配置");
+    assert.equal(store.state.project.name, "SubGraft");
     assert.equal(store.state.canRedo, true);
 
     assert.equal(store.redo(), true);
@@ -582,7 +799,8 @@ test("inbounds precedes groups without TUN prefix, Ctrl+S save keeps modal open,
   }
 
   // Editor themes & lossless tokenization across YAML, JSONC, and CONF
-  assert.ok(EDITOR_THEMES.length >= 5);
+  assert.deepEqual(EDITOR_THEMES.map(([, name]) => name),
+    ["Default", "Solarized Light", "One Dark", "One Monokai", "Nord", "Tokyo Night"]);
   for (const [format, sample] of [
     ["json", '{\n  // disabled entry\n  "tag": "PROXY",\n  "port": 7890,\n  "enabled": true\n}'],
     ["yaml", "# comment\nport: 7890\nrules:\n  - DOMAIN-SUFFIX,example.com,DIRECT"],

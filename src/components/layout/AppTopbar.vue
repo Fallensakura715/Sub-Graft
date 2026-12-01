@@ -109,7 +109,7 @@ function openGithubPlaceholder() {
           type="button"
           :aria-pressed="store.state.appView === id"
           :class="[
-            'studio-desktop-control relative inline-flex items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-sm whitespace-nowrap transition-colors duration-150 ease-studio max-md:min-h-10 max-md:flex-col max-md:gap-0.5 max-md:px-1 max-md:py-1 max-md:text-[11px] max-md:leading-none',
+            'studio-desktop-control relative inline-flex items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-center text-sm whitespace-nowrap transition-colors duration-150 ease-studio max-md:min-h-10 max-md:flex-col max-md:gap-0.5 max-md:px-1 max-md:py-1 max-md:text-[11px] max-md:leading-none',
             store.state.appView === id
               ? 'font-semibold text-accent dark:text-[#b4d2ff]'
               : 'font-medium text-ink/70 hover:text-ink-strong dark:text-[#98b4dc] dark:hover:text-white',

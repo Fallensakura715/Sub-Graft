@@ -1,4 +1,4 @@
-import { CLIENTS } from "./clients.js";
+import { BUILTIN_TEMPLATE_NAMES, CLIENTS } from "./clients.js";
 import {
   defaultClient,
   migrateLegacySingboxInbounds,
@@ -10,10 +10,11 @@ import {
   uid,
 } from "./defaults.js";
 import { prepareMitmEntries } from "./entries.js";
+import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "../editor-themes.js";
 
 export function validateProject(p) {
   if (!p || p.schemaVersion !== 1 || !CLIENTS[p.client] || !p.clients)
-    throw Error("不是有效的订阅工坊项目");
+    throw Error("不是有效的 SubGraft 项目");
   const clean = newProject();
   clean.name = String(p.name || clean.name).slice(0, 120);
   clean.client = p.client;
@@ -31,30 +32,27 @@ export function validateProject(p) {
   if (typeof p.publicationScope === "string" && /^[\w-]{1,100}$/.test(p.publicationScope)) clean.publicationScope = p.publicationScope;
   if (p.preferences) {
     const builtin = newBuiltinBackend();
-    const customBackends = Array.isArray(p.preferences.backends)
-      ? p.preferences.backends
-          .filter(
-            (b) =>
-              b &&
-              typeof b.name === "string" &&
-              typeof b.url === "string" &&
-              b.storage && /^https?:\/\//.test(b.url),
-          )
-          .map((b) => ({
-            id: b.id && b.id !== builtin.id ? String(b.id) : uid(),
-            name: b.name.slice(0, 80),
-            url: b.url,
-            storage: ["s3", "postgres"].includes(b.storage) ? b.storage : b.storage === "user" ? "s3" : "default",
-          }))
-      : [];
+    const savedBackends = Array.isArray(p.preferences.backends) ? p.preferences.backends : [];
+    const builtinStorage = savedBackends.find((b) => b?.id === builtin.id && b.url === builtin.url)?.storage;
+    if (["s3", "postgres"].includes(builtinStorage)) builtin.storage = builtinStorage;
+    const customBackends = savedBackends
+      .filter(
+        (b) =>
+          b &&
+          typeof b.name === "string" &&
+          typeof b.url === "string" &&
+          b.storage && /^https?:\/\//.test(b.url),
+      )
+      .map((b) => ({
+        id: b.id && b.id !== builtin.id ? String(b.id) : uid(),
+        name: b.name.slice(0, 80),
+        url: b.url,
+        storage: ["s3", "postgres"].includes(b.storage) ? b.storage : b.storage === "user" ? "s3" : "default",
+      }));
     const backends = [builtin, ...customBackends];
-    const editorThemes = [
-      "auto",
-      "github-light",
-      "one-dark",
-      "nord",
-      "tokyo-night",
-    ];
+    const editorTheme = p.preferences.editorTheme === "github-light"
+      ? DEFAULT_EDITOR_THEME
+      : p.preferences.editorTheme;
     clean.preferences = {
       defaultClient: CLIENTS[p.preferences.defaultClient]
         ? p.preferences.defaultClient
@@ -67,13 +65,17 @@ export function validateProject(p) {
       theme: ["system", "light", "dark"].includes(p.preferences.theme)
         ? p.preferences.theme
         : "system",
-      ...(editorThemes.includes(p.preferences.editorTheme)
-        ? { editorTheme: p.preferences.editorTheme }
+      ...(EDITOR_THEMES.some(([id]) => id === editorTheme)
+        ? { editorTheme }
         : {}),
       backends,
     };
   }
-  if (clean.preferences?.backends.some((backend) => backend.url === p.backend)) clean.backend = p.backend;
+  if (clean.preferences) {
+    clean.backend = clean.preferences.backends.some((backend) => backend.url === p.backend)
+      ? p.backend
+      : clean.preferences.defaultBackend;
+  }
   const ensureIds = (list) =>
     Array.isArray(list)
       ? list.map((item) =>
@@ -90,7 +92,8 @@ export function validateProject(p) {
       let name = base;
       for (let suffix = 2; usedSubscriptions.has(name.toLowerCase()); suffix++) name = base + " " + suffix;
       usedSubscriptions.add(name.toLowerCase());
-      return { ...source, name };
+      const { remote, ...fields } = source;
+      return { ...fields, name };
     });
   clean.customTemplates = ensureIds(p.customTemplates);
   for (const id of Object.keys(CLIENTS)) {
@@ -103,6 +106,9 @@ export function validateProject(p) {
     if (id === "xray" && saved === undefined) continue;
     if (!saved || !Array.isArray(saved.rules) || !Array.isArray(saved.groups))
       throw Error("缺少客户端配置：" + id);
+    if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, saved.templateId)) {
+      saved.templateName = BUILTIN_TEMPLATE_NAMES[saved.templateId];
+    }
     const defaults = defaultClient(id);
     const mergedDns = defaults.dns
       ? { ...defaults.dns, ...(saved.dns || {}) }
@@ -194,8 +200,8 @@ export function validateProject(p) {
             ? saved.nativeExtensionEntries[key].map((item) => ({
                 id: String(item.id || uid()),
                 name: String(item.name ?? ""),
-                ...(item.remote === true ? { remote: true } : {}),
                 values: String(item.values || ""),
+                ...(item.remote === true ? { remote: true } : {}),
               }))
             : [],
         ]),

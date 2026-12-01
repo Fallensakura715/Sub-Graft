@@ -24,9 +24,11 @@ export async function openDatabase({ driver, databaseUrl, sqlitePath }) {
         await transaction.unsafe('SELECT pg_advisory_xact_lock(718782341)');
         for (const statement of ddl.split(';').filter((part) => part.trim())) await transaction.unsafe(statement);
         await transaction.unsafe('ALTER TABLE studio_publication ENABLE ROW LEVEL SECURITY');
-        await transaction.unsafe('ALTER TABLE studio_quota ENABLE ROW LEVEL SECURITY');
         await transaction.unsafe('ALTER TABLE studio_cleanup ENABLE ROW LEVEL SECURITY');
         await transaction.unsafe('ALTER TABLE studio_lock ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE subgraft_source_snapshot ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE subgraft_source_snapshot_part ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE subgraft_publication_source ENABLE ROW LEVEL SECURITY');
       });
     } catch (error) {
       await sql.end({ timeout: 1 });
@@ -45,7 +47,7 @@ export async function openDatabase({ driver, databaseUrl, sqlitePath }) {
   if (sqlitePath !== ':memory:') await mkdir(path.dirname(sqlitePath), { recursive: true });
   const { DatabaseSync } = await import('node:sqlite');
   const sqlite = new DatabaseSync(sqlitePath);
-  sqlite.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+  sqlite.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
   sqlite.exec(ddl);
   const tx = { all: (sql, ...params) => sqlite.prepare(sql).all(...params) };
   let queue = Promise.resolve();

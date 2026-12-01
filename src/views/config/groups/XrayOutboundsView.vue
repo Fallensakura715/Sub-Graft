@@ -231,14 +231,14 @@ function deleteXrayNode(index) {
             </UiEntryList>
             <Transition name="studio-fade" mode="out-in">
               <p v-if="nodes.length" key="hint" class="mt-2.5 text-xs text-muted">
-                首个代理出站将作为 Xray 默认出站（PROXY）。可在「订阅转换」刷新订阅或点击右上角导入原生 JSON 出站。
+                首个代理出站将作为 Xray 默认出站（PROXY）。可在「订阅发布」刷新订阅，或点击右上角导入原生 JSON 出站。
               </p>
               <div
                 v-else
                 key="empty"
                 class="studio-subcard rounded-lg border-dashed py-8 text-center text-xs text-muted"
               >
-                尚无代理出站节点。可在「订阅转换」添加订阅自动转换，或点击右上角「导入出站」粘贴原生 Xray JSON。
+                尚无代理出站节点。可在「订阅发布」添加订阅自动转换，或点击右上角「导入出站」粘贴原生 Xray JSON。
               </div>
             </Transition>
           </div>

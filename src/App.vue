@@ -1,6 +1,7 @@
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { provideStudio } from "@/stores";
+import { shouldShowBackendPrompt } from "@/stores/studio/state.js";
 import { useDragSort } from "@/composables/use-drag-sort.js";
 import { useScrollReveal } from "@/composables/use-scroll-reveal.js";
 import AppTopbar from "@/components/layout/AppTopbar.vue";
@@ -84,7 +85,7 @@ function resetMainScroll() {
 }
 
 watch(
-  () => store.state.tabVersion,
+  () => [store.state.appView, configRouteKey.value, store.state.tabVersion],
   () => {
     resetMainScroll();
   },
@@ -106,6 +107,16 @@ const confirmBeforeUnload = (event) => {
 
 onMounted(() => {
   store.applyTheme();
+  if (shouldShowBackendPrompt()) store.openModal("backend-welcome", "选择后端");
+  watch(
+    () => [store.state.project.publicationScope, store.state.project.backend, store.state.project.client],
+    () => {
+      void store.syncPublication({ refresh: true }).catch((err) => {
+        if (err.code !== "PUBLICATION_NOT_FOUND") store.toast(err.message);
+      });
+    },
+    { immediate: true },
+  );
   if (
     store.state.appView === "config" &&
     store.state.page === "preview" &&
@@ -141,9 +152,7 @@ onBeforeUnmount(() => {
       class="isolate flex min-h-0 w-full flex-col overflow-hidden rounded-[var(--radius-frame)] border border-frame-border bg-window shadow-frame md:h-[min(660px,calc(100dvh-132px))] max-md:h-full max-md:flex-1 max-md:rounded-none max-md:border-0 max-md:shadow-none"
     >
       <div class="flex h-0 min-h-0 flex-1 flex-col overflow-hidden bg-window md:flex-row">
-        <Transition name="studio-sidebar">
-          <AppSidebar v-if="store.state.appView === 'config'" />
-        </Transition>
+        <AppSidebar v-if="store.state.appView === 'config'" />
 
         <main
           ref="mainRef"
@@ -160,44 +169,31 @@ onBeforeUnmount(() => {
                   : 'overflow-y-auto px-6 pt-5 pb-14 max-md:px-3.5 max-md:pt-[calc(113px+env(safe-area-inset-top))] max-md:pb-[calc(86px+env(safe-area-inset-bottom))]',
           ]"
         >
-          <Transition
-            name="studio-page"
-            mode="out-in"
-            @after-leave="resetMainScroll"
+          <KeepAlive>
+            <SubscriptionsView
+              v-if="store.state.appView === 'convert'"
+              class="animate-studio-view flex min-h-0 flex-1 flex-col"
+            />
+          </KeepAlive>
+
+          <div
+            v-if="store.state.appView === 'settings'"
+            class="animate-studio-view"
           >
-            <KeepAlive include="SubscriptionsView">
-              <SubscriptionsView
-                v-if="store.state.appView === 'convert'"
-                key="convert"
-                class="flex min-h-0 flex-1 flex-col"
-              />
-              <div
-                v-else-if="store.state.appView === 'settings'"
-                key="settings"
-              >
-                <SettingsView />
-              </div>
-              <div
-                v-else-if="store.state.appView === 'config'"
-                key="config"
-                :class="isPreviewPage ? 'flex min-h-0 flex-1 flex-col' : ''"
-              >
-                <ValidationBanner />
-                <Transition
-                  name="studio-section"
-                  mode="out-in"
-                  @after-leave="resetMainScroll"
-                >
-                  <div
-                    :key="configRouteKey"
-                    :class="isPreviewPage ? 'flex min-h-0 flex-1 flex-col' : ''"
-                  >
-                    <component :is="activeConfigView" />
-                  </div>
-                </Transition>
-              </div>
-            </KeepAlive>
-          </Transition>
+            <SettingsView />
+          </div>
+
+          <div
+            v-else-if="store.state.appView === 'config'"
+            :key="configRouteKey"
+            :class="[
+              'animate-studio-view',
+              isPreviewPage ? 'flex min-h-0 flex-1 flex-col' : '',
+            ]"
+          >
+            <ValidationBanner />
+            <component :is="activeConfigView" />
+          </div>
         </main>
       </div>
     </div>
@@ -205,7 +201,7 @@ onBeforeUnmount(() => {
     <footer
       class="hidden flex-none pt-0.5 text-center text-xs leading-none tracking-wide text-muted select-none md:block"
     >
-      © 2026 Subscription Studio
+      © 2026 SubGraft
     </footer>
 
     <ModalHost />

@@ -3,21 +3,28 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import dns from 'node:dns/promises';
 import { createServer } from '../src/server/server.mjs';
 import { publicationOptions } from '../src/server/publications.mjs';
 import { createPreset } from '../src/server/presets.mjs';
 import { CLIENTS, newRule } from '../src/shared/model.js';
 import { parseUpstream } from '../src/server/subscriptions.mjs';
 import { openDatabase } from '../src/server/storage/database.mjs';
+import { openVault } from '../src/server/storage/objects.mjs';
+import { publicAddress } from '../src/server/upstream.mjs';
 
 const addr = 'https://nodes.example/first';
 const sample = (name, host = 'proxy.example') => 'ss://YWVzLTEyOC1nY206cGFzcw@' + host + ':443#' + name;
 const source = (id, name, url = addr) => ({ id, name, url });
 const listen = (app) => new Promise((resolve) => app.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + app.address().port)));
 const close = (app) => new Promise((resolve) => { app.closeAllConnections(); app.close(resolve); });
-const post = (url, data, managementToken) => fetch(url, {
+const post = (url, data, managementToken, browser) => fetch(url, {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json', ...(managementToken && { 'X-Studio-Management': managementToken }) },
+  headers: {
+    'Content-Type': 'application/json',
+    ...(managementToken && { 'X-Studio-Management': managementToken }),
+    ...(browser && { 'X-Studio-Browser': browser }),
+  },
   body: JSON.stringify(data),
 });
 const good = (text = sample('One'), info = 'upload=4; download=5; total=100; expire=1700000000') => ({
@@ -26,9 +33,277 @@ const good = (text = sample('One'), info = 'upload=4; download=5; total=100; exp
 
 test('Sub-Store emits native nodes for all six targets', async () => {
   for (const client of Object.keys(CLIENTS)) {
-    const [node] = await parseUpstream(sample('One'), client);
+    const { nodes: [node], warnings } = await parseUpstream(sample('One'), client);
     assert.equal(node.tag || node.name, 'One', client);
+    assert.deepEqual(warnings, []);
   }
+});
+
+test('Base64 subscriptions decode before native parsing for all six targets', async () => {
+  const raw = [sample('节点'), sample('Two')].join('\r\n');
+  const padded = Buffer.from(raw + '\n').toString('base64');
+  assert.match(padded, /=+$/);
+  const wrapped = '\uFEFF' + padded.match(/.{1,24}/g).join('\r\n');
+  const urlSafe = Buffer.from(raw).toString('base64url');
+  for (const client of Object.keys(CLIENTS)) {
+    for (const encoded of [wrapped, urlSafe]) {
+      const { nodes, warnings } = await parseUpstream(encoded, client);
+      assert.deepEqual(nodes.map((node) => node.tag || node.name), ['节点', 'Two'], client);
+      assert.deepEqual(warnings, []);
+    }
+  }
+  await assert.rejects(parseUpstream('abcd=', 'loon'), /Base64/);
+});
+
+test('mixed Base64 VLESS subscriptions retain compatible nodes through import, refresh and pull', async () => {
+  const vless = 'vless://00000000-0000-4000-8000-000000000001@proxy.example:443'
+    + '?security=reality&sni=example.com&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcdef12&fp=chrome';
+  const xhttp = vless + '&type=xhttp&mode=auto#Unsupported';
+  const tcp = vless + '&type=tcp&flow=xtls-rprx-vision#Compatible';
+  const text = Buffer.from([xhttp, tcp].join('\n')).toString('base64');
+  const app = createServer({ sqlitePath: ':memory:', request: async () => good(text) });
+  const url = await listen(app);
+  try {
+    for (const client of ['singbox', 'quantumultx']) {
+      const config = createPreset(client, 'simple');
+      const sources = [{ ...source('mixed', 'Mixed'), remote: false }];
+      const imported = await post(url + '/api/parse-nodes', { client, text });
+      assert.equal(imported.status, 200, client);
+      const { nodes, warnings } = await imported.json();
+      assert.deepEqual(nodes.map((node) => node.tag || node.name), ['Compatible'], client);
+      assert.equal(warnings.length, 1, client);
+      assert.match(warnings[0], /已跳过 1 个/);
+      await assert.rejects(parseUpstream(xhttp, client), /无法解析订阅节点/);
+      const refresh = await post(url + '/api/source', { client, sources });
+      assert.equal(refresh.status, 200, client);
+      const { entries: [entry] } = await refresh.json();
+      assert.deepEqual(entry.nodes, nodes, client);
+      assert.deepEqual(entry.warnings, warnings, client);
+      const preview = await post(url + '/api/preview', { client, config, sources });
+      assert.equal(preview.status, 200, client);
+      const previewResult = await preview.json();
+      if (client !== 'quantumultx') assert.ok(previewResult.warnings.includes('Mixed：' + warnings[0]), client);
+      const published = await post(url + '/api/publish', { client, config, sources });
+      assert.equal(published.status, 201, client);
+      const pull = await fetch((await published.json()).url);
+      assert.equal(pull.status, 200, client);
+      const output = await pull.text();
+      if (client === 'quantumultx') {
+        assert.ok(output.includes(addr));
+        assert.doesNotMatch(output, /Compatible/);
+      } else assert.match(output, /Compatible/);
+      assert.doesNotMatch(output, /Unsupported/);
+    }
+    const full = await parseUpstream(text, 'mihomo');
+    assert.deepEqual(full.nodes.map((node) => node.name), ['Unsupported', 'Compatible']);
+    assert.deepEqual(full.warnings, []);
+    const hysteriaWithObfs = 'hysteria2://test@proxy.example:443?obfs=salamander&obfs-password=demo#Unsupported';
+    const xray = await parseUpstream([hysteriaWithObfs, sample('Compatible')].join('\n'), 'xray');
+    assert.deepEqual(xray.nodes.map(({ tag }) => tag), ['Compatible']);
+    assert.match(xray.warnings[0], /已跳过 1 个/);
+  } finally { await close(app); }
+});
+
+test('subscription snapshots are restored and updated with the original management token', async () => {
+  const methods = [];
+  const app = createServer({ sqlitePath: ':memory:', request: async (_url, { method }) => {
+    methods.push(method);
+    return good(Buffer.from(sample('Live')).toString('base64'));
+  } });
+  const url = await listen(app);
+  try {
+    const config = createPreset('loon', 'simple');
+    const feed = source('one', 'First');
+    const imported = await post(url + '/api/parse-nodes', {
+      client: 'loon', text: Buffer.from(sample('Live')).toString('base64'),
+    });
+    assert.equal(imported.status, 200);
+    const { entries: [{ nodes }] } = await (await post(url + '/api/source', { client: 'loon', sources: [feed] })).json();
+    assert.equal(nodes[0].name, 'Live');
+    assert.deepEqual((await imported.json()).nodes, nodes);
+    const info = { upload: 4, download: 5, total: 100, expire: 1700000000 };
+    const updatedAt = '2026-11-30T00:00:00.000Z';
+    const input = { client: 'loon', config, sources: [{ ...feed, nodes, info, updatedAt }] };
+    const publication = await post(url + '/api/publish', input);
+    assert.equal(publication.status, 201);
+    const { url: pullUrl, readToken, managementToken } = await publication.json();
+    const getDraft = async () => (await post(url + '/api/publish/draft', {}, managementToken)).json();
+    assert.deepEqual((await getDraft()).sources, input.sources);
+    assert.equal((await getDraft()).url, pullUrl);
+    assert.equal((await post(url + '/api/publish/draft', {}, readToken)).status, 404);
+    const pull = await fetch(pullUrl);
+    assert.equal(pull.status, 200);
+    assert.ok((await pull.text()).includes(addr));
+    const synced = await getDraft();
+    assert.equal(synced.sourceStats[0].nodeCount, 1);
+    assert.deepEqual(synced.sourceStats[0].info, info);
+    assert.deepEqual(methods, ['GET']);
+
+    const update = await post(url + '/api/publish', { ...input, sources: [feed] }, managementToken);
+    assert.equal(update.status, 200);
+    assert.deepEqual((await getDraft()).sources, input.sources);
+    const replaced = { ...feed, url: 'https://nodes.example/replacement' };
+    assert.equal((await post(url + '/api/publish', { ...input, sources: [replaced] }, managementToken)).status, 200);
+    assert.deepEqual((await getDraft()).sources, [replaced]);
+    assert.equal((await post(url + '/api/publish', { ...input, sources: [], sourceIds: [] }, managementToken)).status, 200);
+    assert.deepEqual((await getDraft()).sources, []);
+  } finally { await close(app); }
+});
+
+test('PostgreSQL timestamp strings allow updating and pulling the original publication before its first use', async () => {
+  const db = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
+  const adapt = (connection) => ({
+    async all(sql, ...params) {
+      return (await connection.all(sql, ...params)).map((row) => Object.hasOwn(row, 'last_used')
+        ? { ...row, created: String(row.created), last_used: String(row.last_used), built: String(row.built), lease_until: String(row.lease_until) }
+        : row);
+    },
+  });
+  const app = createServer({
+    sqlitePath: ':memory:',
+    openDatabase: () => ({ ...adapt(db), transaction: (run) => db.transaction((tx) => run(adapt(tx))), close: () => db.close() }),
+    request: async () => good(),
+  });
+  const origin = await listen(app);
+  try {
+    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const created = await post(origin + '/api/publish', body);
+    assert.equal(created.status, 201);
+    const { url, readToken, managementToken } = await created.json();
+    const status = await post(origin + '/api/publish/status', { readToken }, managementToken);
+    assert.equal(status.status, 200);
+    assert.equal((await status.json()).matches, true);
+    const updated = await post(origin + '/api/publish', body, managementToken);
+    assert.equal(updated.status, 200);
+    const result = await updated.json();
+    assert.equal(result.version, 2);
+    assert.equal(result.url, undefined);
+    assert.equal(result.managementToken, undefined);
+    const pulled = await fetch(url);
+    assert.equal(pulled.status, 200);
+    assert.match(await pulled.text(), /One/);
+    const [row] = await db.all('SELECT last_used FROM studio_publication');
+    assert.ok(row.last_used > 0);
+  } finally { await close(app); }
+});
+
+test('a saved link upgrades a digest-only publication without changing the link', async () => {
+  const key = Buffer.alloc(32, 3).toString('base64');
+  const vault = await openVault({ key });
+  const db = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
+  const app = createServer({ key, openDatabase: () => db, request: async () => good() });
+  const origin = await listen(app);
+  try {
+    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const { managementToken, readToken, url } = await (await post(origin + '/api/publish', body)).json();
+    const [row] = await db.all('SELECT id FROM studio_publication');
+    await db.all('UPDATE studio_publication SET binding = ? WHERE id = ?', vault.seal({ type: 'default' }, row.id), row.id);
+    const getDraft = async (data = {}) => (await post(origin + '/api/publish/draft', data, managementToken)).json();
+    assert.equal((await getDraft()).url, undefined);
+    assert.equal((await getDraft({ readToken: 'x'.repeat(32) })).url, undefined);
+    assert.equal((await getDraft({ readToken })).url, url);
+    assert.equal((await getDraft()).url, url);
+    assert.equal((await fetch(url)).status, 200);
+  } finally { await close(app); }
+});
+
+test('testing the selected database verifies write, read and removal without creating a publication', async () => {
+  const db = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
+  const writes = new Map();
+  const operations = [];
+  const objects = {
+    async put(binding, id, value) {
+      operations.push('write');
+      assert.equal(binding.database, 'subscriptions');
+      assert.equal(binding.host, 'db.fixture.supabase.co');
+      if (binding.password !== 'fixture-password') throw Error('PostgreSQL 发布存储操作失败');
+      writes.set(id, value);
+    },
+    async get(_binding, id) { operations.push('read'); return writes.get(id); },
+    async remove(_binding, id) { operations.push('remove'); writes.delete(id); },
+  };
+  const app = createServer({ sqlitePath: ':memory:', openDatabase: () => db, objects });
+  const origin = await listen(app);
+  try {
+    const endpoint = origin + '/api/storage/test';
+    const testDatabase = (password) => post(endpoint, {
+      storage: { mode: 'postgres', databaseUrl: 'postgresql://fixture:' + password + '@db.fixture.supabase.co/subscriptions' },
+    });
+    const probe = await testDatabase('fixture-password');
+    assert.equal(probe.status, 200);
+    assert.deepEqual(await probe.json(), { ok: true });
+    assert.deepEqual(operations, ['write', 'read', 'remove']);
+    assert.equal(writes.size, 0);
+    const invalid = await testDatabase('wrong-password');
+    assert.equal(invalid.status, 400);
+    assert.match((await invalid.json()).error, /PostgreSQL 发布存储操作失败/);
+    assert.deepEqual(await db.all('SELECT id FROM studio_publication'), []);
+  } finally { await close(app); }
+});
+
+test('synthetic DNS results use checked public addresses while private and literal IPs remain restricted', async (t) => {
+  const addresses = {
+    'fake.test': ['198.18.13.234'],
+    'private.test': ['192.168.1.5'],
+    'mixed.test': ['198.19.0.2', '192.168.1.5'],
+    'fake-private.test': ['198.19.0.3'],
+  };
+  t.mock.method(dns, 'lookup', async (host) => addresses[host].map((address) => ({ address, family: 4 })));
+  const doh = t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url.origin, 'https://1.1.1.1');
+    const name = url.searchParams.get('name');
+    const type = Number(url.searchParams.get('type'));
+    return Response.json({ Status: 0, Answer: type === 1
+      ? [{ type, data: name === 'fake.test' ? '1.1.1.1' : '192.168.1.5' }]
+      : [] });
+  });
+  assert.deepEqual(await publicAddress('fake.test'), { address: '1.1.1.1', family: 4 });
+  await assert.rejects(publicAddress('fake-private.test'), /受限网络/);
+  await assert.rejects(publicAddress('private.test'), /受限网络/);
+  await assert.rejects(publicAddress('mixed.test'), /受限网络/);
+  await assert.rejects(publicAddress('198.18.13.234'), /受限网络/);
+  assert.equal(doh.mock.callCount(), 4);
+});
+
+test('refresh keeps valid HTTPS sources when other addresses fail the public URL policy', async () => {
+  const requests = [];
+  const app = createServer({
+    sqlitePath: ':memory:', publicMode: true, policy: { publicMode: true },
+    key: Buffer.alloc(32, 7).toString('base64'),
+    request: async (url) => { requests.push(url); return url.endsWith('/missing') ? { status: 404 } : good(); },
+  });
+  const url = await listen(app);
+  try {
+    const base = 'https://nodes.example/c/feed?token=fixture';
+    const input = { client: 'mihomo', sources: [
+      source('normal', '默认端口', base), source('fragment', '备注', base + '#备注'),
+      source('http', 'HTTP', 'http://nodes.example/feed'), source('port', '自定义端口', 'https://nodes.example:8443/feed'),
+      source('credentials', '带用户信息', 'https://user:pass@nodes.example/feed'),
+      source('missing', '不存在的订阅', 'https://nodes.example/missing'),
+    ] };
+    const response = await post(url + '/api/source', input);
+    assert.equal(response.status, 200);
+    const { entries } = await response.json();
+    assert.deepEqual(requests, [base, 'https://nodes.example/missing']);
+    assert.ok(entries.slice(0, 2).every((entry) => entry.nodes[0].name === 'One'));
+    assert.match(entries[2].error, /须使用 HTTPS/);
+    assert.match(entries[3].error, /端口 443/);
+    assert.match(entries[4].error, /用户名或密码/);
+    assert.match(entries[5].error, /HTTP 404/);
+    const publication = await post(url + '/api/publish', { ...input, config: createPreset('mihomo', 'simple') });
+    assert.equal(publication.status, 400);
+    assert.match((await publication.json()).error, /订阅「HTTP」/);
+  } finally { await close(app); }
+});
+
+test('public deployment starts without protection and explicit enablement requires the private module', () => {
+  const env = { VERCEL: '1', SUBGRAFT_DB_DRIVER: 'postgres', SUBGRAFT_PUBLIC_URL: 'https://studio.example', SUBGRAFT_STORAGE_KEY: 'fixture' };
+  assert.equal(publicationOptions(env).publicMode, true);
+  assert.equal(publicationOptions(env).protection, undefined);
+  for (const setting of [{ SUBGRAFT_PROTECTION: '1' }, { SUBGRAFT_RATE_LIMIT: '1' }, { TURNSTILE_SITE_KEY: 'fixture' }]) {
+    assert.throws(() => publicationOptions({ ...env, ...setting }), /缺少私有防护模块/);
+  }
+  assert.throws(() => publicationOptions({ SUBGRAFT_DB_DRIVER: 'd1' }), /sqlite 或 postgres/);
 });
 
 test('fixed links update, preserve source stats on failure, rotate and revoke with a separate token', async () => {
@@ -50,6 +325,7 @@ test('fixed links update, preserve source stats on failure, rotate and revoke wi
     assert.match(previous, /One/);
     assert.equal((await post(url + '/api/publish/revoke', {}, pub.readToken)).status, 404);
     body.config.rules.push({ ...newRule(), type: 'domain', values: 'updated.example', policy: 'DIRECT' });
+    body.sources[0].url = 'https://nodes.example/replacement';
     const updated = await post(url + '/api/publish', body, pub.managementToken);
     assert.equal(updated.status, 200);
     const update = await updated.json();
@@ -64,6 +340,7 @@ test('fixed links update, preserve source stats on failure, rotate and revoke wi
     broken = false;
     assert.match(await (await fetch(pub.url)).text(), /updated\.example/);
     const rotated = await (await post(url + '/api/publish/rotate', {}, pub.managementToken)).json();
+    assert.equal((await (await post(url + '/api/publish/draft', {}, pub.managementToken)).json()).url, rotated.url);
     assert.equal((await fetch(pub.url)).status, 404);
     assert.equal((await fetch(rotated.url)).status, 200);
     assert.equal((await post(url + '/api/publish/revoke', {}, pub.managementToken)).status, 200);
@@ -109,8 +386,74 @@ test('two server instances share a refresh lease and preserve multi-source membe
   }
 });
 
-test('native remote subscriptions fetch only HEAD and omit unavailable usage', async () => {
+test('different client publications share one encrypted upstream snapshot across server instances', async () => {
+  const db = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
+  const key = Buffer.alloc(32, 7).toString('base64');
+  const usage = 'upload=4; download=5; total=100; expire=1700000000';
+  let requests = 0;
+  let nodeName = 'Original';
+  const options = {
+    sqlitePath: ':memory:', key, refreshMs: 60000, openDatabase: async () => ({ ...db, close: async () => {} }),
+    request: async (_url, { method, headers }) => {
+      assert.equal(method, 'GET');
+      requests++;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      // This provider only reports usage for a Clash-compatible User-Agent.
+      const response = good(sample(nodeName), usage);
+      if (!/^clash\.meta\//i.test(headers['User-Agent'])) response.headers = {};
+      return response;
+    },
+  };
+  const a = createServer(options);
+  const b = createServer(options);
+  const [urlA, urlB] = await Promise.all([listen(a), listen(b)]);
+  try {
+    const sources = [source('one', 'First')];
+    const publish = async (url, client) => {
+      const response = await post(url + '/api/publish', { client, config: createPreset(client, 'simple'), sources });
+      assert.equal(response.status, 201);
+      return response.json();
+    };
+    const [mihomo, singbox] = await Promise.all([publish(urlA, 'mihomo'), publish(urlB, 'singbox')]);
+    const first = await Promise.all([fetch(mihomo.url), fetch(singbox.url)]);
+    for (const response of first) assert.match(await response.text(), /Original/);
+    assert.equal(requests, 1);
+
+    nodeName = 'Refreshed';
+    const refreshed = await post(urlA + '/api/source', { client: 'mihomo', allClients: true, sources });
+    assert.equal(refreshed.status, 200);
+    const { entries: [{ conversions, info }] } = await refreshed.json();
+    assert.deepEqual(info, { upload: 4, download: 5, total: 100, expire: 1700000000 });
+    assert.deepEqual(Object.keys(conversions), Object.keys(CLIENTS));
+    for (const { nodes: [node] } of Object.values(conversions)) assert.equal(node.tag || node.name, nodeName);
+    const updated = await Promise.all([fetch(mihomo.url), fetch(singbox.url)]);
+    for (const response of updated) {
+      assert.equal(response.headers.get('subscription-userinfo'), usage);
+      assert.match(await response.text(), /Refreshed/);
+    }
+    assert.equal(requests, 2);
+
+    const snapshots = await db.all('SELECT id, bytes FROM subgraft_source_snapshot');
+    assert.equal(snapshots.length, 1);
+    const vault = await openVault({ key });
+    assert.equal(snapshots[0].id, vault.sourceKey(addr));
+    const parts = await db.all('SELECT payload FROM subgraft_source_snapshot_part ORDER BY part');
+    const sealed = parts.map(({ payload }) => payload).join('');
+    assert.equal(sealed.length, snapshots[0].bytes);
+    assert.doesNotMatch(sealed, /Refreshed|proxy\.example/);
+    assert.equal(vault.read(sealed, 'source:' + snapshots[0].id).text, sample(nodeName));
+    const { sourceNodes } = await (await post(urlB + '/api/publish/draft', {}, singbox.managementToken)).json();
+    assert.equal(sourceNodes[0].nodes[0].tag, nodeName);
+    assert.equal(requests, 2);
+  } finally {
+    await Promise.all([close(a), close(b)]);
+    await db.close();
+  }
+});
+
+test('native remote subscriptions preserve direct URLs when upstream usage is unavailable', async () => {
   const methods = [];
+  const name = '我的订阅 (A+B.1)';
   const app = createServer({ sqlitePath: ':memory:', request: async (_url, { method }) => {
     methods.push(method);
     return { status: 405, headers: {} };
@@ -118,37 +461,94 @@ test('native remote subscriptions fetch only HEAD and omit unavailable usage', a
   const url = await listen(app);
   try {
     for (const client of ['loon', 'quantumultx', 'shadowrocket']) {
-      const body = { client, config: createPreset(client, 'simple'), sources: [{ ...source('one', 'First'), remote: true }] };
+      const body = {
+        client, config: createPreset(client, 'simple'),
+        sources: [{ ...source('one', name), remote: false }],
+      };
       const response = await post(url + '/api/publish', body);
       assert.equal(response.status, 201);
       const pull = await fetch((await response.json()).url);
       assert.equal(pull.status, 200, client);
       assert.equal(pull.headers.get('subscription-userinfo'), null);
-      assert.ok((await pull.text()).includes(addr), client);
+      const text = await pull.text();
+      if (client === 'quantumultx') {
+        assert.ok(text.includes(`[server_remote]\n${addr}, tag=${name}, enabled=true`));
+        const pattern = text.match(/resource-tag-regex=([^,\n]+)/)?.[1];
+        assert.ok(pattern);
+        assert.match(name, new RegExp(pattern));
+        assert.doesNotMatch('我的订阅 AAABx1', new RegExp(pattern));
+      } else {
+        assert.ok(text.includes(`[Remote Proxy]\n${name} = ${addr}, enabled=true`), client);
+        assert.ok(text.includes(`PROXY = select, ${name}, DIRECT`), client);
+      }
     }
-    assert.deepEqual(methods, ['HEAD', 'HEAD', 'HEAD']);
+    assert.deepEqual(methods, ['GET', 'GET', 'GET']);
   } finally { await close(app); }
 });
 
-test('public quotas reject new spam and cleanup releases idle publication slots', async () => {
+test('opening a managed publication refreshes once and shares the encrypted snapshot with client pulls', async () => {
+  let requests = 0;
+  const app = createServer({
+    sqlitePath: ':memory:', refreshMs: 60000, request: async () => { requests++; return good(); },
+  });
+  const url = await listen(app);
+  try {
+    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const pub = await (await post(url + '/api/publish', body)).json();
+    const getDraft = (token) => post(url + '/api/publish/draft', { refresh: true }, token);
+    assert.equal((await getDraft(pub.readToken)).status, 404);
+    assert.equal(requests, 0);
+    const draft = await (await getDraft(pub.managementToken)).json();
+    assert.equal(draft.sourceStats[0].info.download, 5);
+    assert.equal(draft.sourceNodes[0].nodes[0].name, 'One');
+    assert.equal((await (await getDraft(pub.managementToken)).json()).sourceStats[0].updatedAt, draft.sourceStats[0].updatedAt);
+    assert.equal((await fetch(pub.url)).status, 200);
+    assert.equal(requests, 1);
+  } finally { await close(app); }
+});
+
+test('simultaneous publish requests reserve one link per browser and client', async () => {
+  const app = createServer({ sqlitePath: ':memory:' });
+  const url = await listen(app);
+  try {
+    const browser = 'a'.repeat(32);
+    const mihomo = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
+    const loon = { client: 'loon', config: createPreset('loon', 'simple') };
+    const create = (data, owner = browser) => post(url + '/api/publish', data, undefined, owner);
+    const responses = await Promise.all([create(mihomo), create(mihomo)]);
+    assert.deepEqual(responses.map(({ status }) => status).sort(), [201, 409]);
+    const pub = await responses.find(({ status }) => status === 201).json();
+    const other = await (await create(loon)).json();
+    assert.equal((await create(mihomo, 'b'.repeat(32))).status, 201);
+    const rotated = await (await post(url + '/api/publish/rotate', {}, pub.managementToken)).json();
+    assert.equal((await fetch(pub.url)).status, 404);
+    assert.equal((await fetch(rotated.url)).status, 200);
+    assert.equal((await fetch(other.url)).status, 200);
+  } finally { await close(app); }
+});
+
+test('publication capacity and idle cleanup work without the private module', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'studio-quota-'));
   const sqlitePath = path.join(dir, 'sqlite.db');
   const app = createServer({
     sqlitePath, publicMode: true, maxPublications: 1, maxPerOwner: 1, unbuiltMs: 10000,
-    key: Buffer.alloc(32, 7).toString('base64'), verifyChallenge: async (proof) => proof === 'fixture',
+    key: Buffer.alloc(32, 7).toString('base64'),
     request: async () => good(),
   });
   const url = await listen(app);
   let db;
   try {
     const input = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
-    assert.equal((await post(url + '/api/publish', input)).status, 403);
-    input.challenge = 'fixture';
+    const health = await (await fetch(url + '/api/health')).json();
+    assert.equal(health.turnstileSiteKey, '');
+    assert.equal(health.requestsPerLinkMinute, null);
+    assert.equal((await post(url + '/api/verify', {})).status, 404);
     const response = await post(url + '/api/publish', input);
     assert.equal(response.status, 201);
     const { url: pullUrl } = await response.json();
     assert.equal((await post(url + '/api/publish', input)).status, 503);
     db = await openDatabase({ driver: 'sqlite', sqlitePath });
+    assert.deepEqual(await db.all("SELECT name FROM sqlite_master WHERE name = 'studio_quota'"), []);
     const [row] = await db.all('SELECT * FROM studio_publication');
     assert.equal(row.config.includes(addr), false);
     assert.equal(pullUrl.includes(row.read_digest), false);
@@ -183,7 +583,8 @@ test('moving a publication to user storage preserves its link and removes obsole
     const first = await (await fetch(initial.url)).text();
     offline = true;
     const moved = await post(url + '/api/publish', {
-      ...data, storage: { mode: 'user', type: 's3', endpoint: 'https://storage.example', bucket: 'private-bucket',
+      ...data, sources: [source('one', 'First', 'https://nodes.example/replacement')],
+      storage: { mode: 'user', type: 's3', endpoint: 'https://storage.example', bucket: 'private-bucket',
         accessKeyId: 'test-id', secretAccessKey: 'test-secret' },
     }, initial.managementToken);
     assert.equal(moved.status, 200);
@@ -205,9 +606,9 @@ test('storage follows the deployment default and accepts an explicit PostgreSQL 
     async remove(_binding, key) { objectsByKey.delete(key); },
   };
   const options = publicationOptions({
-    STUDIO_DEFAULT_STORAGE: 's3', STUDIO_ALLOW_USER_STORAGE: '1', STUDIO_S3_ENDPOINT: 'https://objects.example',
-    STUDIO_S3_BUCKET: 'deployment-bucket', STUDIO_S3_ACCESS_KEY: 'fixture', STUDIO_S3_SECRET_KEY: 'fixture',
-    STUDIO_POSTGRES_STORAGE_HOSTS: 'pg.example.org',
+    SUBGRAFT_DEFAULT_STORAGE: 's3', SUBGRAFT_ALLOW_USER_STORAGE: '1', SUBGRAFT_S3_ENDPOINT: 'https://objects.example',
+    SUBGRAFT_S3_BUCKET: 'deployment-bucket', SUBGRAFT_S3_ACCESS_KEY: 'fixture', SUBGRAFT_S3_SECRET_KEY: 'fixture',
+    SUBGRAFT_POSTGRES_STORAGE_HOSTS: 'pg.example.org',
   });
   const app = createServer({ ...options, sqlitePath: ':memory:', objects });
   const url = await listen(app);
@@ -237,14 +638,14 @@ test('storage follows the deployment default and accepts an explicit PostgreSQL 
 
 test('the default publication database uses its own URL and exposes only the storage type', async () => {
   const databaseUrl = 'postgresql://studio:fixture@postgres.example.org:5432/releases?sslmode=verify-full';
-  const options = publicationOptions({ STUDIO_DEFAULT_DATABASE_URL: databaseUrl, STUDIO_ALLOW_USER_STORAGE: '0' });
+  const options = publicationOptions({ SUBGRAFT_DEFAULT_DATABASE_URL: databaseUrl, SUBGRAFT_ALLOW_USER_STORAGE: '0' });
   assert.equal(options.driver, 'sqlite');
   assert.equal(options.allowUserStorage, false);
   assert.equal(publicationOptions({}).defaultStorage.type, 'default');
-  assert.equal(publicationOptions({ STUDIO_DATABASE_URL: databaseUrl }).driver, 'postgres');
+  assert.equal(publicationOptions({ SUBGRAFT_DATABASE_URL: databaseUrl }).driver, 'postgres');
   assert.equal(publicationOptions({}).allowUserStorage, true);
-  assert.throws(() => publicationOptions({ STUDIO_DEFAULT_DATABASE_URL: 'postgresql://postgres.example.org' }),
-    /STUDIO_DEFAULT_DATABASE_URL/);
+  assert.throws(() => publicationOptions({ SUBGRAFT_DEFAULT_DATABASE_URL: 'postgresql://postgres.example.org' }),
+    /SUBGRAFT_DEFAULT_DATABASE_URL/);
 
   const stored = new Map();
   const objects = {
@@ -279,8 +680,8 @@ test('the default publication database uses its own URL and exposes only the sto
   } finally { await close(app); }
 });
 
-test('management token rotation preserves the read link and is rate limited across token changes', async () => {
-  const app = createServer({ sqlitePath: ':memory:', managementRotations: 1, managementPerPublication: 5 });
+test('management token rotation preserves the read link across token changes', async () => {
+  const app = createServer({ sqlitePath: ':memory:' });
   const url = await listen(app);
   try {
     const body = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
@@ -295,21 +696,7 @@ test('management token rotation preserves the read link and is rate limited acro
     assert.ok(draft.matches);
     assert.equal(draft.config.templateId, 'simple');
     assert.equal((await fetch(pub.url)).status, 200);
-    assert.equal((await manage('rotate-management', managementToken)).status, 429);
     assert.equal((await manage('status', managementToken)).status, 200);
-    assert.equal((await manage('status', managementToken)).status, 200);
-    assert.equal((await manage('status', managementToken)).status, 429);
-  } finally { await close(app); }
-});
-
-test('invalid management attempts count toward the per-IP limit', async () => {
-  const app = createServer({ sqlitePath: ':memory:', managementPerIp: 2 });
-  const url = await listen(app);
-  try {
-    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
-    const pub = await (await post(url + '/api/publish', body)).json();
-    assert.equal((await post(url + '/api/publish/draft', {}, 'invalid')).status, 404);
-    assert.equal((await post(url + '/api/publish', body, 'invalid')).status, 404);
-    assert.equal((await post(url + '/api/publish/draft', {}, pub.managementToken)).status, 429);
+    assert.equal((await manage('rotate-management', managementToken)).status, 200);
   } finally { await close(app); }
 });

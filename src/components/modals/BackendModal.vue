@@ -2,12 +2,14 @@
 import { ref, useId, watch } from "vue";
 import { useStudio } from "@/stores";
 import { uid } from "@/shared/model.js";
+import { builtinBackendAddress, parseBackendAddress } from "@/utils/api.js";
 import { STORAGE_OPTIONS } from "@/utils/storage.js";
 import StorageFields from "@/components/studio/StorageFields.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
+import { TurnstileModal } from "./turnstile-component.js";
 
 const props = defineProps({
   index: { type: Number, default: -1 },
@@ -15,69 +17,82 @@ const props = defineProps({
 
 const store = useStudio();
 const existing = props.index >= 0 ? store.prefs.value.backends[props.index] : null;
+const builtin = existing?.url === "";
 const name = ref(existing?.name || "");
 const url = ref(existing?.url || "");
 const storage = ref(existing?.storage || "default");
 const storageFields = ref(store.getBackendStorageDraft(existing));
 const testing = ref(false);
+const challenge = ref("");
+const challengeSite = ref("");
+const challengeVersion = ref(0);
 const nameId = useId();
 const urlId = useId();
-
-async function testBackend() {
-  testing.value = true;
-  try {
-    await store.backendInfo(url.value.trim().replace(/\/$/, ""), true);
-    store.toast("后端连接成功。");
-  } catch (err) {
-    store.toast(err.message);
-  } finally {
-    testing.value = false;
-  }
-}
 
 function selectStorage(mode) {
   const originalAddress = url.value.trim().replace(/\/$/, "") === existing?.url;
   storageFields.value = originalAddress ? store.getBackendStorageDraft(existing, mode) : {};
 }
 
-watch(() => url.value.trim().replace(/\/$/, ""), () => selectStorage(storage.value));
+watch(() => url.value.trim().replace(/\/$/, ""), () => {
+  selectStorage(storage.value);
+  challengeSite.value = challenge.value = "";
+});
 
-function submit() {
+function customBackend() {
+  const parsed = parseBackendAddress(url.value);
+  const backend = {
+    id: existing?.id || uid(),
+    name: name.value.trim() || parsed.hostname,
+    url: parsed.origin,
+  };
+  if (store.prefs.value.backends.some((b, index) => index !== props.index && b.url === backend.url)) throw Error("此后端已存在");
+  return backend;
+}
+
+function saveBackend(backend, fields) {
+  const list = store.prefs.value.backends;
+  if (existing) {
+    if (store.prefs.value.defaultBackend === existing.url) {
+      store.prefs.value.defaultBackend = backend.url;
+    }
+    list[props.index] = backend;
+  } else {
+    list.push(backend);
+  }
+  store.setBackendStorageDraft(backend, fields);
+  store.state.project.backend = backend.url;
+  store.closeModal();
+  store.save({ immediatePersist: true });
+}
+
+async function testBackend(shouldSave = false) {
+  if (testing.value) return;
+  const modal = store.state.modal.props;
+  testing.value = true;
   try {
-    if (props.index >= 0 && !existing?.url) throw Error("当前工坊由部署者配置。");
-    const rawUrl = url.value.trim();
-    let parsed;
-    try {
-      parsed = new URL(rawUrl || location.origin);
-    } catch {
-      throw Error("请填写有效的后端地址。");
+    const backend = { ...(builtin ? existing : customBackend()), storage: storage.value };
+    const fields = { ...storageFields.value };
+    const info = await store.backendInfo(backend.url, true);
+    if (!challenge.value && (challengeSite.value = store.requiredSiteKey(info, backend.url))) {
+      return;
     }
-    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
-      throw Error("后端地址必须为 HTTP(S)。");
-    }
-    if (parsed.href !== parsed.origin + "/") throw Error("请填写没有路径的工坊站点地址");
-    const backend = {
-      id: existing?.id || uid(),
-      name: name.value.trim() || parsed.hostname,
-      url: rawUrl ? parsed.origin : "",
-      storage: storage.value,
-    };
-    const list = store.prefs.value.backends;
-    if (list.some((b, index) => index !== props.index && b.url === backend.url)) throw Error("此后端已存在。");
-    if (props.index < 0) {
-      list.push(backend);
-    } else {
-      if (store.prefs.value.defaultBackend === list[props.index].url) {
-        store.prefs.value.defaultBackend = backend.url;
-      }
-      list[props.index] = backend;
-    }
-    store.setBackendStorageDraft(backend, storageFields.value);
-    store.state.project.backend = backend.url;
-    store.closeModal();
-    store.save({ immediatePersist: true });
+    await store.backendApi("/api/storage/test", {
+      storage: { mode: backend.storage, ...fields },
+      challenge: challenge.value,
+    }, undefined, backend.url);
+    challengeSite.value = "";
+    if (store.state.modal.kind !== "backend" || store.state.modal.props !== modal) return;
+    if (shouldSave) saveBackend(backend, fields);
+    store.toast(backend.storage === "s3" ? "对象存储连接验证通过" : "发布存储连接验证通过");
   } catch (err) {
     store.toast(err.message);
+  } finally {
+    if (challenge.value) {
+      challenge.value = "";
+      challengeVersion.value++;
+    }
+    testing.value = false;
   }
 }
 </script>
@@ -85,9 +100,9 @@ function submit() {
 <template>
   <UiModal
     open
-    :title="existing ? '编辑后端' : '添加自定义后端'"
+    :title="builtin ? '配置内置后端' : existing ? '编辑后端' : '添加自定义后端'"
     @close="store.closeModal()"
-    @submit="submit"
+    @submit="testBackend(true)"
   >
     <label :for="nameId" class="flex flex-col gap-1.5">
       <span class="text-sm font-medium text-ink">名称</span>
@@ -97,28 +112,35 @@ function submit() {
         v-model="name"
         type="text"
         placeholder="例如：我的后端"
-        class="studio-input"
+        :readonly="builtin"
+        :disabled="testing"
+        class="studio-input read-only:bg-segment-track read-only:text-muted read-only:focus:bg-segment-track"
       />
     </label>
     <label :for="urlId" class="flex flex-col gap-1.5">
-      <span class="text-sm font-medium text-ink">后端地址</span>
+      <span class="text-sm font-medium text-ink">API 地址</span>
       <input
         :id="urlId"
         :name="urlId"
-        v-model="url"
+        :value="builtin ? builtinBackendAddress : url"
         type="url"
         placeholder="https://studio.example.com"
-        class="studio-input"
+        :readonly="builtin"
+        :disabled="testing"
+        class="studio-input read-only:bg-segment-track read-only:text-muted read-only:focus:bg-segment-track"
+        @input="url = $event.target.value"
       />
     </label>
     <div class="space-y-2">
       <p class="text-sm font-medium text-ink">存储后端</p>
-      <UiSelect v-model="storage" :options="STORAGE_OPTIONS" aria-label="存储后端" @change="selectStorage" />
+      <UiSelect v-model="storage" :options="STORAGE_OPTIONS" aria-label="存储后端" :disabled="testing" @change="selectStorage" />
       <p v-if="storage === 'default'" class="text-xs text-muted">使用部署者设置的默认库。</p>
-      <StorageFields v-else v-model="storageFields" :mode="storage" />
+      <StorageFields v-else v-model="storageFields" :mode="storage" :disabled="testing" />
     </div>
+    <TurnstileModal v-if="challengeSite && TurnstileModal" :key="challengeVersion" inline
+      :site-key="challengeSite" :complete="value => challenge = value" />
     <div class="flex items-center gap-3">
-      <UiButton size="sm" :disabled="testing" @click="testBackend">
+      <UiButton size="sm" :disabled="testing || Boolean(challengeSite && !challenge)" @click="testBackend()">
         <UiIcon name="refresh" :size="13" :class="testing ? 'animate-spin' : ''" />
         <span>测试连接</span>
       </UiButton>
@@ -126,7 +148,7 @@ function submit() {
 
     <template #footer>
       <UiButton @click="store.closeModal()">取消</UiButton>
-      <UiButton variant="primary" @click="submit">保存并使用</UiButton>
+      <UiButton variant="primary" :disabled="testing || Boolean(challengeSite && !challenge)" @click="testBackend(true)">保存并使用</UiButton>
     </template>
   </UiModal>
 </template>

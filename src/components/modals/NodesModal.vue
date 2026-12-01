@@ -1,22 +1,15 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStudio } from "@/stores";
+import { subscriptionNodes } from "@/stores/studio/subscriptions.js";
 import { CLIENTS } from "@/shared/model.js";
 import { readUpload } from "@/utils/backup.js";
-import { EDITOR_THEMES } from "@/utils/editor-highlight.js";
+import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import CodeEditor from "@/components/studio/CodeEditor.vue";
-
-const THEME_SWATCHES = {
-  auto: "linear-gradient(135deg, #f8fafd 50%, #111927 50%)",
-  "github-light": "#ffffff",
-  "one-dark": "#282c34",
-  nord: "#2e3440",
-  "tokyo-night": "#1a1b26",
-};
 
 const props = defineProps({
   mode: { type: String, default: "import" }, // import | view
@@ -30,10 +23,9 @@ const text = ref("");
 const busy = ref(false);
 const confirmExit = ref(false);
 let focusTimer = null;
-let unmounted = false;
 
 const format = computed(() => CLIENTS[store.state.project.client].ext);
-const currentEditorTheme = computed(() => store.prefs.value.editorTheme || "auto");
+const currentEditorTheme = computed(() => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME);
 const dirty = computed(() => text.value !== baseline.value);
 watch(dirty, (value) => { store.state.editorDirty = value; }, { flush: 'sync' });
 
@@ -121,26 +113,31 @@ function onWindowKeydown(event) {
   void save({ closeAfter: false });
 }
 
-onMounted(async () => {
+if (props.mode === "view") {
+  watch(
+    () => props.index === undefined
+      ? store.cfg.value.nodes
+      : subscriptionNodes(store.state.project.subscriptions[props.index], store.state.project.client),
+    async (nodes, _previous, onCleanup) => {
+      if (dirty.value || busy.value) return;
+      let active = true;
+      onCleanup(() => { active = false; });
+      const nextText = await store.nodesText(nodes);
+      if (!active || dirty.value || busy.value) return;
+      text.value = nextText;
+      baseline.value = nextText;
+    },
+    { immediate: true },
+  );
+}
+
+onMounted(() => {
   window.addEventListener("keydown", onWindowKeydown);
-  if (props.mode === "view") {
-    const nodes =
-      props.index === undefined
-        ? store.cfg.value.nodes
-        : store.state.project.subscriptions[props.index]?.nodesByClient?.[
-            store.state.project.client
-          ] || [];
-    const initial = await store.nodesText(nodes);
-    if (unmounted) return;
-    text.value = initial;
-    baseline.value = initial;
-  }
   focusTimer = setTimeout(() => editorRef.value?.focus(), 0);
 });
 
 onBeforeUnmount(() => {
   store.state.editorDirty = false;
-  unmounted = true;
   clearTimeout(focusTimer);
   window.removeEventListener("keydown", onWindowKeydown);
 });
@@ -200,8 +197,8 @@ onBeforeUnmount(() => {
             <span class="flex min-w-0 flex-1 items-center gap-2">
               <span
                 aria-hidden="true"
-                class="size-3.5 shrink-0 rounded-full border border-line-control/80"
-                :style="{ background: THEME_SWATCHES[id] }"
+                class="studio-editor-swatch size-3.5 shrink-0 rounded-full border border-line-control/80"
+                :data-editor-theme="id"
               />
               <span class="min-w-0 flex-1 truncate">
                 <span class="block truncate leading-tight">{{ label }}</span>
@@ -244,7 +241,7 @@ onBeforeUnmount(() => {
       scope="node-import"
       :rows="15"
       tall
-      placeholder="粘贴当前客户端原生配置或节点列表"
+      placeholder="粘贴原生配置、节点链接或 Base64 节点列表"
       @save="save({ closeAfter: false })"
     />
 
@@ -254,7 +251,6 @@ onBeforeUnmount(() => {
       aria-modal="true"
       aria-labelledby="nodes-unsaved-title"
       class="absolute inset-0 z-40 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
-      @click.self="confirmExit = false"
     >
       <div class="w-full max-w-sm rounded-2xl border border-line bg-modal p-5 shadow-modal">
         <h3 id="nodes-unsaved-title" class="text-md font-semibold text-ink-strong">

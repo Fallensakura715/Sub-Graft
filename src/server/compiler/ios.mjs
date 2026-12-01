@@ -100,7 +100,8 @@ function buildIniGroupLine(
       else metaList.push(entry);
     };
     if (selected.length) {
-      setMeta("resource-tag-regex", "^(?:" + selected.map((source) => source.tag).join("|") + ")$");
+      const tags = selected.map(({ tag }) => tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      setMeta("resource-tag-regex", "^(?:" + tags.join("|") + ")$");
       if (filter) setMeta("server-tag-regex", line(filter, "节点过滤表达式").replaceAll(",", "\\x2C"));
     }
     if (g.type !== "select") {
@@ -284,7 +285,8 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
 
   const usedNames = new Set([
     ...c.groups.map((group) => group.name),
-    ...c.nodes.map((node) => node?.name || node?.tag),
+    ...localNodes.map((node) => node?.name || node?.tag),
+    ...(!q ? ["DIRECT", "REJECT"] : []),
   ]);
   function availableTag(base) {
     let tag = base;
@@ -292,10 +294,12 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
     usedNames.add(tag);
     return tag;
   }
-  const remoteProxies = remoteSubscriptions.map((source, index) => ({
-    ...source,
-    tag: availableTag("Studio-Subscription-" + (index + 1)),
-  }));
+  const remoteProxies = remoteSubscriptions.map((source, index) => {
+    const name = line(source.name || source.id, "订阅名称").trim() || "订阅 " + (index + 1);
+    const label = name.replaceAll(",", "，").replaceAll("=", "＝");
+    const tag = !q && /^(?:[#;\[]|\/\/)/.test(label) ? "订阅 " + label : label;
+    return { ...source, tag: availableTag(tag) };
+  });
   const remoteFilters = [];
   const localConfig = { ...c, nodes: localNodes };
   const groups = [];

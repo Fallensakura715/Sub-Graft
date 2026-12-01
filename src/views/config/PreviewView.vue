@@ -77,9 +77,9 @@ function onDownload() {
         <UiButton
           variant="primary"
           size="sm"
-          @click="store.openModal('export', '发布 / 导出配置')"
+          @click="store.openModal('export', '导出配置')"
         >
-          发布 / 导出
+          导出配置
         </UiButton>
       </template>
     </SectionHeader>

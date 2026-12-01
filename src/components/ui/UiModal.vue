@@ -57,10 +57,6 @@ function onCancel(event) {
   emit("close");
 }
 
-function onBackdropClick(event) {
-  if (event.target === dialogRef.value) emit("close");
-}
-
 function onKeydown(event) {
   if (
     event.defaultPrevented ||
@@ -98,7 +94,6 @@ function onKeydown(event) {
       !editor && (tall ? 'min-h-[min(560px,88dvh)] max-h-[min(680px,88dvh)]' : 'max-h-[88dvh]'),
     ]"
     @cancel="onCancel"
-    @click="onBackdropClick"
     @keydown="onKeydown"
   >
     <header

@@ -8,22 +8,22 @@ import {
   watch,
 } from "vue";
 import { useStudio } from "@/stores";
+import { TurnstileModal } from "./turnstile-component.js";
 
 const MODAL_CLOSE_DELAY_MS = 220;
 
 const SourceModal = defineAsyncComponent(() => import("./SourceModal.vue"));
 const BackendModal = defineAsyncComponent(() => import("./BackendModal.vue"));
+const BackendWelcomeModal = defineAsyncComponent(() => import("./BackendWelcomeModal.vue"));
 const NodesModal = defineAsyncComponent(() => import("./NodesModal.vue"));
 const RulePickerModal = defineAsyncComponent(() => import("./RulePickerModal.vue"));
 const SectionPreviewModal = defineAsyncComponent(() => import("./SectionPreviewModal.vue"));
 const CompiledPreviewModal = defineAsyncComponent(() => import("./CompiledPreviewModal.vue"));
-const TurnstileModal = defineAsyncComponent(() => import("./TurnstileModal.vue"));
 const ExportModal = defineAsyncComponent(() => import("./ExportModal.vue"));
 const SaveTemplateModal = defineAsyncComponent(() => import("./SaveTemplateModal.vue"));
 const ResetTemplateModal = defineAsyncComponent(() => import("./ResetTemplateModal.vue"));
 const TemplatePickerModal = defineAsyncComponent(() => import("./TemplatePickerModal.vue"));
 const AddItemModal = defineAsyncComponent(() => import("./AddItemModal.vue"));
-const EncryptedBackupModal = defineAsyncComponent(() => import("./EncryptedBackupModal.vue"));
 const QrModal = defineAsyncComponent(() => import("./QrModal.vue"));
 const PreviewEditModal = defineAsyncComponent(() => import("./PreviewEditModal.vue"));
 
@@ -73,13 +73,14 @@ onBeforeUnmount(() => {
     <SourceModal
       v-if="renderedKind === 'source'"
       :key="renderSeq"
-      :index="renderedProps.index ?? -1"
+      :source-id="renderedProps.sourceId"
     />
     <BackendModal
       v-else-if="renderedKind === 'backend'"
       :key="renderSeq"
       :index="renderedProps.index ?? -1"
     />
+    <BackendWelcomeModal v-else-if="renderedKind === 'backend-welcome'" :key="renderSeq" />
     <NodesModal
       v-else-if="renderedKind === 'nodes'"
       :key="renderSeq"
@@ -99,10 +100,11 @@ onBeforeUnmount(() => {
       :key="renderSeq"
       :text="renderedProps.text || ''"
     />
-    <TurnstileModal v-else-if="renderedKind === 'turnstile'" :key="renderSeq" v-bind="renderedProps" />
+    <TurnstileModal v-else-if="renderedKind === 'turnstile' && TurnstileModal" :key="renderSeq" v-bind="renderedProps" />
     <ExportModal
       v-else-if="renderedKind === 'export'"
       :key="renderSeq"
+      :manage="renderedProps.manage"
     />
     <SaveTemplateModal
       v-else-if="renderedKind === 'save-template'"
@@ -121,16 +123,6 @@ onBeforeUnmount(() => {
       :key="renderSeq"
       :target="renderedProps.target"
       :index="renderedProps.index ?? 0"
-    />
-    <EncryptedBackupModal
-      v-else-if="renderedKind === 'encrypted-export'"
-      :key="renderSeq"
-      mode="export"
-    />
-    <EncryptedBackupModal
-      v-else-if="renderedKind === 'encrypted-import'"
-      :key="renderSeq"
-      mode="import"
     />
     <QrModal
       v-else-if="renderedKind === 'qr'"
