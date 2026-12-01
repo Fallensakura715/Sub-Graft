@@ -11,3 +11,5 @@ coverage/
 !.env.example
 .DS_Store
 Thumbs.db
+.pnpm-store/
+.vercel/
