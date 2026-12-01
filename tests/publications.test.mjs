@@ -527,6 +527,106 @@ test('simultaneous publish requests reserve one link per browser and client', as
   } finally { await close(app); }
 });
 
+test('a browser-generated management token registers once and safely recovers the original link', async () => {
+  const app = createServer({ sqlitePath: ':memory:' });
+  const url = await listen(app);
+  try {
+    const browser = 'b'.repeat(32);
+    const managementToken = 'm'.repeat(32);
+    const input = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
+    const publish = (data, token, owner = browser) => post(url + '/api/publish', data, token, owner);
+    assert.equal((await publish({ ...input, newManagementToken: 'invalid' })).status, 400);
+
+    const first = { ...input, newManagementToken: managementToken };
+    const responses = await Promise.all([publish(first), publish(first)]);
+    assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 201]);
+    const created = await responses.find(({ status }) => status === 201).json();
+    const recovered = await responses.find(({ status }) => status === 200).json();
+    assert.equal(created.managementToken, undefined);
+    assert.notEqual(created.readToken, managementToken);
+    assert.equal(recovered.reused, true);
+    assert.equal(recovered.url, created.url);
+    assert.equal(recovered.version, 1);
+
+    assert.equal((await publish(first, undefined, 'c'.repeat(32))).status, 409);
+    assert.equal((await publish({ ...first, client: 'loon', config: createPreset('loon', 'simple') })).status, 409);
+    assert.equal((await publish(first, managementToken)).status, 400);
+    const status = await post(url + '/api/publish/status', { readToken: created.readToken }, managementToken);
+    assert.equal(status.status, 200);
+    assert.equal((await status.json()).matches, true);
+    const updated = await publish(input, managementToken);
+    assert.equal(updated.status, 200);
+    assert.equal((await updated.json()).version, 2);
+  } finally { await close(app); }
+});
+
+test('one workspace token manages all six clients and rotates separately from their links', async () => {
+  const app = createServer({ sqlitePath: ':memory:' });
+  const url = await listen(app);
+  try {
+    const firstBrowser = 'a'.repeat(32);
+    const secondBrowser = 'b'.repeat(32);
+    const oldToken = 'm'.repeat(32);
+    const endpoints = Object.keys(CLIENTS);
+    const publications = new Map();
+    for (const [index, client] of endpoints.entries()) {
+      const input = { client, config: createPreset(client, 'simple') };
+      const created = index === 0
+        ? await post(url + '/api/publish', { ...input, newManagementToken: oldToken }, undefined, firstBrowser)
+        : await post(url + '/api/publish', input, oldToken, secondBrowser);
+      assert.equal(created.status, 201, client);
+      publications.set(client, await created.json());
+    }
+    const manage = (action, data, management = oldToken) => post(url + '/api/publish/' + action, data, management, secondBrowser);
+    const workspace = await (await manage('workspace', {})).json();
+    assert.deepEqual(new Set(workspace.clients), new Set(endpoints));
+    const originalDrafts = new Map();
+    for (const client of endpoints) {
+      const draft = await (await manage('draft', { client })).json();
+      assert.equal(draft.url, publications.get(client).url);
+      assert.equal(draft.client, client);
+      originalDrafts.set(client, draft.config);
+    }
+
+    const { url: newLink } = await (await manage('rotate', { client: 'loon' })).json();
+    assert.equal((await fetch(publications.get('loon').url)).status, 404);
+    assert.equal((await fetch(newLink)).status, 200);
+    const { managementToken } = await (await manage('rotate-management', {})).json();
+    assert.ok(managementToken);
+    assert.notEqual(managementToken, oldToken);
+    assert.equal((await manage('workspace', {})).status, 404);
+    for (const client of endpoints) {
+      const previousLink = client === 'loon' ? newLink : publications.get(client).url;
+      assert.equal((await manage('draft', { client })).status, 404);
+      const draft = await (await manage('draft', { client }, managementToken)).json();
+      assert.equal(draft.url, previousLink);
+      assert.deepEqual(draft.config, originalDrafts.get(client));
+      assert.equal((await fetch(previousLink)).status, 200);
+    }
+  } finally { await close(app); }
+});
+
+test('legacy publications are attached only with their existing tokens and keep their links', async () => {
+  const app = createServer({ sqlitePath: ':memory:' });
+  const url = await listen(app);
+  try {
+    const browser = 'b'.repeat(32);
+    const publish = async (client) => (await post(url + '/api/publish', { client, config: createPreset(client, 'simple') }, undefined, browser)).json();
+    const primary = await publish('mihomo');
+    const secondary = await publish('loon');
+    const unrelated = await publish('xray');
+    const workspace = await post(url + '/api/publish/workspace', { legacyTokens: [secondary.managementToken] }, primary.managementToken);
+    assert.deepEqual(await workspace.json(), { clients: ['mihomo', 'loon'], imported: [0] });
+    const draft = (client, management) => post(url + '/api/publish/draft', { client }, management);
+    assert.equal((await draft('loon', secondary.managementToken)).status, 404);
+    assert.equal((await draft('xray', primary.managementToken)).status, 404);
+    assert.equal((await draft('xray', unrelated.managementToken)).status, 200);
+    assert.equal((await (await draft('loon', primary.managementToken)).json()).url, secondary.url);
+    assert.equal((await fetch(primary.url)).status, 200);
+    assert.equal((await fetch(secondary.url)).status, 200);
+  } finally { await close(app); }
+});
+
 test('publication capacity and idle cleanup work without the private module', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'studio-quota-'));
   const sqlitePath = path.join(dir, 'sqlite.db');

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { CLIENTS } from '../shared/model.js';
+import { protectionRequested } from './protection-options.mjs';
 import { createObjectStorage, normalizeBinding, openVault, storageMode } from './storage/objects.mjs';
 import { compilePublished, mapSources, normalizeSources, parseUpstream } from './subscriptions.mjs';
 import { createSourceSnapshots } from './storage/source-snapshots.mjs';
@@ -80,8 +81,7 @@ export function publicationOptions(env = process.env, { openDatabase, createProt
     }
     options.defaultStorage = { type: 'postgres', databaseUrl: defaultDatabaseUrl, defaultStorage: true };
   }
-  if (env.SUBGRAFT_PROTECTION === '1' || env.SUBGRAFT_RATE_LIMIT === '1' || env.SUBGRAFT_TURNSTILE === '1' ||
-      env.SUBGRAFT_TURNSTILE !== '0' && (env.TURNSTILE_SITE_KEY || env.TURNSTILE_SECRET_KEY)) {
+  if (protectionRequested(env)) {
     if (typeof createProtection !== 'function') throw Error('已启用部署防护，但缺少私有防护模块');
     options.protection = createProtection(options, env);
   }
@@ -229,18 +229,80 @@ export function createPublications(options, compileRequest) {
     await tx.all('DELETE FROM studio_publication WHERE id = ?', row.id);
   }
 
+  async function findWorkspace(db, managementDigest) {
+    return (await db.all('SELECT * FROM studio_workspace WHERE manage_digest = ?', managementDigest))[0];
+  }
+
+  async function workspacePublications(db, workspace) {
+    return db.all('SELECT p.* FROM studio_workspace_publication AS w JOIN studio_publication AS p ON p.id = w.publication_id WHERE w.workspace_id = ? ORDER BY p.created, p.client', workspace.id);
+  }
+
+  async function legacyPublication(db, managementDigest) {
+    return (await db.all('SELECT p.* FROM studio_publication AS p WHERE p.manage_digest = ? AND NOT EXISTS (SELECT 1 FROM studio_workspace_publication AS w WHERE w.publication_id = p.id)', managementDigest))[0];
+  }
+
+  async function attachPublication(tx, workspaceId, client, publicationId) {
+    await tx.all('INSERT INTO studio_workspace_publication (workspace_id, client, publication_id) VALUES (?, ?, ?)', workspaceId, client, publicationId);
+  }
+
+  function missingPublication() {
+    return Object.assign(serviceError(404, '发布不存在或管理凭据无效'), { publicCode: 'PUBLICATION_NOT_FOUND' });
+  }
+
+  async function getAccess(db, management, now) {
+    if (validToken(management)) {
+      const managementDigest = digest(management);
+      const workspace = await findWorkspace(db, managementDigest);
+      if (workspace) return { id: workspace.id, workspace, rows: await workspacePublications(db, workspace) };
+      const row = await legacyPublication(db, managementDigest);
+      if (row && !expired(row, options, now)) return { id: row.id, rows: [row] };
+    }
+    throw missingPublication();
+  }
+
   async function publish(data, { management, owner, ip, browser }) {
     const hasManagement = management !== undefined;
+    const proposedToken = data.newManagementToken;
+    if (proposedToken !== undefined && (hasManagement || !validToken(proposedToken))) {
+      throw serviceError(400, '新管理令牌无效');
+    }
     let verification;
     if (!hasManagement) {
       await chargeApi(ip, true);
       verification = await verifyChallenge(data, browser);
     }
     const { db, vault } = await open();
-    const current = hasManagement ? await authorizeManagement(db, management, ip) : null;
     const input = validate(data, { keepNodes: true });
     const now = Date.now();
-    if (current && current.client !== input.client) throw Error('发布的客户端类型不可更改');
+    const access = hasManagement ? await authorizeManagement(db, management, ip) : null;
+    const workspace = access?.workspace;
+    const selected = access?.rows.find(({ client }) => client === input.client);
+    const current = selected && !expired(selected, options, now) ? selected : undefined;
+    if (access && !workspace && !current) throw Error('旧版令牌仅管理一个客户端，请先同步配置');
+    const proposedDigest = proposedToken && digest(proposedToken);
+    const workspaceId = workspace?.id || (proposedDigest && token());
+    const publicationOwner = workspace?.owner || owner;
+
+    async function findProposedPublication(database) {
+      if (!proposedDigest) return;
+      const found = await findWorkspace(database, proposedDigest);
+      const row = found
+        ? (await workspacePublications(database, found)).find(({ client }) => client === input.client)
+        : await legacyPublication(database, proposedDigest);
+      if (!found && !row) return;
+      if (!row || row.owner !== owner || row.client !== input.client || expired(row, options, Date.now())) {
+        throw serviceError(409, '管理令牌已关联配置，请先使用令牌同步');
+      }
+      return { row, workspace: Boolean(found) };
+    }
+
+    function reusePublication({ row, workspace }) {
+      const { storage, readToken } = publicationBinding(row, vault);
+      return { readToken, storage: storageMode(storage), version: Number(row.version), verification, reused: true, workspace };
+    }
+
+    const existing = await findProposedPublication(db);
+    if (existing) return reusePublication(existing);
     const id = current?.id || token();
     const previous = current && publicationBinding(current, vault);
     const previousBinding = previous?.storage;
@@ -275,12 +337,24 @@ export function createPublications(options, compileRequest) {
     const config = await stage(binding, bindingBlob, id, 'config', input, db, vault);
     const oldArtifact = changeStorage && current.artifact ? await payload(current, 'artifact', vault) : null;
     const artifact = oldArtifact && await stage(binding, bindingBlob, id, 'artifact', oldArtifact, db, vault);
-    const managementToken = current ? undefined : token();
-    await db.transaction(async (tx) => {
+    const managementToken = !current && !workspaceId ? token() : undefined;
+    const rowManagementDigest = !current && digest(managementToken || token());
+    const reused = await db.transaction(async (tx) => {
+      const retry = await findProposedPublication(tx);
+      if (retry) return reusePublication(retry);
+      if (hasManagement) {
+        const checked = await getAccess(tx, management, Date.now());
+        const checkedRow = checked.rows.find(({ client }) => client === input.client);
+        if (checked.workspace?.id !== workspace?.id || checkedRow?.id !== selected?.id) throw serviceError(409, '发布已变化，请重试');
+        if (!current && checkedRow) {
+          if (!expired(checkedRow, options, Date.now())) throw serviceError(409, '发布已变化，请重试');
+          await removeRow(tx, checkedRow);
+        }
+      }
       const latest = current && (await tx.all('SELECT * FROM studio_publication WHERE id = ?', id))[0];
       if (current && (!latest || latest.version !== current.version || latest.manage_digest !== current.manage_digest || latest.read_digest !== current.read_digest || latest.binding !== current.binding ||
         changeStorage && latest.artifact !== current.artifact)) throw serviceError(409, '发布已变化，请重试');
-      if (!latest && validToken(browser)) {
+      if (!latest && !workspace && validToken(browser)) {
         const existing = await tx.all('SELECT * FROM studio_publication WHERE owner = ? AND client = ?', owner, input.client);
         if (existing.some((row) => !expired(row, options, Date.now()))) {
           throw serviceError(409, '当前浏览器已有该客户端的发布，请使用已保存的管理令牌或同步令牌');
@@ -289,7 +363,7 @@ export function createPublications(options, compileRequest) {
       }
       const artifactValue = artifact ? artifact.value : latest?.artifact || '';
       const bytes = Buffer.byteLength(bindingBlob) + storedBytes(artifactValue) + config.bytes;
-      await assertCapacity(tx, { change: bytes - Number(latest?.bytes || 0), added: !latest, owner });
+      await assertCapacity(tx, { change: bytes - Number(latest?.bytes || 0), added: !latest, owner: publicationOwner });
       if (latest) {
         await enqueue(tx, latest.binding, latest.config);
         if (changeStorage) await enqueue(tx, latest.binding, latest.artifact);
@@ -297,35 +371,68 @@ export function createPublications(options, compileRequest) {
           input.sources.length, bindingBlob, config.value, artifactValue, bytes, '', id);
       } else {
         await tx.all('INSERT INTO studio_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?)',
-          id, digest(readToken), digest(managementToken), owner, input.client, now, '', bindingBlob, config.value, '', bytes, input.sources.length);
+          id, digest(readToken), rowManagementDigest, publicationOwner, input.client, now, '', bindingBlob, config.value, '', bytes, input.sources.length);
+        if (proposedDigest) await tx.all('INSERT INTO studio_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, proposedDigest, publicationOwner, now);
+        if (workspaceId) await attachPublication(tx, workspaceId, input.client, id);
       }
       if (config.staged) await tx.all('DELETE FROM studio_cleanup WHERE id = ?', config.value);
       if (artifact?.staged) await tx.all('DELETE FROM studio_cleanup WHERE id = ?', artifact.value);
     });
-    return { readToken, managementToken, storage: storageMode(binding), version: Number(current?.version || 0) + 1, verification };
-  }
-
-  async function getManagement(db, management, now) {
-    if (validToken(management)) {
-      const [row] = await db.all('SELECT * FROM studio_publication WHERE manage_digest = ?', digest(management));
-      if (row && !expired(row, options, now)) return row;
-    }
-    throw Object.assign(serviceError(404, '发布不存在或管理凭据无效'), { publicCode: 'PUBLICATION_NOT_FOUND' });
+    return reused || { readToken, managementToken, storage: storageMode(binding), version: Number(current?.version || 0) + 1, verification, workspace: Boolean(workspaceId) };
   }
 
   async function authorizeManagement(db, management, ip) {
     await chargeApi(ip);
     const now = Date.now();
-    const lookup = (tx) => getManagement(tx, management, now);
+    const lookup = (tx) => getAccess(tx, management, now);
     return protection?.authorizeManagement
       ? protection.authorizeManagement(db, ip, now, lookup)
       : lookup(db);
   }
 
-  async function manage(action, management, ip, { readToken, refresh = false } = {}) {
+  async function manageWorkspace(db, management, { legacyTokens = [] }) {
+    if (!Array.isArray(legacyTokens) || legacyTokens.length > Object.keys(CLIENTS).length || !legacyTokens.every(validToken)) {
+      throw serviceError(400, '旧版管理令牌无效');
+    }
+    return db.transaction(async (tx) => {
+      const now = Date.now();
+      const { workspace, rows } = await getAccess(tx, management, now);
+      const activeRows = rows.filter((row) => !expired(row, options, now));
+      if (workspace && !legacyTokens.length) return { clients: activeRows.map(({ client }) => client) };
+      const workspaceId = workspace?.id || token();
+      const occupied = new Set(rows.map(({ client }) => client));
+      if (!workspace) {
+        const [first] = activeRows;
+        await tx.all('INSERT INTO studio_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, digest(management), first.owner, now);
+        await attachPublication(tx, workspaceId, first.client, first.id);
+      }
+      const imported = [];
+      for (const [index, candidate] of legacyTokens.entries()) {
+        const row = await legacyPublication(tx, digest(candidate));
+        if (!row || occupied.has(row.client) || expired(row, options, now)) continue;
+        await attachPublication(tx, workspaceId, row.client, row.id);
+        occupied.add(row.client);
+        activeRows.push(row);
+        imported.push(index);
+      }
+      return { clients: activeRows.map(({ client }) => client), imported };
+    });
+  }
+
+  function selectPublication({ rows }, client, now) {
+    if (client !== undefined && !Object.hasOwn(CLIENTS, client)) throw serviceError(400, '未知客户端');
+    const row = rows.find((row) => (!client || row.client === client) && !expired(row, options, now));
+    if (!row) throw missingPublication();
+    return row;
+  }
+
+  async function manage(action, management, ip, data = {}) {
     const { db, vault } = await open();
-    const row = await authorizeManagement(db, management, ip);
+    const access = await authorizeManagement(db, management, ip);
+    if (action === 'workspace') return manageWorkspace(db, management, data);
+    const { client, readToken, refresh = false } = data;
     if (action === 'status' || action === 'draft') {
+      const row = selectPublication(access, client, Date.now());
       const saved = publicationBinding(row, vault);
       const storage = storageMode(saved.storage);
       const matches = validToken(readToken) && secretsEqual(digest(readToken), row.read_digest);
@@ -334,7 +441,7 @@ export function createPublications(options, compileRequest) {
       let savedReadToken = saved.readToken;
       if (!savedReadToken && matches) {
         await db.transaction(async (tx) => {
-          const current = await getManagement(tx, management, Date.now());
+          const current = selectPublication(await getAccess(tx, management, Date.now()), row.client, Date.now());
           if (current.read_digest !== row.read_digest || current.binding !== row.binding) throw serviceError(409, '发布已变化，请重试');
           await saveReadToken(tx, current, saved.storage, readToken, vault);
         });
@@ -343,8 +450,8 @@ export function createPublications(options, compileRequest) {
       let artifact;
       if (refresh === true && draft.sources.length) {
         const lookup = async (tx) => {
-          const [latest] = await tx.all('SELECT * FROM studio_publication WHERE id = ? AND manage_digest = ?', row.id, row.manage_digest);
-          return latest?.version === row.version ? latest : undefined;
+          const { rows } = await getAccess(tx, management, Date.now());
+          return rows.find(({ id, version }) => id === row.id && version === row.version);
         };
         try {
           artifact = await refreshArtifact(db, vault, lookup, { version: row.version, minAge: 60000 });
@@ -371,22 +478,28 @@ export function createPublications(options, compileRequest) {
         sourceNodes.set(id, { id, nodes });
       }
       return { ...draft, sources, matches, storage, readToken: savedReadToken,
+        workspaceClients: access.workspace ? access.rows.filter((item) => !expired(item, options, Date.now())).map(({ client }) => client) : null,
         sourceStats: [...sourceStats.values()], sourceNodes: [...sourceNodes.values()] };
     }
     return db.transaction(async (tx) => {
-      const current = await getManagement(tx, management, Date.now());
+      const now = Date.now();
+      const access = await getAccess(tx, management, now);
       if (action === 'rotate-management') {
-        await protection?.chargeRotation?.(tx, current.id, Date.now());
+        const id = access.workspace?.id || access.rows[0].id;
+        await protection?.chargeRotation?.(tx, id, now);
         const managementToken = token();
-        await tx.all('UPDATE studio_publication SET manage_digest = ? WHERE id = ?', digest(managementToken), current.id);
+        if (access.workspace) await tx.all('UPDATE studio_workspace SET manage_digest = ?, touched = ? WHERE id = ?', digest(managementToken), now, id);
+        else await tx.all('UPDATE studio_publication SET manage_digest = ? WHERE id = ?', digest(managementToken), id);
         return { managementToken };
       }
+      const current = selectPublication(access, client, now);
       if (action === 'rotate') {
         const nextReadToken = token();
         await saveReadToken(tx, current, publicationBinding(current, vault).storage, nextReadToken, vault);
         return { readToken: nextReadToken };
       }
       await removeRow(tx, current);
+      if (access.workspace) await tx.all('UPDATE studio_workspace SET touched = ? WHERE id = ?', now, access.workspace.id);
       return { revoked: true };
     });
   }
@@ -530,6 +643,7 @@ export function createPublications(options, compileRequest) {
       const rows = await tx.all('SELECT * FROM studio_publication WHERE (last_used = 0 AND created <= ?) OR (last_used > 0 AND last_used <= ?) LIMIT 50',
         now - options.unbuiltMs, now - options.unusedMs);
       for (const row of rows) await removeRow(tx, row);
+      await tx.all('DELETE FROM studio_workspace WHERE touched <= ? AND NOT EXISTS (SELECT 1 FROM studio_workspace_publication AS w WHERE w.workspace_id = studio_workspace.id)', now - options.unusedMs);
     });
     const jobs = await db.transaction(async (tx) => {
       const jobs = await tx.all('SELECT * FROM studio_cleanup WHERE due <= ? LIMIT 12', now);

@@ -6,7 +6,7 @@ import { hydratePublishedSources, mergeSubscriptionNodes, subscriptionNodes, tag
 
 const browserKey = "subscription-studio-browser-v2";
 const registryKey = "subscription-studio-publications-v2";
-const syncedClientsKey = "subscription-studio-synced-clients-v1";
+const pendingTokensKey = "subscription-studio-pending-tokens-v1";
 const validToken = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{32}$/.test(value);
 
 function isManualNode(node) {
@@ -19,10 +19,15 @@ function load(key, fallback) {
 }
 
 function persist(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-function createBrowserId() {
+function createToken() {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(24));
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
 }
@@ -49,7 +54,7 @@ function publicationVersion({ client, config, sources }) {
 
 export function createPublicationController({ state, cfg, prefs, api, toast, openModal, closeModal, switchClient, save }) {
   const registry = ref(load(registryKey, {}));
-  const syncedClients = ref(load(syncedClientsKey, {}));
+  let pendingTokens = load(pendingTokensKey, {});
   const health = new Map();
   const verifications = ref(new Map());
   const versions = ref(new Map());
@@ -75,19 +80,24 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     }) || shared;
   }
 
-  const publicationFor = (client) => registry.value[recordKey(client)];
+  const workspaceKey = (base = state.project.backend) => JSON.stringify(["workspace", resolveApiBase(base)]);
+  const workspaceToken = computed(() => registry.value[workspaceKey()]?.managementToken || "");
+  function publicationFor(client) {
+    const publication = registry.value[recordKey(client)];
+    if (!workspaceToken.value || publication?.managementToken === workspaceToken.value) return publication;
+  }
   const record = computed(() => publicationFor());
   const publishedClients = computed(() => Object.entries(CLIENTS).flatMap(([client, { name }]) => {
     const published = publicationFor(client);
     return published && !published.stale ? [[client, name]] : [];
   }));
-  const tokenSyncClient = computed(() => {
-    const client = syncedClients.value[resolveApiBase(state.project.backend)];
-    if (Object.hasOwn(CLIENTS, client) && publicationFor(client)) return client;
-    const saved = publishedClients.value;
-    return saved.length === 1 ? saved[0][0] : state.project.client;
+  const savedSyncPublication = computed(() => {
+    if (workspaceToken.value) return { managementToken: workspaceToken.value };
+    const clientsByKey = new Map(Object.keys(CLIENTS).map((client) => [recordKey(client), client]));
+    const saved = Object.entries(registry.value).findLast(([entry, publication]) =>
+      clientsByKey.has(entry) && validToken(publication?.managementToken));
+    if (saved) return { client: clientsByKey.get(saved[0]), managementToken: saved[1].managementToken };
   });
-  const savedSyncToken = computed(() => publicationFor(tokenSyncClient.value)?.managementToken || "");
   const pullUrl = computed(() => record.value?.url || "");
   const storedBackend = computed(() => prefs.value.backends.find(({ url }) => url === state.project.backend));
 
@@ -161,13 +171,12 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     });
   }
 
-  function configPayload({ includeSourceNodes = true } = {}) {
-    const client = state.project.client;
+  function configPayload({ includeSourceNodes = true, client = state.project.client } = {}) {
     const sources = state.project.subscriptions.filter((source) => source.url)
       .map(({ id, name, url, nodesByClient }) => ({
         id, name, url, ...(includeSourceNodes && { nodes: nodesByClient?.[client] }),
       }));
-    const config = clone(cfg.value);
+    const config = clone(state.project.clients[client]);
     config.nodes = (config.nodes || []).filter((node) => {
       const ids = node._subIds || (node._subId ? [node._subId] : []);
       return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.some((id) =>
@@ -185,7 +194,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
   function headers(management) {
     let browser = load(browserKey, "");
     if (!validToken(browser)) {
-      browser = createBrowserId();
+      browser = createToken();
       persist(browserKey, browser);
     }
     return { "X-Studio-Browser": browser, ...(management && { "X-Studio-Management": management }) };
@@ -195,28 +204,65 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     if (state.previewEdited || state.editorDirty || state.sectionEditMode && state.sectionDraft !== state.sectionBaseline) {
       throw Error("请先保存各配置段的编辑。整篇预览修改可下载为文件");
     }
+    reloadPublicationRecords();
     const currentKey = key.value;
     const registryKeyForClient = recordKey();
-    const old = asNew || record.value?.stale ? undefined : record.value;
+    const current = record.value;
+    const old = !asNew && !current?.stale && validToken(current?.managementToken) ? current : undefined;
     const base = state.project.backend;
     const payload = configPayload();
+    const pendingKey = workspaceKey(base);
+    let management = workspaceToken.value || old?.managementToken;
+    if (!management && !asNew) {
+      const saved = savedSyncPublication.value?.managementToken;
+      const workspace = saved && await openWorkspace(saved, base, true);
+      if (workspace) {
+        rememberWorkspace(saved, base, workspace.importedTokens);
+        management = saved;
+      }
+    }
+    if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
+    let newManagementToken;
+    if (!management) {
+      pendingTokens = { ...load(pendingTokensKey, pendingTokens) };
+      newManagementToken = pendingTokens[pendingKey];
+      if (!validToken(newManagementToken)) {
+        newManagementToken = createToken();
+        pendingTokens[pendingKey] = newManagementToken;
+        persist(pendingTokensKey, pendingTokens);
+      }
+    }
     const payloadText = publicationVersion(payload);
     const sourceIds = state.project.subscriptions.map(({ id }) => id);
     const stats = new Map(state.project.subscriptions.map(({ id, info, updatedAt }) => [id, { info, updatedAt }]));
     const sources = payload.sources.map((source) => ({ ...source, ...stats.get(source.id) }));
-    const result = await backendApi("/api/publish", { ...payload, sources, storage, challenge, sourceIds }, headers(old?.managementToken), base);
+    const result = await backendApi("/api/publish", { ...payload, sources, storage, challenge, sourceIds, newManagementToken }, headers(management), base);
     const value = {
-      url: result.url || old?.url || "", managementToken: result.managementToken || old?.managementToken,
+      url: result.url || old?.url || "", managementToken: result.managementToken || management || newManagementToken,
       storage: result.storage || storage?.mode || old?.storage || "default",
-      sourceIds: payload.sources.map(({ id }) => id),
+      ...(result.reused ? {} : { sourceIds: payload.sources.map(({ id }) => id) }),
     };
-    versions.value.set(currentKey, payloadText);
-    if (key.value === currentKey && publicationVersion(configPayload()) === payloadText) {
-      state.editedSources.delete(payload.client);
+    if (!result.reused) {
+      versions.value.set(currentKey, payloadText);
+      if (key.value === currentKey && publicationVersion(configPayload()) === payloadText) {
+        state.editedSources.delete(payload.client);
+      }
     }
-    saveRecord(registryKeyForClient, value);
+    const next = { ...load(registryKey, registry.value) };
+    if (!old) delete next[registryKeyForClient];
+    next[registryKeyForClient] = value;
+    if (result.workspace) next[workspaceKey(base)] = { managementToken: value.managementToken };
+    registry.value = next;
+    const saved = persist(registryKey, next);
+    if (saved && newManagementToken) {
+      pendingTokens = { ...load(pendingTokensKey, pendingTokens) };
+      if (pendingTokens[pendingKey] === newManagementToken) {
+        delete pendingTokens[pendingKey];
+        persist(pendingTokensKey, pendingTokens);
+      }
+    }
     save({ prefsOnly: true });
-    toast(old ? "配置已更新" : "订阅链接已生成");
+    toast(result.reused ? "已恢复订阅链接" : old ? "配置已更新" : "订阅链接已生成");
     return value.url;
   }
 
@@ -228,14 +274,30 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
 
   async function manage(action) {
     const currentKey = recordKey();
-    const old = registry.value[currentKey];
-    if (!old) throw Error("本浏览器没有该发布的管理凭据");
-    const result = await backendApi("/api/publish/" + action, {}, headers(old.managementToken));
+    const client = state.project.client;
+    const base = state.project.backend;
+    const old = record.value;
+    const management = workspaceToken.value || old?.managementToken;
+    if (!management) throw Error("本浏览器没有该发布的管理凭据");
+    if (action === "rotate-management" && !workspaceToken.value) {
+      const workspace = await openWorkspace(management, base, true);
+      if (workspace) rememberWorkspace(management, base, workspace.importedTokens);
+    }
+    const result = await backendApi("/api/publish/" + action, { client }, headers(management), base);
     if (result.revoked) {
       saveRecord(currentKey, undefined);
-      versions.value.delete(key.value);
+      versions.value.delete(JSON.stringify([state.project.publicationScope, client, resolveApiBase(base)]));
     } else if (result.managementToken) {
-      saveRecord(currentKey, { ...old, managementToken: result.managementToken });
+      const next = { ...load(registryKey, registry.value) };
+      const workspace = workspaceKey(base);
+      for (const entry of backendPublicationKeys(next, base)) {
+        if (next[entry]?.managementToken === management) {
+          next[entry] = { ...next[entry], managementToken: result.managementToken };
+        }
+      }
+      if (next[workspace]) next[workspace] = { managementToken: result.managementToken };
+      registry.value = next;
+      persist(registryKey, next);
     } else {
       saveRecord(currentKey, { ...old, url: result.url });
     }
@@ -333,10 +395,11 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     cfg.value.nodes = mergeSubscriptionNodes(state.project.subscriptions, client, cfg.value.nodes, { keepUncached: true });
   }
 
-  async function fetchDraft(managementToken, base, old, refresh = false) {
+  async function fetchDraft(managementToken, base, old, refresh = false, client) {
     // Older servers only stored the pull token's digest. Enroll a previously saved link when available.
     const readToken = old?.url?.split("/").at(-1);
     const draft = await backendApi("/api/publish/draft", {
+      ...(client && { client }),
       ...(validToken(readToken) && { readToken }),
       ...(refresh && { refresh: true }),
     }, headers(managementToken), base);
@@ -351,12 +414,51 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     return draft;
   }
 
-  function saveRecord(currentKey, value) {
-    const next = { ...load(registryKey, registry.value) };
-    if (value) next[currentKey] = value;
-    else delete next[currentKey];
+  function reloadPublicationRecords() {
+    const saved = load(registryKey, registry.value);
+    if (JSON.stringify(saved) !== JSON.stringify(registry.value)) registry.value = saved;
+  }
+
+  function backendPublicationKeys(records, base) {
+    const origin = resolveApiBase(base);
+    return Object.keys(records).filter((entry) => {
+      try {
+        const parts = JSON.parse(entry);
+        return Array.isArray(parts) && parts.at(-1) === origin && Object.hasOwn(CLIENTS, parts.at(-2));
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  async function openWorkspace(managementToken, base, importLegacy) {
+    const entries = backendPublicationKeys(registry.value, base);
+    const legacyTokens = importLegacy ? [...new Set(entries.map((entry) => registry.value[entry]?.managementToken))]
+      .filter(validToken).slice(0, Object.keys(CLIENTS).length) : [];
+    const workspace = await backendApi("/api/publish/workspace", { legacyTokens }, headers(managementToken), base).catch((error) => {
+      if (error.status !== 404 || error.code) throw error;
+    });
+    if (Array.isArray(workspace?.clients)) {
+      return { ...workspace, importedTokens: (workspace.imported || []).map((index) => legacyTokens[index]).filter(validToken) };
+    }
+  }
+
+  function rememberWorkspace(managementToken, base, importedTokens = []) {
+    const next = { ...load(registryKey, registry.value), [workspaceKey(base)]: { managementToken } };
+    for (const entry of backendPublicationKeys(next, base)) {
+      if (importedTokens.includes(next[entry]?.managementToken)) next[entry] = { ...next[entry], managementToken };
+    }
     registry.value = next;
     persist(registryKey, next);
+  }
+
+  function saveRecord(currentKey, value, { preferForSync = false } = {}) {
+    const next = { ...load(registryKey, registry.value) };
+    // Keep the most recently created or claimed publication last for settings.
+    if (preferForSync || !value) delete next[currentKey];
+    if (value) next[currentKey] = value;
+    registry.value = next;
+    return persist(registryKey, next);
   }
 
   async function syncPublication({ restoreSources = false, refresh = false } = {}) {
@@ -374,7 +476,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     const isCurrent = () => latestSync === request && key.value === currentKey && record.value === old;
     syncing.value = true;
     try {
-      const draft = normalizeDraft(await fetchDraft(old.managementToken, backend, old, refresh));
+      const draft = normalizeDraft(await fetchDraft(old.managementToken, backend, old, refresh, workspaceToken.value ? client : undefined));
       if (!isCurrent() || draft.client !== client) return;
       const current = configPayload();
       const localIds = new Set(state.project.subscriptions.map(({ id }) => id));
@@ -431,34 +533,66 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     if (!validToken(managementToken)) throw Error("请输入有效的管理令牌");
     const backend = state.project.backend;
     const currentKey = key.value;
-    const draft = normalizeDraft(await fetchDraft(managementToken, backend, undefined, true));
-    if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
-    switchClient(draft.client, { deferSave: true });
-    state.project.subscriptions = publishedSources(draft);
-    if (state.project.subscriptions.some((source) => source.nodesByClient || source.liveNodesByClient)) {
-      draft.config.nodes = mergeSubscriptionNodes(state.project.subscriptions, draft.client, draft.config.nodes, { keepUncached: true });
+    const firstDraft = await fetchDraft(managementToken, backend, undefined, true).catch((error) => {
+      if (error.code !== "PUBLICATION_NOT_FOUND") throw error;
+    });
+    if (!firstDraft) {
+      const workspace = await openWorkspace(managementToken, backend, false);
+      if (!workspace || workspace.clients.length) throw Error("发布不存在或管理凭据无效");
+      if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
+      rememberWorkspace(managementToken, backend, workspace.importedTokens);
+      toast("已保存管理令牌");
+      return;
     }
-    state.project.clients[draft.client] = draft.config;
+    const draft = normalizeDraft(firstDraft);
+    const knownToken = savedSyncPublication.value?.managementToken === managementToken;
+    const workspace = draft.workspaceClients === null || (knownToken && Array.isArray(draft.workspaceClients))
+      ? await openWorkspace(managementToken, backend, knownToken) : undefined;
+    const clients = workspace?.clients || draft.workspaceClients;
+    const otherDrafts = await Promise.all((clients || []).filter((id) => id !== draft.client)
+      .map(async (id) => normalizeDraft(await fetchDraft(managementToken, backend, undefined, false, id))));
+    if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
+    const activeDraft = otherDrafts.find(({ client }) => client === state.project.client) || draft;
+    switchClient(activeDraft.client, { deferSave: true });
+    const sources = new Map();
+    const drafts = [draft, ...otherDrafts].filter((item) => item !== activeDraft);
+    drafts.push(activeDraft);
+    for (const item of drafts) {
+      const published = publishedSources(item);
+      for (const source of published) {
+        const previous = sources.get(source.id);
+        sources.set(source.id, !previous || previous.url !== source.url ? source : {
+          ...previous, ...source,
+          nodesByClient: { ...previous.nodesByClient, ...source.nodesByClient },
+          liveNodesByClient: { ...previous.liveNodesByClient, ...source.liveNodesByClient },
+          nodeCounts: { ...previous.nodeCounts, ...source.nodeCounts },
+        });
+      }
+      if (published.some((source) => source.nodesByClient || source.liveNodesByClient)) {
+        item.config.nodes = mergeSubscriptionNodes(published, item.client, item.config.nodes, { keepUncached: true });
+      }
+      state.project.clients[item.client] = item.config;
+      saveRecord(recordKey(item.client), {
+        url: item.url || "", managementToken, storage: item.storage || "default",
+        sourceIds: item.sources.map(({ id }) => id),
+      }, { preferForSync: item === activeDraft });
+    }
+    state.project.subscriptions = [...sources.values()];
+    if (Array.isArray(clients)) rememberWorkspace(managementToken, backend, workspace?.importedTokens);
     state.editedSources.clear();
     state.compileResult = null;
     state.committedPreview = undefined;
     state.previewDraft = state.previewVerified = "";
     state.previewEdited = false;
-    const claimedKey = key.value;
-    saveRecord(recordKey(), {
-      url: draft.url || "", managementToken, storage: draft.storage || "default",
-      sourceIds: draft.sources.map(({ id }) => id),
-    });
-    const base = resolveApiBase(backend);
-    const nextSyncedClients = { ...load(syncedClientsKey, syncedClients.value), [base]: draft.client };
-    syncedClients.value = nextSyncedClients;
-    persist(syncedClientsKey, nextSyncedClients);
-    versions.value.set(claimedKey, currentVersion.value);
+    for (const { client } of drafts) {
+      const clientKey = JSON.stringify([state.project.publicationScope, client, resolveApiBase(backend)]);
+      versions.value.set(clientKey, publicationVersion(configPayload({ client })));
+    }
     save({ immediatePersist: true });
     toast("已载入发布配置、订阅来源和节点");
   }
 
   return { backendApi, backendInfo, getChallenge, requiredSiteKey, hasVerification, storedBackend, getBackendStorageDraft, setBackendStorageDraft, record, publishedClients, pullUrl, publishConfig, publicationStorage, manage, previewRemote,
     hasVolatileDraft, hasUnpublishedChanges, syncing, syncPublication, copyPullLink, importPullLink, claimPublication,
-    tokenSyncClient, savedSyncToken };
+    savedSyncPublication, reloadPublicationRecords, workspaceToken };
 }

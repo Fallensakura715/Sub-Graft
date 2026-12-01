@@ -24,6 +24,8 @@ export async function openDatabase({ driver, databaseUrl, sqlitePath }) {
         await transaction.unsafe('SELECT pg_advisory_xact_lock(718782341)');
         for (const statement of ddl.split(';').filter((part) => part.trim())) await transaction.unsafe(statement);
         await transaction.unsafe('ALTER TABLE studio_publication ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE studio_workspace ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE studio_workspace_publication ENABLE ROW LEVEL SECURITY');
         await transaction.unsafe('ALTER TABLE studio_cleanup ENABLE ROW LEVEL SECURITY');
         await transaction.unsafe('ALTER TABLE studio_lock ENABLE ROW LEVEL SECURITY');
         await transaction.unsafe('ALTER TABLE subgraft_source_snapshot ENABLE ROW LEVEL SECURITY');

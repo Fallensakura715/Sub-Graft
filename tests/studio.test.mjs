@@ -82,6 +82,8 @@ test("synchronizing a publication replaces the browser token only after a succes
   status = 503;
   nextResponse = { error: "发布存储容量已达上限" };
   await assert.rejects(store.publishConfig(undefined, undefined, { asNew: true }), { status: 503 });
+  const pendingToken = calls.at(-1).data.newManagementToken;
+  assert.match(pendingToken, /^[\w-]{32}$/);
   assert.equal(store.record.value.managementToken, replacement);
   assert.equal(store.pullUrl.value, oldLink);
 
@@ -89,6 +91,7 @@ test("synchronizing a publication replaces the browser token only after a succes
   nextResponse = { url: newLink, managementToken: "e".repeat(32) };
   await store.publishConfig(undefined, undefined, { asNew: true });
   assert.equal(calls.at(-1).management, undefined);
+  assert.equal(calls.at(-1).data.newManagementToken, pendingToken);
   assert.equal(calls.at(-1).data.sources[0].name, "Synchronized");
   assert.equal(store.pullUrl.value, newLink);
 });
@@ -110,6 +113,134 @@ test("studio store instances keep project and UI state independent", () => {
   } finally {
     first.dispose();
     second.dispose();
+  }
+});
+
+test("settings read the saved token per backend across client switches and reloads", async (t) => {
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+  } });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const homeToken = "a".repeat(32);
+  const loonToken = "b".repeat(32);
+  const otherBackendToken = "c".repeat(32);
+  const otherBackend = "https://studio.example";
+  const store = createStudioStore();
+  t.after(() => store.dispose());
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (url === "/api/publish") return Response.json({ managementToken: homeToken });
+    const token = request.headers["X-Studio-Management"];
+    if (url === "/api/publish/draft" && token === loonToken) {
+      return Response.json({ client: "loon", config: createPreset("loon", "simple"), sources: [] });
+    }
+    if (url === otherBackend + "/api/publish/draft" && token === otherBackendToken) {
+      return Response.json({ client: "xray", config: createPreset("xray", "simple"), sources: [] });
+    }
+    return Response.json({ code: "PUBLICATION_NOT_FOUND", error: "发布不存在或管理凭据无效" }, { status: 404 });
+  });
+
+  await store.publishConfig();
+  store.switchClient("singbox");
+  assert.equal(store.savedSyncPublication.value.managementToken, homeToken);
+  await store.claimPublication(loonToken);
+  store.switchClient("mihomo");
+  assert.equal(store.record.value.managementToken, homeToken);
+  assert.deepEqual(store.savedSyncPublication.value, { client: "loon", managementToken: loonToken });
+  await assert.rejects(store.claimPublication(homeToken), { code: "PUBLICATION_NOT_FOUND" });
+  assert.equal(store.savedSyncPublication.value.managementToken, loonToken);
+
+  store.state.project.backend = otherBackend;
+  assert.equal(store.savedSyncPublication.value, undefined);
+  await store.claimPublication(otherBackendToken);
+  store.state.project.backend = "";
+  assert.equal(store.savedSyncPublication.value.managementToken, loonToken);
+  store.save({ immediatePersist: true });
+
+  const reopened = createStudioStore();
+  t.after(() => reopened.dispose());
+  assert.equal(reopened.state.project.client, "xray");
+  assert.equal(reopened.savedSyncPublication.value.managementToken, loonToken);
+  reopened.state.project.backend = otherBackend;
+  assert.deepEqual(reopened.savedSyncPublication.value, { client: "xray", managementToken: otherBackendToken });
+});
+
+test("first publish saves the browser-generated token before sending and reuses it after a reload", async (t) => {
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+  } });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const writer = createStudioStore();
+  const pullUrl = "https://studio.example/s/" + "r".repeat(32);
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    assert.equal(url, "/api/publish");
+    const { newManagementToken } = JSON.parse(request.body);
+    const management = request.headers["X-Studio-Management"];
+    requests.push({ newManagementToken, management });
+    if (management) return Response.json({ version: 2 });
+    assert.match(newManagementToken, /^[\w-]{32}$/);
+    assert.ok([...saved.values()].some((value) => value.includes(newManagementToken)));
+    if (requests.length === 1) throw Error("Response lost");
+    return Response.json({ url: pullUrl, reused: true });
+  });
+
+  await assert.rejects(writer.publishConfig(), /Response lost/);
+  assert.equal(writer.record.value, undefined);
+  writer.dispose();
+
+  const reopened = createStudioStore();
+  t.after(() => reopened.dispose());
+  assert.equal(await reopened.publishConfig(), pullUrl);
+  const token = requests[0].newManagementToken;
+  assert.equal(requests[1].newManagementToken, token);
+  assert.equal(reopened.record.value.managementToken, token);
+  assert.equal(reopened.hasUnpublishedChanges.value, true);
+  await reopened.publishConfig();
+  assert.deepEqual(requests[2], { newManagementToken: undefined, management: token });
+});
+
+test("claiming one workspace token restores every published client and applies a rotation to all records", async (t) => {
+  const store = createStudioStore();
+  t.after(() => store.dispose());
+  const token = "a".repeat(32);
+  const replacement = "b".repeat(32);
+  const clients = Object.keys(CLIENTS);
+  const urls = Object.fromEntries(clients.map((client) => [client, "https://studio.example/s/" + client]));
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    assert.equal(request.headers["X-Studio-Management"], token);
+    const data = JSON.parse(request.body);
+    if (url.endsWith("/rotate-management")) return Response.json({ managementToken: replacement });
+    if (url.endsWith("/draft")) {
+      const client = data.client || clients[0];
+      return Response.json({ client, config: createPreset(client, "simple"), sources: [], workspaceClients: clients, url: urls[client] });
+    }
+    assert.fail(`Unexpected request ${url}`);
+  });
+  await store.claimPublication(token);
+  assert.equal(store.workspaceToken.value, token);
+  assert.deepEqual(store.publishedClients.value.map(([client]) => client), clients);
+  await store.manage("rotate-management");
+  assert.deepEqual(store.savedSyncPublication.value, { managementToken: replacement });
+  for (const client of clients) {
+    store.switchClient(client);
+    assert.equal(store.record.value.managementToken, replacement);
+    assert.equal(store.pullUrl.value, urls[client]);
+    assert.equal(store.cfg.value.templateId, "simple");
+    assert.equal(store.hasUnpublishedChanges.value, false);
   }
 });
 

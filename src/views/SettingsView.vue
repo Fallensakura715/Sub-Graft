@@ -21,10 +21,13 @@ const projectNameId = useId();
 const syncToken = ref("");
 const tokenVisible = ref(false);
 const syncingToken = ref(false);
+store.reloadPublicationRecords();
+const savedTokenClient = computed(() => store.savedSyncPublication.value?.client);
+const savedToken = computed(() => store.savedSyncPublication.value?.managementToken || "");
 watch([
   () => store.state.project.backend,
-  store.tokenSyncClient,
-  store.savedSyncToken,
+  savedTokenClient,
+  savedToken,
 ], ([, , token]) => {
   syncToken.value = token;
   tokenVisible.value = false;
@@ -146,7 +149,7 @@ function deleteSavedTemplate(id) {
           <UiIcon name="refresh" :size="16" class="text-muted" />
           令牌同步
         </h2>
-        <UiButton v-if="store.publishedClients.value.length" size="sm" :disabled="syncingToken || store.syncing.value"
+        <UiButton v-if="store.workspaceToken.value || store.publishedClients.value.length" size="sm" :disabled="syncingToken || store.syncing.value"
           @click="store.openModal('export', '管理发布', { manage: true })">
           <UiIcon name="settings" :size="14" />
           管理发布
@@ -168,8 +171,8 @@ function deleteSavedTemplate(id) {
           {{ syncingToken ? "正在同步" : "使用令牌并同步配置" }}
         </UiButton>
       </form>
-      <p v-if="store.savedSyncToken.value" class="mt-2 text-xs text-muted">
-        本机已保存 {{ CLIENTS[store.tokenSyncClient.value].name }} 的管理令牌
+      <p v-if="syncToken && syncToken === savedToken" class="mt-2 text-xs text-muted">
+        {{ savedTokenClient ? `本机已保存 ${CLIENTS[savedTokenClient].name} 的旧版管理令牌` : '本机已保存配置管理令牌' }}
       </p>
     </section>
 
