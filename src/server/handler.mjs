@@ -14,10 +14,10 @@ import {
 import { listRepository } from './repositories.mjs';
 import { REPOS, CLIENTS, activeClientConfig } from '../shared/model.js';
 import { createPreset } from './presets.mjs';
-import { isObjectConfig } from '../shared/config-schema.js';
+import { isObjectConfig } from '../shared/section-meta.js';
 import { upstreamRequest } from './upstream.mjs';
 import { normalizeSources, parseUpstream, userinfoHeader } from './subscriptions.mjs';
-import { createPublications, secretsEqual, validToken } from './publications.mjs';
+import { createPublications, secretsEqual, serviceError, validToken } from './publications.mjs';
 import { syncSectionToConfig } from './section-sync.mjs';
 
 const MAX = 12 * 1024 * 1024;
@@ -53,30 +53,57 @@ async function fetchText(url, options = {}) {
   const response = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'error', ...options });
   if (!response.ok) throw Error('远端返回 HTTP ' + response.status);
   if (+(response.headers.get('content-length') || 0) > MAX) throw Error('远端文件超过 12 MB');
+  if (!response.body) return '';
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {
-    size += chunk.length;
+    size += chunk.byteLength;
     if (size > MAX) throw Error('远端文件超过 12 MB');
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function validRaw(url, iosNative = false) {
-  const u = new URL(url);
+function validRaw(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw Error('规则集地址无效');
+  }
   if (u.protocol !== 'https:' || u.username || u.password || u.port) throw Error('规则集地址须为 HTTPS');
-  if (iosNative && ['raw.githubusercontent.com', 'ddgksf2013.top'].includes(u.hostname)) return u.toString();
+  if (u.search || u.hash) throw Error('规则集地址不支持查询参数或片段');
   if (u.hostname !== 'raw.githubusercontent.com') throw Error('仅允许已配置 GitHub 仓库中的原始规则地址');
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(u.pathname);
+  } catch {
+    throw Error('规则集地址无效');
+  }
+  if (decodedPath.split('/').some((part) => part === '..' || part === '.') || decodedPath.includes('\\')) {
+    throw Error('规则集不属于已配置仓库');
+  }
   const ok = REPOS.some((r) => u.pathname.startsWith('/' + r.owner + '/' + r.repo + '/' + r.branch + '/' + r.prefix));
   if (!ok) throw Error('规则集不属于已配置仓库');
   return u.toString();
 }
 
+function parseJsonBody(raw) {
+  let value;
+  try {
+    value = JSON.parse(raw || '{}');
+  } catch {
+    throw Error('请求正文不是有效的 JSON');
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('请求正文须为 JSON 对象');
+  return value;
+}
+
 async function body(req) {
   if (req.body !== undefined) {
-    const value = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
-    if (Buffer.byteLength(JSON.stringify(value)) > MAX) throw Error('请求超过 12 MB');
+    const value = typeof req.body === 'string' ? parseJsonBody(req.body) : req.body;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('请求正文须为 JSON 对象');
+    if (Buffer.byteLength(JSON.stringify(value)) > MAX) throw serviceError(413, '请求超过 12 MB');
     return value;
   }
   const chunks = [];
@@ -84,10 +111,10 @@ async function body(req) {
   for await (const chunk of req) {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
     length += buf.length;
-    if (length > MAX) throw Error('请求超过 12 MB');
+    if (length > MAX) throw serviceError(413, '请求超过 12 MB');
     chunks.push(buf);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  return parseJsonBody(Buffer.concat(chunks).toString('utf8'));
 }
 
 function json(res, status, value) {
@@ -101,21 +128,21 @@ function json(res, status, value) {
 }
 
 async function compileRequest(data, options) {
+  if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
+  if (!data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少客户端配置');
   if (data.structuralOnly) {
-    for (const file of sources(activeClientConfig(data.config))) validRaw(file.url, !!file.iosNative);
+    for (const file of sources(activeClientConfig(data.config))) validRaw(file.url);
     return validate(data.config, data.client, 'template');
   }
   const resolvedRules = {};
   if (!isObjectConfig(data.client)) {
-    const pending = sources(activeClientConfig(data.config)).filter(
-      (f) => !(data.client === 'quantumultx' && f.iosNative),
-    );
+    const pending = sources(activeClientConfig(data.config));
     if (options?.publicMode && pending.length > 24) throw Error('远程规则集数量超过上限');
     const signal = AbortSignal.timeout(8000);
     const concurrency = options?.concurrency || 3;
     for (let i = 0; i < pending.length; i += concurrency) {
       await Promise.all(pending.slice(i, i + concurrency).map(async (f) => {
-        const safe = validRaw(f.url, !!f.iosNative);
+        const safe = validRaw(f.url);
         const key = 'raw:' + safe;
         const cached = getCached(key);
         if (cached !== null) {
@@ -135,8 +162,8 @@ async function compileRequest(data, options) {
       }));
     }
   }
-  const mode = data.mode || 'template';
-  const remoteSubscriptions = mode === 'full' && CLIENTS[data.client]?.mitm
+  const mode = data.mode === 'full' ? 'full' : 'template';
+  const remoteSubscriptions = mode === 'full' && CLIENTS[data.client].remoteSubscriptions === true
     ? subscriptionSources(data)
     : [];
   const result = compile(data.config, data.client, { mode, resolvedRules, remoteSubscriptions });
@@ -153,7 +180,9 @@ async function compileRequest(data, options) {
 }
 
 async function compileSectionRequest(data, options) {
-  const result = await compileRequest({ ...data, mode: data.config?.nodes?.length ? 'full' : 'template' }, options);
+  if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
+  const sources = data.sources ? normalizeSources(data.sources, options) : [];
+  const result = await compileRequest({ ...data, sources, mode: data.config?.nodes?.length ? 'full' : 'template' }, options);
   return extractConfigSection(result, data.client, String(data.section || ''));
 }
 
@@ -174,7 +203,8 @@ export function createHandler(options) {
       if (url.pathname.startsWith('/s/') && req.method === 'GET') {
         if (!profile) return json(res, 404, { error: '订阅链接不存在或已撤销' });
         const artifact = await publications.pull(profile[1], ip);
-        const type = { json: 'application/json', yaml: 'application/yaml', conf: 'text/plain' }[artifact.extension];
+        const artifactTypes = { json: 'application/json', yaml: 'application/yaml', conf: 'text/plain' };
+        const type = Object.hasOwn(artifactTypes, artifact.extension) ? artifactTypes[artifact.extension] : 'text/plain';
         const info = userinfoHeader(artifact.info);
         res.writeHead(200, {
           'Content-Type': type + '; charset=utf-8',
@@ -218,6 +248,7 @@ export function createHandler(options) {
           });
         }
         if (req.method === 'GET' && url.pathname === '/api/rules') {
+          await publications.chargeApi(ip);
           return json(
             res,
             200,
@@ -228,6 +259,7 @@ export function createHandler(options) {
           );
         }
         if (req.method === 'GET' && url.pathname === '/api/default-template') {
+          await publications.chargeApi(ip);
           const client = url.searchParams.get('client');
           const mode = url.searchParams.get('mode') || 'simple';
           if (!Object.hasOwn(CLIENTS, client)) throw Error('未知客户端');
@@ -242,7 +274,8 @@ export function createHandler(options) {
           }
 
           if (url.pathname === '/api/validate-editor') {
-            if (!CLIENTS[data.client]) throw Error('未知客户端');
+            await publications.chargeApi(ip);
+            if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
             let errors = [];
             if (data.scope === 'section-preview') {
               errors = validateConfigSection(data.client, String(data.section || ''), String(data.text || '')).errors;
@@ -286,6 +319,7 @@ export function createHandler(options) {
 
           if (url.pathname === '/api/compile') {
             await publications.chargeApi(ip);
+            if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
             if (data.sources) data.sources = normalizeSources(data.sources, options);
             return json(res, 200, await compileRequest(data, options));
           }
@@ -294,8 +328,9 @@ export function createHandler(options) {
             return json(res, 200, await compileSectionRequest(data, options));
           }
           if (url.pathname === '/api/apply-section') {
-            if (!CLIENTS[data.client]) throw Error('未知客户端');
-            if (!data.config || typeof data.config !== 'object') throw Error('缺少客户端配置');
+            await publications.chargeApi(ip);
+            if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
+            if (!data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少客户端配置');
             return json(
               res,
               200,
@@ -336,12 +371,13 @@ export function createHandler(options) {
       if (options.serveStatic) return await options.serveStatic(req, res, url);
       return json(res, 404, { error: '文件不存在' });
     } catch (error) {
-      const status = error.status || (error.code === 'ENOENT' ? 404 : error.code ? 503 : 400);
+      const status = error.status || (error.code === 'ENOENT' ? 404 : error.code === 'ERR_INVALID_URL' ? 400 : error.code ? 503 : 400);
       if (status === 429 || status === 503) res.setHeader('Retry-After', '60');
       json(res, status, {
         ...(error.publicCode && { code: error.publicCode }),
         error: status === 404 && !error.status ? '文件不存在'
-          : status >= 500 && !error.status ? '服务暂不可用' : error.message,
+          : status >= 500 && !error.status ? '服务暂不可用'
+          : error.code === 'ERR_INVALID_URL' ? '请求地址无效' : error.message,
       });
     }
   };

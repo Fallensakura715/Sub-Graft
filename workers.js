@@ -3,7 +3,11 @@ import { publicationOptions, serviceError } from './src/server/publications.mjs'
 import { createObjectStorage } from './src/server/storage/objects.mjs';
 import { resolvePublicDns, upstreamUrl } from './src/server/upstream.mjs';
 import { initializeUtilities } from './.runtime/worker/proxy-utils.mjs';
-import { createProtection } from './.runtime/worker/protection.mjs';
+import { createProtection, challengeOrigin } from './.runtime/worker/protection.mjs';
+
+const challengeSources = challengeOrigin ? ' ' + challengeOrigin : '';
+const frameSources = challengeOrigin || "'none'";
+const workerCsp = `default-src 'self'; script-src 'self'${challengeSources}; frame-src ${frameSources}; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`;
 
 const readRevision = 'SELECT flag FROM studio_lock WHERE id = 1';
 const advanceRevision = 'UPDATE studio_lock SET flag = flag + 1 WHERE id = 1';
@@ -87,7 +91,13 @@ async function requestUpstream(value, options = {}) {
   if ([301, 302, 303, 307, 308].includes(response.status) && location) {
     await response.body?.cancel();
     if (!redirectLimit || body || requestHeaders.has('authorization')) throw Error('上游重定向不受支持');
-    return requestUpstream(new URL(location, url), { ...options, signal, redirectLimit: redirectLimit - 1 });
+    let nextUrl;
+    try {
+      nextUrl = new URL(location, url);
+    } catch {
+      throw Error('上游重定向地址无效');
+    }
+    return requestUpstream(nextUrl, { ...options, signal, redirectLimit: redirectLimit - 1 });
   }
   if (method !== 'HEAD' && Number(response.headers.get('content-length')) > maxBytes) {
     await response.body?.cancel();
@@ -126,7 +136,17 @@ function createWorkerHandler(env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/s/') && env.ASSETS) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/s/') && env.ASSETS) {
+      const asset = await env.ASSETS.fetch(request);
+      if (asset.headers.get('content-type')?.startsWith('text/html')) {
+        const headers = new Headers(asset.headers);
+        headers.set('Referrer-Policy', 'no-referrer');
+        headers.set('X-Content-Type-Options', 'nosniff');
+        headers.set('Content-Security-Policy', workerCsp);
+        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
+      }
+      return asset;
+    }
     let handler;
     try { handler = createWorkerHandler(env); }
     catch {

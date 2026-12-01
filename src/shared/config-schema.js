@@ -2,89 +2,31 @@ import singbox from "./schemas/sing-box.json" with { type: "json" };
 import mihomo from "./schemas/mihomo.js";
 import xray, { xrayRule } from "./schemas/xray.js";
 import { iniSchemas, iniSectionName, iniLineKeywords, iniOptions, iniRuleTypes } from "./schemas/ini.js";
+import {
+  isObjectConfig,
+  sharedSectionSubkeys,
+  configSectionKeys,
+  configSectionHasKey,
+} from "./section-meta.js";
 
-export { iniSectionName, iniLineKeywords, iniOptions, iniRuleTypes };
+export {
+  iniSectionName,
+  iniLineKeywords,
+  iniOptions,
+  iniRuleTypes,
+  isObjectConfig,
+  sharedSectionSubkeys,
+  configSectionKeys,
+  configSectionHasKey,
+};
 export const configSchemas = { mihomo, singbox, xray, ...iniSchemas };
 export const mihomoRuleTypes = "DOMAIN DOMAIN-SUFFIX DOMAIN-KEYWORD DOMAIN-REGEX GEOSITE IP-CIDR IP-CIDR6 IP-SUFFIX IP-ASN GEOIP SRC-GEOIP SRC-IP-ASN SRC-IP-CIDR SRC-IP-SUFFIX DST-PORT SRC-PORT IN-PORT IN-TYPE IN-USER IN-NAME PROCESS-PATH PROCESS-PATH-REGEX PROCESS-NAME PROCESS-NAME-REGEX UID NETWORK DSCP RULE-SET AND OR NOT SUB-RULE MATCH";
 
-const objectSections = {
-  mihomo: {
-    dns: "dns hosts",
-    rules: "rules rule-providers sub-rules",
-    groups: "proxy-groups proxy-providers proxies",
-    inbounds: "mixed-port port socks-port redir-port tproxy-port allow-lan bind-address authentication skip-auth-prefixes lan-allowed-ips lan-disallowed-ips inbound-tfo inbound-mptcp tun listeners tunnels ss-config vmess-config tuic-server",
-    panel: "external-controller external-controller-tls external-controller-unix external-controller-pipe external-controller-routing-mark external-controller-cors external-doh-server external-ui external-ui-name external-ui-url secret tls",
-  },
-  singbox: {
-    dns: "dns", rules: "route", groups: "outbounds endpoints", inbounds: "inbounds", panel: "experimental",
-  },
-  xray: {
-    dns: "dns fakedns", rules: "routing", groups: "outbounds",
-    inbounds: "inbounds", panel: "api metrics stats policy",
-  },
-};
-
-export const sharedSectionSubkeys = {
-  singbox: {
-    experimental: {
-      general: ["cache_file"],
-      panel: ["clash_api", "v2ray_api", "debug"],
-    },
-  },
-  xray: {
-    policy: {
-      general: ["levels"],
-      panel: ["system"],
-    },
-  },
-};
-
-const iniSections = {
-  loon: {
-    dns: ["General", "Host"], rules: ["Rule", "Remote Rule"],
-    groups: ["Proxy", "Proxy Group", "Remote Proxy", "Remote Filter"], mitm: ["MitM", "Rewrite", "Remote Rewrite", "Script", "Remote Script", "Plugin"],
-  },
-  quantumultx: {
-    dns: ["dns"], rules: ["filter_local", "filter_remote"], groups: ["policy", "server_local", "server_remote"],
-    mitm: ["mitm", "rewrite_local", "rewrite_remote", "task_local", "http_backend"],
-  },
-  shadowrocket: {
-    dns: ["General", "Host"], rules: ["Rule", "Remote Rule"], groups: ["Proxy", "Proxy Group", "Remote Proxy"],
-    mitm: ["MITM", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Script", "Plugin"],
-  },
-};
-
-export function isObjectConfig(client) {
-  return Object.hasOwn(objectSections, client);
-}
-
-export function configSectionKeys(client, section) {
-  const groups = objectSections[client];
-  if (section === "general") {
-    const assigned = Object.values(groups || iniSections[client] || {}).flatMap(keys => typeof keys === "string" ? keys.split(" ") : keys);
-    const shared = Object.entries(sharedSectionSubkeys[client] || {})
-      .filter(([, map]) => map.general?.length)
-      .map(([key]) => key);
-    return Object.keys(configSchemas[client]?.properties || {}).filter(
-      key => !assigned.includes(key) || key === "General" || shared.includes(key),
-    );
-  }
-  return groups?.[section]?.split(" ") ?? iniSections[client]?.[section] ?? [];
-}
-
-export function configSectionHasKey(client, section, key) {
-  const normalize = isObjectConfig(client) ? value => value : value => value.toLowerCase();
-  const name = normalize(key);
-  if (configSectionKeys(client, section).some(key => normalize(key) === name)) return true;
-  return section === "general" && !["dns", "rules", "groups", "inbounds", "panel", "mitm"].some(section =>
-    configSectionKeys(client, section).some(key => normalize(key) === name));
-}
-
-export function isObject(value) {
+function isObject(value) {
   return value != null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function valueType(value) {
+function valueType(value) {
   return Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
 }
 
@@ -162,7 +104,7 @@ export function schemaNode(client, input, value, allUnknown = false) {
   return { ...selected, variants };
 }
 
-export function schemaChild(client, schema, key, value, allUnknown) {
+function schemaChild(client, schema, key, value, allUnknown) {
   const node = schemaNode(client, schema, value, allUnknown);
   if (typeof key === "number") return node.items || {};
   if (node.properties && Object.hasOwn(node.properties, key)) return node.properties[key];
@@ -192,28 +134,4 @@ export function editorRootSchema(client, scope, section) {
     if (keys.length) return { ...schema, properties: Object.fromEntries(keys.filter(key => Object.hasOwn(schema.properties, key)).map(key => [key, schema.properties[key]])) };
   }
   return schema;
-}
-
-export function schemaDefault(client, input, preferred) {
-  const schema = schemaNode(client, input);
-  if (schema.default !== undefined) return structuredClone(schema.default);
-  if (schema.variants && preferred) {
-    const selected = schema.variants.find(item => schemaType(item) === preferred);
-    if (selected) return schemaDefault(client, selected);
-  }
-  if (schemaChoices(schema).length) return schemaChoices(schema)[0];
-  switch (preferred || schemaType(schema)) {
-    case "object": {
-      const result = {};
-      const keys = [...new Set([...(schema.variant ? [schema.variant.key] : []), ...(schema.required || [])])];
-      for (const key of keys) if (schema.properties?.[key]) result[key] = schemaDefault(client, schema.properties[key]);
-      return result;
-    }
-    case "array": return [];
-    case "boolean": return false;
-    case "number":
-    case "integer": return schema.minimum ?? 0;
-    case "null": return null;
-    default: return "";
-  }
 }

@@ -7,7 +7,7 @@ import {
 import {
   configSectionHasKey,
   sharedSectionSubkeys,
-} from "../../shared/config-schema.js";
+} from "../../shared/section-meta.js";
 import { isXrayNode, xrayConfig } from "../xray.mjs";
 import {
   addExtensionComment,
@@ -23,9 +23,9 @@ import {
   parseConfigSection,
   parseDurationSeconds,
   parseIni,
-  mergeLegacyQuantumultX,
   parseIniWithComments,
   parseJsonc,
+  SINGBOX_REMOVED_OUTBOUND_TYPES,
   sectionError,
   sources,
   stringifyJsonWithComments,
@@ -63,16 +63,11 @@ export {
 };
 
 function mergeFragments(config, c, client) {
-  const sections = [
-    ...Object.entries(c.nativeExtensions || {}).map(([section, text]) => [
-      section,
-      text,
-    ]),
-    ...Object.entries(c.nativeExtensionEntries || {}).flatMap(
-      ([section, entries]) =>
-        (entries || []).map((entry) => [section, entry.values]),
-    ),
-  ].filter(([, v]) => String(v || "").trim());
+  const sections = Object.entries(c.nativeExtensionEntries || {})
+    .flatMap(([section, entries]) =>
+      (entries || []).map((entry) => [section, entry.values]),
+    )
+    .filter(([, v]) => String(v || "").trim());
 
   let next = config;
   for (const [section, fragment] of sections) {
@@ -94,32 +89,6 @@ function mergeFragments(config, c, client) {
   return next;
 }
 
-const mitmSectionNames = (text) =>
-  [...String(text || "").matchAll(/^\s*\[([^\]]+)\]\s*$/gm)].map((match) =>
-    match[1].trim().toLowerCase().replace(/\s+/g, " "),
-  );
-
-function isMitmEntryHiddenByCategory(rawConfig, entry) {
-  const sections = mitmSectionNames(entry?.values);
-  if (
-    !isEntryEnabled(rawConfig, "mitm.entries", "rewrite") &&
-    sections.some((sec) =>
-      ["rewrite", "url rewrite", "rewrite_local", "rewrite_remote"].includes(
-        sec,
-      ),
-    )
-  ) {
-    return true;
-  }
-  if (
-    !isEntryEnabled(rawConfig, "mitm.entries", "script") &&
-    sections.includes("script")
-  ) {
-    return true;
-  }
-  return false;
-}
-
 function appendDisabledIniExtensions(text, rawConfig, client) {
   const disabledEntries = [];
   for (const [sec, entries] of Object.entries(
@@ -128,8 +97,6 @@ function appendDisabledIniExtensions(text, rawConfig, client) {
     for (const [idx, entry] of (entries || []).entries()) {
       if (isEntryEnabled(rawConfig, "extensions:" + sec, entry, idx)) continue;
       if (!String(entry?.values || "").trim()) continue;
-      if (sec === "mitm" && isMitmEntryHiddenByCategory(rawConfig, entry))
-        continue;
       disabledEntries.push([sec, String(entry.values).trim()]);
     }
   }
@@ -201,7 +168,7 @@ export function compile(
   client,
   { mode = "template", resolvedRules = {}, remoteSubscriptions = [] } = {},
 ) {
-  if (!CLIENTS[client]) throw Error("未知客户端");
+  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
   const rawConfig = rawInput;
   const c = activeClientConfig(rawConfig);
   if (mode === "template") {
@@ -220,7 +187,7 @@ export function compile(
     else if (client === "singbox") config = singboxConfig(c, rawConfig, comments);
     else if (client === "xray")
       config = xrayConfig(c, { customRules, rawConfig, comments });
-    else text = iniConfig(c, client, resolvedRules, rawConfig, remoteSubscriptions);
+    else text = iniConfig(c, client, resolvedRules, rawConfig, remoteSubscriptions, mode);
 
     if (config) {
       config = mergeFragments(config, c, client);
@@ -233,15 +200,6 @@ export function compile(
           if (!String(entry?.values || "").trim()) continue;
           addExtensionComment(comments, sec, entry.values);
         }
-      }
-      if (c.advanced.trim()) {
-        const extra =
-          client === "mihomo"
-            ? YAML.parse(c.advanced)
-            : parseJsonc(c.advanced);
-        if (!extra || typeof extra !== "object" || Array.isArray(extra))
-          throw sectionError("general", "高级配置必须是对象");
-        config = deepMerge(config, extra);
       }
       for (const [section, value] of Object.entries(c.sectionOverrides || {})) {
         const extra = parseConfigSection(client, section, value);
@@ -296,13 +254,17 @@ export function compile(
         }
       }
       if (client === "singbox") {
-        if (config.inbounds?.some((i) => i.type === "tun" && "stack" in i))
+        if (
+          config.inbounds?.some(
+            (i) => i && typeof i === "object" && i.type === "tun" && "stack" in i,
+          )
+        )
           throw sectionError(
             "inbounds",
-            "请删除高级配置中的 TUN stack，1.15 模板不输出该字段",
+            "请删除原生扩展中的 TUN stack，1.15 模板不输出该字段",
           );
         const removedOutbound = config.outbounds?.find((o) =>
-          ["block", "dns"].includes(o?.type),
+          SINGBOX_REMOVED_OUTBOUND_TYPES.has(o?.type),
         );
         if (removedOutbound)
           throw sectionError(
@@ -315,13 +277,13 @@ export function compile(
           ? stringifyYamlWithComments(config, comments, { client })
           : stringifyJsonWithComments(config, comments, { client }) + "\n";
     } else {
-      if (client === "quantumultx" && c.nativeIni) text = mergeLegacyQuantumultX(c.nativeIni, text);
-      for (const [section, fragment] of [
-        ...Object.entries(c.nativeExtensions || {}),
-        ...Object.entries(c.nativeExtensionEntries || {}).flatMap(
-          ([sec, entries]) => (entries || []).map((entry) => [sec, entry.values]),
-        ),
-      ].filter(([, v]) => String(v || "").trim())) {
+      for (const [section, fragment] of Object.entries(
+        c.nativeExtensionEntries || {},
+      )
+        .flatMap(([sec, entries]) =>
+          (entries || []).map((entry) => [sec, entry.values]),
+        )
+        .filter(([, v]) => String(v || "").trim())) {
         try {
           text = mergeIni(text, fragment);
         } catch (err) {
@@ -329,7 +291,6 @@ export function compile(
         }
       }
       text = appendDisabledIniExtensions(text, rawConfig, client);
-      if (c.advanced.trim()) text = mergeIni(text, c.advanced);
       for (const [section, value] of Object.entries(c.sectionOverrides || {})) {
         const extra = parseConfigSection(client, section, value);
         const sections = fullConfigSections.has(section)

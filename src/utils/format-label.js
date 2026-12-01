@@ -25,7 +25,7 @@ export function plainLabel(text) {
   return parts.main + parts.tail + " " + parts.key;
 }
 
-export function firstLine(value) {
+function firstLine(value) {
   return (
     String(value ?? "")
       .split(/\r?\n/)

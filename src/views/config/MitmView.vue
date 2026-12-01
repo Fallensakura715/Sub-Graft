@@ -78,9 +78,6 @@ watch(
       store.state.pendingMitmHost = false;
       store.state.pendingMitmHostIndex = null;
     }
-    if (CLIENTS[id]?.mitm) {
-      store.prepareMitm();
-    }
     const current = savedHosts.value;
     savedHostIds.value = current.map(() => allocHostId());
     prevHosts = [...current];

@@ -15,7 +15,6 @@ const props = defineProps({
   sectionKey: { type: String, required: true },
   title: { type: String, required: true },
   filterFn: { type: Function, default: () => true },
-  embedded: { type: Boolean, default: false },
 });
 
 const store = useStudio();

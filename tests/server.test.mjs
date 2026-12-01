@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import {createServer} from '../src/server/server.mjs';
 import {newRule,CLIENTS} from '../src/shared/model.js';
 import {createPreset} from '../src/server/presets.mjs';
+import {mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import {normalizeList,inlineList} from '../src/server/rule-adapter.mjs';
+import {serviceError} from '../src/server/publications.mjs';
+import {parseUpstream,compilePublished} from '../src/server/subscriptions.mjs';
 
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
 const close=async(...servers)=>{for(const server of servers){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
@@ -170,3 +175,166 @@ test('apply-section syncs edited section code back into UI config state across c
   }finally{await close(app);}
 });
 
+test('rule source allowlist cannot be bypassed via iosNative, encoded traversal, query strings, or malformed URLs',async()=>{
+  const app=createServer({sqlitePath:':memory:'}),url=await listen(app);
+  try{
+    const cases=[
+      ['quantumultx',{tag:'bypass',name:'bypass',path:'bypass.list',ext:'list',iosNative:true,url:'https://ddgksf2013.top/rule.list'},/仅允许已配置 GitHub 仓库/],
+      ['quantumultx',{tag:'bypass2',name:'bypass2',path:'bypass2.list',ext:'list',iosNative:true,url:'https://raw.githubusercontent.com/attacker/repo/main/evil.list'},/不属于已配置仓库/],
+      ['loon',{tag:'bypass3',name:'bypass3',path:'bypass3.list',ext:'list',iosNative:true,url:'https://ddgksf2013.top/rule.list'},/仅允许已配置 GitHub 仓库/],
+      ['quantumultx',{tag:'trav',name:'trav',path:'trav.list',ext:'list',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/%2e%2e/%2e%2e/attacker/repo/main/evil.list'},/不属于已配置仓库/],
+      ['quantumultx',{tag:'trav2',name:'trav2',path:'trav2.list',ext:'list',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/..%2f..%2fattacker/repo/main/evil.list'},/不属于已配置仓库/],
+      ['quantumultx',{tag:'query',name:'query',path:'query.list',ext:'list',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/google.list?bust=1'},/不支持查询参数/],
+      ['quantumultx',{tag:'badurl',name:'badurl',path:'badurl.list',ext:'list',url:'not-a-valid-url'},/地址无效/],
+    ];
+    for(const [client,src,pattern] of cases){
+      const config=createPreset(client,'simple');
+      config.rules.push({...newRule(),type:'ruleset',name:'outside',policy:config.final,sources:[src]});
+      const response=await post(url+'/api/compile',{client,config});
+      const data=await response.json();
+      assert.equal(response.status,400,src.tag);
+      assert.match(data.error,pattern,src.tag);
+    }
+    const structuralConfig=createPreset('mihomo','simple');
+    structuralConfig.rules.push({...newRule(),type:'ruleset',name:'outside',policy:structuralConfig.final,sources:[{tag:'s',name:'s',path:'s.mrs',ext:'mrs',iosNative:true,url:'https://ddgksf2013.top/rule.mrs'}]});
+    const structural=await post(url+'/api/compile',{client:'mihomo',config:structuralConfig,structuralOnly:true});
+    assert.equal(structural.status,400);
+  }finally{await close(app);}
+});
+
+test('repository browser normalizes trailing slashes and rejects unsafe folder paths',async()=>{
+  const {listRepository}=await import('../src/server/repositories.mjs');
+  const original=globalThis.fetch;
+  globalThis.fetch=async input=>{
+    const u=new URL(input);let tree;
+    if(u.pathname.endsWith('/git/trees/sing'))tree=[{path:'ACL4SSR',type:'tree',sha:'acl'}];
+    else if(u.pathname.endsWith('/git/trees/acl'))tree=[{path:'sample.srs',type:'blob',size:10}];
+    else throw Error('Unexpected API request '+u.pathname);
+    return new Response(JSON.stringify({truncated:false,tree}),{status:200,headers:{'Content-Type':'application/json'}});
+  };
+  try{
+    const result=await listRepository('karing','ACL4SSR/');
+    assert.equal(result.folder,'ACL4SSR');
+    assert.equal(result.files[0].path,'ACL4SSR/sample.srs');
+    assert.ok(!result.files[0].url.includes('ACL4SSR//'));
+    for(const bad of ['/ACL4SSR','ACL4SSR/../etc','ACL4SSR//sub','ACL4SSR\\sub']){
+      await assert.rejects(()=>listRepository('karing',bad),/目录不在指定仓库范围内/);
+    }
+  }finally{globalThis.fetch=original;}
+});
+
+test('prototype keys are rejected as unknown clients across all endpoints and parsers',async()=>{
+  const app=createServer({sqlitePath:':memory:'}),url=await listen(app);
+  try{
+    for(const client of ['toString','constructor','valueOf','__proto__']){
+      const tpl=await fetch(url+'/api/default-template?client='+encodeURIComponent(client));
+      assert.equal(tpl.status,400,client+' default-template');
+      assert.match((await tpl.json()).error,/未知客户端/);
+
+      for(const [route,payload] of [
+        ['/api/validate-editor',{client,scope:'preview',text:'{}'}],
+        ['/api/compile',{client,config:{groups:[],rules:[]}}],
+        ['/api/compile-section',{client,section:'dns',config:{groups:[],rules:[]}}],
+        ['/api/apply-section',{client,section:'dns',text:'{}',config:{groups:[],rules:[]}}],
+        ['/api/parse-nodes',{client,text:'ss://YWVzLTEyOC1nY206cGFzcw@proxy.example:443#One'}],
+      ]){
+        const res=await post(url+route,payload);
+        assert.equal(res.status,400,client+' '+route);
+        assert.match((await res.json()).error,/未知客户端/);
+      }
+      await assert.rejects(()=>parseUpstream('ss://YWVzLTEyOC1nY206cGFzcw@proxy.example:443#One',client),/未知客户端/);
+      await assert.rejects(()=>compilePublished({client,sources:[],config:{groups:[],rules:[]}},{},()=>{},()=>{}),/未知客户端/);
+    }
+    for(const badBody of ['null','[]','"str"','{invalid']){
+      const res=await fetch(url+'/api/compile',{method:'POST',headers:{'Content-Type':'application/json'},body:badBody});
+      assert.equal(res.status,400,badBody);
+    }
+  }finally{await close(app);}
+});
+
+test('all high-cost endpoints invoke rate-limit protection while health remains exempt',async()=>{
+  let charges=0;
+  let block=false;
+  const protection={
+    async chargeApi(){
+      charges++;
+      if(block)throw serviceError(429,'请求过于频繁，请稍后重试');
+    },
+  };
+  const app=createServer({sqlitePath:':memory:',protection}),url=await listen(app);
+  const config=createPreset('mihomo','simple');
+  try{
+    const healthBefore=await fetch(url+'/api/health');
+    assert.equal(healthBefore.status,200);
+    assert.equal(charges,0);
+
+    block=true;
+    const healthBlocked=await fetch(url+'/api/health');
+    assert.equal(healthBlocked.status,200);
+
+    const endpoints=[
+      ['GET','/api/rules?repo=meta'],
+      ['GET','/api/default-template?client=mihomo&mode=simple'],
+      ['POST','/api/validate-editor',{client:'mihomo',scope:'preview',text:'{}'}],
+      ['POST','/api/compile',{client:'mihomo',config}],
+      ['POST','/api/compile-section',{client:'mihomo',section:'dns',config}],
+      ['POST','/api/apply-section',{client:'mihomo',section:'general',text:'log-level: info\n',config}],
+      ['POST','/api/parse-nodes',{client:'mihomo',text:'proxies: []'}],
+      ['POST','/api/preview',{client:'mihomo',config,sources:[]}],
+      ['POST','/api/source',{client:'mihomo',sources:[]}],
+      ['POST','/api/storage/test',{storage:{mode:'default'}}],
+      ['POST','/api/publish',{client:'mihomo',config}],
+      ['POST','/api/publish',{invalid:true},{'X-Studio-Management':'a'.repeat(32)}],
+      ['POST','/api/publish/status',{},{'X-Studio-Management':'a'.repeat(32)}],
+      ['GET','/s/'+'a'.repeat(32)],
+    ];
+    for(const [method,route,payload,extraHeaders={}] of endpoints){
+      const before=charges;
+      const res=method==='GET'
+        ?await fetch(url+route,{headers:extraHeaders})
+        :await post(url+route,payload,extraHeaders);
+      assert.equal(res.status,429,method+' '+route);
+      assert.equal(res.headers.get('retry-after'),'60',method+' '+route);
+      assert.equal(charges,before+1,method+' '+route+' charged');
+    }
+  }finally{await close(app);}
+});
+
+test('static serving sets strict CSP allowing inline style attributes while blocking inline style/script elements',async()=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'subgraft-static-'));
+  await writeFile(path.join(dir,'index.html'),'<!doctype html><div style="transform:none">ok</div>');
+  await mkdir(path.join(dir,'assets'));
+  await writeFile(path.join(dir,'assets','app.js'),'console.log(1);');
+  const app=createServer({sqlitePath:':memory:',staticDir:dir}),url=await listen(app);
+  try{
+    const res=await fetch(url+'/');
+    assert.equal(res.status,200);
+    assert.equal(res.headers.get('x-content-type-options'),'nosniff');
+    assert.equal(res.headers.get('referrer-policy'),'no-referrer');
+    const csp=res.headers.get('content-security-policy')||'';
+    const directives=Object.fromEntries(csp.split(';').map(part=>part.trim()).filter(Boolean).map(part=>{
+      const [name,...rest]=part.split(/\s+/);
+      return [name,rest.join(' ')];
+    }));
+    assert.equal(directives['default-src'],"'self'");
+    assert.equal(directives['style-src'],"'self'");
+    assert.equal(directives['style-src-attr'],"'unsafe-inline'");
+    assert.ok(!directives['script-src'].includes("'unsafe-inline'"));
+    assert.ok(!directives['script-src'].includes("'unsafe-eval'"));
+    assert.equal(directives['object-src'],"'none'");
+    assert.equal(directives['base-uri'],"'none'");
+    assert.equal(directives['frame-ancestors'],"'none'");
+
+    const asset=await fetch(url+'/assets/app.js');
+    assert.equal(asset.status,200);
+    assert.match(asset.headers.get('cache-control')||'',/immutable/);
+
+    assert.equal((await fetch(url+'/assets/..%2f..%2fpackage.json')).status,403);
+    assert.equal((await fetch(url+'/%E0%A4%A')).status,400);
+    assert.equal((await fetch(url+'/assets')).status,404);
+    assert.equal((await fetch(url+'/missing.txt')).status,404);
+  }finally{
+    await close(app);
+    await rm(dir,{recursive:true,force:true});
+  }
+});

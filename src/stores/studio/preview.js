@@ -85,22 +85,34 @@ export function createPreviewController({
     }
   }
 
-  async function savePreviewEdit(nextText, { closeModal: shouldClose = true } = {}) {
-    if (!state.compileResult?.text) throw Error("请先生成配置预览");
+  async function savePreviewEdit(nextText, { closeModal: shouldClose = true, initialPreview } = {}) {
     const key = state.project.client;
-    const mode = state.compileResult.mode || "template";
+    const preview = initialPreview ?? state.compileResult;
+    if (!preview?.text || (preview.client && preview.client !== key)) throw Error("请先生成配置预览");
+    const mode = preview.mode || "template";
     const text = nextText !== undefined ? String(nextText) : state.previewDraft;
-    const result = await api("/api/compile", {
-      client: key,
-      config: clone(cfg.value),
-      mode,
-      ...fullPreviewSources(key, mode),
-      configText: text,
-    });
-    if (key !== state.project.client) return result;
-    if (result.errors?.length) {
-      return result;
+    let result;
+    if (initialPreview) {
+      // Home previews can contain nodes and rules resolved by the publishing backend.
+      const { errors } = await api("/api/validate-editor", { client: key, scope: "preview", text });
+      result = {
+        ...preview,
+        text: errors.length ? "" : text.trimEnd() + "\n",
+        errors,
+        errorDetails: errors.map((message) => ({ message, section: "preview" })),
+      };
+    } else {
+      result = await api("/api/compile", {
+        client: key,
+        config: clone(cfg.value),
+        mode,
+        ...fullPreviewSources(key, mode),
+        configText: text,
+      });
     }
+    if (key !== state.project.client || result.errors?.length) return result;
+    resetCompileTimer();
+    state.compileBusy = false;
     state.compileResult = { ...result, mode, client: key };
     state.previewDraft = result.text || text;
     state.previewVerified = state.previewDraft;

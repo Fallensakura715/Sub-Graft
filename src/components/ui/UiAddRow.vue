@@ -32,8 +32,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
       @click="emit('add')"
     >
       <span
-        :data-touch-drag-handle="sortZone ? '' : undefined"
-        class="inline-flex min-h-6 items-center justify-center touch-none"
+        class="inline-flex min-h-6 items-center justify-center"
         aria-hidden="true"
       >
         <UiIcon name="plus" :size="15" />

@@ -1,25 +1,31 @@
 import singboxDefault from "../../public/defaults/singbox-1.15.json" with { type: "json" };
 import path from "node:path";
 import {
-  BUILTIN_TEMPLATE_NAMES, CLIENTS, SUBSCRIPTION_ALL_ID, defaultClient, newRule, newSingboxInbound, uid,
+  BUILTIN_TEMPLATE_NAMES,
+  CLIENTS,
+  SINGBOX_INBOUND_TYPES,
+  SUBSCRIPTION_ALL_ID,
+  defaultClient,
+  newRule,
+  newSingboxInbound,
+  uid,
 } from "../shared/model.js";
-import { extractSingboxDialerFields, parseDurationSeconds } from "./compiler/shared.mjs";
+import {
+  SINGBOX_DNS_RULE_MATCH_KEYS,
+  SINGBOX_REMOVED_OUTBOUND_TYPES,
+  SINGBOX_ROUTE_RULE_MATCH_KEYS,
+  classifySingboxRuleType,
+  extractSingboxDialerFields,
+  parseDurationSeconds,
+  tagAlias,
+} from "./compiler/shared.mjs";
 
-const tagAlias = (tag) =>
-  tag === "🟢 DIRECT" ? "DIRECT" : tag === "🔴 REJECT" ? "REJECT" : tag;
+const SINGBOX_INBOUND_TYPE_SET = new Set(SINGBOX_INBOUND_TYPES.map(([t]) => t));
+const SINGBOX_ROUTE_SCALAR_KEYS = SINGBOX_ROUTE_RULE_MATCH_KEYS.filter(
+  (k) => k !== "ip_is_private" && k !== "rule_set",
+);
 const routeType = (rule) =>
-  [
-    "domain",
-    "domain_suffix",
-    "domain_keyword",
-    "domain_regex",
-    "ip_cidr",
-    "process_name",
-    "port",
-    "network",
-    "protocol",
-    "clash_mode",
-  ].find((k) => rule[k] !== undefined);
+  classifySingboxRuleType(rule, SINGBOX_ROUTE_SCALAR_KEYS, { fallback: undefined });
 const listValue = (v) =>
   Array.isArray(v) ? v.join("\n") : typeof v === "string" ? v : "";
 function ruleSources(base, routeRule, client) {
@@ -93,7 +99,6 @@ function routingSingbox(client) {
         ),
         secret: "",
       };
-      sourcePanel.secret = "";
     }
     c.logLevel = base.log?.level || "info";
     c.general = {
@@ -121,7 +126,19 @@ function routingSingbox(client) {
       defaultNetworkStrategy: base.route?.default_network_strategy || "",
       defaultInterface: base.route?.default_interface || "",
     };
-    c.nativeBase = base;
+    const extraOutbounds = (base.outbounds || []).filter(
+      (o) => !SINGBOX_REMOVED_OUTBOUND_TYPES.has(o?.type) && !["selector", "urltest", "direct"].includes(o?.type),
+    );
+    c.nativeBase = {
+      ...(base.http_clients ? { http_clients: base.http_clients } : {}),
+      ...(extraOutbounds.length ? { outbounds: extraOutbounds } : {}),
+      route: {
+        ...(base.route?.default_http_client
+          ? { default_http_client: base.route.default_http_client }
+          : {}),
+        rule_set: base.route?.rule_set || [],
+      },
+    };
     const isVisualRouteRule = (rule) =>
       Boolean(rule.outbound) ||
       (rule.action === "reject" &&
@@ -216,22 +233,27 @@ function routingSingbox(client) {
         native: s,
       })),
       rules: base.dns.rules.map((r) => {
-        const type =
-            (r.rule_set !== undefined && r.clash_mode !== undefined ? "rule_set" : routeType(r)) ||
-            ["query_type", "rule_set", "clash_mode"].find(
-              (k) => r[k] !== undefined,
-            ) ||
-            "native",
-          value =
-            r[type] ??
-            r.domain ??
-            r.domain_suffix ??
-            r.rule_set ??
-            r.clash_mode;
+        const type = classifySingboxRuleType(r, SINGBOX_DNS_RULE_MATCH_KEYS, {
+          allowRuleSetClashMode: true,
+          fallback: "native",
+        });
+        const nativeSummary =
+          type === "native"
+            ? JSON.stringify(
+                Object.fromEntries(
+                  SINGBOX_DNS_RULE_MATCH_KEYS.filter(
+                    (k) => r[k] !== undefined,
+                  ).map((k) => [k, r[k]]),
+                ),
+              )
+            : "";
         return {
           id: uid(),
           type,
-          values: listValue(value) || (type === "native" ? "原生规则" : ""),
+          values:
+            type === "native"
+              ? nativeSummary || "原生规则"
+              : listValue(r[type]),
           server: r.server || base.dns.final,
           action: r.action || "",
           ...(r.method ? { rejectMethod: r.method } : {}),
@@ -254,40 +276,9 @@ function routingSingbox(client) {
       optimistic: Boolean(base.dns.optimistic),
       cacheCapacity: base.dns.cache_capacity ?? "",
       clientSubnet: base.dns.client_subnet || "",
-      dnsTab: "general",
-      nativeObject: base.dns,
-    };
-    const mixed = base.inbounds.find((i) => i.type === "mixed"),
-      tun = base.inbounds.find((i) => i.type === "tun");
-    c.inbound = {
-      ...c.inbound,
-      mixed: !!mixed,
-      listen: mixed?.listen || "127.0.0.1",
-      port: mixed?.listen_port || 7890,
-      username: "",
-      password: "",
-      setSystemProxy: Boolean(mixed?.set_system_proxy),
-      tcpFastOpen: Boolean(mixed?.tcp_fast_open),
-      tcpMultiPath: Boolean(mixed?.tcp_multi_path),
-      udpFragment: Boolean(mixed?.udp_fragment),
-      tun: !!tun,
-      device: tun?.interface_name || "",
-      address: (tun?.address || []).join("\n"),
-      mtu: tun?.mtu || 1500,
-      autoRoute: tun?.auto_route ?? true,
-      strictRoute: tun?.strict_route ?? false,
-      autoRedirect: Boolean(tun?.auto_redirect),
-      dnsMode: tun?.dns_mode || "hijack",
-      dnsAddress: listValue(tun?.dns_address),
-      routeExclude: (tun?.route_exclude_address || []).join("\n"),
-      routeAddress: (tun?.route_address || []).join("\n"),
-      udpTimeout: tun?.udp_timeout || "",
-      udpMapping: Boolean(tun?.udp_mapping),
-      native: base.inbounds,
     };
     c.inbounds = (base.inbounds || []).map((inb, idx) => {
-      const supported = ["mixed", "tun", "socks", "http", "direct", "redirect", "tproxy"];
-      if (!supported.includes(inb.type)) {
+      if (!SINGBOX_INBOUND_TYPE_SET.has(inb.type)) {
         return {
           ...newSingboxInbound("custom", idx + 1),
           name: inb.tag || inb.type || "自定义入站",
@@ -337,10 +328,6 @@ function routingSingbox(client) {
   }
   const c = defaultClient("mihomo");
   c.logLevel = base.log?.level || "info";
-  c.nativeSource = "singbox";
-  c.nodeWarnings = [
-    "sing-box 默认规则已转换为 Mihomo；sing-box 专属 DNS 与路由字段保留在“高级配置”中，不会静默伪装成 Mihomo 字段。",
-  ];
   const isMihomoVisualRule = (r) =>
     Boolean(r.outbound) ||
     (r.action === "reject" &&
@@ -451,7 +438,6 @@ function routingSingbox(client) {
       return "tcp://" + s.server + (s.server_port ? ":" + s.server_port : "");
     return s.server + (s.server_port && s.server_port !== 53 ? ":" + s.server_port : "");
   };
-  c.dns.nativeRules = base.dns.rules;
   c.dns.policies = base.dns.rules
     .filter((r) => (r.domain || r.domain_suffix) && singboxDnsToMihomo(r.server))
     .map((r) => ({

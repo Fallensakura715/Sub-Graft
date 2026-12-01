@@ -75,11 +75,13 @@
   font-size: 14px;
   line-height: 1.5;
   font-synthesis: none;
+  color-scheme: light;
   color: var(--ink);
   background: var(--page-bg);
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --blue: #8cb8fc;
   --blue-hover: #a5c8fd;
   --blue-solid: #225ad4;

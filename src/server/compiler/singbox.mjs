@@ -2,10 +2,12 @@ import {
   lines,
   fileTag,
   isEntryEnabled,
-  migrateLegacySingboxInbounds,
 } from "../../shared/model.js";
 import {
-  DIALER_JSON_KEYS,
+  SINGBOX_DNS_RULE_MATCH_KEYS,
+  SINGBOX_PROTOCOL_OUTBOUND_KEYS,
+  SINGBOX_REMOVED_OUTBOUND_TYPES,
+  SINGBOX_ROUTE_RULE_MATCH_KEYS,
   addArrayComment,
   applySingboxDialerFields,
   customRules,
@@ -20,8 +22,55 @@ import {
   sources,
 } from "./shared.mjs";
 
-const REMOVED_OUTBOUND_TYPES = new Set(["block", "dns"]);
-const GROUP_NON_DIRECT_KEYS = [
+const MANAGED_TOP_KEYS = [
+  "log",
+  "dns",
+  "ntp",
+  "certificate",
+  "inbounds",
+  "outbounds",
+  "route",
+  "experimental",
+];
+const MANAGED_DNS_SERVER_KEYS = [
+  "type",
+  "tag",
+  "server",
+  "server_port",
+  "path",
+  "domain_resolver",
+  "detour",
+  "inet4_range",
+  "inet6_range",
+  "predefined",
+  "interface",
+];
+const MANAGED_DNS_RULE_MATCH_KEYS = SINGBOX_DNS_RULE_MATCH_KEYS;
+const MANAGED_DNS_RULE_ACTION_KEYS = [
+  "strategy",
+  "action",
+  "server",
+  "method",
+  "no_drop",
+  "rcode",
+  "answer",
+  "disable_cache",
+  "disable_optimistic_cache",
+  "rewrite_ttl",
+  "client_subnet",
+];
+const MANAGED_ROUTE_RULE_MATCH_KEYS = SINGBOX_ROUTE_RULE_MATCH_KEYS;
+const MANAGED_ROUTE_RULE_ACTION_KEYS = [
+  "action",
+  "outbound",
+  "method",
+  "no_drop",
+  "sniffer",
+  "timeout",
+  "server",
+  "strategy",
+];
+const MANAGED_OUTBOUND_KEYS = [
   "outbounds",
   "default",
   "url",
@@ -29,116 +78,101 @@ const GROUP_NON_DIRECT_KEYS = [
   "tolerance",
   "idle_timeout",
   "interrupt_exist_connections",
+  ...SINGBOX_PROTOCOL_OUTBOUND_KEYS,
 ];
-const PROTOCOL_SERVER_KEYS = [
-  "server",
-  "server_port",
-  "username",
-  "password",
-  "uuid",
-  "method",
+const MANAGED_INBOUND_KEYS = [
+  "type",
+  "tag",
+  "stack",
+  "interface_name",
+  "address",
+  "mtu",
+  "auto_route",
+  "strict_route",
+  "auto_redirect",
+  "dns_mode",
+  "dns_address",
+  "udp_timeout",
+  "udp_mapping",
+  "route_exclude_address",
+  "route_address",
+  "listen",
+  "listen_port",
+  "users",
+  "set_system_proxy",
+  "tcp_fast_open",
+  "tcp_multi_path",
+  "udp_fragment",
   "network",
+  "override_address",
+  "override_port",
 ];
+const MANAGED_ROUTE_KEYS = [
+  "rules",
+  "rule_set",
+  "final",
+  "auto_detect_interface",
+  "default_domain_resolver",
+  "find_process",
+  "override_android_vpn",
+  "default_interface",
+  "default_network_strategy",
+];
+const MANAGED_EXPERIMENTAL_KEYS = ["cache_file", "clash_api", "v2ray_api"];
+
+function omitKeys(source, keys) {
+  if (!source || typeof source !== "object") return {};
+  const excluded = new Set(keys);
+  const out = {};
+  for (const [k, v] of Object.entries(source)) {
+    if (!excluded.has(k)) out[k] = structuredClone(v);
+  }
+  return out;
+}
 
 function buildSingboxDnsServer(s, { outboundRef, dnsRef }) {
-  const o = structuredClone(s.native || {});
-  o.type = s.type;
-  o.tag = s.tag;
+  const extras =
+    s.native && (!s.native.type || s.native.type === s.type)
+      ? omitKeys(s.native, MANAGED_DNS_SERVER_KEYS)
+      : {};
+  const o = { ...extras, type: s.type, tag: s.tag };
   if (s.type === "fakeip") {
-    delete o.server;
-    delete o.server_port;
-    delete o.path;
-    delete o.domain_resolver;
-    delete o.detour;
-    delete o.predefined;
-    delete o.interface;
     if (s.inet4) o.inet4_range = s.inet4;
-    else delete o.inet4_range;
     if (s.inet6) o.inet6_range = s.inet6;
-    else delete o.inet6_range;
     return o;
   }
-  if (s.type === "local") {
-    delete o.server;
-    delete o.server_port;
-    delete o.path;
-    delete o.domain_resolver;
-    delete o.detour;
-    delete o.inet4_range;
-    delete o.inet6_range;
-    delete o.predefined;
-    delete o.interface;
-    return o;
-  }
+  if (s.type === "local") return o;
   if (s.type === "hosts") {
-    delete o.server;
-    delete o.server_port;
-    delete o.domain_resolver;
-    delete o.detour;
-    delete o.inet4_range;
-    delete o.inet6_range;
-    delete o.interface;
     const mapped = parseHostsMap(s.predefined);
     if (mapped) o.predefined = mapped;
-    else delete o.predefined;
-    if (s.hostsPath)
-      o.path =
-        lines(s.hostsPath).length > 1
-          ? lines(s.hostsPath)
-          : s.hostsPath.trim();
-    else delete o.path;
+    const paths = lines(s.hostsPath);
+    if (paths.length) o.path = paths.length > 1 ? paths : s.hostsPath.trim();
     return o;
   }
   if (s.type === "dhcp") {
-    delete o.server;
-    delete o.server_port;
-    delete o.path;
-    delete o.inet4_range;
-    delete o.inet6_range;
-    delete o.predefined;
     if (s.interfaceName) o.interface = s.interfaceName;
-    else delete o.interface;
     if (s.detour) o.detour = outboundRef(s.detour);
-    else delete o.detour;
     if (s.resolver) o.domain_resolver = dnsRef(s.resolver);
-    else delete o.domain_resolver;
     return o;
   }
-  delete o.inet4_range;
-  delete o.inet6_range;
-  delete o.predefined;
-  delete o.interface;
   o.server = s.server;
   if (s.port) o.server_port = +s.port;
-  else delete o.server_port;
   if (["https", "h3"].includes(s.type)) o.path = s.path || "/dns-query";
-  else delete o.path;
   if (s.detour) o.detour = outboundRef(s.detour);
-  else delete o.detour;
   if (s.resolver) o.domain_resolver = dnsRef(s.resolver);
-  else delete o.domain_resolver;
   return o;
 }
 
 function buildSingboxDnsRule(r, { d, dnsRef }) {
   if (r.type === "custom") return customRules(r, "singbox");
-  const o = structuredClone(r.nativeRule || {}),
-    matchKeys = [
-      "domain",
-      "domain_suffix",
-      "domain_keyword",
-      "domain_regex",
-      "ip_cidr",
-      "process_name",
-      "port",
-      "query_type",
-      "rule_set",
-      "clash_mode",
-      "network",
-      "protocol",
-    ];
+  const prevServer = r.nativeRule?.server;
+  const o = omitKeys(
+    r.nativeRule,
+    r.type === "native"
+      ? MANAGED_DNS_RULE_ACTION_KEYS
+      : [...MANAGED_DNS_RULE_MATCH_KEYS, ...MANAGED_DNS_RULE_ACTION_KEYS],
+  );
   if (r.type !== "native") {
-    for (const key of matchKeys) delete o[key];
     const values = lines(r.values);
     if (r.type === "clash_mode") o.clash_mode = values[0];
     else o[r.type] = values.map((v) => (r.type === "port" ? +v : v));
@@ -147,17 +181,9 @@ function buildSingboxDnsRule(r, { d, dnsRef }) {
       if (mode) o.clash_mode = mode;
     }
   }
-  delete o.strategy;
-  const prevServer = o.server;
   const explicitAction = String(r.action || "").trim();
   const effectiveAction = explicitAction || "route";
   if (explicitAction) o.action = explicitAction;
-  else delete o.action;
-  delete o.server;
-  delete o.method;
-  delete o.no_drop;
-  delete o.rcode;
-  delete o.answer;
   if (effectiveAction === "route") {
     o.server = dnsRef(r.server || prevServer || d.final);
   } else if (effectiveAction === "reject") {
@@ -170,35 +196,21 @@ function buildSingboxDnsRule(r, { d, dnsRef }) {
     if (ans.length) o.answer = ans;
   }
   if (r.disableCache) o.disable_cache = true;
-  else delete o.disable_cache;
   if (r.disableOptimisticCache) o.disable_optimistic_cache = true;
-  else delete o.disable_optimistic_cache;
   if (optInt(r.rewriteTtl) !== undefined) o.rewrite_ttl = optInt(r.rewriteTtl);
-  else delete o.rewrite_ttl;
   if (r.clientSubnet) o.client_subnet = r.clientSubnet;
-  else delete o.client_subnet;
   return [o];
 }
 
 function buildSingboxRouteRule(r, { c, outboundRef, dnsRef }) {
   if (r.type === "custom") return customRules(r, "singbox");
-  const o = structuredClone(r.nativeRule || {}),
-    keys = [
-      "domain",
-      "domain_suffix",
-      "domain_keyword",
-      "domain_regex",
-      "ip_cidr",
-      "process_name",
-      "port",
-      "network",
-      "protocol",
-      "clash_mode",
-      "ip_is_private",
-      "rule_set",
-    ];
+  const o = omitKeys(
+    r.nativeRule,
+    r.type === "native"
+      ? MANAGED_ROUTE_RULE_ACTION_KEYS
+      : [...MANAGED_ROUTE_RULE_MATCH_KEYS, ...MANAGED_ROUTE_RULE_ACTION_KEYS],
+  );
   if (r.type !== "native") {
-    for (const key of keys) delete o[key];
     if (r.type === "ruleset") {
       o.rule_set = (r.sources || []).map(fileTag);
       if (typeof r.nativeRule?.clash_mode === "string") {
@@ -217,14 +229,6 @@ function buildSingboxRouteRule(r, { c, outboundRef, dnsRef }) {
       : r.action !== "" && r.nativeRule?.action
         ? String(r.nativeRule.action)
         : "route");
-  delete o.action;
-  delete o.outbound;
-  delete o.method;
-  delete o.no_drop;
-  delete o.sniffer;
-  delete o.timeout;
-  delete o.server;
-  delete o.strategy;
   if (explicitAction) {
     o.action = explicitAction;
   } else if (effectiveAction !== "route") {
@@ -260,67 +264,49 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef }) {
   }
 
   if (g.type === "select" || g.type === "url-test") {
-    const obj =
+    const extras =
       baseObj?.type === "selector" || baseObj?.type === "urltest"
-        ? structuredClone(baseObj)
+        ? omitKeys(baseObj, MANAGED_OUTBOUND_KEYS)
         : {};
-    for (const k of DIALER_JSON_KEYS) delete obj[k];
-    for (const k of PROTOCOL_SERVER_KEYS) delete obj[k];
-    obj.type = g.type === "select" ? "selector" : "urltest";
-    obj.tag = g.name;
-    obj.outbounds = members(g, c)
-      .filter((m) => m !== "REJECT")
-      .map(outboundRef);
+    const obj = {
+      ...extras,
+      type: g.type === "select" ? "selector" : "urltest",
+      tag: g.name,
+      outbounds: members(g, c)
+        .filter((m) => m !== "REJECT")
+        .map(outboundRef),
+    };
     if (g.type === "select") {
-      delete obj.url;
-      delete obj.interval;
-      delete obj.tolerance;
-      delete obj.idle_timeout;
       if (g.defaultMember) obj.default = outboundRef(g.defaultMember);
-      else delete obj.default;
     } else {
-      delete obj.default;
       obj.url = g.url || "https://www.gstatic.com/generate_204";
       obj.interval = formatDuration(g.interval, "300s");
       if (optInt(g.tolerance) !== undefined) obj.tolerance = optInt(g.tolerance);
-      else delete obj.tolerance;
       if (g.idleTimeout) obj.idle_timeout = String(g.idleTimeout).trim();
-      else delete obj.idle_timeout;
     }
     if (g.interruptExistConnections) obj.interrupt_exist_connections = true;
-    else delete obj.interrupt_exist_connections;
     return obj;
   }
 
   if (g.type === "direct") {
-    const obj = baseObj?.type === "direct" ? structuredClone(baseObj) : {};
-    for (const k of GROUP_NON_DIRECT_KEYS) delete obj[k];
-    for (const k of PROTOCOL_SERVER_KEYS) delete obj[k];
-    obj.type = "direct";
-    obj.tag = g.name;
+    const extras =
+      baseObj?.type === "direct" ? omitKeys(baseObj, MANAGED_OUTBOUND_KEYS) : {};
+    const obj = { ...extras, type: "direct", tag: g.name };
     applySingboxDialerFields(obj, g, { outboundRef, dnsRef });
     return obj;
   }
 
-  let obj = baseObj?.type === g.type ? structuredClone(baseObj) : {};
-  for (const k of GROUP_NON_DIRECT_KEYS) delete obj[k];
-  obj.type = g.type;
-  obj.tag = g.name;
+  const extras =
+    baseObj?.type === g.type ? omitKeys(baseObj, MANAGED_OUTBOUND_KEYS) : {};
+  let obj = { ...extras, type: g.type, tag: g.name };
   if (g.server) obj.server = String(g.server).trim();
-  else delete obj.server;
   const sp = optInt(g.serverPort ?? g.server_port ?? g.port);
   if (sp !== undefined) obj.server_port = sp;
-  else delete obj.server_port;
   if (g.username) obj.username = String(g.username);
-  else delete obj.username;
   if (g.password) obj.password = String(g.password);
-  else delete obj.password;
   if (g.uuid) obj.uuid = String(g.uuid).trim();
-  else delete obj.uuid;
   if (g.method) obj.method = String(g.method).trim();
-  else delete obj.method;
   if (g.network) obj.network = String(g.network).trim();
-  else delete obj.network;
   applySingboxDialerFields(obj, g, { outboundRef, dnsRef });
   if (String(g.values || "").trim()) {
     const extra = parseJsonc(String(g.values).trim());
@@ -336,13 +322,13 @@ function buildSingboxInbound(item) {
   if (item.type === "custom") {
     return parseJsonc(String(item.values || "").trim());
   }
-  const baseInb =
+  const extras =
     item.native && (!item.native.type || item.native.type === item.type)
-      ? structuredClone(item.native)
+      ? omitKeys(item.native, MANAGED_INBOUND_KEYS)
       : {};
   if (item.type === "tun") {
     const tun = {
-      ...baseInb,
+      ...extras,
       type: "tun",
       tag: String(item.tag || "tun-in").trim(),
       ...(item.device ? { interface_name: item.device } : {}),
@@ -352,30 +338,20 @@ function buildSingboxInbound(item) {
       strict_route: Boolean(item.strictRoute),
       dns_mode: item.dnsMode || "hijack",
     };
-    delete tun.stack;
-    if (!item.device) delete tun.interface_name;
     if (item.autoRedirect) tun.auto_redirect = true;
-    else delete tun.auto_redirect;
-    if (lines(item.dnsAddress).length)
-      tun.dns_address =
-        lines(item.dnsAddress).length === 1
-          ? lines(item.dnsAddress)[0]
-          : lines(item.dnsAddress);
-    else delete tun.dns_address;
+    const dnsAddrs = lines(item.dnsAddress);
+    if (dnsAddrs.length)
+      tun.dns_address = dnsAddrs.length === 1 ? dnsAddrs[0] : dnsAddrs;
     if (item.udpTimeout) tun.udp_timeout = item.udpTimeout;
-    else delete tun.udp_timeout;
     if (item.udpMapping) tun.udp_mapping = true;
-    else delete tun.udp_mapping;
-    if (lines(item.routeExclude).length)
-      tun.route_exclude_address = lines(item.routeExclude);
-    else delete tun.route_exclude_address;
-    if (lines(item.routeAddress).length)
-      tun.route_address = lines(item.routeAddress);
-    else delete tun.route_address;
+    const routeExclude = lines(item.routeExclude);
+    if (routeExclude.length) tun.route_exclude_address = routeExclude;
+    const routeAddress = lines(item.routeAddress);
+    if (routeAddress.length) tun.route_address = routeAddress;
     return tun;
   }
   const obj = {
-    ...baseInb,
+    ...extras,
     type: item.type,
     tag: String(item.tag || item.type + "-in").trim(),
     listen: item.listen || "127.0.0.1",
@@ -384,52 +360,41 @@ function buildSingboxInbound(item) {
   if (["mixed", "socks", "http"].includes(item.type)) {
     if (item.username && item.password)
       obj.users = [{ username: item.username, password: item.password }];
-    else delete obj.users;
-  }
-  if (["mixed", "http"].includes(item.type)) {
-    if (item.setSystemProxy) obj.set_system_proxy = true;
-    else delete obj.set_system_proxy;
-  }
-  if (["mixed", "socks", "http"].includes(item.type)) {
     if (item.tcpFastOpen) obj.tcp_fast_open = true;
-    else delete obj.tcp_fast_open;
   }
-  if (item.type === "mixed") {
-    if (item.tcpMultiPath) obj.tcp_multi_path = true;
-    else delete obj.tcp_multi_path;
+  if (["mixed", "http"].includes(item.type) && item.setSystemProxy) {
+    obj.set_system_proxy = true;
   }
-  if (["mixed", "socks"].includes(item.type)) {
-    if (item.udpFragment) obj.udp_fragment = true;
-    else delete obj.udp_fragment;
+  if (item.type === "mixed" && item.tcpMultiPath) {
+    obj.tcp_multi_path = true;
+  }
+  if (["mixed", "socks"].includes(item.type) && item.udpFragment) {
+    obj.udp_fragment = true;
   }
   if (item.type === "direct") {
     if (item.network) obj.network = item.network;
-    else delete obj.network;
     if (item.overrideAddress) obj.override_address = item.overrideAddress;
-    else delete obj.override_address;
     if (optInt(item.overridePort) !== undefined)
       obj.override_port = optInt(item.overridePort);
-    else delete obj.override_port;
   }
   if (item.type === "tproxy") {
     if (item.network) obj.network = item.network;
-    else delete obj.network;
     if (item.udpMapping) obj.udp_mapping = true;
-    else delete obj.udp_mapping;
   }
   return obj;
 }
 
 export function singboxConfig(c, rawConfig = null, comments = null) {
   const d = c.dns,
-    i = c.inbound,
     p = c.panel,
-    base = structuredClone(c.nativeBase || {}),
+    gen = c.general || {},
+    rt = c.route || {},
+    base = c.nativeBase || {},
     managedTypes = new Set(["selector", "urltest", "direct"]);
-  // sing-box 1.13+ removed `block` and `dns` special outbound types.
-  const nativeOutbounds = (base.outbounds || []).filter(
-    (o) => !REMOVED_OUTBOUND_TYPES.has(o?.type),
-  );
+
+  const nativeOutbounds = (base.outbounds || [])
+    .filter((o) => !SINGBOX_REMOVED_OUTBOUND_TYPES.has(o?.type))
+    .map((o) => structuredClone(o));
   const allRawGroups = rawConfig?.groups || c.groups;
   const managedNativeTags = new Set(
     allRawGroups.map((g) => g.nativeTag || g.name).filter(Boolean),
@@ -451,7 +416,6 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
   const dnsRef = (tag) => dnsMap.get(tag) || tag;
   const ctx = { c, d, outboundRef, dnsRef };
 
-  // DNS servers
   const servers = [];
   for (const [idx, s] of (rawConfig ? rawConfig.dns?.servers || [] : d.servers).entries()) {
     const active = rawConfig ? isEntryEnabled(rawConfig, "dns.servers", s, idx) : true;
@@ -476,7 +440,6 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
     }
   }
 
-  // DNS rules
   const dnsRules = [];
   for (const [idx, r] of (rawConfig ? rawConfig.dns?.rules || [] : d.rules).entries()) {
     const active = rawConfig ? isEntryEnabled(rawConfig, "dns.rules", r, idx) : true;
@@ -498,15 +461,8 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
     }
   }
 
-  // Route rules
   const enabledRouteRules = c.rules.filter((r) => r.enabled);
-  const nativeRouteAnchors = c.nativeRouteAnchors || [
-    ...(c.nativeRoutePrefix || []).map((rule) => ({ after: 0, rule })),
-    ...(c.nativeRouteSuffix || []).map((rule) => ({
-      after: enabledRouteRules.length,
-      rule,
-    })),
-  ];
+  const nativeRouteAnchors = c.nativeRouteAnchors || [];
   const anchorsByPosition = new Map();
   for (const anchor of nativeRouteAnchors) {
     const position = Math.min(
@@ -572,13 +528,13 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
   const configuredSources = sources(c),
     sourceTags = new Set(configuredSources.map((f) => f.tag)),
     sets = [
-      ...baseRuleSets.filter(
-        (x) => !sourceTags.has(x.tag) && referencedRuleSetTags.has(x.tag),
-      ),
+      ...baseRuleSets
+        .filter((x) => !sourceTags.has(x.tag) && referencedRuleSetTags.has(x.tag))
+        .map((x) => structuredClone(x)),
       ...configuredSources.map((f) => {
         const old = baseRuleSetByTag.get(f.tag) || {};
         return {
-          ...old,
+          ...structuredClone(old),
           type: "remote",
           tag: f.tag,
           format: f.ext === "srs" ? "binary" : "source",
@@ -586,7 +542,7 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
           http_client: {
             ...(old.http_client || {}),
             detour: outboundRef(
-              old.http_client?.detour || c.ruleDownload || "PROXY",
+              c.ruleDownload || old.http_client?.detour || "PROXY",
             ),
           },
           update_interval: old.update_interval || "1d",
@@ -594,66 +550,74 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
       }),
     ];
 
-  const out = base,
-    gen = c.general || {},
-    rt = c.route || {};
-  out.log = {
-    ...(base.log || {}),
-    ...(gen.logDisabled ? { disabled: true } : {}),
-    level: c.logLevel,
-    ...(gen.logOutput ? { output: gen.logOutput } : {}),
-    ...(gen.logTimestamp !== undefined
-      ? { timestamp: Boolean(gen.logTimestamp) }
-      : {}),
+  const out = {
+    log: {
+      ...(gen.logDisabled ? { disabled: true } : {}),
+      level: c.logLevel,
+      ...(gen.logOutput ? { output: gen.logOutput } : {}),
+      ...(gen.logTimestamp !== undefined
+        ? { timestamp: Boolean(gen.logTimestamp) }
+        : {}),
+    },
+    dns: {
+      servers,
+      rules: dnsRules,
+      final: d.final,
+      ...(d.strategy ? { strategy: d.strategy } : {}),
+      ...(d.timeout ? { timeout: d.timeout } : {}),
+      reverse_mapping: d.reverse,
+      disable_cache: !d.cache,
+      ...(d.disableExpire ? { disable_expire: true } : {}),
+      ...(d.optimistic ? { optimistic: true } : {}),
+      ...(optInt(d.cacheCapacity) !== undefined
+        ? { cache_capacity: optInt(d.cacheCapacity) }
+        : {}),
+      ...(d.clientSubnet ? { client_subnet: d.clientSubnet } : {}),
+    },
+    ...omitKeys(base, MANAGED_TOP_KEYS),
   };
-  if (!gen.logDisabled) delete out.log.disabled;
-  if (!gen.logOutput) delete out.log.output;
-
-  out.dns = {
-    ...(base.dns || {}),
-    servers,
-    rules: dnsRules,
-    final: d.final,
-    ...(d.strategy ? { strategy: d.strategy } : {}),
-    ...(d.timeout ? { timeout: d.timeout } : {}),
-    reverse_mapping: d.reverse,
-    disable_cache: !d.cache,
-    ...(d.disableExpire ? { disable_expire: true } : {}),
-    ...(d.optimistic ? { optimistic: true } : {}),
-    ...(optInt(d.cacheCapacity) !== undefined
-      ? { cache_capacity: optInt(d.cacheCapacity) }
-      : {}),
-    ...(d.clientSubnet ? { client_subnet: d.clientSubnet } : {}),
-  };
-  if (!d.strategy) delete out.dns.strategy;
-  if (!d.timeout) delete out.dns.timeout;
-  if (!d.disableExpire) delete out.dns.disable_expire;
-  if (!d.optimistic) delete out.dns.optimistic;
-  if (!d.clientSubnet) delete out.dns.client_subnet;
-  if (optInt(d.cacheCapacity) === undefined) delete out.dns.cache_capacity;
 
   if (gen.ntpEnabled) {
     out.ntp = {
-      ...(base.ntp || {}),
       enabled: true,
       server: gen.ntpServer || "time.apple.com",
       server_port: optInt(gen.ntpPort) ?? 123,
       interval: gen.ntpInterval || "30m",
+      ...(gen.ntpWriteToSystem ? { write_to_system: true } : {}),
+      ...(gen.ntpDetour ? { detour: outboundRef(gen.ntpDetour) } : {}),
+      ...(gen.ntpDomainResolver
+        ? { domain_resolver: dnsRef(gen.ntpDomainResolver) }
+        : {}),
     };
-    if (gen.ntpWriteToSystem) out.ntp.write_to_system = true;
-    else delete out.ntp.write_to_system;
-    if (gen.ntpDetour) out.ntp.detour = outboundRef(gen.ntpDetour);
-    else delete out.ntp.detour;
-    if (gen.ntpDomainResolver)
-      out.ntp.domain_resolver = dnsRef(gen.ntpDomainResolver);
-    else delete out.ntp.domain_resolver;
-  } else delete out.ntp;
+  }
 
   if (gen.certStore) {
-    out.certificate = { ...(base.certificate || {}), store: gen.certStore };
-  } else delete out.certificate;
+    out.certificate = { store: gen.certStore };
+  }
 
-  // Outbounds
+  const rawInbounds = rawConfig ? rawConfig.inbounds || [] : c.inbounds || [];
+  const nextInbounds = [];
+  for (const [idx, item] of rawInbounds.entries()) {
+    const active = rawConfig
+      ? isEntryEnabled(rawConfig, "inbounds", item, idx)
+      : true;
+    if (active) {
+      nextInbounds.push(buildSingboxInbound(item));
+    } else if (comments) {
+      let block;
+      try {
+        block = JSON.stringify(buildSingboxInbound(item), null, 2);
+      } catch {
+        const rawVal = String(item?.values || "").trim();
+        block =
+          rawVal ||
+          JSON.stringify({ type: item?.type, tag: item?.tag }, null, 2);
+      }
+      addArrayComment(comments, "inbounds", nextInbounds.length, block);
+    }
+  }
+  out.inbounds = nextInbounds;
+
   const nativeByTag = new Map(nativeOutbounds.map((o) => [o.tag, o]));
   const builtGroups = [];
   for (const [idx, g] of allRawGroups.entries()) {
@@ -693,121 +657,85 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
     shiftArrayComments(comments, "outbounds", 1);
   }
   out.outbounds = builtGroups;
-
-  // Inbounds
-  const rawInbounds = rawConfig
-    ? Array.isArray(rawConfig.inbounds)
-      ? rawConfig.inbounds
-      : migrateLegacySingboxInbounds(rawConfig.inbound || {})
-    : Array.isArray(c.inbounds)
-      ? c.inbounds
-      : migrateLegacySingboxInbounds(i);
-  const nextInbounds = [];
-  for (const [idx, item] of rawInbounds.entries()) {
-    const active = rawConfig
-      ? isEntryEnabled(rawConfig, "inbounds", item, idx)
-      : true;
-    if (active) {
-      nextInbounds.push(buildSingboxInbound(item));
-    } else if (comments) {
-      let block;
-      try {
-        block = JSON.stringify(buildSingboxInbound(item), null, 2);
-      } catch {
-        const rawVal = String(item?.values || "").trim();
-        block =
-          rawVal ||
-          JSON.stringify({ type: item?.type, tag: item?.tag }, null, 2);
-      }
-      addArrayComment(comments, "inbounds", nextInbounds.length, block);
-    }
+  if (Array.isArray(out.http_clients)) {
+    const validTags = new Set(builtGroups.map((o) => o?.tag).filter(Boolean));
+    const fallbackDetour = outboundRef(c.ruleDownload || c.final || direct);
+    out.http_clients = out.http_clients.map((clientItem) => {
+      if (!clientItem || typeof clientItem !== "object" || !clientItem.detour)
+        return clientItem;
+      const mapped = outboundRef(clientItem.detour);
+      return {
+        ...clientItem,
+        detour: validTags.has(mapped) ? mapped : fallbackDetour,
+      };
+    });
   }
-  out.inbounds = nextInbounds;
 
+  const defaultDomainResolver =
+    (rt.defaultDomainResolver ? dnsRef(rt.defaultDomainResolver) : null) ||
+    d.servers.find((s) => s.type !== "fakeip")?.tag ||
+    undefined;
   out.route = {
-    ...(base.route || {}),
+    ...omitKeys(base.route, MANAGED_ROUTE_KEYS),
     rules: routeRules,
     rule_set: sets,
     final: outboundRef(c.final),
-    auto_detect_interface:
-      rt.autoDetectInterface ?? base.route?.auto_detect_interface ?? true,
-    default_domain_resolver:
-      (rt.defaultDomainResolver ? dnsRef(rt.defaultDomainResolver) : null) ||
-      d.servers.find((s) => s.type !== "fakeip")?.tag ||
-      base.route?.default_domain_resolver,
+    auto_detect_interface: rt.autoDetectInterface ?? true,
+    ...(defaultDomainResolver
+      ? { default_domain_resolver: defaultDomainResolver }
+      : {}),
+    ...(rt.findProcess ? { find_process: true } : {}),
+    ...(rt.overrideAndroidVpn ? { override_android_vpn: true } : {}),
+    ...(rt.defaultInterface ? { default_interface: rt.defaultInterface } : {}),
+    ...(rt.defaultNetworkStrategy
+      ? { default_network_strategy: rt.defaultNetworkStrategy }
+      : {}),
   };
-  if (rt.findProcess) out.route.find_process = true;
-  else delete out.route.find_process;
-  if (rt.overrideAndroidVpn) out.route.override_android_vpn = true;
-  else delete out.route.override_android_vpn;
-  if (rt.defaultInterface) out.route.default_interface = rt.defaultInterface;
-  else delete out.route.default_interface;
-  if (rt.defaultNetworkStrategy)
-    out.route.default_network_strategy = rt.defaultNetworkStrategy;
-  else delete out.route.default_network_strategy;
 
   const cacheEnabled = gen.cacheEnabled !== false;
-  const cacheFile = {
-    ...(base.experimental?.cache_file || {}),
-    enabled: cacheEnabled,
-  };
+  const cacheFile = { enabled: cacheEnabled };
   if (cacheEnabled) {
     if (gen.cachePath) cacheFile.path = gen.cachePath;
-    else delete cacheFile.path;
     if (gen.cacheId) cacheFile.cache_id = gen.cacheId;
-    else delete cacheFile.cache_id;
     cacheFile.store_fakeip = Boolean(gen.storeFakeIp);
     cacheFile.store_dns = Boolean(gen.storeDns);
     if (gen.cacheBufferSize !== "" && gen.cacheBufferSize !== undefined) {
       const num = optInt(gen.cacheBufferSize);
       cacheFile.buffer_size =
         num !== undefined ? num : String(gen.cacheBufferSize).trim();
-    } else delete cacheFile.buffer_size;
+    }
     if (gen.cacheFlushInterval)
       cacheFile.flush_interval = gen.cacheFlushInterval;
-    else delete cacheFile.flush_interval;
-  } else {
-    delete cacheFile.path;
-    delete cacheFile.cache_id;
-    delete cacheFile.store_fakeip;
-    delete cacheFile.store_dns;
-    delete cacheFile.buffer_size;
-    delete cacheFile.flush_interval;
   }
 
   out.experimental = {
-    ...(base.experimental || {}),
+    ...omitKeys(base.experimental, MANAGED_EXPERIMENTAL_KEYS),
     cache_file: cacheFile,
   };
   if (p.enabled) {
-    const clashApi = {
-      ...(out.experimental.clash_api || {}),
+    const corsOrigins = lines(p.corsOrigins);
+    out.experimental.clash_api = {
       external_controller: p.listen,
       secret: p.secret,
+      ...(p.ui ? { external_ui: p.ui } : {}),
+      ...(p.url ? { external_ui_download_url: p.url } : {}),
+      ...(p.downloadDetour
+        ? { external_ui_download_detour: outboundRef(p.downloadDetour) }
+        : {}),
+      ...(p.defaultMode ? { default_mode: p.defaultMode } : {}),
+      ...(corsOrigins.length
+        ? { access_control_allow_origin: corsOrigins }
+        : {}),
+      ...(p.corsPrivateNetwork
+        ? { access_control_allow_private_network: true }
+        : {}),
     };
-    if (p.ui) clashApi.external_ui = p.ui;
-    else delete clashApi.external_ui;
-    if (p.url) clashApi.external_ui_download_url = p.url;
-    else delete clashApi.external_ui_download_url;
-    if (p.downloadDetour)
-      clashApi.external_ui_download_detour = outboundRef(p.downloadDetour);
-    else delete clashApi.external_ui_download_detour;
-    if (p.defaultMode) clashApi.default_mode = p.defaultMode;
-    else delete clashApi.default_mode;
-    const corsOrigins = lines(p.corsOrigins);
-    if (corsOrigins.length) clashApi.access_control_allow_origin = corsOrigins;
-    else delete clashApi.access_control_allow_origin;
-    if (p.corsPrivateNetwork)
-      clashApi.access_control_allow_private_network = true;
-    else delete clashApi.access_control_allow_private_network;
-    out.experimental.clash_api = clashApi;
-  } else delete out.experimental.clash_api;
-
-  if (p.v2rayApiEnabled)
+  }
+  if (p.v2rayApiEnabled) {
     out.experimental.v2ray_api = {
       listen: p.v2rayListen || "127.0.0.1:10085",
       stats: { enabled: p.v2rayStatsEnabled !== false },
     };
-  else delete out.experimental.v2ray_api;
+  }
   return out;
 }

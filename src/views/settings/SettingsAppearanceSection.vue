@@ -1,0 +1,151 @@
+<script setup>
+import { computed } from "vue";
+import { useStudio } from "@/stores";
+import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
+import UiIcon from "@/components/ui/UiIcon.vue";
+
+const THEMES = [
+  ["light", "浅色"],
+  ["dark", "深色"],
+  ["system", "跟随系统"],
+];
+
+const store = useStudio();
+const currentEditorTheme = computed(
+  () => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME,
+);
+
+function setTheme(mode) {
+  store.prefs.value.theme = mode;
+  store.applyTheme();
+  store.savePrefs();
+}
+
+function setEditorTheme(id) {
+  store.prefs.value.editorTheme = id;
+  store.savePrefs();
+}
+</script>
+
+<template>
+  <section class="studio-panel p-5">
+    <div class="mb-4 flex items-center gap-2">
+      <UiIcon name="moon" :size="16" class="text-muted" />
+      <h2 class="text-md font-semibold text-ink-strong">外观主题</h2>
+    </div>
+
+    <div class="space-y-4">
+      <div>
+        <h3 class="mb-2 text-xs font-medium text-muted">色彩模式</h3>
+        <div role="group" aria-label="色彩模式" class="flex gap-3 max-md:gap-1.5">
+          <button
+            v-for="[id, label] in THEMES"
+            :key="id"
+            type="button"
+            :aria-pressed="store.prefs.value.theme === id"
+            :class="[
+              'inline-flex min-w-33 items-center justify-start gap-3 rounded-lg border px-3 py-2 text-sm transition-[background-color,border-color,color] duration-150 ease-studio max-md:min-w-0 max-md:flex-1 max-md:flex-col max-md:gap-1.5 max-md:px-1.5 max-md:py-2.5 max-md:text-xs',
+              store.prefs.value.theme === id
+                ? 'border-accent/55 bg-accent-soft font-semibold text-accent shadow-card dark:text-[#a6c8ff]'
+                : 'studio-subcard font-normal text-ink hover:border-line-control hover:bg-hover/50',
+            ]"
+            @click="setTheme(id)"
+          >
+            <span
+              :class="[
+                'flex h-6 w-7.5 flex-col gap-0.5 rounded-sm border p-1',
+                id === 'dark'
+                  ? 'border-[#334157] bg-[#334157]'
+                  : id === 'system'
+                    ? 'border-[#dbe3f0] [background:linear-gradient(90deg,#f7f9fd_50%,#334157_50%)]'
+                    : 'border-[#dbe3f0] bg-[#f7f9fd]',
+              ]"
+              aria-hidden="true"
+            >
+              <i
+                :class="[
+                  'block h-1 w-full rounded-sm',
+                  id === 'dark' ? 'bg-[#7184a3]' : 'bg-[#d5e1f5]',
+                ]"
+              />
+              <i
+                :class="[
+                  'block h-1 w-2/3 rounded-sm',
+                  id === 'dark' ? 'bg-[#7184a3]' : 'bg-[#d5e1f5]',
+                ]"
+              />
+            </span>
+            <span>{{ label }}</span>
+            <UiIcon
+              v-if="store.prefs.value.theme === id"
+              name="check"
+              :size="14"
+              class="ml-auto text-accent max-md:hidden"
+            />
+          </button>
+        </div>
+      </div>
+
+      <div class="border-t border-line-subtle pt-4">
+        <h3 class="mb-2 text-xs font-medium text-muted">编辑器主题</h3>
+        <div
+          role="group"
+          aria-label="编辑器主题"
+          class="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+        >
+          <button
+            v-for="[id, label, desc] in EDITOR_THEMES"
+            :key="id"
+            type="button"
+            :aria-pressed="currentEditorTheme === id"
+            :class="[
+              'flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-[background-color,border-color,color] duration-150 ease-studio',
+              currentEditorTheme === id
+                ? 'border-accent/55 bg-accent-soft text-accent shadow-card dark:text-[#a6c8ff]'
+                : 'studio-subcard text-ink hover:border-line-control hover:bg-hover/50',
+            ]"
+            @click="setEditorTheme(id)"
+          >
+            <span
+              aria-hidden="true"
+              class="studio-editor-swatch flex h-7 w-9 flex-none flex-col justify-center gap-1 rounded-sm border p-1.5"
+              :data-editor-theme="id"
+            >
+              <span class="flex items-center gap-1">
+                <i class="block h-1 w-3 rounded-[1px] bg-[var(--ed-tok-key)]" />
+                <i class="block h-1 w-2.5 rounded-[1px] bg-[var(--ed-tok-string)]" />
+              </span>
+              <span class="flex items-center gap-1 pl-1">
+                <i class="block h-1 w-2 rounded-[1px] bg-[var(--ed-tok-number)]" />
+                <i class="block h-1 w-3 rounded-[1px] bg-[var(--ed-tok-key)]" />
+              </span>
+            </span>
+
+            <span class="min-w-0 flex-1">
+              <strong
+                :class="[
+                  'block text-sm leading-tight',
+                  currentEditorTheme === id
+                    ? 'font-semibold text-accent dark:text-[#a6c8ff]'
+                    : 'font-medium text-ink-strong',
+                ]"
+              >
+                {{ label }}
+              </strong>
+              <small class="mt-0.5 block truncate text-xs text-muted">
+                {{ desc }}
+              </small>
+            </span>
+
+            <UiIcon
+              v-if="currentEditorTheme === id"
+              name="check"
+              :size="14"
+              class="shrink-0 text-accent"
+            />
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>

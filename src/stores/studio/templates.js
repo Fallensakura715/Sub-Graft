@@ -9,6 +9,22 @@ export function createTemplateController({
   navigate,
   closeModal,
 }) {
+  function clearPreviewState(client) {
+    if (state.pendingDnsServer?.client === client) state.pendingDnsServer = null;
+    if (state.project.client !== client) return;
+    state.pendingMitmHost = false;
+    state.pendingMitmHostIndex = null;
+    state.compileResult = null;
+    state.committedPreview = undefined;
+    state.previewDraft = "";
+    state.previewVerified = "";
+    state.previewEdited = false;
+    state.sectionPreviewResult = null;
+    state.sectionDraft = "";
+    state.sectionBaseline = "";
+    state.sectionEditMode = false;
+  }
+
   async function installTemplate(id) {
     const client = state.project.client;
     const custom = state.project.customTemplates.some(
@@ -26,19 +42,17 @@ export function createTemplateController({
     );
     result.config.nodes = previous.nodes;
     result.config.nodeWarnings = previous.nodeWarnings;
-    if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, id)) result.config.templateName = BUILTIN_TEMPLATE_NAMES[id];
+    if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, id)) {
+      result.config.templateName = BUILTIN_TEMPLATE_NAMES[id];
+    }
     state.project.clients[client] = result.config;
     return result.config;
   }
 
   async function chooseTemplate(id) {
-    const key = state.project.client;
+    const client = state.project.client;
     const installed = await installTemplate(id);
-    if (state.project.client === key) {
-      state.compileResult = null;
-      state.previewDraft = "";
-      state.previewEdited = false;
-    }
+    clearPreviewState(client);
     save({ immediatePersist: true });
     if (state.appView === "config" && installed?.templateName) {
       toast("已切换模板「" + installed.templateName + "」。");
@@ -48,19 +62,7 @@ export function createTemplateController({
   async function resetTemplate(id) {
     const client = state.project.client;
     await installTemplate(id);
-    if (state.pendingDnsServer?.client === client) state.pendingDnsServer = null;
-    if (state.project.client === client) {
-      state.pendingMitmHost = false;
-      state.pendingMitmHostIndex = null;
-      state.committedPreview = undefined;
-      state.previewDraft = "";
-      state.previewVerified = "";
-      state.previewEdited = false;
-      state.sectionPreviewResult = null;
-      state.sectionDraft = "";
-      state.sectionBaseline = "";
-      state.sectionEditMode = false;
-    }
+    clearPreviewState(client);
     save({ immediatePersist: true });
   }
 
@@ -87,12 +89,16 @@ export function createTemplateController({
   }
 
   async function createFromTemplate(id) {
-    await installTemplate(id);
-    cfg.value.templateName += " · 副本";
-    cfg.value.templateId = "custom";
+    const client = state.project.client;
+    const installed = await installTemplate(id);
+    installed.templateName += " · 副本";
+    installed.templateId = "custom";
+    clearPreviewState(client);
     save({ immediatePersist: true });
     closeModal();
-    navigate("config", "general");
+    if (state.project.client === client) {
+      navigate("config", "general");
+    }
   }
 
   return {

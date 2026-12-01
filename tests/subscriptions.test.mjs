@@ -38,7 +38,7 @@ test('preferences survive reload and ordinary backups remove per-source nodes', 
     assert.equal(validateProject(stripSecrets(project)).preferences.editorTheme,theme);
   }
   project.preferences.editorTheme='github-light';
-  assert.equal(validateProject(stripSecrets(project)).preferences.editorTheme,'auto');
+  assert.equal(validateProject(stripSecrets(project)).preferences.editorTheme,undefined);
   project.preferences.editorTheme='invalid-theme';
   assert.equal(validateProject(project).preferences.editorTheme,undefined);
   project.preferences.surfaceStyle='tray';
@@ -69,4 +69,19 @@ test('subscription dates preserve distinct updated and expiry timestamps', () =>
   const dates = sourceDates({ updatedAt: '2026-11-19T12:00:00Z', info: { expire: Date.parse('2027-01-15T12:00:00Z') / 1000 } });
   assert.match(dates.updated, /2026\/11\/19/);
   assert.match(dates.expires, /2027\/01\/15/);
+});
+
+test('buildImportUrl encodes UTF-8 and non-ASCII URLs safely without unescape()', () => {
+  const link = 'https://studio.example/s/令牌?name=中文配置&emoji=🚀';
+  const sr = buildImportUrl(link, 'shadowrocket');
+  assert.ok(sr.startsWith('sub://'));
+  const decoded = new TextDecoder().decode(Uint8Array.from(atob(sr.slice(6)), (c) => c.charCodeAt(0)));
+  assert.equal(decoded, link);
+
+  const mihomo = buildImportUrl(link, 'mihomo', '中文模板');
+  assert.ok(mihomo.includes(encodeURIComponent(link)));
+  assert.ok(mihomo.includes('name=' + encodeURIComponent('中文模板')));
+
+  const singbox = buildImportUrl(link, 'singbox', '香港节点');
+  assert.equal(singbox, `sing-box://import-remote-profile?url=${encodeURIComponent(link)}#${encodeURIComponent('香港节点')}`);
 });

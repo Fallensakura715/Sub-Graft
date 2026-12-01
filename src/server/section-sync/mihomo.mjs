@@ -1,0 +1,268 @@
+import { MIHOMO_LISTENER_TYPES, uid, newMihomoListener, lines } from "../../shared/model.js";
+import { parseDurationSeconds } from "../compiler/shared.mjs";
+import { boolVal, csvStr, hostsStr, intVal, listStr, syncGroupMembers } from "./helpers.mjs";
+
+export function syncMihomo(section, parsed, c) {
+  const g = (c.general ??= {});
+  const d = (c.dns ??= {});
+  const i = (c.inbound ??= {});
+  const p = (c.panel ??= {});
+
+  if (section === "general") {
+    if ("mode" in parsed) g.mode = String(parsed.mode || "rule");
+    if ("log-level" in parsed) c.logLevel = String(parsed["log-level"] || "info");
+    if ("ipv6" in parsed) c.ipv6 = boolVal(parsed.ipv6, c.ipv6);
+    g.findProcessMode = parsed["find-process-mode"] ? String(parsed["find-process-mode"]) : "strict";
+    g.unifiedDelay = boolVal(parsed["unified-delay"], false);
+    g.tcpConcurrent = boolVal(parsed["tcp-concurrent"], false);
+    g.globalClientFingerprint = parsed["global-client-fingerprint"]
+      ? String(parsed["global-client-fingerprint"])
+      : "";
+    g.globalUa = parsed["global-ua"] ? String(parsed["global-ua"]) : "";
+    g.interfaceName = parsed["interface-name"] ? String(parsed["interface-name"]) : "";
+    g.routingMark = intVal(parsed["routing-mark"], "");
+    g.disableKeepAlive = boolVal(parsed["disable-keep-alive"], false);
+    g.keepAliveIdle = intVal(parsed["keep-alive-idle"], "");
+    g.keepAliveInterval = intVal(parsed["keep-alive-interval"], "");
+
+    const prof = parsed.profile || {};
+    g.storeSelected = prof["store-selected"] !== false;
+    g.storeFakeIp = prof["store-fake-ip"] !== false;
+    g.etagSupport = parsed["etag-support"] !== false;
+
+    const sn = parsed.sniffer;
+    g.snifferEnable = Boolean(sn?.enable);
+    if (sn && typeof sn === "object") {
+      g.snifferParsePureIp = sn["parse-pure-ip"] !== false;
+      g.snifferForceDnsMapping = sn["force-dns-mapping"] !== false;
+      g.snifferOverrideDestination = boolVal(sn["override-destination"], false);
+      g.snifferHttpPorts = csvStr(sn.sniff?.HTTP?.ports);
+      g.snifferTlsPorts = csvStr(sn.sniff?.TLS?.ports);
+      g.snifferQuicPorts = csvStr(sn.sniff?.QUIC?.ports);
+      g.snifferForceDomain = listStr(sn["force-domain"]);
+      g.snifferSkipDomain = listStr(sn["skip-domain"]);
+    }
+
+    g.geodataMode = boolVal(parsed["geodata-mode"], false);
+    g.geodataLoader = parsed["geodata-loader"] ? String(parsed["geodata-loader"]) : "standard";
+    g.geositeMatcher = parsed["geosite-matcher"] ? String(parsed["geosite-matcher"]) : "succinct";
+    g.geoAutoUpdate = boolVal(parsed["geo-auto-update"], false);
+    if (parsed["geo-update-interval"] !== undefined) {
+      g.geoUpdateInterval = intVal(parsed["geo-update-interval"], 24);
+    }
+    const geox = parsed["geox-url"] || {};
+    g.geoxGeoip = geox.geoip ? String(geox.geoip) : "";
+    g.geoxGeosite = geox.geosite ? String(geox.geosite) : "";
+    g.geoxMmdb = geox.mmdb ? String(geox.mmdb) : "";
+    g.geoxAsn = geox.asn ? String(geox.asn) : "";
+
+    const ntp = parsed.ntp;
+    g.ntpEnable = Boolean(ntp?.enable);
+    if (ntp && typeof ntp === "object") {
+      if (ntp.server !== undefined) g.ntpServer = String(ntp.server);
+      if (ntp.port !== undefined) g.ntpPort = intVal(ntp.port, 123);
+      if (ntp.interval !== undefined) g.ntpInterval = intVal(ntp.interval, 30);
+      g.ntpDialerProxy = ntp["dialer-proxy"] ? String(ntp["dialer-proxy"]) : "";
+      g.ntpWriteToSystem = boolVal(ntp["write-to-system"], false);
+    }
+    return;
+  }
+
+  if (section === "dns") {
+    const dns = parsed.dns;
+    if (dns && typeof dns === "object") {
+      if ("enable" in dns) d.enabled = boolVal(dns.enable, true);
+      if ("listen" in dns) d.listen = String(dns.listen || "");
+      if ("ipv6" in dns) d.ipv6 = boolVal(dns.ipv6, c.ipv6);
+      if ("enhanced-mode" in dns) d.mode = String(dns["enhanced-mode"] || "fake-ip");
+      d.cacheAlgorithm = dns["cache-algorithm"] ? String(dns["cache-algorithm"]) : "lru";
+      d.respectRules = boolVal(dns["respect-rules"], false);
+      d.preferH3 = boolVal(dns["prefer-h3"], false);
+      d.useHosts = dns["use-hosts"] !== false;
+      d.useSystemHosts = dns["use-system-hosts"] !== false;
+      d.directNameserverFollowPolicy = boolVal(dns["direct-nameserver-follow-policy"], false);
+      if ("fake-ip-range" in dns) d.fakeip = String(dns["fake-ip-range"] || "");
+      d.fakeip6 = dns["fake-ip-range6"] ? String(dns["fake-ip-range6"]) : "";
+      d.fakeIpTtl = intVal(dns["fake-ip-ttl"], "");
+      d.fakeFilterMode = dns["fake-ip-filter-mode"] ? String(dns["fake-ip-filter-mode"]) : "blacklist";
+      if ("fake-ip-filter" in dns) d.fakeFilter = listStr(dns["fake-ip-filter"]);
+      if ("nameserver" in dns) d.nameservers = listStr(dns.nameserver);
+      if ("default-nameserver" in dns) d.defaultNameservers = listStr(dns["default-nameserver"]);
+      if ("proxy-server-nameserver" in dns) d.proxyNameservers = listStr(dns["proxy-server-nameserver"]);
+      d.directNameservers = listStr(dns["direct-nameserver"]);
+      d.fallback = listStr(dns.fallback);
+      const ff = dns["fallback-filter"];
+      if (ff && typeof ff === "object") {
+        d.fallbackGeoip = ff.geoip !== false;
+        d.fallbackGeoipCode = ff["geoip-code"] ? String(ff["geoip-code"]) : "CN";
+        d.fallbackGeosite = listStr(ff.geosite);
+        d.fallbackIpcidr = listStr(ff.ipcidr);
+        d.fallbackDomain = listStr(ff.domain);
+      } else {
+        d.fallbackGeoip = true;
+        d.fallbackGeoipCode = "CN";
+        d.fallbackGeosite = "";
+        d.fallbackIpcidr = "";
+        d.fallbackDomain = "";
+      }
+      if (dns["nameserver-policy"] && typeof dns["nameserver-policy"] === "object") {
+        const existing = d.policies || [];
+        d.policies = Object.entries(dns["nameserver-policy"]).map(([dom, srv], idx) => ({
+          id: existing[idx]?.id || uid(),
+          domains: dom,
+          servers: listStr(srv),
+        }));
+      } else {
+        d.policies = [];
+      }
+    }
+    if ("hosts" in parsed) d.hosts = hostsStr(parsed.hosts);
+    else d.hosts = "";
+    return;
+  }
+
+  if (section === "inbounds") {
+    if ("bind-address" in parsed) i.listen = String(parsed["bind-address"] || "*");
+    if ("mixed-port" in parsed) {
+      i.mixed = true;
+      i.port = intVal(parsed["mixed-port"], i.port);
+    } else {
+      i.mixed = false;
+    }
+    if ("allow-lan" in parsed) i.allowLan = boolVal(parsed["allow-lan"], false);
+    i.httpPort = intVal(parsed.port, "");
+    i.socksPort = intVal(parsed["socks-port"], "");
+    i.redirPort = intVal(parsed["redir-port"], "");
+    i.tproxyPort = intVal(parsed["tproxy-port"], "");
+    i.lanAllowedIps = listStr(parsed["lan-allowed-ips"]);
+    i.lanDisallowedIps = listStr(parsed["lan-disallowed-ips"]);
+    i.skipAuthPrefixes = listStr(parsed["skip-auth-prefixes"]);
+    i.inboundTfo = boolVal(parsed["inbound-tfo"], false);
+    i.inboundMptcp = boolVal(parsed["inbound-mptcp"], false);
+    if (Array.isArray(parsed.authentication) && parsed.authentication[0]) {
+      const pair = String(parsed.authentication[0]);
+      const sep = pair.indexOf(":");
+      if (sep >= 0) {
+        i.username = pair.slice(0, sep);
+        i.password = pair.slice(sep + 1);
+      }
+    } else if (!("authentication" in parsed)) {
+      i.username = "";
+      i.password = "";
+    }
+    const tun = parsed.tun;
+    i.tun = Boolean(tun?.enable);
+    if (tun && typeof tun === "object") {
+      i.device = tun.device ? String(tun.device) : "";
+      if (tun.mtu !== undefined) i.mtu = intVal(tun.mtu, 1500);
+      if (tun.stack !== undefined) i.stack = String(tun.stack);
+      i.autoRoute = tun["auto-route"] !== false;
+      i.strictRoute = boolVal(tun["strict-route"], false);
+      i.autoDetectInterface = tun["auto-detect-interface"] !== false;
+      i.autoRedirect = boolVal(tun["auto-redirect"], false);
+      i.endpointIndependentNat = boolVal(tun["endpoint-independent-nat"], false);
+      i.gso = boolVal(tun.gso, false);
+      i.inet4Address = listStr(tun["inet4-address"]);
+      i.inet6Address = listStr(tun["inet6-address"]);
+      i.dnsHijack = listStr(tun["dns-hijack"]);
+      i.routeAddress = listStr(tun["route-address"]);
+      i.routeExclude = listStr(tun["route-exclude-address"]);
+      i.udpTimeout = intVal(tun["udp-timeout"], "");
+    }
+    if (Array.isArray(parsed.listeners)) {
+      const supported = new Set(MIHOMO_LISTENER_TYPES.map(([t]) => t));
+      const prev = c.listeners || [];
+      c.listeners = parsed.listeners.map((item, idx) => {
+        const match = prev.find((x) => x.name && x.name === item.name);
+        if (!item || typeof item !== "object" || !supported.has(item.type)) {
+          return {
+            ...newMihomoListener("custom", idx + 1),
+            id: match?.id || uid(),
+            name: item?.name || "自定义监听",
+            values: JSON.stringify(item, null, 2),
+          };
+        }
+        const auth = Array.isArray(item.users) && item.users[0] ? item.users[0] : null;
+        return {
+          ...newMihomoListener(item.type, idx + 1),
+          id: match?.id || uid(),
+          enabled: true,
+          name: String(item.name || item.type + "-" + (idx + 1)),
+          listen: String(item.listen || "0.0.0.0"),
+          port: intVal(item.port, 7890),
+          udp: ["mixed", "socks", "tproxy"].includes(item.type)
+            ? boolVal(item.udp, false)
+            : item.udp !== false,
+          proxy: item.proxy ? String(item.proxy) : "",
+          rule: item.rule ? String(item.rule) : "",
+          target: item.target ? String(item.target) : "",
+          network: Array.isArray(item.network)
+            ? item.network.join(",")
+            : item.network
+              ? String(item.network)
+              : "tcp,udp",
+          username: auth?.username || "",
+          password: auth?.password || "",
+        };
+      });
+    } else if (!("listeners" in parsed)) {
+      c.listeners = [];
+    }
+    return;
+  }
+
+  if (section === "panel") {
+    p.enabled = Boolean(parsed["external-controller"]);
+    if (parsed["external-controller"]) p.listen = String(parsed["external-controller"]);
+    if ("secret" in parsed) p.secret = String(parsed.secret || "");
+    else if (p.enabled) p.secret = "";
+    p.ui = parsed["external-ui"] ? String(parsed["external-ui"]) : "";
+    p.url = parsed["external-ui-url"] ? String(parsed["external-ui-url"]) : "";
+    p.uiName = parsed["external-ui-name"] ? String(parsed["external-ui-name"]) : "";
+    p.tlsListen = parsed["external-controller-tls"] ? String(parsed["external-controller-tls"]) : "";
+    p.unix = parsed["external-controller-unix"] ? String(parsed["external-controller-unix"]) : "";
+    p.dohServer = parsed["external-doh-server"] ? String(parsed["external-doh-server"]) : "";
+    const cors = parsed["external-controller-cors"];
+    p.corsOrigins = listStr(cors?.["allow-origins"]);
+    p.corsPrivateNetwork = boolVal(cors?.["allow-private-network"], false);
+    return;
+  }
+
+  if (section === "groups" && Array.isArray(parsed["proxy-groups"])) {
+    const prev = c.groups || [];
+    const nodeSet = new Set((c.nodes || []).map((n) => n.name || n.tag));
+    c.groups = parsed["proxy-groups"].map((grp) => {
+      const existing = prev.find((x) => x.name === grp.name);
+      const proxies = Array.isArray(grp.proxies) ? grp.proxies.map(String) : [];
+      const use = listStr(grp.use);
+      const preserveLocalFilters = !use && !lines(existing?.use).length;
+      return {
+        id: existing?.id || uid(),
+        name: String(grp.name || ""),
+        type: String(grp.type || "select"),
+        ...syncGroupMembers(proxies, existing, c, nodeSet, "PROXY_NODE"),
+        url: grp.url ? String(grp.url) : existing?.url || "https://www.gstatic.com/generate_204",
+        interval: parseDurationSeconds(grp.interval) ?? (existing?.interval || 300),
+        tolerance: intVal(grp.tolerance, ""),
+        timeout: intVal(grp.timeout, ""),
+        strategy: grp.strategy ? String(grp.strategy) : existing?.strategy || "consistent-hashing",
+        filter: String(grp.filter ?? (preserveLocalFilters ? existing?.filter || "" : "")),
+        excludeFilter: String(grp["exclude-filter"] ?? (preserveLocalFilters ? existing?.excludeFilter || "" : "")),
+        use,
+        lazy: grp.lazy !== false,
+        hidden: boolVal(grp.hidden, false),
+        disableUdp: boolVal(grp["disable-udp"], false),
+      };
+    });
+    return;
+  }
+
+  if (section === "rules" && Array.isArray(parsed.rules)) {
+    const matchLine = parsed.rules.find((r) => typeof r === "string" && /^MATCH,/i.test(r.trim()));
+    if (matchLine) {
+      const target = matchLine.split(",")[1]?.trim();
+      if (target) c.final = target;
+    }
+  }
+}
+

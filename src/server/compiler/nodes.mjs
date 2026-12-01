@@ -1,6 +1,6 @@
 import YAML from "yaml";
 import { parseXrayNodes } from "../xray.mjs";
-import { parseIni } from "./shared.mjs";
+import { SINGBOX_REMOVED_OUTBOUND_TYPES, parseIni } from "./shared.mjs";
 
 export function parseNodes(text, client) {
   if (client === "xray") return parseXrayNodes(text);
@@ -18,7 +18,7 @@ export function parseNodes(text, client) {
   if (client === "singbox") {
     const v = JSON.parse(text);
     const nodes = (Array.isArray(v) ? v : v?.outbounds)?.filter(
-      (n) => !["direct", "block", "dns", "selector", "urltest"].includes(n.type),
+      (n) => !SINGBOX_REMOVED_OUTBOUND_TYPES.has(n?.type) && !["direct", "selector", "urltest"].includes(n?.type),
     );
     if (!nodes?.length) throw Error("未返回有效的 sing-box 出站");
     return nodes.map((n) => {

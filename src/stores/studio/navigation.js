@@ -75,19 +75,11 @@ export function createNavigationController({ state, getHandlers }) {
     }
   }
 
-  function showValidationTarget(errorDetails) {
-    const target = (errorDetails || [])
-      .map((item) => item?.section)
-      .find(Boolean);
-    if (target) jumpToValidationSection(target);
-  }
-
   return {
     openModal,
     closeModal,
     navigate,
     switchClient,
     jumpToValidationSection,
-    showValidationTarget,
   };
 }

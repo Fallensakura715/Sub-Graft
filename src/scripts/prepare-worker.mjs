@@ -10,11 +10,14 @@ const console = {log(){},info(){},warn(){},error(){},debug(){}};
 function disabledEval() { throw Error('Workers 节点转换模块禁止动态执行'); }
 `;
 // The verified release probes its host with eval. Workers only need its parsers and producers.
-const embedded = source.toString('utf8')
+const exportRe = /export\{(\w+)\s+as\s+parse,(\w+)\s+as\s+produce\};/;
+const sanitized = source.toString('utf8')
   .replaceAll(`eval('typeof process !== "undefined"')`, 'false')
   .replaceAll(`eval('typeof require !== "undefined"')`, 'false')
-  .replace(/\beval\(/g, 'disabledEval(')
-  .replace('export{eAe as parse,tAe as produce};', 'return { parse: eAe, produce: tAe };');
+  .replace(/\beval\(/g, 'disabledEval(');
+const exportMatches = sanitized.match(new RegExp(exportRe.source, 'g'));
+if (exportMatches?.length !== 1) throw Error('节点转换模块缺少预期的 parse/produce 导出声明');
+const embedded = sanitized.replace(exportRe, 'return { parse: $1, produce: $2 };');
 const output = new URL('../../.runtime/worker/', import.meta.url);
 await mkdir(output, { recursive: true });
 await writeFile(new URL('proxy-utils.mjs', output), `export function initializeUtilities() {\n${prelude}${embedded}\n}\n`);
@@ -24,5 +27,5 @@ const hasProtection = await access(protection).then(() => true, (error) => {
   throw error;
 });
 await writeFile(new URL('protection.mjs', output), hasProtection
-  ? "export { createProtection } from '../../deploy/private-protection/index.mjs';\n"
-  : 'export const createProtection = undefined;\n');
+  ? "export { createProtection, challengeOrigin } from '../../deploy/private-protection/index.mjs';\n"
+  : 'export const createProtection = undefined;\nexport const challengeOrigin = undefined;\n');

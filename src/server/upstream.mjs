@@ -18,7 +18,7 @@ export function upstreamUrl(value, { publicMode = true, allowHosts = [], ignoreF
   else if (url.hash) throw Error('上游地址不能包含 # 片段');
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   const trusted = !publicMode && allowHosts.includes(hostname);
-  if (!trusted && (hostname === 'localhost' || (ipaddr.isValid(hostname) && ipaddr.process(hostname).range() !== 'unicast'))) {
+  if (!trusted && (hostname === 'localhost' || hostname.endsWith('.localhost') || (ipaddr.isValid(hostname) && ipaddr.process(hostname).range() !== 'unicast'))) {
     throw Error('上游地址指向受限网络');
   }
   return { url, hostname, trusted };
@@ -81,8 +81,15 @@ export async function upstreamRequest(value, options = {}) {
   const { statusCode: status, headers: responseHeaders } = response;
   if ([301, 302, 303, 307, 308].includes(status) && responseHeaders.location) {
     response.destroy();
-    if (!redirectLimit || body || headers.Authorization || headers.authorization) throw Error('上游重定向不受支持');
-    return upstreamRequest(new URL(responseHeaders.location, url), { ...options, signal, redirectLimit: redirectLimit - 1 });
+    const hasAuth = Object.keys(headers).some((key) => key.toLowerCase() === 'authorization');
+    if (!redirectLimit || body || hasAuth) throw Error('上游重定向不受支持');
+    let nextUrl;
+    try {
+      nextUrl = new URL(responseHeaders.location, url);
+    } catch {
+      throw Error('上游重定向地址无效');
+    }
+    return upstreamRequest(nextUrl, { ...options, signal, redirectLimit: redirectLimit - 1 });
   }
   const chunks = [];
   let size = 0;

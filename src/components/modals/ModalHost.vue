@@ -18,7 +18,6 @@ const BackendWelcomeModal = defineAsyncComponent(() => import("./BackendWelcomeM
 const NodesModal = defineAsyncComponent(() => import("./NodesModal.vue"));
 const RulePickerModal = defineAsyncComponent(() => import("./RulePickerModal.vue"));
 const SectionPreviewModal = defineAsyncComponent(() => import("./SectionPreviewModal.vue"));
-const CompiledPreviewModal = defineAsyncComponent(() => import("./CompiledPreviewModal.vue"));
 const ExportModal = defineAsyncComponent(() => import("./ExportModal.vue"));
 const SaveTemplateModal = defineAsyncComponent(() => import("./SaveTemplateModal.vue"));
 const ResetTemplateModal = defineAsyncComponent(() => import("./ResetTemplateModal.vue"));
@@ -95,11 +94,6 @@ onBeforeUnmount(() => {
       v-else-if="renderedKind === 'section-preview'"
       :key="renderSeq"
     />
-    <CompiledPreviewModal
-      v-else-if="renderedKind === 'compiled-preview'"
-      :key="renderSeq"
-      :text="renderedProps.text || ''"
-    />
     <TurnstileModal v-else-if="renderedKind === 'turnstile' && TurnstileModal" :key="renderSeq" v-bind="renderedProps" />
     <ExportModal
       v-else-if="renderedKind === 'export'"
@@ -132,6 +126,7 @@ onBeforeUnmount(() => {
     <PreviewEditModal
       v-else-if="renderedKind === 'preview-edit'"
       :key="renderSeq"
+      :initial-preview="renderedProps.initialPreview"
     />
   </template>
 </template>

@@ -3,9 +3,12 @@ import { nextTick, ref, useId } from "vue";
 import { useStudio } from "@/stores";
 import { uid } from "@/shared/model.js";
 import { builtinBackendAddress, parseBackendAddress } from "@/utils/api.js";
+import { STORAGE_OPTIONS } from "@/utils/storage.js";
 import { dismissBackendPrompt } from "@/stores/studio/state.js";
+import StorageFields from "@/components/studio/StorageFields.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiModal from "@/components/ui/UiModal.vue";
+import UiSelect from "@/components/ui/UiSelect.vue";
 import { TurnstileModal } from "./turnstile-component.js";
 
 const store = useStudio();
@@ -17,17 +20,41 @@ const error = ref("");
 const siteKey = ref("");
 const challengeAttempt = ref(0);
 const groupName = useId();
+const builtin = store.prefs.value.backends.find(({ url }) => url === "");
+const storage = ref(builtin.storage);
+const storageFields = ref(store.getBackendStorageDraft(builtin));
 const addressInput = ref(null);
 const challengeIntro = ref(null);
 const isOpen = () => store.state.modal.kind === "backend-welcome" && store.state.modal.open;
 
 function finish(backend) {
+  if (backend.url === "") {
+    backend.storage = storage.value;
+    store.setBackendStorageDraft(backend, storageFields.value);
+  }
   if (!store.prefs.value.backends.includes(backend)) store.prefs.value.backends.push(backend);
   store.prefs.value.defaultBackend = backend.url;
   store.state.project.backend = backend.url;
   store.save({ prefsOnly: true });
   if (skipPrompt.value) dismissBackendPrompt();
   store.closeModal();
+}
+
+function selectStorage(mode) {
+  storageFields.value = store.getBackendStorageDraft(builtin, mode);
+}
+
+async function validateStorage(challenge) {
+  if (storage.value !== "default") {
+    await store.backendApi("/api/storage/test", { storage: { mode: storage.value, ...storageFields.value }, challenge }, undefined, "");
+  } else if (challenge) {
+    try {
+      await store.backendApi("/api/verify", { challenge }, undefined, "");
+    } catch (err) {
+      if (err.status !== 404) throw err;
+      await store.backendApi("/api/storage/test", { challenge, storage: { mode: "default" } }, undefined, "");
+    }
+  }
 }
 
 async function confirm() {
@@ -42,6 +69,9 @@ async function confirm() {
     }
     const info = await store.backendInfo(address, true);
     if (!isOpen()) return;
+    if (address === "" && storage.value !== "default" && !info.storage.includes(storage.value)) {
+      throw Error("默认后端未开放此存储方案，请重新选择。");
+    }
     siteKey.value = address === "" ? store.requiredSiteKey(info, address) : "";
     if (siteKey.value) {
       await nextTick();
@@ -49,7 +79,8 @@ async function confirm() {
       return;
     }
     const backend = store.prefs.value.backends.find(({ url }) => url === address);
-    finish(backend || { id: uid(), name: new URL(address).hostname, url: address, storage: "default" });
+    if (address === "") await validateStorage();
+    if (isOpen()) finish(backend || { id: uid(), name: new URL(address).hostname, url: address, storage: "default" });
   } catch (err) {
     error.value = err.message;
   } finally {
@@ -62,13 +93,8 @@ async function verify(challenge) {
   busy.value = true;
   error.value = "";
   try {
-    try {
-      await store.backendApi("/api/verify", { challenge }, undefined, "");
-    } catch (err) {
-      if (err.status !== 404) throw err;
-      await store.backendApi("/api/storage/test", { challenge, storage: { mode: "default" } }, undefined, "");
-    }
-    if (isOpen()) finish(store.prefs.value.backends.find(({ url }) => url === ""));
+    await validateStorage(challenge);
+    if (isOpen()) finish(builtin);
   } catch (err) {
     error.value = err.message;
     challengeAttempt.value++;
@@ -98,8 +124,13 @@ async function selectCustom() {
       <TurnstileModal v-if="TurnstileModal" :key="challengeAttempt" inline :site-key="siteKey" :complete="verify" />
     </template>
     <template v-else>
+      <div class="space-y-2">
+        <h3 class="text-xl font-semibold text-ink-strong">推荐使用自己的后端</h3>
+        <p class="text-sm leading-relaxed text-muted">自建后端由你控制数据和访问权限，发布请求不受默认后端的限流限制。</p>
+        <p class="text-sm leading-relaxed text-muted">默认后端严格限流。使用默认存储时，发布数据加密保存在后端，闲置过期后会清理。要更换订阅链接，请在管理发布中刷新令牌。</p>
+      </div>
       <fieldset class="space-y-2" :disabled="busy">
-        <legend class="mb-2 text-sm text-muted">选择用来处理订阅和生成拉取链接的后端。</legend>
+        <legend class="mb-2 text-sm font-medium text-ink">订阅后端</legend>
         <label
           v-for="backend in store.prefs.value.backends"
           :key="backend.id"
@@ -120,6 +151,12 @@ async function selectCustom() {
           <input ref="addressInput" v-model="customAddress" type="url" class="studio-input" placeholder="https://studio.example.com" />
         </label>
       </fieldset>
+      <div v-if="selection === ''" class="space-y-2">
+        <p class="text-sm font-medium text-ink">发布存储</p>
+        <UiSelect v-model="storage" :options="STORAGE_OPTIONS" aria-label="发布存储" :disabled="busy" @change="selectStorage" />
+        <p class="text-xs leading-relaxed text-muted">自带存储时，发布数据保存在你的存储中，默认后端仍会在编译时读取数据并限制请求频率。</p>
+        <StorageFields v-if="storage !== 'default'" v-model="storageFields" :mode="storage" :disabled="busy" />
+      </div>
       <label class="flex w-fit cursor-pointer items-center gap-2 text-sm text-muted">
         <input v-model="skipPrompt" type="checkbox" class="accent-accent" :disabled="busy" />
         不再提示

@@ -560,7 +560,7 @@ test('a browser-generated management token registers once and safely recovers th
   } finally { await close(app); }
 });
 
-test('one workspace token manages all six clients and rotates separately from their links', async () => {
+test('one workspace token manages all six clients and rotates with the selected link', async () => {
   const app = createServer({ sqlitePath: ':memory:' });
   const url = await listen(app);
   try {
@@ -591,17 +591,20 @@ test('one workspace token manages all six clients and rotates separately from th
     const { url: newLink } = await (await manage('rotate', { client: 'loon' })).json();
     assert.equal((await fetch(publications.get('loon').url)).status, 404);
     assert.equal((await fetch(newLink)).status, 200);
-    const { managementToken } = await (await manage('rotate-management', {})).json();
+    const { managementToken, url: refreshedLink } = await (await manage('rotate-management', { client: 'loon' })).json();
     assert.ok(managementToken);
     assert.notEqual(managementToken, oldToken);
+    assert.ok(refreshedLink);
+    assert.notEqual(refreshedLink, newLink);
+    assert.equal((await fetch(newLink)).status, 404);
     assert.equal((await manage('workspace', {})).status, 404);
     for (const client of endpoints) {
-      const previousLink = client === 'loon' ? newLink : publications.get(client).url;
+      const currentLink = client === 'loon' ? refreshedLink : publications.get(client).url;
       assert.equal((await manage('draft', { client })).status, 404);
       const draft = await (await manage('draft', { client }, managementToken)).json();
-      assert.equal(draft.url, previousLink);
+      assert.equal(draft.url, currentLink);
       assert.deepEqual(draft.config, originalDrafts.get(client));
-      assert.equal((await fetch(previousLink)).status, 200);
+      assert.equal((await fetch(currentLink)).status, 200);
     }
   } finally { await close(app); }
 });
@@ -798,5 +801,25 @@ test('management token rotation preserves the read link across token changes', a
     assert.equal((await fetch(pub.url)).status, 200);
     assert.equal((await manage('status', managementToken)).status, 200);
     assert.equal((await manage('rotate-management', managementToken)).status, 200);
+  } finally { await close(app); }
+});
+
+test('publish with management header authorizes and charges before validating payload', async () => {
+  let managedAttempts = 0;
+  const app = createServer({
+    sqlitePath: ':memory:',
+    protection: {
+      async chargeApi() {},
+      async authorizeManagement(_db, _ip, _now, lookup) {
+        managedAttempts++;
+        return lookup(await { all: async () => [] });
+      },
+    },
+  });
+  const url = await listen(app);
+  try {
+    const res = await post(url + '/api/publish', { client: 'toString', config: null }, 'invalid-token');
+    assert.equal(res.status, 404);
+    assert.equal(managedAttempts, 1);
   } finally { await close(app); }
 });

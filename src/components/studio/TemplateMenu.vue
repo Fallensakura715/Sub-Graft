@@ -83,6 +83,7 @@ async function onChooseTemplate(id) {
     </button>
   </template>
 
+  <slot name="actions" :close="close" :current-tpl="currentTpl">
   <div class="mt-1.5 space-y-0.5 pt-1">
     <button
       type="button"
@@ -122,4 +123,5 @@ async function onChooseTemplate(id) {
       <span>管理全部模板</span>
     </button>
   </div>
+  </slot>
 </template>

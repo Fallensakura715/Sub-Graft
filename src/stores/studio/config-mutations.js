@@ -8,7 +8,6 @@ import {
   newRule,
   newSingboxInbound,
   newXrayExtraInbound,
-  prepareMitmEntries,
   reorder,
   uid,
 } from "../../shared/model.js";
@@ -105,6 +104,16 @@ export function createConfigMutations({
   function toggleEntryEnabled(kind, item, index, checked) {
     const key = entryStateKey(kind, item, index);
     (cfg.value.entryEnabled ??= {})[key] = Boolean(checked);
+    save({ markCustom: true });
+  }
+
+  function toggleItemEnabled(kind, item, index, checked) {
+    const next = Boolean(checked);
+    item.enabled = next;
+    const key = entryStateKey(kind, item, index);
+    if (next && cfg.value.entryEnabled && Object.hasOwn(cfg.value.entryEnabled, key)) {
+      delete cfg.value.entryEnabled[key];
+    }
     save({ markCustom: true });
   }
 
@@ -442,7 +451,8 @@ export function createConfigMutations({
       return;
     }
     if (zone === "inbound.entries") {
-      reorder(state.project.uiOrder[state.project.client].inboundEntries, from, to);
+      const order = state.project.uiOrder[state.project.client]?.inboundEntries;
+      if (order) reorder(order, from, to);
       if (commit) commitReorder(zone);
       return;
     }
@@ -513,6 +523,7 @@ export function createConfigMutations({
     setAddPosition,
     policies,
     toggleEntryEnabled,
+    toggleItemEnabled,
     addRuleAt,
     deleteRule,
     addNativeExtension,
@@ -533,9 +544,7 @@ export function createConfigMutations({
     deleteInboundItem,
     generatePanelToken,
     mitmHostValues,
-    commitReorder,
     reorderZone,
-    prepareMitm: () => prepareMitmEntries(cfg.value, state.project.client),
     dispose,
   };
 }

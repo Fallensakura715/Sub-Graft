@@ -215,6 +215,11 @@ function toggleSub(id) {
 function removeSub(id) {
   setSelected(selectedSubs.value.filter((item) => item !== id));
 }
+
+function editFilter(key, value) {
+  props.group[key] = value;
+  store.saveTyping(`${sortZone.value}:${key}`, { markCustom: true });
+}
 </script>
 
 <template>
@@ -265,7 +270,22 @@ function removeSub(id) {
                 class="studio-input min-h-8 text-xs"
               />
             </div>
-
+            <div class="mb-1 grid grid-cols-2 gap-2 border-b border-line-subtle px-2 pt-1 pb-2">
+              <UiField
+                label="包含正则"
+                placeholder="香港|HK"
+                :model-value="group.filter"
+                @update:model-value="editFilter('filter', $event)"
+                @commit="store.endEditGroup()"
+              />
+              <UiField
+                label="排除正则"
+                placeholder="过期|Expire"
+                :model-value="group.excludeFilter"
+                @update:model-value="editFilter('excludeFilter', $event)"
+                @commit="store.endEditGroup()"
+              />
+            </div>
             <div class="space-y-0.5">
               <!-- All subscriptions shortcut -->
               <template v-if="showAllOption">

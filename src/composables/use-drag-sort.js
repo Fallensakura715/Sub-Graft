@@ -3,6 +3,8 @@ import { nextTick, onBeforeUnmount, onMounted } from "vue";
 const SMOOTH_EASE = "cubic-bezier(0.2, 0.9, 0.2, 1)";
 const SIBLING_DURATION = 200;
 const SIBLING_TRANSITION = `transform ${SIBLING_DURATION}ms ${SMOOTH_EASE}`;
+const TOUCH_HOLD_MS = 350;
+const TOUCH_SLOP = 8;
 
 const prefersReducedMotion = () =>
   typeof matchMedia === "function" &&
@@ -98,6 +100,9 @@ export function useDragSort(onCommit) {
     });
     window.addEventListener("pointerup", handlePointerUp);
     window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("touchmove", handleTouchMove, { passive: false });
+    window.addEventListener("touchend", handleTouchEnd, { passive: false });
+    window.addEventListener("touchcancel", handleTouchEnd);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("blur", handleBlur);
     window.addEventListener("resize", refreshScrollBounds);
@@ -109,6 +114,9 @@ export function useDragSort(onCommit) {
     window.removeEventListener("pointermove", handlePointerMove);
     window.removeEventListener("pointerup", handlePointerUp);
     window.removeEventListener("pointercancel", handlePointerCancel);
+    window.removeEventListener("touchmove", handleTouchMove);
+    window.removeEventListener("touchend", handleTouchEnd);
+    window.removeEventListener("touchcancel", handleTouchEnd);
     window.removeEventListener("keydown", handleKeyDown);
     window.removeEventListener("blur", handleBlur);
     window.removeEventListener("resize", refreshScrollBounds);
@@ -128,33 +136,16 @@ export function useDragSort(onCommit) {
     ].filter((peer) => !peer.closest("[inert], dialog:not([open])"));
   }
 
-  function canStartDrag(event, card) {
-    const target = event.target;
-    if (!(target instanceof Element)) return false;
-
+  function canStartDrag(target, card, touch) {
     const blocked = target.closest(
-      'input, textarea, select, a, [role="switch"], [data-no-drag], [popover]',
+      'input, textarea, select, a, [contenteditable], [role="switch"], [data-no-drag], [popover]',
     );
     if (blocked && card.contains(blocked)) return false;
 
     const handle = card.querySelector("[data-drag-handle]");
-    if (
-      event.pointerType === "touch" &&
-      (handle || card.querySelector("[data-touch-drag-handle]")) &&
-      !card.contains(target.closest("[data-touch-drag-handle]"))
-    ) {
-      return false;
-    }
-
-    if (handle) {
-      if (!handle.contains(target)) return false;
-      const closestBtn = target.closest("button");
-      if (closestBtn && closestBtn !== handle) return false;
-      return true;
-    }
-
-    const interactive = target.closest("button, label");
-    return !interactive || interactive === card;
+    if (handle && !touch && !handle.contains(target)) return false;
+    const interactive = target.closest('button, label, summary, [role="button"]');
+    return !interactive || interactive === handle || interactive === card;
   }
 
   function listRestingTop(activeDrag, pos) {
@@ -382,7 +373,7 @@ export function useDragSort(onCommit) {
     drag.rafId = requestAnimationFrame(tick);
   }
 
-  function activateDrag(activeDrag, event) {
+  function activateDrag(activeDrag) {
     const peers = zonePeers(activeDrag.zone);
     const fromPos = peers.indexOf(activeDrag.card);
     const minPeers = activeDrag.allowSingle ? 1 : 2;
@@ -391,10 +382,10 @@ export function useDragSort(onCommit) {
       return false;
     }
 
-    const listScroller = activeDrag.card.closest("[data-drag-scroll]");
-    const scrollEl = listScroller && ["auto", "scroll"].includes(getComputedStyle(listScroller).overflowY)
-      ? listScroller
-      : activeDrag.card.closest("#main-content");
+    let scrollEl = activeDrag.card.closest("[data-drag-scroll], #main-content");
+    while (scrollEl && !["auto", "scroll"].includes(getComputedStyle(scrollEl).overflowY)) {
+      scrollEl = scrollEl.parentElement?.closest("[data-drag-scroll], #main-content");
+    }
     const startScrollTop = scrollEl ? scrollEl.scrollTop : window.scrollY;
     const startScrollLeft = scrollEl ? scrollEl.scrollLeft : window.scrollX;
 
@@ -447,15 +438,14 @@ export function useDragSort(onCommit) {
     document.body.classList.add("is-drag-grabbing");
     activeDrag.card.classList.add("is-drag-source");
 
-    const captureHost =
-      activeDrag.card.closest("dialog[open]") ||
-      document.getElementById("app") ||
-      document.body;
-    activeDrag.captureHost = captureHost;
-    try {
-      captureHost.setPointerCapture(event.pointerId);
-    } catch {
-      // Ignore synthetic events without active browser pointer capture
+    if (!activeDrag.touch) {
+      const captureHost = activeDrag.card.closest("dialog[open]") || document.getElementById("app");
+      activeDrag.captureHost = captureHost;
+      try {
+        captureHost?.setPointerCapture(activeDrag.pointerId);
+      } catch {
+        // Synthetic events do not own an active pointer.
+      }
     }
 
     activeDrag.rafId = requestAnimationFrame(tick);
@@ -478,16 +468,18 @@ export function useDragSort(onCommit) {
     }
   }
 
-  function handlePointerDown(event) {
-    if (event.button !== 0) return;
+  function handleContextMenu(event) {
+    if (drag?.touch && drag.card.contains(event.target)) event.preventDefault();
+  }
+
+  function beginDrag(target, point, pointerId, touch = false) {
+    if (drag) return;
     dragEndedAt = 0;
     if (settling) settling.flush();
 
     const card =
-      event.target instanceof Element
-        ? event.target.closest("[data-sort-zone][data-sort-index]")
-        : null;
-    if (!card || !canStartDrag(event, card)) return;
+      target instanceof Element ? target.closest("[data-sort-zone][data-sort-index]") : null;
+    if (!card || !canStartDrag(target, card, touch)) return;
 
     const zone = card.dataset.sortZone;
     const fromIndex = Number(card.dataset.sortIndex);
@@ -502,11 +494,13 @@ export function useDragSort(onCommit) {
       isGrid: card.dataset.dragGrid === "true",
       fullGridTranslation: card.dataset.dragGridMotion === "translate",
       allowSingle,
-      pointerId: event.pointerId,
-      originX: event.clientX,
-      originY: event.clientY,
-      lastX: event.clientX,
-      lastY: event.clientY,
+      pointerId,
+      touch,
+      holdTimer: 0,
+      originX: point.clientX,
+      originY: point.clientY,
+      lastX: point.clientX,
+      lastY: point.clientY,
       active: false,
       peers: [],
       slots: [],
@@ -527,16 +521,58 @@ export function useDragSort(onCommit) {
       rafId: 0,
     };
     bindActivePointerListeners();
+    if (touch) {
+      drag.holdTimer = setTimeout(() => {
+        if (!activateDrag(drag)) unbindActivePointerListeners();
+      }, TOUCH_HOLD_MS);
+    }
+  }
+
+  function handlePointerDown(event) {
+    if (event.button === 0 && event.pointerType !== "touch") beginDrag(event.target, event, event.pointerId);
+  }
+
+  function handleTouchStart(event) {
+    if (event.touches.length !== 1) {
+      if (drag?.touch) finishDrag(true);
+      return;
+    }
+    const touch = event.changedTouches[0];
+    beginDrag(touch.target, touch, touch.identifier, true);
+  }
+
+  function handleTouchMove(event) {
+    if (!drag?.touch) return;
+    const touch = Array.from(event.changedTouches).find(({ identifier }) => identifier === drag.pointerId);
+    if (!touch) return;
+    if (!drag.active) {
+      if (Math.hypot(touch.clientX - drag.originX, touch.clientY - drag.originY) > TOUCH_SLOP) finishDrag(true);
+      return;
+    }
+    if (!event.cancelable) {
+      finishDrag(true);
+      return;
+    }
+    event.preventDefault();
+    drag.lastX = touch.clientX;
+    drag.lastY = touch.clientY;
+    updateDrag(drag);
+  }
+
+  function handleTouchEnd(event) {
+    if (!drag?.touch || !Array.from(event.changedTouches).some(({ identifier }) => identifier === drag.pointerId)) return;
+    if (drag.active && event.cancelable) event.preventDefault();
+    finishDrag(event.type === "touchcancel");
   }
 
   function handlePointerMove(event) {
-    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag || drag.touch || event.pointerId !== drag.pointerId) return;
     const dx = event.clientX - drag.originX;
     const dy = event.clientY - drag.originY;
 
     if (!drag.active) {
       if (Math.hypot(dx, dy) < 4) return;
-      if (!activateDrag(drag, event)) {
+      if (!activateDrag(drag)) {
         unbindActivePointerListeners();
         return;
       }
@@ -553,6 +589,7 @@ export function useDragSort(onCommit) {
     if (!drag) return;
     const activeDrag = drag;
     drag = null;
+    clearTimeout(activeDrag.holdTimer);
 
     if (!activeDrag.active) return;
     activeDrag.active = false;
@@ -729,12 +766,13 @@ export function useDragSort(onCommit) {
   }
 
   function handlePointerUp(event) {
-    if (drag && event.pointerId === drag.pointerId) finishDrag(false);
+    if (drag && !drag.touch && event.pointerId === drag.pointerId) finishDrag(false);
   }
 
   function handlePointerCancel(event) {
     if (
       drag &&
+      !drag.touch &&
       (event.pointerId === undefined || event.pointerId === drag.pointerId)
     ) {
       finishDrag(true);
@@ -749,13 +787,15 @@ export function useDragSort(onCommit) {
   }
 
   function handleBlur() {
-    if (drag?.active) finishDrag(true);
+    if (drag) finishDrag(true);
   }
 
   onMounted(() => {
     window.addEventListener("dragstart", handleDragStart);
     window.addEventListener("click", handleClickCapture, true);
     window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("touchstart", handleTouchStart, { passive: true });
+    window.addEventListener("contextmenu", handleContextMenu);
   });
 
   onBeforeUnmount(() => {
@@ -769,5 +809,7 @@ export function useDragSort(onCommit) {
     window.removeEventListener("dragstart", handleDragStart);
     window.removeEventListener("click", handleClickCapture, true);
     window.removeEventListener("pointerdown", handlePointerDown);
+    window.removeEventListener("touchstart", handleTouchStart);
+    window.removeEventListener("contextmenu", handleContextMenu);
   });
 }

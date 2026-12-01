@@ -377,13 +377,42 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
   assert.match(parseIni(qxOut.text).policy[0], /tolerance=80/);
   assert.equal(parseIni(qxOut.text).mitm, undefined);
 
-  // 6. Legacy sing-box project without c.inbounds migrates cleanly in validateProject
-  const legacyProject = newProject();
-  delete legacyProject.clients.singbox.inbounds;
-  legacyProject.clients.singbox.inbound.tun = true;
-  legacyProject.clients.singbox.inbound.port = 7899;
-  const migrated = validateProject(legacyProject);
-  assert.equal(migrated.clients.singbox.inbounds.length, 2);
-  assert.equal(migrated.clients.singbox.inbounds[0].port, 7899);
-  assert.equal(migrated.clients.singbox.inbounds[1].enabled, true);
+  // 6. sing-box uses inbounds array exclusively; validateProject normalizes entries and strips legacy fields
+  const sbProject = newProject();
+  sbProject.clients.singbox.inbounds[0].port = 7899;
+  sbProject.clients.singbox.inbounds[1].enabled = true;
+  delete sbProject.clients.singbox.inbounds[0].id;
+  sbProject.clients.singbox.inbound = { tun: true, port: 9999 };
+  sbProject.clients.singbox.advanced = '{"secret":"stale"}';
+  const normalized = validateProject(sbProject);
+  assert.equal(normalized.clients.singbox.inbounds.length, 2);
+  assert.equal(normalized.clients.singbox.inbounds[0].port, 7899);
+  assert.ok(normalized.clients.singbox.inbounds[0].id);
+  assert.equal(normalized.clients.singbox.inbounds[1].enabled, true);
+  assert.equal("inbound" in normalized.clients.singbox, false);
+  assert.equal("advanced" in normalized.clients.singbox, false);
+
+  const missingInbounds = newProject();
+  delete missingInbounds.clients.singbox.inbounds;
+  const fallbackInbounds = validateProject(missingInbounds);
+  assert.equal(fallbackInbounds.clients.singbox.inbounds.length, 2);
+  assert.equal(fallbackInbounds.clients.singbox.inbounds[0].type, "mixed");
+  assert.equal(fallbackInbounds.clients.singbox.inbounds[1].type, "tun");
+});
+
+test("section-meta stays schema-free so server and worker runtimes never bundle heavy JSON schemas", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const metaSrc = await readFile(new URL("../src/shared/section-meta.js", import.meta.url), "utf8");
+  assert.doesNotMatch(metaSrc, /schemas\/|config-schema/);
+  for (const rel of [
+    "../src/server/compiler/index.mjs",
+    "../src/server/compiler/sections.mjs",
+    "../src/server/compiler/comments.mjs",
+    "../src/server/compiler/jsonc.mjs",
+    "../src/server/compiler/validate.mjs",
+    "../src/server/section-sync/index.mjs",
+  ]) {
+    const code = await readFile(new URL(rel, import.meta.url), "utf8");
+    assert.doesNotMatch(code, /config-schema|schemas\//, rel + " must not import heavy schemas");
+  }
 });

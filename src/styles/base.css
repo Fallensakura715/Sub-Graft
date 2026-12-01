@@ -46,6 +46,26 @@
   }
 }
 
+@media (width < 48rem) {
+  :root body,
+  :root[data-theme="dark"] body {
+    background: var(--window-bg);
+  }
+
+  .studio-shell {
+    --studio-dock-clearance: calc(12px + env(safe-area-inset-bottom));
+    display: grid;
+    gap: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 52px minmax(0, 1fr) auto;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      var(--studio-dock-clearance) env(safe-area-inset-left);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,74 +1,92 @@
 import { clone } from "./defaults.js";
 
-const SENSITIVE_OUTBOUND_VALUES_RE =
-  /(?:["']?(?:token|secret|password|passphrase|private[_-]?key|uuid|psk|users|auth|pre_shared_key|p12|ca-p12|ca-passphrase)["']?\s*[:=])/i;
-const NON_SECRET_GROUP_TYPES = new Set([
-  "select",
-  "url-test",
-  "fallback",
-  "load-balance",
-  "direct",
-]);
+const SENSITIVE_KEY_PATTERN =
+  "api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key(?:[_-]?passphrase)?|pre[_-]?shared[_-]?key|preshared[_-]?key|ca[_-]?p12|ca[_-]?passphrase|obfs[_-]?password|token|secret|password|passphrase|uuid|psk|users|accounts|authentication|authorization|auth(?:[_-]?str)?|credentials?|p12|pass";
+
+export const SENSITIVE_TEXT_RE = new RegExp(
+  `(?:^|[\\s,{[\\-_"'(])["']?(?:${SENSITIVE_KEY_PATTERN})["']?\\s*[:=]`,
+  "i",
+);
+
+const SENSITIVE_PEM_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
+const SENSITIVE_INI_SECTION_RE =
+  /^\s*\[(?:server_local|server_remote|proxy|remote\s+proxy)\]\s*$/im;
+const SENSITIVE_OBJECT_KEY_RE = new RegExp(
+  `^(?:${SENSITIVE_KEY_PATTERN}|username|user)$`,
+  "i",
+);
+
+export function hasSensitiveText(value) {
+  return (
+    typeof value === "string" &&
+    (SENSITIVE_TEXT_RE.test(value) ||
+      SENSITIVE_PEM_RE.test(value) ||
+      SENSITIVE_INI_SECTION_RE.test(value))
+  );
+}
+
+export function stripSensitiveObject(value) {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    for (let idx = 0; idx < value.length; idx++) {
+      const item = value[idx];
+      if (item && typeof item === "object") stripSensitiveObject(item);
+      else if (typeof item === "string" && SENSITIVE_PEM_RE.test(item)) {
+        value[idx] = "";
+      }
+    }
+    return value;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (SENSITIVE_OBJECT_KEY_RE.test(key)) {
+      delete value[key];
+      continue;
+    }
+    if (item && typeof item === "object") {
+      stripSensitiveObject(item);
+    } else if (typeof item === "string" && SENSITIVE_PEM_RE.test(item)) {
+      value[key] = "";
+    }
+  }
+  return value;
+}
 
 function stripClientSecrets(rawClient) {
   if (!rawClient || typeof rawClient !== "object") return rawClient;
   const {
     nodes: _nodes,
     nodeWarnings: _nodeWarnings,
-    advanced: _advanced,
     sectionOverrides: _sectionOverrides,
-    nativeExtensions: rawNativeExt,
+    advanced: _advanced,
+    nativeExtensions: _nativeExtensions,
+    nativeIni: _nativeIni,
     ...rest
   } = rawClient;
   const c = clone(rest);
   c.nodes = [];
   c.nodeWarnings = [];
-  c.advanced = "";
   c.sectionOverrides = {};
-  if (rawNativeExt && typeof rawNativeExt === "object") {
-    c.nativeExtensions = Object.fromEntries(
-      Object.keys(rawNativeExt).map((key) => [key, ""]),
-    );
+  for (const entries of Object.values(c.nativeExtensionEntries || {})) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (hasSensitiveText(entry?.values)) entry.values = "";
+    }
   }
-  for (const entries of Object.values(c.nativeExtensionEntries || {}))
-    for (const entry of entries)
-      if (
-        /(?:["']?(?:token|secret|password|passphrase|p12|ca-p12|ca-passphrase)["']?\s*[:=])/i.test(
-          entry.values,
-        )
-      )
-        entry.values = "";
   if (Array.isArray(c.groups)) {
     for (const g of c.groups) {
       if (!g || typeof g !== "object") continue;
-      if (NON_SECRET_GROUP_TYPES.has(g.type)) continue;
       if ("password" in g) g.password = "";
       if ("uuid" in g) g.uuid = "";
       if ("username" in g) g.username = "";
       if (g.nativeObject && typeof g.nativeObject === "object") {
-        for (const key of [
-          "password",
-          "uuid",
-          "username",
-          "auth",
-          "private_key",
-          "pre_shared_key",
-          "users",
-          "token",
-          "secret",
-        ]) {
-          if (key in g.nativeObject) delete g.nativeObject[key];
-        }
+        stripSensitiveObject(g.nativeObject);
       }
-      if (
-        typeof g.values === "string" &&
-        SENSITIVE_OUTBOUND_VALUES_RE.test(g.values)
-      ) {
+      if (hasSensitiveText(g.values)) {
         g.values = "";
       }
     }
   }
-  if (c.panel) c.panel.secret = "";
+  if (c.panel && "secret" in c.panel) c.panel.secret = "";
   if (c.inbound) {
     if ("password" in c.inbound) c.inbound.password = "";
     if ("username" in c.inbound) c.inbound.username = "";
@@ -83,33 +101,26 @@ function stripClientSecrets(rawClient) {
       if (!item || typeof item !== "object") continue;
       if ("password" in item) item.password = "";
       if ("username" in item) item.username = "";
-      if (
-        item.native &&
-        typeof item.native === "object" &&
-        "users" in item.native
-      )
-        delete item.native.users;
-      if (
-        typeof item.values === "string" &&
-        /(?:["']?(?:token|secret|password|passphrase|private[_-]?key|uuid|psk|users)["']?\s*[:=])/i.test(
-          item.values,
-        )
-      )
-        item.values = "";
+      if (item.native && typeof item.native === "object") {
+        stripSensitiveObject(item.native);
+      }
+      if (hasSensitiveText(item.values)) item.values = "";
     }
+  }
+  if (Array.isArray(c.dns?.servers)) {
+    for (const srv of c.dns.servers) {
+      if (srv?.native && typeof srv.native === "object") {
+        stripSensitiveObject(srv.native);
+      }
+    }
+  }
+  if (c.nativeBase && typeof c.nativeBase === "object") {
+    stripSensitiveObject(c.nativeBase);
   }
   if (c.mitm) {
     c.mitm.p12 = "";
     c.mitm.passphrase = "";
   }
-  if (typeof c.nativeIni === "string")
-    c.nativeIni = c.nativeIni
-      .replace(/^\[server_local\][\s\S]*?(?=^\[|\s*$)/gim, "[server_local]\n")
-      .replace(
-        /^\[server_remote\][\s\S]*?(?=^\[|\s*$)/gim,
-        "[server_remote]\n",
-      )
-      .replace(/^\s*(?:p12|passphrase|password|token)\s*=.*$/gim, "");
   return c;
 }
 
@@ -124,7 +135,13 @@ export function stripSecrets(project) {
   const p = clone(rest);
   p.subscriptions = (rawSubscriptions || []).map((s) => {
     if (!s || typeof s !== "object") return s;
-    const { url: _url, nodes: _nodes, nodesByClient: _nodesByClient, liveNodesByClient: _liveNodes, ...subRest } = s;
+    const {
+      url: _url,
+      nodes: _nodes,
+      nodesByClient: _nodesByClient,
+      liveNodesByClient: _liveNodes,
+      ...subRest
+    } = s;
     return {
       ...clone(subRest),
       url: "",

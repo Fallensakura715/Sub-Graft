@@ -6,12 +6,36 @@ import {
   fileTag,
   lines,
 } from "../../shared/model.js";
-import {
-  configSectionHasKey,
-  configSectionKeys,
-  isObjectConfig,
-  sharedSectionSubkeys,
-} from "../../shared/config-schema.js";
+import { parseJsonc } from "./jsonc.mjs";
+
+export {
+  stripJsonComments,
+  parseJsonc,
+  stringifyJsonWithComments,
+} from "./jsonc.mjs";
+export {
+  parseIni,
+  parseIniWithComments,
+  validateConf,
+  mergeIni,
+} from "./ini.mjs";
+export {
+  createDisabledComments,
+  addArrayComment,
+  shiftArrayComments,
+  addMapComment,
+  addExtensionComment,
+  stringifyYamlWithComments,
+} from "./comments.mjs";
+export {
+  fullConfigSections,
+  sectionError,
+  deepMerge,
+  validateConfigText,
+  parseConfigSection,
+  validateConfigSection,
+  extractConfigSection,
+} from "./sections.mjs";
 
 export const ruleMap = {
   domain: "DOMAIN",
@@ -30,18 +54,8 @@ export const ruleMap = {
   user_agent: "USER-AGENT",
 };
 
-export const fullConfigSections = new Set([
-  "templates",
-  "subscriptions",
-  "settings",
-  "preview",
-]);
-
-export function sectionError(section, message) {
-  const err = new Error(message);
-  err.section = section;
-  return err;
-}
+export const tagAlias = (tag) =>
+  tag === "🟢 DIRECT" ? "DIRECT" : tag === "🔴 REJECT" ? "REJECT" : tag;
 
 export const optInt = (value) => {
   if (value === "" || value === null || value === undefined) return undefined;
@@ -88,63 +102,6 @@ export function formatDuration(v, fallback = "300s") {
   }
   if (GO_DURATION_RE.test(s)) return s;
   return fallback;
-}
-
-export function stripJsonComments(text) {
-  const s = String(text ?? "");
-  let out = "";
-  let i = 0;
-  let inString = false;
-  let escaped = false;
-  while (i < s.length) {
-    const ch = s[i];
-    const next = s[i + 1];
-    if (inString) {
-      out += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      i++;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      i++;
-      continue;
-    }
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < s.length && s[i] !== "\n" && s[i] !== "\r") i++;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      let closed = false;
-      while (i < s.length) {
-        if (s[i] === "*" && s[i + 1] === "/") {
-          i += 2;
-          closed = true;
-          break;
-        }
-        if (s[i] === "\n" || s[i] === "\r") out += s[i];
-        i++;
-      }
-      if (!closed) throw new SyntaxError("未闭合的块注释 /*");
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
-}
-
-export function parseJsonc(text) {
-  return JSON.parse(stripJsonComments(text));
 }
 
 export function parseHostsMap(text) {
@@ -268,6 +225,70 @@ export const DIALER_JSON_KEYS = [
   "fallback_delay",
 ];
 
+export const SINGBOX_REMOVED_OUTBOUND_TYPES = new Set(["block", "dns"]);
+
+export const SINGBOX_DNS_RULE_MATCH_KEYS = [
+  "domain",
+  "domain_suffix",
+  "domain_keyword",
+  "domain_regex",
+  "ip_cidr",
+  "process_name",
+  "port",
+  "query_type",
+  "rule_set",
+  "clash_mode",
+  "network",
+  "protocol",
+];
+
+export const SINGBOX_ROUTE_RULE_MATCH_KEYS = [
+  "domain",
+  "domain_suffix",
+  "domain_keyword",
+  "domain_regex",
+  "ip_cidr",
+  "process_name",
+  "port",
+  "network",
+  "protocol",
+  "clash_mode",
+  "ip_is_private",
+  "rule_set",
+];
+
+export const SINGBOX_PROTOCOL_OUTBOUND_KEYS = [
+  "type",
+  "tag",
+  "server",
+  "server_port",
+  "username",
+  "password",
+  "uuid",
+  "method",
+  "network",
+  ...DIALER_JSON_KEYS,
+];
+
+export function classifySingboxRuleType(
+  rule,
+  matchKeys,
+  { allowRuleSetClashMode = false, fallback = "native" } = {},
+) {
+  if (!rule || typeof rule !== "object") return fallback;
+  if (rule.type === "logical") return fallback;
+  const matched = matchKeys.filter((k) => rule[k] !== undefined);
+  if (
+    allowRuleSetClashMode &&
+    matched.length === 2 &&
+    matched.includes("rule_set") &&
+    matched.includes("clash_mode")
+  ) {
+    return "rule_set";
+  }
+  return matched.length === 1 ? matched[0] : fallback;
+}
+
 export function extractSingboxDialerFields(o = {}, tagAliasFn = (x) => x) {
   const listJoin = (v) =>
     Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : "";
@@ -352,594 +373,6 @@ export function sources(c) {
   for (const r of c.rules.filter((x) => x.enabled && x.type === "ruleset"))
     for (const f of r.sources) map.set(fileTag(f), f);
   return [...map].map(([tag, f]) => ({ tag, ...f }));
-}
-
-export function parseIni(text) {
-  const result = {};
-  let key = "";
-  for (const raw of String(text).split(/\r?\n/)) {
-    const s = raw.trim();
-    if (!s || /^[#;]/.test(s)) continue;
-    const m = s.match(/^\[([^\]]+)\]$/);
-    if (m) {
-      key = m[1];
-      result[key] ??= [];
-    } else (result[key] ??= []).push(s);
-  }
-  return result;
-}
-
-export function parseIniWithComments(text) {
-  const result = {};
-  let key = "";
-  for (const raw of String(text).split(/\r?\n/)) {
-    const s = raw.trim();
-    if (!s) continue;
-    const m = !/^[#;]/.test(s) && s.match(/^\[([^\]]+)\]$/);
-    if (m) {
-      key = m[1];
-      result[key] ??= [];
-    } else (result[key] ??= []).push(s);
-  }
-  return result;
-}
-
-export function validateConf(text) {
-  for (const [index, raw] of String(text).split(/\r?\n/).entries()) {
-    const lineStr = raw.trim();
-    if (lineStr.startsWith("[") && !/^\[[^\[\]]+\]$/.test(lineStr))
-      throw Error("CONF 第 " + (index + 1) + " 行的配置段标题无效");
-  }
-  const sections = parseIni(text),
-    names = Object.keys(sections);
-  if (!String(text).trim() || !names.some(Boolean) || names.includes(""))
-    throw Error("CONF 配置需使用 [section] 标题和对应的配置内容");
-  return sections;
-}
-
-const iniKeyOf = (lineStr) =>
-  lineStr.match(/^([\w.-]+)\s*=/)?.[1]?.trim().toLowerCase() || "";
-
-function mergeIniSectionLines(existingLines, incomingLines, sectionName) {
-  const secKey = String(sectionName || "").toLowerCase();
-  const merged = [...existingLines];
-  const keyIndex = new Map();
-  const existingKeyCounts = new Map();
-  const exactSet = new Set();
-
-  for (let idx = 0; idx < merged.length; idx++) {
-    const s = merged[idx].trim();
-    if (!s || /^[#;]/.test(s)) continue;
-    exactSet.add(s);
-    const k = iniKeyOf(s);
-    if (k) {
-      if (!keyIndex.has(k)) keyIndex.set(k, idx);
-      existingKeyCounts.set(k, (existingKeyCounts.get(k) || 0) + 1);
-    }
-  }
-
-  const incomingKeyCounts = new Map();
-  for (const raw of incomingLines) {
-    const s = raw.trim();
-    if (!s || /^[#;]/.test(s)) continue;
-    const k = iniKeyOf(s);
-    if (k) incomingKeyCounts.set(k, (incomingKeyCounts.get(k) || 0) + 1);
-  }
-
-  const isRepeatable = (k) =>
-    secKey === "policy" ||
-    secKey === "server_local" ||
-    (secKey === "dns" && k === "server") ||
-    (incomingKeyCounts.get(k) || 0) > 1 ||
-    (existingKeyCounts.get(k) || 0) > 1;
-
-  for (const raw of incomingLines) {
-    const s = raw.trim();
-    if (!s) continue;
-    if (/^[#;]/.test(s)) {
-      merged.push(s);
-      continue;
-    }
-    const k = iniKeyOf(s);
-    if (!k || isRepeatable(k)) {
-      if (!exactSet.has(s)) {
-        exactSet.add(s);
-        merged.push(s);
-      }
-      continue;
-    }
-    const idx = keyIndex.get(k);
-    if (idx !== undefined) {
-      exactSet.delete(merged[idx].trim());
-      merged[idx] = s;
-      exactSet.add(s);
-    } else {
-      keyIndex.set(k, merged.length);
-      exactSet.add(s);
-      merged.push(s);
-    }
-  }
-
-  return merged;
-}
-
-export function mergeIni(base, extra) {
-  const sections = parseIniWithComments(base);
-  const keyMap = new Map(
-    Object.keys(sections).map((name) => [name.toLowerCase(), name]),
-  );
-  for (const [k, values] of Object.entries(validateConf(extra))) {
-    const lower = k.toLowerCase();
-    const targetKey = keyMap.get(lower) ?? k;
-    if (!keyMap.has(lower)) {
-      keyMap.set(lower, targetKey);
-      sections[targetKey] = [];
-    }
-    sections[targetKey] = mergeIniSectionLines(
-      sections[targetKey],
-      values,
-      targetKey,
-    );
-  }
-  return (
-    Object.entries(sections)
-      .map(([k, v]) => (k ? "[" + k + "]\n" : "") + v.join("\n"))
-      .join("\n\n") + "\n"
-  );
-}
-
-export function mergeLegacyQuantumultX(
-  base,
-  generated,
-  replaceSections = [
-    "general",
-    "dns",
-    "filter_local",
-    "filter_remote",
-    "policy",
-    "server_local",
-    "rewrite_local",
-    "mitm",
-  ],
-) {
-  const baseSections = parseIni(base),
-    generatedSections = parseIniWithComments(generated),
-    replaceSet = new Set(replaceSections.map((s) => String(s).toLowerCase())),
-    generatedKeys = new Set(
-      Object.keys(generatedSections).map((n) => n.toLowerCase()),
-    ),
-    entries = new Map();
-  for (const [name, values] of Object.entries(baseSections)) {
-    const key = name.toLowerCase();
-    if (replaceSet.has(key) && !generatedKeys.has(key)) continue;
-    entries.set(key, { name, values });
-  }
-  for (const [name, values] of Object.entries(generatedSections)) {
-    const key = name.toLowerCase(),
-      old = entries.get(key);
-    if (old && !replaceSet.has(key)) {
-      entries.set(key, {
-        name: old.name,
-        values: mergeIniSectionLines(old.values, values, old.name),
-      });
-    } else {
-      entries.set(key, { name: old?.name || name, values });
-    }
-  }
-  return (
-    [...entries.values()]
-      .map(({ name, values }) => (name ? "[" + name + "]\n" : "") + values.join("\n"))
-      .join("\n\n") + "\n"
-  );
-}
-
-export function deepMerge(a, b) {
-  if (!b || typeof b !== "object" || Array.isArray(b)) return b;
-  const out = { ...a };
-  for (const [k, v] of Object.entries(b)) {
-    if (["__proto__", "prototype", "constructor"].includes(k))
-      throw Error("高级配置包含无效字段");
-    out[k] =
-      v && typeof v === "object" && !Array.isArray(v)
-        ? deepMerge(a?.[k] || {}, v)
-        : v;
-  }
-  return out;
-}
-
-export function createDisabledComments() {
-  return {
-    arrays: new Map(),
-    maps: new Map(),
-    extensions: new Map(),
-  };
-}
-
-export function addArrayComment(comments, pathKey, index, block) {
-  if (!comments || !block) return;
-  let slots = comments.arrays.get(pathKey);
-  if (!slots) {
-    slots = new Map();
-    comments.arrays.set(pathKey, slots);
-  }
-  let list = slots.get(index);
-  if (!list) {
-    list = [];
-    slots.set(index, list);
-  }
-  list.push(String(block).trimEnd());
-}
-
-export function shiftArrayComments(comments, pathKey, delta) {
-  if (!comments || !delta) return;
-  const slots = comments.arrays.get(pathKey);
-  if (!slots || !slots.size) return;
-  const next = new Map();
-  for (const [idx, list] of slots) {
-    next.set(idx + delta, list);
-  }
-  comments.arrays.set(pathKey, next);
-}
-
-export function addMapComment(comments, pathKey, block) {
-  if (!comments || !block) return;
-  let list = comments.maps.get(pathKey);
-  if (!list) {
-    list = [];
-    comments.maps.set(pathKey, list);
-  }
-  list.push(String(block).trimEnd());
-}
-
-export function addExtensionComment(comments, section, block) {
-  if (!comments || !block) return;
-  const trimmed = String(block).trim();
-  if (!trimmed) return;
-  let list = comments.extensions.get(section);
-  if (!list) {
-    list = [];
-    comments.extensions.set(section, list);
-  }
-  list.push(trimmed);
-}
-
-export function commentOutLines(text, prefix = "# ") {
-  return String(text ?? "")
-    .trimEnd()
-    .split(/\r?\n/)
-    .map((l) => prefix + l)
-    .join("\n");
-}
-
-function hasApplicableComments(obj, comments, sectionFilter) {
-  if (!comments) return false;
-  const rootKeys = new Set(Object.keys(obj || {}));
-  for (const [pathKey, slots] of comments.arrays) {
-    if (!slots.size) continue;
-    const rootKey = pathKey.split(".")[0];
-    if (rootKeys.has(rootKey)) return true;
-  }
-  for (const [pathKey, list] of comments.maps) {
-    if (!list.length) continue;
-    const rootKey = pathKey.split(".")[0];
-    if (rootKeys.has(rootKey)) return true;
-  }
-  if (sectionFilter) {
-    if ((comments.extensions.get(sectionFilter) || []).length) return true;
-  } else {
-    for (const list of comments.extensions.values()) {
-      if (list.length) return true;
-    }
-  }
-  return false;
-}
-
-export function stringifyJsonWithComments(
-  obj,
-  comments,
-  { client, sectionFilter } = {},
-) {
-  if (!hasApplicableComments(obj, comments, sectionFilter)) {
-    return JSON.stringify(obj, null, 2);
-  }
-
-  const sectionExtBuckets = new Map();
-  const leftoverExtBlocks = [];
-  const extEntries = sectionFilter
-    ? [[sectionFilter, comments.extensions.get(sectionFilter) || []]]
-    : [...comments.extensions.entries()];
-  const rootKeys = Object.keys(obj || {});
-  for (const [sec, blocks] of extEntries) {
-    if (!blocks?.length) continue;
-    let anchorKey = null;
-    if (client) {
-      const secKeys = configSectionKeys(client, sec);
-      for (let idx = rootKeys.length - 1; idx >= 0; idx--) {
-        if (secKeys.includes(rootKeys[idx])) {
-          anchorKey = rootKeys[idx];
-          break;
-        }
-      }
-    }
-    if (anchorKey) {
-      const bucket = sectionExtBuckets.get(anchorKey) || [];
-      bucket.push(...blocks);
-      sectionExtBuckets.set(anchorKey, bucket);
-    } else {
-      leftoverExtBlocks.push(...blocks);
-    }
-  }
-
-  const pushCommentedBlock = (linesOut, block, childPad) => {
-    for (const rawLine of String(block).trimEnd().split(/\r?\n/)) {
-      linesOut.push(childPad + "// " + rawLine);
-    }
-  };
-
-  function renderNode(value, path, indent) {
-    if (value === null || typeof value !== "object") {
-      return JSON.stringify(value);
-    }
-    const pad = " ".repeat(indent);
-    const childPad = " ".repeat(indent + 2);
-    const pathKey = path.join(".");
-
-    if (Array.isArray(value)) {
-      const slotMap = comments.arrays.get(pathKey);
-      if (!slotMap || !slotMap.size) {
-        if (!value.length) return "[]";
-        const items = value.map(
-          (item, idx) =>
-            childPad +
-            renderNode(item, [...path, idx], indent + 2) +
-            (idx < value.length - 1 ? "," : ""),
-        );
-        return "[\n" + items.join("\n") + "\n" + pad + "]";
-      }
-      const linesOut = [];
-      for (let idx = 0; idx <= value.length; idx++) {
-        if (slotMap.has(idx)) {
-          for (const block of slotMap.get(idx)) {
-            pushCommentedBlock(linesOut, block, childPad);
-          }
-        }
-        if (idx < value.length) {
-          const rendered = renderNode(value[idx], [...path, idx], indent + 2);
-          linesOut.push(
-            childPad + rendered + (idx < value.length - 1 ? "," : ""),
-          );
-        }
-      }
-      return "[\n" + linesOut.join("\n") + "\n" + pad + "]";
-    }
-
-    const entries = Object.entries(value).filter(([, v]) => v !== undefined);
-    const mapBlocks = comments.maps.get(pathKey) || [];
-    const trailingBlocks =
-      path.length === 0 ? [...mapBlocks, ...leftoverExtBlocks] : mapBlocks;
-    if (!entries.length && !trailingBlocks.length) return "{}";
-
-    const linesOut = [];
-    for (let idx = 0; idx < entries.length; idx++) {
-      const [k, v] = entries[idx];
-      const rendered = renderNode(v, [...path, k], indent + 2);
-      linesOut.push(
-        childPad +
-          JSON.stringify(k) +
-          ": " +
-          rendered +
-          (idx < entries.length - 1 ? "," : ""),
-      );
-      if (path.length === 0 && sectionExtBuckets.has(k)) {
-        for (const block of sectionExtBuckets.get(k)) {
-          pushCommentedBlock(linesOut, block, childPad);
-        }
-      }
-    }
-    for (const block of trailingBlocks) {
-      pushCommentedBlock(linesOut, block, childPad);
-    }
-    return "{\n" + linesOut.join("\n") + "\n" + pad + "}";
-  }
-
-  return renderNode(obj, [], 0);
-}
-
-export function stringifyYamlWithComments(
-  obj,
-  comments,
-  { client, sectionFilter } = {},
-) {
-  if (!hasApplicableComments(obj, comments, sectionFilter)) {
-    return YAML.stringify(obj, { lineWidth: 0 });
-  }
-  const doc = new YAML.Document(obj);
-  const toComment = (block) =>
-    String(block)
-      .trimEnd()
-      .split(/\r?\n/)
-      .map((l) => " " + l)
-      .join("\n");
-  const appendComment = (existing, added) =>
-    existing ? existing + "\n" + added : added;
-
-  for (const [pathKey, slotMap] of comments.arrays) {
-    if (!slotMap.size) continue;
-    const seq = doc.getIn(pathKey.split("."), true);
-    if (!seq || !YAML.isSeq(seq)) continue;
-    for (const [idx, blocks] of [...slotMap.entries()].sort(
-      (a, b) => a[0] - b[0],
-    )) {
-      const text = blocks.map(toComment).join("\n");
-      if (idx < seq.items.length) {
-        seq.items[idx].commentBefore = appendComment(
-          seq.items[idx].commentBefore,
-          text,
-        );
-      } else {
-        seq.comment = appendComment(seq.comment, text);
-      }
-    }
-  }
-
-  for (const [pathKey, blocks] of comments.maps) {
-    if (!blocks.length) continue;
-    const mapNode = doc.getIn(pathKey.split("."), true);
-    if (!mapNode || !YAML.isMap(mapNode)) continue;
-    mapNode.comment = appendComment(
-      mapNode.comment,
-      blocks.map(toComment).join("\n"),
-    );
-  }
-
-  const extEntries = sectionFilter
-    ? [[sectionFilter, comments.extensions.get(sectionFilter) || []]]
-    : [...comments.extensions.entries()];
-  const pairs = YAML.isMap(doc.contents) ? doc.contents.items : [];
-  for (const [sec, blocks] of extEntries) {
-    if (!blocks?.length) continue;
-    const text = blocks.map(toComment).join("\n");
-    let targetIdx = -1;
-    if (client) {
-      const secKeys = configSectionKeys(client, sec);
-      for (let idx = pairs.length - 1; idx >= 0; idx--) {
-        if (secKeys.includes(String(pairs[idx].key?.value ?? ""))) {
-          targetIdx = idx;
-          break;
-        }
-      }
-    }
-    if (targetIdx >= 0 && targetIdx + 1 < pairs.length) {
-      const nextKey = pairs[targetIdx + 1].key;
-      nextKey.commentBefore = appendComment(nextKey.commentBefore, text);
-    } else {
-      doc.comment = appendComment(doc.comment, text);
-    }
-  }
-
-  return doc.toString({ lineWidth: 0 });
-}
-
-export function validateConfigText(client, text) {
-  try {
-    if (isObjectConfig(client)) {
-      const parsed = client === "mihomo" ? YAML.parse(text) : parseJsonc(text);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-        throw Error("完整配置的顶层必须是对象");
-    } else validateConf(text);
-    return { errors: [] };
-  } catch (error) {
-    return { errors: [error.message] };
-  }
-}
-
-export function parseConfigSection(client, section, text) {
-  const errors = validateConfigText(client, text).errors;
-  if (errors.length) throw sectionError(section, errors[0]);
-  const parsed =
-    client === "mihomo"
-      ? YAML.parse(text)
-      : isObjectConfig(client)
-        ? parseJsonc(text)
-        : parseIni(text);
-  if (!fullConfigSections.has(section)) {
-    for (const key of Object.keys(parsed)) {
-      if (!configSectionHasKey(client, section, key))
-        throw sectionError(section, "此部分不包含配置字段：" + key);
-      const subkeys = sharedSectionSubkeys[client]?.[key]?.[section];
-      if (
-        subkeys &&
-        parsed[key] &&
-        typeof parsed[key] === "object" &&
-        !Array.isArray(parsed[key])
-      ) {
-        for (const sub of Object.keys(parsed[key]))
-          if (!subkeys.includes(sub))
-            throw sectionError(
-              section,
-              "此部分不包含配置字段：" + key + "." + sub,
-            );
-      }
-    }
-  }
-  return isObjectConfig(client) ? deepMerge({}, parsed) : parsed;
-}
-
-export function validateConfigSection(client, section, text) {
-  try {
-    parseConfigSection(client, section, text);
-    return { errors: [] };
-  } catch (error) {
-    return { errors: [error.message] };
-  }
-}
-
-function filterSectionWarnings(result, section) {
-  if (!Array.isArray(result.warningDetails)) {
-    return { warnings: [], warningDetails: [] };
-  }
-  const warningDetails = result.warningDetails.filter(
-    (item) => item?.section === section,
-  );
-  return {
-    warnings: warningDetails.map((item) => item.message),
-    warningDetails,
-  };
-}
-
-export function extractConfigSection(result, client, section) {
-  if (fullConfigSections.has(section)) return result;
-  const scopedWarnings = filterSectionWarnings(result, section);
-  if (result.errors?.length) return { ...result, ...scopedWarnings };
-  const comments = result._disabledComments;
-  if (result.config) {
-    const config = {};
-    for (const [key, value] of Object.entries(result.config)) {
-      if (!configSectionHasKey(client, section, key)) continue;
-      const subkeys = sharedSectionSubkeys[client]?.[key]?.[section];
-      if (
-        subkeys &&
-        value &&
-        typeof value === "object" &&
-        !Array.isArray(value)
-      ) {
-        const filtered = Object.fromEntries(
-          Object.entries(value).filter(([sub]) => subkeys.includes(sub)),
-        );
-        if (Object.keys(filtered).length) config[key] = filtered;
-      } else {
-        config[key] = value;
-      }
-    }
-    if (!Object.keys(config).length) {
-      const extBlocks = comments?.extensions?.get(section) || [];
-      if (!extBlocks.length)
-        return { ...result, ...scopedWarnings, config, text: "" };
-      const prefix = client === "mihomo" ? "# " : "// ";
-      const text =
-        extBlocks.map((b) => commentOutLines(b, prefix)).join("\n") + "\n";
-      return { ...result, ...scopedWarnings, config, text };
-    }
-    const text =
-      client === "mihomo"
-        ? stringifyYamlWithComments(config, comments, {
-            client,
-            sectionFilter: section,
-          })
-        : stringifyJsonWithComments(config, comments, {
-            client,
-            sectionFilter: section,
-          });
-    return { ...result, ...scopedWarnings, config, text };
-  }
-  const sections = parseIniWithComments(result.text);
-  const text = Object.entries(sections)
-    .filter(([name]) => configSectionHasKey(client, section, name))
-    .map(
-      ([name, values]) => (name ? "[" + name + "]\n" : "") + values.join("\n"),
-    )
-    .join("\n\n");
-  return { ...result, ...scopedWarnings, text: text ? text + "\n" : "" };
 }
 
 export function customRules(rule, client) {

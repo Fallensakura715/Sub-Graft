@@ -70,10 +70,9 @@ watch(open, async (expanded, _, onCleanup) => {
         ]"
         @click="toggle"
       >
-        <!-- Segment 1: Expand Chevron (also touch drag handle) -->
+        <!-- Segment 1: Expand Chevron -->
         <span
-          :data-touch-drag-handle="sortZone ? '' : undefined"
-          class="inline-flex min-h-6 w-4 flex-none touch-none items-center justify-center text-muted"
+          class="inline-flex min-h-6 w-4 flex-none items-center justify-center text-muted"
           aria-hidden="true"
         >
           <UiIcon
@@ -150,7 +149,7 @@ watch(open, async (expanded, _, onCleanup) => {
       </div>
     </div>
 
-    <div ref="bodyRef" class="studio-collapse" :data-open="open ? 'true' : 'false'" data-no-drag>
+    <div ref="bodyRef" class="studio-collapse" :data-open="open ? 'true' : 'false'">
       <div class="studio-collapse-inner" :inert="!open">
         <div v-if="renderBody" class="space-y-2.5 border-t border-line-subtle bg-surface px-3.5 py-3 text-sm">
           <slot />

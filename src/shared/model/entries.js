@@ -1,29 +1,26 @@
-import { CLIENTS, fileTag } from "./clients.js";
-import { clone, lines, uid } from "./defaults.js";
+import { fileTag } from "./clients.js";
+import { clone, lines } from "./defaults.js";
 
 export const entryStateKey = (kind, item, index = 0) =>
   kind +
   ":" +
-  (typeof item === "object" ? item.id ?? item.tag ?? index : item || index);
+  (item && typeof item === "object"
+    ? (item.id ?? item.tag ?? index)
+    : item || index);
 
 export const isEntryEnabled = (config, kind, item, index = 0) =>
   item?.enabled !== false &&
   config.entryEnabled?.[entryStateKey(kind, item, index)] !== false;
 
-const mitmEntrySections = (item) =>
-  [...String(item.values || "").matchAll(/^\s*\[([^\]]+)\]\s*$/gm)].map(
-    (match) => match[1].trim().toLowerCase().replace(/\s+/g, " "),
-  );
-
 export function activeClientConfig(config) {
   const c = clone(config),
     active = (kind) => (item, index) => isEntryEnabled(c, kind, item, index);
-  const disabledRuleSources = c.rules
+  const disabledRuleSources = (c.rules || [])
     .filter((item, index) => !active("rules")(item, index))
     .flatMap((rule) => rule.sources || [])
     .map(fileTag);
-  c.rules = c.rules.filter(active("rules"));
-  c.groups = c.groups.filter(active("groups"));
+  if (Array.isArray(c.rules)) c.rules = c.rules.filter(active("rules"));
+  if (Array.isArray(c.groups)) c.groups = c.groups.filter(active("groups"));
   if (Array.isArray(c.balancers))
     c.balancers = c.balancers.filter(active("balancers"));
   if (Array.isArray(c.inbounds))
@@ -36,7 +33,7 @@ export function activeClientConfig(config) {
     if (Array.isArray(c.dns?.[kind]))
       c.dns[kind] = c.dns[kind].filter(active("dns." + kind));
   for (const key of Object.keys(c.nativeExtensionEntries || {}))
-    c.nativeExtensionEntries[key] = c.nativeExtensionEntries[key].filter(
+    c.nativeExtensionEntries[key] = (c.nativeExtensionEntries[key] || []).filter(
       active("extensions:" + key),
     );
   for (const path of [
@@ -56,38 +53,6 @@ export function activeClientConfig(config) {
         .join(separator);
     }
   }
-  for (const path of ["https", "rewrite", "script"])
-    if (!isEntryEnabled(c, "mitm.entries", path)) {
-      if (path === "https") {
-        if (c.mitm) {
-          c.mitm.enabled = false;
-          c.mitm.hostname = "";
-          c.mitm.p12 = "";
-          c.mitm.passphrase = "";
-        }
-      } else if (c.mitm) {
-        c.mitm[path] = "";
-        if (path === "rewrite") c.mitm.rewriteLocal = "";
-      }
-      if (c.nativeExtensionEntries?.mitm)
-        c.nativeExtensionEntries.mitm = c.nativeExtensionEntries.mitm.filter(
-          (item) => {
-            const sections = mitmEntrySections(item);
-            return !(
-              path === "rewrite"
-                ? sections.some((section) =>
-                    [
-                      "rewrite",
-                      "url rewrite",
-                      "rewrite_local",
-                      "rewrite_remote",
-                    ].includes(section),
-                  )
-                : sections.includes("script")
-            );
-          },
-        );
-    }
   if (c.mitm)
     c.mitm.hostname = lines(c.mitm.hostname)
       .filter((item, index) => isEntryEnabled(c, "mitm.hostnames", item, index))
@@ -107,14 +72,14 @@ export function activeClientConfig(config) {
       c.inbound[key] = false;
   if (c.nativeBase?.route?.rule_set) {
     const retainedSources = new Set(
-      c.rules.flatMap((rule) => (rule.sources || []).map(fileTag)),
+      (c.rules || []).flatMap((rule) => (rule.sources || []).map(fileTag)),
     );
     const retainedDnsTags = new Set(
-      (c.dns.rules || []).flatMap((rule) =>
-        rule.type === "rule_set"
-          ? lines(rule.values)
-          : rule.nativeRule?.rule_set || [],
-      ),
+      (c.dns?.rules || []).flatMap((rule) => {
+        if (rule.type === "rule_set") return lines(rule.values);
+        const rs = rule.nativeRule?.rule_set;
+        return Array.isArray(rs) ? rs : rs ? [rs] : [];
+      }),
     );
     c.nativeBase.route.rule_set = c.nativeBase.route.rule_set.filter(
       (source) =>
@@ -124,51 +89,4 @@ export function activeClientConfig(config) {
     );
   }
   return c;
-}
-
-export function prepareMitmEntries(config, client) {
-  if (!CLIENTS[client]?.mitm) return config;
-  config.mitm = { ...config.mitm };
-  const entries = [];
-  if (client === "quantumultx" && config.nativeIni) {
-    let section = "";
-    config.nativeIni = config.nativeIni
-      .split(/\r?\n/)
-      .filter((raw) => {
-        const title = raw.trim().match(/^\[([^\]]+)\]$/);
-        if (title) section = title[1].toLowerCase();
-        if (section !== "rewrite_remote") return true;
-        if (!title && raw.trim() && !/^\s*[#;]/.test(raw)) {
-          const name =
-            raw.match(/(?:^|,)\s*tag\s*=\s*([^,]+)/i)?.[1]?.trim() || "";
-          entries.push({ id: uid(), name, values: "[rewrite_remote]\n" + raw });
-        }
-        return false;
-      })
-      .join("\n");
-  }
-  for (const [key, section] of [
-    [
-      "rewrite",
-      client === "quantumultx"
-        ? "rewrite_local"
-        : client === "loon"
-          ? "Rewrite"
-          : "URL Rewrite",
-    ],
-    ["script", "Script"],
-  ]) {
-    const text = String(config.mitm?.[key] || "");
-    for (const raw of text
-      .split(/\r?\n/)
-      .filter((line) => line.trim() && !/^\s*[#;]/.test(line)))
-      entries.push({ id: uid(), name: "", values: "[" + section + "]\n" + raw });
-    if (config.mitm) config.mitm[key] = "";
-  }
-  config.nativeExtensionEntries ??= {};
-  config.nativeExtensionEntries.mitm = [
-    ...entries,
-    ...(config.nativeExtensionEntries.mitm || []),
-  ];
-  return config;
 }

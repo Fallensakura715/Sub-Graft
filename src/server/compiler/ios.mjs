@@ -18,7 +18,7 @@ import {
   sectionError,
 } from "./shared.mjs";
 
-export function convertListToQX(text, policy) {
+function convertListToQX(text, policy) {
   const map = {
     DOMAIN: "host",
     "DOMAIN-SUFFIX": "host-suffix",
@@ -58,9 +58,10 @@ function remoteNodeFilter(g) {
 }
 
 function buildIniGroupLine(
-  g, c, q, policy,
-  { allowEmpty = false, remote = [], addLoonFilter, filterTag } = {},
+  g, c, client, policy,
+  { allowEmpty = false, mode, remote = [], addLoonFilter, filterTag } = {},
 ) {
+  const q = client === "quantumultx";
   const subIds = groupIncludedSubscriptions(g);
   const selected = subIds.includes(SUBSCRIPTION_ALL_ID)
     ? remote
@@ -73,7 +74,7 @@ function buildIniGroupLine(
   const hasRemoteMembers = selected.length > 0;
   if (selected.length && !q) {
     const labels = selected.map((source) => source.tag);
-    if (filter) {
+    if (filter && client === "loon") {
       addLoonFilter(filterTag + " = NameRegex," + labels.join(",") +
         ',FilterKey="' + line(filter, "节点过滤表达式").replaceAll('"', '\\"') + '"');
       mem.unshift(filterTag);
@@ -81,7 +82,7 @@ function buildIniGroupLine(
       mem.unshift(...labels);
     }
   }
-  if (!mem.length && hasSubs && !hasRegex && !hasRemoteMembers)
+  if (!mem.length && hasSubs && !hasRegex && !hasRemoteMembers && (mode !== "full" || !filter))
     mem.push(q ? "proxy" : "PROXY");
   if (!mem.length && !hasRegex && !hasRemoteMembers && !allowEmpty)
     throw sectionError("groups", "策略组 " + g.name + " 没有成员");
@@ -124,11 +125,20 @@ function buildIniGroupLine(
       (meta ? ", " + meta : "")
     );
   }
+  const shadowrocketFilter = client === "shadowrocket" && hasRemoteMembers && filter
+    ? line(filter, "节点过滤表达式")
+    : "";
   return (
     atom(g.name, "组名") +
     " = " +
     g.type +
     (mem.length ? ", " + mem.join(", ") : "") +
+    (shadowrocketFilter
+      ? ", use=true, policy-regex-filter=" +
+        (/[,"]/.test(shadowrocketFilter)
+          ? '"' + shadowrocketFilter.replaceAll('"', '\\"') + '"'
+          : shadowrocketFilter)
+      : "") +
     (g.type === "select"
       ? ""
       : ", url=" +
@@ -161,27 +171,6 @@ function buildIniRuleLines(r, client, q, policy, resolved, { disabled = false } 
   const target = policy(r.policy || "DIRECT");
   if (r.type === "ruleset") {
     for (const f of r.sources || []) {
-      if (q && f.iosNative) {
-        const raw = String(f.raw || f.url),
-          tag = f.tag || r.name,
-          value = /force-policy\s*=/i.test(raw)
-            ? raw.replace(
-                /((?:^|,)\s*force-policy\s*=\s*)[^,]+/i,
-                "$1" + target,
-              )
-            : raw + ", force-policy=" + target;
-        remote.push(
-          tag
-            ? /(?:^|,)\s*tag\s*=/i.test(value)
-              ? value.replace(
-                  /((?:^|,)\s*tag\s*=\s*)[^,]+/i,
-                  (_, prefix) => prefix + tag,
-                )
-              : value + ", tag=" + tag
-            : value,
-        );
-        continue;
-      }
       if (resolved[f.url] === undefined) {
         if (disabled) {
           if (q) {
@@ -264,7 +253,7 @@ function buildIniRuleLines(r, client, q, policy, resolved, { disabled = false } 
   return { inline, remote };
 }
 
-export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscriptions = []) {
+export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscriptions = [], mode = "template") {
   const q = client === "quantumultx",
     s = {},
     d = c.dns,
@@ -306,15 +295,16 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
   for (const [idx, g] of (rawConfig ? rawConfig.groups || [] : c.groups).entries()) {
     const active = rawConfig ? isEntryEnabled(rawConfig, "groups", g, idx) : true;
     const groupOptions = {
+      mode,
       remote: remoteProxies,
       addLoonFilter: (value) => remoteFilters.push(active ? value : "# " + value),
       filterTag: availableTag("Studio-Filter-" + (idx + 1)),
     };
     if (active) {
-      groups.push(buildIniGroupLine(g, localConfig, q, policy, groupOptions));
+      groups.push(buildIniGroupLine(g, localConfig, client, policy, groupOptions));
     } else {
       try {
-        groups.push("# " + buildIniGroupLine(g, localConfig, q, policy, { ...groupOptions, allowEmpty: true }));
+        groups.push("# " + buildIniGroupLine(g, localConfig, client, policy, { ...groupOptions, allowEmpty: true }));
       } catch {
         groups.push("# " + String(g?.name || g?.type || "group"));
       }
@@ -440,7 +430,6 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
       put("server_remote", remoteProxies.map(({ url, tag }) => url + ", tag=" + tag + ", enabled=true"));
     put("filter_local", inline);
     put("filter_remote", remote);
-    put("rewrite_local", m.rewrite.split("\n"));
     if (m.enabled)
       put("mitm", [
         "hostname = " + (lines(m.hostname).join(", ") || "*.example.com"),
@@ -548,9 +537,6 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
     if (remoteFilters.length) put("Remote Filter", remoteFilters);
     if (remote.length) put("Remote Rule", remote);
     if (d.hosts) put("Host", d.hosts.split("\n"));
-    if (m.rewrite)
-      put(client === "loon" ? "Rewrite" : "URL Rewrite", m.rewrite.split("\n"));
-    if (m.script) put("Script", m.script.split("\n"));
     if (m.enabled)
       put(client === "loon" ? "MitM" : "MITM", [
         "enable = true",

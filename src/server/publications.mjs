@@ -272,9 +272,9 @@ export function createPublications(options, compileRequest) {
       verification = await verifyChallenge(data, browser);
     }
     const { db, vault } = await open();
+    const access = hasManagement ? await authorizeManagement(db, management, ip) : null;
     const input = validate(data, { keepNodes: true });
     const now = Date.now();
-    const access = hasManagement ? await authorizeManagement(db, management, ip) : null;
     const workspace = access?.workspace;
     const selected = access?.rows.find(({ client }) => client === input.client);
     const current = selected && !expired(selected, options, now) ? selected : undefined;
@@ -486,11 +486,14 @@ export function createPublications(options, compileRequest) {
       const access = await getAccess(tx, management, now);
       if (action === 'rotate-management') {
         const id = access.workspace?.id || access.rows[0].id;
+        const current = client === undefined ? null : selectPublication(access, client, now);
         await protection?.chargeRotation?.(tx, id, now);
         const managementToken = token();
+        const nextReadToken = current ? token() : undefined;
+        if (current) await saveReadToken(tx, current, publicationBinding(current, vault).storage, nextReadToken, vault);
         if (access.workspace) await tx.all('UPDATE studio_workspace SET manage_digest = ?, touched = ? WHERE id = ?', digest(managementToken), now, id);
         else await tx.all('UPDATE studio_publication SET manage_digest = ? WHERE id = ?', digest(managementToken), id);
-        return { managementToken };
+        return { managementToken, ...(nextReadToken && { readToken: nextReadToken }) };
       }
       const current = selectPublication(access, client, now);
       if (action === 'rotate') {
@@ -572,7 +575,7 @@ export function createPublications(options, compileRequest) {
     if (lease) {
       const job = finish(row, lease, db, vault).catch(() => null).finally(async () => {
         active.delete(lease);
-        await db.transaction((tx) => tx.all('UPDATE studio_publication SET lease = ?, lease_until = 0 WHERE id = ? AND lease = ?', '', row.id, lease));
+        await db.transaction((tx) => tx.all('UPDATE studio_publication SET lease = ?, lease_until = 0 WHERE id = ? AND lease = ?', '', row.id, lease)).catch(() => {});
       });
       active.set(lease, job);
       result = await job;

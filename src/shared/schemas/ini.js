@@ -29,8 +29,8 @@ const record = (style, properties, required) => ({
   ...array(either({ ...object(properties), required }, string)), ini: "rows", rowStyle: style,
 });
 const ruleRows = client => record("rule", { type: choice(...iniRuleTypes[client].split(" ")), value: string, policy: string, flags: list }, ["type", "value", "policy"]);
-const groupRows = (quantumultx = false) => record(quantumultx ? "policy" : "group", {
-  name: string, type: choice(...(quantumultx ? policyTypes : groupTypes).split(" ")), members: list, options: settings("group"),
+const groupRows = (quantumultx = false, options = settings("group")) => record(quantumultx ? "policy" : "group", {
+  name: string, type: choice(...(quantumultx ? policyTypes : groupTypes).split(" ")), members: list, options,
 }, ["name", "type"]);
 const proxyRows = (quantumultx = false) => record(quantumultx ? "server" : "proxy", {
   ...(quantumultx ? {} : { name: string }),
@@ -80,7 +80,9 @@ export const iniSchemas = {
       ["test-timeout resource-timeout", integer],
     )),
     Host: hosts,
-    Proxy: proxyRows(), "Proxy Group": groupRows(), Rule: ruleRows("shadowrocket"),
+    Proxy: proxyRows(),
+    "Proxy Group": groupRows(false, { ...settings("group"), properties: { ...lineOptions.group, use: boolean } }),
+    Rule: ruleRows("shadowrocket"),
     ...rawSections(["Script", "URL Rewrite", "Header Rewrite", "Body Rewrite"]),
     "Remote Rule": resourceRows, "Remote Proxy": resourceRows, Plugin: resourceRows,
     MITM: section(fields(["hostname", endpoints], ["enable skip-server-cert-verify h2", boolean], ["ca-p12 ca-passphrase", string])),
