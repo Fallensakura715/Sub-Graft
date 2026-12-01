@@ -23,23 +23,6 @@ const PreviewView = defineAsyncComponent(() => import("@/views/config/PreviewVie
 
 const store = provideStudio();
 const mainRef = ref(null);
-const mobileNavHidden = ref(false);
-let scrollAnchor = 0;
-
-function updateMobileNavigation(event) {
-  if (!matchMedia("(width < 48rem)").matches) return;
-  const top = Math.max(0, event.currentTarget.scrollTop);
-  if (top <= 12) {
-    mobileNavHidden.value = false;
-    scrollAnchor = top;
-  } else if (top > scrollAnchor + 12) {
-    mobileNavHidden.value = true;
-    scrollAnchor = top;
-  } else if (top < scrollAnchor - 12) {
-    mobileNavHidden.value = false;
-    scrollAnchor = top;
-  }
-}
 
 useDragSort((zone, from, to, meta) => {
   if (meta?.type === "add-row") {
@@ -79,8 +62,6 @@ const configRouteKey = computed(
 );
 
 function resetMainScroll() {
-  mobileNavHidden.value = false;
-  scrollAnchor = 0;
   if (mainRef.value) mainRef.value.scrollTop = 0;
 }
 
@@ -142,14 +123,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    :data-mobile-nav-hidden="mobileNavHidden"
-    class="mx-auto flex h-dvh min-h-0 w-[min(960px,calc(100vw-56px))] flex-col justify-center gap-2.5 max-[1050px]:w-[calc(100vw-32px)] max-md:w-full max-md:justify-start max-md:gap-0 max-md:p-0"
-  >
+  <div class="studio-shell mx-auto flex h-dvh min-h-0 w-[min(960px,calc(100vw-56px))] flex-col justify-center gap-2.5 max-[1050px]:w-[calc(100vw-32px)]">
     <AppTopbar />
 
     <div
-      class="isolate flex min-h-0 w-full flex-col overflow-hidden rounded-[var(--radius-frame)] border border-frame-border bg-window shadow-frame md:h-[min(660px,calc(100dvh-132px))] max-md:h-full max-md:flex-1 max-md:rounded-none max-md:border-0 max-md:shadow-none"
+      class="isolate flex min-h-0 w-full flex-col overflow-hidden rounded-[var(--radius-frame)] border border-frame-border bg-window shadow-frame max-md:col-span-2 max-md:row-start-2 max-md:rounded-none max-md:border-0 max-md:shadow-none md:h-[min(660px,calc(100dvh-132px))]"
     >
       <div class="flex h-0 min-h-0 flex-1 flex-col overflow-hidden bg-window md:flex-row">
         <AppSidebar v-if="store.state.appView === 'config'" />
@@ -157,16 +135,15 @@ onBeforeUnmount(() => {
         <main
           ref="mainRef"
           id="main-content"
-          @scroll.passive="updateMobileNavigation"
           :class="[
             'min-h-0 min-w-0 flex-1 overscroll-contain [overflow-anchor:none]',
             isPreviewPage
-              ? 'flex flex-col overflow-hidden px-6 pt-5 pb-3 max-md:px-3.5 max-md:pt-[calc(113px+env(safe-area-inset-top))] max-md:pb-[calc(76px+env(safe-area-inset-bottom))]'
+              ? 'flex flex-col overflow-hidden px-6 pt-5 pb-3 max-md:px-3.5 max-md:pt-3'
               : store.state.appView === 'convert'
-                ? 'flex flex-col overflow-y-auto md:overflow-hidden max-md:pt-[calc(52px+env(safe-area-inset-top))] max-md:pb-[calc(82px+env(safe-area-inset-bottom))]'
+                ? 'flex flex-col overflow-y-auto md:overflow-hidden'
                 : store.state.appView === 'settings'
-                  ? 'overflow-y-auto px-8 pt-6 pb-14 max-[1050px]:px-6 max-md:px-3.5 max-md:pt-[calc(58px+env(safe-area-inset-top))] max-md:pb-[calc(86px+env(safe-area-inset-bottom))]'
-                  : 'overflow-y-auto px-6 pt-5 pb-14 max-md:px-3.5 max-md:pt-[calc(113px+env(safe-area-inset-top))] max-md:pb-[calc(86px+env(safe-area-inset-bottom))]',
+                  ? 'overflow-y-auto px-8 pt-6 pb-14 max-[1050px]:px-6 max-md:px-3.5 max-md:py-3'
+                  : 'overflow-y-auto px-6 pt-5 pb-14 max-md:px-3.5 max-md:py-3',
           ]"
         >
           <KeepAlive>

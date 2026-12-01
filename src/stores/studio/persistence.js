@@ -35,8 +35,6 @@ export function createPersistenceController({
           : "light"
         : mode;
     document.documentElement.dataset.theme = resolved;
-    delete document.documentElement.dataset.surface;
-    document.documentElement.style.colorScheme = resolved;
   }
 
   function snapshotNow() {

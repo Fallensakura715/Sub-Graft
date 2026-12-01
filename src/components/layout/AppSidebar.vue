@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useStudio } from "@/stores";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
 import { CLIENTS, selectedTemplate } from "@/shared/model.js";
@@ -11,8 +11,6 @@ import TemplateMenu from "@/components/studio/TemplateMenu.vue";
 const store = useStudio();
 const navRef = ref(null);
 const itemRefs = new Map();
-const canScrollLeft = ref(false);
-const canScrollRight = ref(false);
 
 function setItemRef(id, el) {
   if (el) itemRefs.set(id, el);
@@ -47,53 +45,29 @@ function navCount(id) {
   return null;
 }
 
-function updateScrollHints() {
-  const el = navRef.value;
-  if (!el) {
-    canScrollLeft.value = false;
-    canScrollRight.value = false;
-    return;
-  }
-  const maxScroll = el.scrollWidth - el.clientWidth;
-  canScrollLeft.value = maxScroll > 4 && el.scrollLeft > 4;
-  canScrollRight.value = maxScroll > 4 && el.scrollLeft < maxScroll - 4;
-}
-
 function ensureActiveVisible() {
+  const nav = navRef.value;
   const el = itemRefs.get(store.state.page);
-  if (el && typeof el.scrollIntoView === "function" && window.innerWidth < 768) {
-    el.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
-  }
+  if (!nav || !el || !matchMedia("(width < 48rem)").matches) return;
+  const start = el.offsetLeft;
+  const end = start + el.offsetWidth;
+  if (start < nav.scrollLeft) nav.scrollLeft = start;
+  else if (end > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = end - nav.clientWidth;
 }
 
 watch(
   () => [store.state.page, store.state.project.client, store.navList.value.length],
-  async () => {
-    await nextTick();
-    ensureActiveVisible();
-    updateScrollHints();
-  },
+  ensureActiveVisible,
+  { flush: "post" },
 );
 
-let ro = null;
-onMounted(() => {
-  updateScrollHints();
-  if (typeof ResizeObserver === "function" && navRef.value) {
-    ro = new ResizeObserver(updateScrollHints);
-    ro.observe(navRef.value);
-  }
-});
-
-onBeforeUnmount(() => {
-  ro?.disconnect();
-  ro = null;
-});
+onMounted(ensureActiveVisible);
 </script>
 
 <template>
   <!-- Desktop: left vertical sidebar. Mobile: compact top section strip below floating pills. -->
   <aside
-    class="studio-mobile-top relative flex w-full shrink-0 flex-row items-center gap-1 border-b border-line/80 bg-sidebar/95 px-2.5 pt-[calc(58px+env(safe-area-inset-top))] pb-2 backdrop-blur-md max-md:fixed max-md:inset-x-0 max-md:top-0 max-md:z-10 md:z-10 md:w-50 md:flex-col md:items-stretch md:overflow-y-auto md:border-r md:border-b-0 md:bg-sidebar md:px-3 md:pt-4 md:pb-3 md:shadow-sidebar md:backdrop-blur-none max-[1050px]:md:w-46"
+    class="relative flex w-full shrink-0 flex-row items-center gap-1 border-b border-line/80 bg-sidebar px-2.5 py-2 md:z-10 md:w-50 md:flex-col md:items-stretch md:overflow-y-auto md:border-r md:border-b-0 md:px-3 md:pt-4 md:pb-3 md:shadow-sidebar max-[1050px]:md:w-46"
   >
     <!-- Workspace client switcher (desktop) -->
     <div class="mb-2.5 hidden min-w-0 items-center pb-1 md:flex">
@@ -107,30 +81,17 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <!-- Config section navigation with sliding indicator & mobile horizontal fade affordance -->
     <div class="relative min-w-0 flex-1 md:flex-none">
-      <div
-        v-if="canScrollLeft"
-        aria-hidden="true"
-        class="pointer-events-none absolute inset-y-0 left-0 z-10 w-7 bg-gradient-to-r from-sidebar to-transparent md:hidden"
-      />
-      <div
-        v-if="canScrollRight"
-        aria-hidden="true"
-        class="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-sidebar to-transparent md:hidden"
-      />
-
       <nav
         ref="navRef"
         aria-label="配置栏目"
         class="scrollbar-none relative isolate flex min-w-0 gap-1 overflow-x-auto md:grid md:gap-0.5 md:overflow-visible"
-        @scroll.passive="updateScrollHints"
       >
         <span
           aria-hidden="true"
           :style="indicator.style.value"
           :class="[
-            'pointer-events-none absolute top-0 left-0 -z-10 rounded-md bg-accent-soft',
+            'pointer-events-none absolute top-0 left-0 -z-10 hidden rounded-md bg-accent-soft md:block',
             indicator.visible.value ? 'opacity-100' : 'opacity-0',
             indicator.animate.value
               ? 'transition-[transform,width,height,opacity] duration-200 ease-studio'
@@ -147,13 +108,13 @@ onBeforeUnmount(() => {
           :class="[
             'relative flex min-h-8 shrink-0 items-center justify-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-150 ease-studio max-md:px-2.5 max-md:text-center max-md:text-xs md:min-h-9 md:w-full md:justify-start',
             store.state.page === id
-              ? 'font-semibold text-accent'
-              : 'font-medium text-muted hover:bg-hover/70 hover:text-ink-strong',
+              ? 'font-semibold text-accent max-md:bg-accent-soft'
+              : 'font-medium text-muted hover:bg-hover/70 hover:text-ink-strong max-md:text-ink',
           ]"
           @click="store.navigate('config', id)"
         >
           <UiIcon :name="ico" :size="15" />
-          <span class="truncate">{{ label }}</span>
+          <span class="max-md:shrink-0 md:truncate">{{ label }}</span>
           <span
             v-if="navCount(id) !== null"
             :class="[

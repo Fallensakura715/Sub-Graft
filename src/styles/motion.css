@@ -66,6 +66,10 @@ dialog.studio-modal[open]::backdrop {
 }
 
 .studio-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 90;
   opacity: 0;
   transform: translateY(-6px) scale(0.97);
   transition:
@@ -94,28 +98,6 @@ dialog.studio-modal[open]::backdrop {
   }
 }
 
-@keyframes studio-tab-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes studio-sidebar-in {
-  from {
-    opacity: 0;
-    transform: translate3d(-12px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
 @keyframes studio-completion-reveal {
   from {
     opacity: 0;
@@ -129,14 +111,6 @@ dialog.studio-modal[open]::backdrop {
 
 .animate-studio-view {
   animation: studio-fade-in var(--dur-fast) var(--ease-studio) both;
-}
-
-.animate-studio-tab {
-  animation: studio-tab-in var(--dur-normal) var(--ease-studio) both;
-}
-
-.animate-studio-sidebar {
-  animation: studio-sidebar-in var(--dur-normal) var(--ease-studio) both;
 }
 
 .animate-studio-completion {
@@ -175,24 +149,6 @@ body.is-drag-committing .studio-list-move {
   transform: translateY(-3px);
 }
 
-/* Smooth inline label/value swap on client switch */
-.studio-swap-enter-active,
-.studio-swap-leave-active {
-  transition:
-    opacity 130ms var(--ease-studio),
-    transform 150ms var(--ease-studio);
-}
-
-.studio-swap-enter-from {
-  opacity: 0;
-  transform: translateY(5px);
-}
-
-.studio-swap-leave-to {
-  opacity: 0;
-  transform: translateY(-5px);
-}
-
 .studio-fade-enter-active,
 .studio-fade-leave-active {
   transition: opacity 150ms var(--ease-studio);
@@ -215,6 +171,24 @@ body.is-drag-committing .studio-list-move {
 }
 
 /* Lift a copy of the dragged item while its source keeps a place in the list. */
+[data-sort-zone] {
+  -webkit-touch-callout: none;
+}
+
+[data-sort-zone] :is(input, textarea, [contenteditable], a) {
+  -webkit-touch-callout: default;
+}
+
+@media (any-pointer: coarse) {
+  [data-sort-zone] {
+    user-select: none;
+  }
+
+  [data-sort-zone] :is(input, textarea, [contenteditable]) {
+    user-select: text;
+  }
+}
+
 body.is-drag-grabbing,
 body.is-drag-grabbing * {
   cursor: grabbing !important;
@@ -234,20 +208,11 @@ body.is-drag-grabbing * {
 }
 
 @media (width < 48rem) {
-  .studio-mobile-top,
-  .studio-mobile-bottom {
-    transition: transform var(--dur-normal) var(--ease-studio),
-      visibility var(--dur-normal);
-  }
-
-  [data-mobile-nav-hidden="true"] .studio-mobile-top {
-    transform: translateY(calc(-100% - 10px - env(safe-area-inset-top)));
-    visibility: hidden;
-  }
-
-  [data-mobile-nav-hidden="true"] .studio-mobile-bottom {
-    transform: translateY(calc(100% + 10px + env(safe-area-inset-bottom)));
-    visibility: hidden;
+  dialog.studio-modal {
+    inset: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+    max-width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 16px);
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
   }
 
   .studio-client-pill button[role="combobox"] {

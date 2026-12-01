@@ -20,6 +20,7 @@ import {
 } from "./shared.mjs";
 
 function buildMihomoGroup(grp, c) {
+  const use = lines(grp.use);
   return {
     name: grp.name,
     type: grp.type,
@@ -40,9 +41,13 @@ function buildMihomoGroup(grp, c) {
           ...(grp.lazy === false ? { lazy: false } : {}),
         }
       : {}),
-    ...(grp.filter ? { filter: grp.filter } : {}),
-    ...(grp.excludeFilter ? { "exclude-filter": grp.excludeFilter } : {}),
-    ...(lines(grp.use).length ? { use: lines(grp.use) } : {}),
+    ...(use.length
+      ? {
+          use,
+          ...(grp.filter ? { filter: grp.filter } : {}),
+          ...(grp.excludeFilter ? { "exclude-filter": grp.excludeFilter } : {}),
+        }
+      : {}),
     ...(grp.hidden ? { hidden: true } : {}),
     ...(grp.disableUdp ? { "disable-udp": true } : {}),
   };

@@ -7,36 +7,29 @@ import {
   lines,
   compatible,
   inferBehavior,
-  migrateLegacySingboxInbounds,
   singboxRuleAction,
 } from "../../shared/model.js";
-import { isObjectConfig } from "../../shared/config-schema.js";
+import { isObjectConfig } from "../../shared/section-meta.js";
 import {
+  SINGBOX_REMOVED_OUTBOUND_TYPES,
   compileNodeRegex,
   customRules,
+  members,
   parseJsonc,
   ruleMap,
   sources,
   unique,
 } from "./shared.mjs";
 
-export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {}) {
-  const issueMap = new Map();
-  const warningMap = new Map();
-  const addError = (section, message) => {
-    const text = String(message);
-    if (!issueMap.has(text)) issueMap.set(text, { message: text, section });
-  };
-  const addWarning = (section, message) => {
-    const text = String(message);
-    if (!warningMap.has(text)) warningMap.set(text, { message: text, section });
-  };
+const SINGBOX_VALID_ACTIONS = new Set(SINGBOX_ROUTE_ACTIONS.map(([a]) => a));
+const SINGBOX_VALID_DNS_ACTIONS = new Set(SINGBOX_DNS_ACTIONS.map(([a]) => a));
 
-  if (!c.templateId)
-    addError("convert", "请先选择现成模板或创建自定义模板。");
-  if (mode === "full" && client !== "xray" && !c.nodes?.length && !hasRemoteSubscriptions)
-    addWarning("preview", "当前尚未导入或获取订阅节点，已生成不含节点的完整配置。");
+function isValidPort(val) {
+  const p = +val;
+  return Number.isInteger(p) && p >= 1 && p <= 65535;
+}
 
+function collectGroupTags(c, client, addError) {
   const groupTags = [];
   for (const g of c.groups) {
     if (client === "singbox" && g.type === "custom") {
@@ -45,7 +38,7 @@ export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
           addError("groups", "自定义出站须为 JSON 对象");
         } else {
-          if (["block", "dns"].includes(parsed.type)) {
+          if (SINGBOX_REMOVED_OUTBOUND_TYPES.has(parsed.type)) {
             addError(
               "groups",
               `sing-box 1.13+ 已移除 ${parsed.type} 出站类型，请改用路由规则 action（如 action: "reject"）`,
@@ -62,114 +55,61 @@ export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {
     }
     groupTags.push(String(g.name || ""));
   }
+  return groupTags;
+}
 
-  const groups = groupTags,
-    balancerTags = (c.balancers || []).map((b) => String(b.tag || "").trim()),
-    nodeNames = c.nodes.map((n) => n.name || n.tag),
-    nodeNameSet = new Set(nodeNames),
-    outboundNames =
-      client === "xray"
-        ? unique([
-            "PROXY",
-            "DIRECT",
-            "REJECT",
-            "dns-out",
-            ...balancerTags.filter(Boolean),
-            ...nodeNames.filter(Boolean),
-          ])
-        : client === "singbox"
-          ? unique([...groups.filter(Boolean), "DIRECT"])
-          : [...groups, "DIRECT", "REJECT"],
-    outboundNameSet = new Set(outboundNames),
-    rulePolicies =
-      client === "singbox" ? [...outboundNames, "REJECT"] : outboundNames,
-    rulePolicySet = new Set(rulePolicies);
-
-  if (groups.some((x) => !x.trim()) || new Set(groups).size !== groups.length)
-    addError("groups", "策略组名称不能为空或重复");
+function validateXray(c, balancerTags, addError) {
   if (
-    c.groups.some(
-      (g) =>
-        g.type !== "custom" &&
-        (g.name === "REJECT" ||
-          (g.name === "DIRECT" && !(client === "singbox" && g.type === "direct"))),
-    )
+    balancerTags.some((x) => !x) ||
+    new Set(balancerTags).size !== balancerTags.length
   )
-    addError("groups", "DIRECT / REJECT 是保留策略");
-  if (
-    nodeNameSet.size !== nodeNames.length ||
-    (client !== "xray" && nodeNames.some((n) => rulePolicySet.has(n)))
-  )
-    addError("convert", "节点名称重复或与策略组冲突");
+    addError("groups", "负载均衡器标签不能为空或重复");
+  for (const b of c.balancers || [])
+    if (!lines(b.selector).length)
+      addError("groups", "负载均衡器 " + (b.tag || "未命名") + " 缺少出站前缀");
 
-  if (client === "xray") {
-    if (
-      balancerTags.some((x) => !x) ||
-      new Set(balancerTags).size !== balancerTags.length
-    )
-      addError("groups", "负载均衡器标签不能为空或重复");
-    for (const b of c.balancers || [])
-      if (!lines(b.selector).length)
-        addError("groups", "负载均衡器 " + (b.tag || "未命名") + " 缺少出站前缀");
+  if (c.inbound?.socks && !isValidPort(c.inbound.socksPort))
+    addError("inbounds", "SOCKS 端口必须是 1–65535");
+  if (c.inbound?.http && !isValidPort(c.inbound.httpPort))
+    addError("inbounds", "HTTP 端口必须是 1–65535");
+  if (c.inbound?.dnsInbound && !isValidPort(c.inbound.dnsPort))
+    addError("inbounds", "DNS 入站端口必须是 1–65535");
 
-    if (c.inbound?.socks) {
-      const sp = +c.inbound.socksPort;
-      if (!Number.isInteger(sp) || sp < 1 || sp > 65535)
-        addError("inbounds", "SOCKS 端口必须是 1–65535");
-    }
-    if (c.inbound?.http) {
-      const hp = +c.inbound.httpPort;
-      if (!Number.isInteger(hp) || hp < 1 || hp > 65535)
-        addError("inbounds", "HTTP 端口必须是 1–65535");
-    }
-    if (c.inbound?.dnsInbound) {
-      const dp = +c.inbound.dnsPort;
-      if (!Number.isInteger(dp) || dp < 1 || dp > 65535)
-        addError("inbounds", "DNS 入站端口必须是 1–65535");
-    }
-    const xrayInTags = [];
-    if (c.inbound?.socks)
-      xrayInTags.push(String(c.inbound.socksTag || "socks-in").trim());
-    if (c.inbound?.http)
-      xrayInTags.push(String(c.inbound.httpTag || "http-in").trim());
-    if (c.inbound?.tun)
-      xrayInTags.push(String(c.inbound.tunTag || "tun-in").trim());
-    if (c.inbound?.dnsInbound)
-      xrayInTags.push(String(c.inbound.dnsTag || "dns-in").trim());
-    for (const item of c.extraInbounds || []) {
-      if (item.type === "custom") {
-        try {
-          const parsed = parseJsonc(String(item.values || "").trim());
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-            addError("inbounds", "自定义入站须为 JSON 对象");
-          else if (parsed.tag) xrayInTags.push(String(parsed.tag).trim());
-        } catch (err) {
-          addError("inbounds", "自定义入站 JSON 无效：" + err.message);
-        }
-        continue;
+  const xrayInTags = [];
+  if (c.inbound?.socks)
+    xrayInTags.push(String(c.inbound.socksTag || "socks-in").trim());
+  if (c.inbound?.http)
+    xrayInTags.push(String(c.inbound.httpTag || "http-in").trim());
+  if (c.inbound?.tun)
+    xrayInTags.push(String(c.inbound.tunTag || "tun-in").trim());
+  if (c.inbound?.dnsInbound)
+    xrayInTags.push(String(c.inbound.dnsTag || "dns-in").trim());
+  for (const item of c.extraInbounds || []) {
+    if (item.type === "custom") {
+      try {
+        const parsed = parseJsonc(String(item.values || "").trim());
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+          addError("inbounds", "自定义入站须为 JSON 对象");
+        else if (parsed.tag) xrayInTags.push(String(parsed.tag).trim());
+      } catch (err) {
+        addError("inbounds", "自定义入站 JSON 无效：" + err.message);
       }
-      const tag = String(item.tag || "").trim();
-      if (!tag) addError("inbounds", "Xray 入站标签不能为空");
-      else xrayInTags.push(tag);
-      const p = +item.port;
-      if (!Number.isInteger(p) || p < 1 || p > 65535)
-        addError("inbounds", "入站 " + (tag || item.type) + " 端口必须是 1–65535");
+      continue;
     }
-    if (
-      xrayInTags.some((t) => !t) ||
-      new Set(xrayInTags).size !== xrayInTags.length
-    )
-      addError("inbounds", "Xray 入站标签不能为空或重复");
+    const tag = String(item.tag || "").trim();
+    if (!tag) addError("inbounds", "Xray 入站标签不能为空");
+    else xrayInTags.push(tag);
+    if (!isValidPort(item.port))
+      addError("inbounds", "入站 " + (tag || item.type) + " 端口必须是 1–65535");
   }
+  if (
+    xrayInTags.some((t) => !t) ||
+    new Set(xrayInTags).size !== xrayInTags.length
+  )
+    addError("inbounds", "Xray 入站标签不能为空或重复");
+}
 
-  if (client === "singbox" && c.final === "REJECT")
-    addError(
-      "rules",
-      "sing-box 1.13+ 已移除 block 出站，兜底策略不能为 REJECT",
-    );
-  else if (!outboundNameSet.has(c.final))
-    addError("rules", "兜底策略不存在：" + c.final);
-
+function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet }, addError) {
   const isGroupEntry = (g) =>
     client !== "singbox" || SINGBOX_GROUP_TYPES.has(g.type);
 
@@ -195,19 +135,36 @@ export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {
       }
       continue;
     }
-    if (g.filter) {
+    let hasInvalidFilter = false;
+    for (const pattern of [g.filter, g.excludeFilter]) {
       try {
-        compileNodeRegex(g.filter);
+        compileNodeRegex(pattern);
       } catch (err) {
+        hasInvalidFilter = true;
         addError("groups", "策略组 " + g.name + "：" + err.message);
       }
     }
-    if (g.excludeFilter) {
-      try {
-        compileNodeRegex(g.excludeFilter);
-      } catch (err) {
-        addError("groups", "策略组 " + g.name + "：" + err.message);
-      }
+    if (
+      mode === "full" &&
+      (client === "singbox" || client === "mihomo") &&
+      !hasInvalidFilter &&
+      (String(g.filter || "").trim() || String(g.excludeFilter || "").trim())
+    ) {
+      const selectedMembers = members(g, c);
+      const hasProvider = client === "mihomo" && lines(g.use).length > 0;
+      if (!selectedMembers.length && !hasProvider)
+        addError("groups", "策略组 " + g.name + " 没有匹配的节点或额外成员");
+      else if (
+        client === "singbox" &&
+        g.type === "select" &&
+        g.defaultMember &&
+        g.defaultMember !== "REJECT" &&
+        !selectedMembers.includes(g.defaultMember)
+      )
+        addError(
+          "groups",
+          "策略组 " + g.name + " 的默认成员不在筛选结果中：" + g.defaultMember,
+        );
     }
     for (const m of g.members || []) {
       if (client === "singbox" && m === "REJECT") {
@@ -249,13 +206,12 @@ export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {
     done.add(name);
   }
   for (const name of groupEntryByName.keys()) visit(name);
+}
 
-  const singboxValidActions = new Set(SINGBOX_ROUTE_ACTIONS.map(([a]) => a));
-  const singboxValidDnsActions = new Set(SINGBOX_DNS_ACTIONS.map(([a]) => a));
+function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) {
   const singboxDnsTags = new Set(
     client === "singbox" ? (c.dns?.servers || []).map((s) => s.tag) : [],
   );
-
   for (const r of c.rules.filter((r) => r.enabled)) {
     if (r.type === "custom") {
       try {
@@ -267,7 +223,7 @@ export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {
     }
     if (client === "singbox") {
       const action = singboxRuleAction(r);
-      if (!singboxValidActions.has(action))
+      if (!SINGBOX_VALID_ACTIONS.has(action))
         addError("rules", "规则「" + r.name + "」的动作无效：" + action);
       if (action === "route" && !outboundNameSet.has(r.policy))
         addError("rules", "规则「" + r.name + "」的策略不存在");
@@ -327,151 +283,239 @@ export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {
     if (r.type === "process_name" && !["mihomo", "singbox"].includes(client))
       addError("rules", "当前客户端不支持可视化进程规则");
   }
+}
 
-  if (
-    client === "mihomo" &&
-    c.inbound?.mixed &&
-    (!Number.isInteger(+c.inbound.port) ||
-      +c.inbound.port < 1 ||
-      +c.inbound.port > 65535)
-  )
+function validateMihomoInbounds(c, addError) {
+  if (c.inbound?.mixed && !isValidPort(c.inbound.port))
     addError("inbounds", "Mixed 端口必须是 1–65535");
-
-  if (client === "mihomo") {
-    for (const [k, label] of [
-      ["httpPort", "HTTP"],
-      ["socksPort", "SOCKS5"],
-      ["redirPort", "Redir"],
-      ["tproxyPort", "TProxy"],
-    ]) {
-      const val = c.inbound?.[k];
-      if (val !== "" && val !== undefined && val !== null) {
-        const port = +val;
-        if (!Number.isInteger(port) || port < 1 || port > 65535)
-          addError("inbounds", label + " 端口必须是 1–65535");
-      }
-    }
-    const listenerNames = [];
-    for (const item of c.listeners || []) {
-      if (item.type === "custom") {
-        try {
-          const parsed = YAML.parse(String(item.values || "").trim());
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-            addError("inbounds", "自定义监听入站须为 YAML 对象");
-          else if (parsed.name) listenerNames.push(String(parsed.name).trim());
-        } catch (err) {
-          addError("inbounds", "自定义监听入站 YAML 无效：" + err.message);
-        }
-        continue;
-      }
-      const name = String(item.name || "").trim();
-      if (!name) addError("inbounds", "监听入站名称不能为空");
-      else listenerNames.push(name);
-      const port = +item.port;
-      if (!Number.isInteger(port) || port < 1 || port > 65535)
-        addError(
-          "inbounds",
-          "监听入站 " + (name || item.type) + " 端口必须是 1–65535",
-        );
-      if (item.type === "tunnel" && !String(item.target || "").trim())
-        addError("inbounds", "Tunnel 入站 " + (name || "") + " 缺少转发目标 target");
-    }
-    if (new Set(listenerNames).size !== listenerNames.length)
-      addError("inbounds", "监听入站名称不能重复");
+  for (const [k, label] of [
+    ["httpPort", "HTTP"],
+    ["socksPort", "SOCKS5"],
+    ["redirPort", "Redir"],
+    ["tproxyPort", "TProxy"],
+  ]) {
+    const val = c.inbound?.[k];
+    if (val !== "" && val !== undefined && val !== null && !isValidPort(val))
+      addError("inbounds", label + " 端口必须是 1–65535");
   }
-
-  if (client === "singbox") {
-    const sbInbounds = Array.isArray(c.inbounds)
-      ? c.inbounds
-      : migrateLegacySingboxInbounds(c.inbound || {});
-    const sbTags = [];
-    for (const item of sbInbounds) {
-      if (item.type === "custom") {
-        try {
-          const parsed = parseJsonc(String(item.values || "").trim());
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-            addError("inbounds", "自定义入站须为 JSON 对象");
-          else {
-            if (parsed.type === "tun" && "stack" in parsed)
-              addError(
-                "inbounds",
-                "请删除自定义 TUN 入站中的 stack，1.15 模板不输出该字段",
-              );
-            if (parsed.tag) sbTags.push(String(parsed.tag).trim());
-          }
-        } catch (err) {
-          addError("inbounds", "自定义入站 JSON 无效：" + err.message);
-        }
-        continue;
+  const listenerNames = [];
+  for (const item of c.listeners || []) {
+    if (item.type === "custom") {
+      try {
+        const parsed = YAML.parse(String(item.values || "").trim());
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+          addError("inbounds", "自定义监听入站须为 YAML 对象");
+        else if (parsed.name) listenerNames.push(String(parsed.name).trim());
+      } catch (err) {
+        addError("inbounds", "自定义监听入站 YAML 无效：" + err.message);
       }
-      const tag = String(item.tag || "").trim();
-      if (!tag) addError("inbounds", "入站标签不能为空");
-      else sbTags.push(tag);
-      if (item.type !== "tun") {
-        const port = +item.port;
-        if (!Number.isInteger(port) || port < 1 || port > 65535)
-          addError(
-            "inbounds",
-            "入站 " + (tag || item.type) + " 端口必须是 1–65535",
-          );
+      continue;
+    }
+    const name = String(item.name || "").trim();
+    if (!name) addError("inbounds", "监听入站名称不能为空");
+    else listenerNames.push(name);
+    if (!isValidPort(item.port))
+      addError(
+        "inbounds",
+        "监听入站 " + (name || item.type) + " 端口必须是 1–65535",
+      );
+    if (item.type === "tunnel" && !String(item.target || "").trim())
+      addError("inbounds", "Tunnel 入站 " + (name || "") + " 缺少转发目标 target");
+  }
+  if (new Set(listenerNames).size !== listenerNames.length)
+    addError("inbounds", "监听入站名称不能重复");
+}
+
+function validateSingboxInbounds(c, addError) {
+  const sbTags = [];
+  for (const item of c.inbounds || []) {
+    if (item.type === "custom") {
+      try {
+        const parsed = parseJsonc(String(item.values || "").trim());
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+          addError("inbounds", "自定义入站须为 JSON 对象");
+        else {
+          if (parsed.type === "tun" && "stack" in parsed)
+            addError(
+              "inbounds",
+              "请删除自定义 TUN 入站中的 stack，1.15 模板不输出该字段",
+            );
+          if (parsed.tag) sbTags.push(String(parsed.tag).trim());
+        }
+      } catch (err) {
+        addError("inbounds", "自定义入站 JSON 无效：" + err.message);
+      }
+      continue;
+    }
+    const tag = String(item.tag || "").trim();
+    if (!tag) addError("inbounds", "入站标签不能为空");
+    else sbTags.push(tag);
+    if (item.type !== "tun" && !isValidPort(item.port))
+      addError(
+        "inbounds",
+        "入站 " + (tag || item.type) + " 端口必须是 1–65535",
+      );
+  }
+  if (new Set(sbTags).size !== sbTags.length)
+    addError("inbounds", "入站标签不能重复");
+}
+
+function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning) {
+  const tags = c.dns.servers.map((s) => s.tag);
+  const dnsServerTags = new Set(tags);
+  const dnsServerByTag = new Map(c.dns.servers.map((s) => [s.tag, s]));
+  if (
+    !tags.length ||
+    tags.some((x) => !x) ||
+    dnsServerTags.size !== tags.length
+  )
+    addError("dns", "DNS 服务器标签不能为空或重复");
+  if (!dnsServerTags.has(c.dns.final)) addError("dns", "DNS 默认服务器不存在");
+  for (const s of c.dns.servers) {
+    if (s.type === "fakeip" && !s.inet4 && !s.inet6)
+      addError("dns", "FakeIP 至少填写一个地址段");
+    if (!["fakeip", "local", "hosts", "dhcp"].includes(s.type) && !s.server)
+      addError("dns", "DNS 服务器 " + s.tag + " 缺少地址");
+    if (s.resolver && (!dnsServerTags.has(s.resolver) || s.resolver === s.tag))
+      addError("dns", "DNS 解析器不存在或引用自身：" + s.tag);
+    if (s.detour && !outboundNameSet.has(s.detour))
+      addError("dns", "DNS detour 策略不存在：" + s.detour);
+  }
+  for (const r of c.dns.rules) {
+    if (r.type === "custom") {
+      try {
+        customRules(r, "singbox");
+      } catch (error) {
+        addError("dns", error.message);
+      }
+      continue;
+    }
+    if (r.action && !SINGBOX_VALID_DNS_ACTIONS.has(r.action))
+      addError("dns", "DNS 规则的动作无效：" + r.action);
+    const dnsAction = r.action || "route";
+    if (dnsAction === "route" && !dnsServerTags.has(r.server))
+      addError("dns", "DNS 规则的目标服务器不存在");
+    if (r.type === "native") {
+      if (!r.nativeRule) addError("dns", "DNS 原生规则缺少客户端规则对象");
+    } else if (!lines(r.values).length) {
+      addError("dns", "DNS 规则缺少匹配内容");
+    }
+  }
+  const hasFakeipRuleRef = c.dns.rules.some((r) => {
+    if (r.type === "custom") {
+      try {
+        return customRules(r, "singbox").some(
+          (item) =>
+            (!item.action || item.action === "route") &&
+            dnsServerByTag.get(item.server)?.type === "fakeip",
+        );
+      } catch {
+        return false;
       }
     }
-    if (new Set(sbTags).size !== sbTags.length)
-      addError("inbounds", "入站标签不能重复");
+    return (
+      (!r.action || r.action === "route") &&
+      dnsServerByTag.get(r.server)?.type === "fakeip"
+    );
+  });
+  if (c.dns.servers.some((s) => s.type === "fakeip") && !hasFakeipRuleRef)
+    addWarning("dns", "FakeIP 服务器尚未被 DNS 规则引用。");
+  if (c.general?.ntpEnabled && c.general?.ntpDetour && !outboundNameSet.has(c.general.ntpDetour))
+    addError("general", "NTP 出站策略不存在：" + c.general.ntpDetour);
+  if (
+    c.general?.ntpEnabled &&
+    c.general?.ntpDomainResolver &&
+    !dnsServerTags.has(c.general.ntpDomainResolver)
+  )
+    addError("general", "NTP 域名解析器不存在：" + c.general.ntpDomainResolver);
+  if (
+    c.route?.defaultDomainResolver &&
+    !dnsServerTags.has(c.route.defaultDomainResolver)
+  )
+    addError("rules", "默认域名解析器不存在：" + c.route.defaultDomainResolver);
+  if (c.panel?.enabled && c.panel?.downloadDetour && !outboundNameSet.has(c.panel.downloadDetour))
+    addError("panel", "面板下载出站策略不存在：" + c.panel.downloadDetour);
+  if (!outboundNameSet.has(c.ruleDownload || "PROXY"))
+    addError("rules", "规则下载策略不存在");
+}
+
+export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {}) {
+  const issueMap = new Map();
+  const warningMap = new Map();
+  const addError = (section, message) => {
+    const text = String(message);
+    if (!issueMap.has(text)) issueMap.set(text, { message: text, section });
+  };
+  const addWarning = (section, message) => {
+    const text = String(message);
+    if (!warningMap.has(text)) warningMap.set(text, { message: text, section });
+  };
+
+  if (!c.templateId)
+    addError("convert", "请先选择现成模板或创建自定义模板。");
+  if (mode === "full" && client !== "xray" && !c.nodes?.length && !hasRemoteSubscriptions)
+    addWarning("preview", "当前尚未导入或获取订阅节点，已生成不含节点的完整配置。");
+
+  const groups = collectGroupTags(c, client, addError);
+  const balancerTags = (c.balancers || []).map((b) => String(b.tag || "").trim());
+  const nodeNames = c.nodes.map((n) => n.name || n.tag);
+  const nodeNameSet = new Set(nodeNames);
+  const outboundNames =
+    client === "xray"
+      ? unique([
+          "PROXY",
+          "DIRECT",
+          "REJECT",
+          "dns-out",
+          ...balancerTags.filter(Boolean),
+          ...nodeNames.filter(Boolean),
+        ])
+      : client === "singbox"
+        ? unique([...groups.filter(Boolean), "DIRECT"])
+        : [...groups, "DIRECT", "REJECT"];
+  const outboundNameSet = new Set(outboundNames);
+  const rulePolicies =
+    client === "singbox" ? [...outboundNames, "REJECT"] : outboundNames;
+  const rulePolicySet = new Set(rulePolicies);
+
+  if (groups.some((x) => !x.trim()) || new Set(groups).size !== groups.length)
+    addError("groups", "策略组名称不能为空或重复");
+  if (
+    c.groups.some(
+      (g) =>
+        g.type !== "custom" &&
+        (g.name === "REJECT" ||
+          (g.name === "DIRECT" && !(client === "singbox" && g.type === "direct"))),
+    )
+  )
+    addError("groups", "DIRECT / REJECT 是保留策略");
+  if (
+    nodeNameSet.size !== nodeNames.length ||
+    (client !== "xray" && nodeNames.some((n) => rulePolicySet.has(n)))
+  )
+    addError("convert", "节点名称重复或与策略组冲突");
+
+  if (client === "xray") validateXray(c, balancerTags, addError);
+
+  if (client === "singbox" && c.final === "REJECT")
+    addError(
+      "rules",
+      "sing-box 1.13+ 已移除 block 出站，兜底策略不能为 REJECT",
+    );
+  else if (!outboundNameSet.has(c.final))
+    addError("rules", "兜底策略不存在：" + c.final);
+
+  validateGroups(c, client, mode, { outboundNameSet, nodeNameSet }, addError);
+  validateRules(c, client, { outboundNameSet, rulePolicySet }, addError);
+
+  if (client === "mihomo") validateMihomoInbounds(c, addError);
+  if (client === "singbox") {
+    validateSingboxInbounds(c, addError);
+    validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning);
   }
 
   if (c.panel?.enabled && client !== "xray" && !c.panel.secret)
     addWarning("panel", "面板 token 为空，请限制为本机访问或填写 token。");
-
-  if (client === "singbox") {
-    const tags = c.dns.servers.map((s) => s.tag);
-    const dnsServerTags = new Set(tags);
-    const dnsServerByTag = new Map(c.dns.servers.map((s) => [s.tag, s]));
-    if (
-      !tags.length ||
-      tags.some((x) => !x) ||
-      dnsServerTags.size !== tags.length
-    )
-      addError("dns", "DNS 服务器标签不能为空或重复");
-    if (!dnsServerTags.has(c.dns.final)) addError("dns", "DNS 默认服务器不存在");
-    for (const s of c.dns.servers) {
-      if (s.type === "fakeip" && !s.inet4 && !s.inet6)
-        addError("dns", "FakeIP 至少填写一个地址段");
-      if (!["fakeip", "local", "hosts", "dhcp"].includes(s.type) && !s.server)
-        addError("dns", "DNS 服务器 " + s.tag + " 缺少地址");
-      if (s.resolver && (!dnsServerTags.has(s.resolver) || s.resolver === s.tag))
-        addError("dns", "DNS 解析器不存在或引用自身：" + s.tag);
-      if (s.detour && !outboundNameSet.has(s.detour))
-        addError("dns", "DNS detour 策略不存在：" + s.detour);
-    }
-    for (const r of c.dns.rules) {
-      if (r.type === "custom") {
-        try {
-          customRules(r, client);
-        } catch (error) {
-          addError("dns", error.message);
-        }
-        continue;
-      }
-      if (r.action && !singboxValidDnsActions.has(r.action))
-        addError("dns", "DNS 规则的动作无效：" + r.action);
-      const dnsAction = r.action || "route";
-      if (dnsAction === "route" && !dnsServerTags.has(r.server))
-        addError("dns", "DNS 规则的目标服务器不存在");
-      if (!lines(r.values).length) addError("dns", "DNS 规则缺少匹配内容");
-    }
-    if (
-      c.dns.servers.some((s) => s.type === "fakeip") &&
-      !c.dns.rules.some(
-        (r) => dnsServerByTag.get(r.server)?.type === "fakeip",
-      )
-    )
-      addWarning("dns", "FakeIP 服务器尚未被 DNS 规则引用。");
-    if (c.general?.ntpEnabled && c.general?.ntpDetour && !outboundNameSet.has(c.general.ntpDetour))
-      addError("general", "NTP 出站策略不存在：" + c.general.ntpDetour);
-    if (c.panel?.enabled && c.panel?.downloadDetour && !outboundNameSet.has(c.panel.downloadDetour))
-      addError("panel", "面板下载出站策略不存在：" + c.panel.downloadDetour);
-  }
 
   if (c.mitm?.enabled) {
     if (!lines(c.mitm.hostname).length) addError("mitm", "MITM 主机名不能为空");
@@ -487,8 +531,6 @@ export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {
       "rules",
       "在线规则集已按当前顺序展开到本地规则；更新仓库后请重新生成配置。",
     );
-  if (client === "singbox" && !outboundNameSet.has(c.ruleDownload || "PROXY"))
-    addError("rules", "规则下载策略不存在");
   if (mode === "template")
     addWarning("preview", "无订阅节点的基础模板：生成完整配置前需填充节点。");
   for (const w of c.nodeWarnings || []) addWarning("convert", w);

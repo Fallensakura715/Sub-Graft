@@ -2,30 +2,18 @@ import { isEntryEnabled, lines } from "../shared/model.js";
 import {
   addArrayComment,
   addMapComment,
+  optInt,
+  parseHostsMap,
   parseJsonc,
   shiftArrayComments,
 } from "./compiler/shared.mjs";
 
-function parseHosts(text) {
-  const entries = {};
-  for (const raw of String(text || "").split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || /^[#;]/.test(line)) continue;
-    const match = /^([^\s=:]+)\s*(?:=|:|\s+)\s*(.+)$/.exec(line);
-    if (!match) continue;
-    const [, host, target] = match;
-    const values = target.split(",").map((v) => v.trim()).filter(Boolean);
-    if (values.length === 1) entries[host] = values[0];
-    else if (values.length > 1) entries[host] = values;
-  }
-  return Object.keys(entries).length ? entries : null;
-}
-
-const optInt = (value) => {
-  if (value === "" || value === null || value === undefined) return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) && Number.isInteger(n) ? n : undefined;
-};
+export const XRAY_NON_PROXY_PROTOCOLS = new Set([
+  "freedom",
+  "blackhole",
+  "dns",
+  "loopback",
+]);
 
 function buildXrayBalancer(b) {
   return {
@@ -188,7 +176,7 @@ export function xrayConfig(
   const rawNodes = Array.isArray(config.nodes) ? config.nodes : [];
   const nodes = rawNodes.map((node) => {
     const { _native, _subId, _subIds, ...item } = structuredClone(node);
-    if (o.muxEnabled && !item.mux && !["freedom", "blackhole", "dns", "loopback"].includes(item.protocol)) {
+    if (o.muxEnabled && !item.mux && !XRAY_NON_PROXY_PROTOCOLS.has(item.protocol)) {
       item.mux = {
         enabled: true,
         concurrency: optInt(o.muxConcurrency) ?? 8,
@@ -253,15 +241,12 @@ export function xrayConfig(
       );
     }
   }
-  const fakeDns =
-    d.fakeDnsEnabled !== undefined
-      ? Boolean(d.fakeDnsEnabled)
-      : Boolean(config.xrayFakeDns);
+  const fakeDns = Boolean(d.fakeDnsEnabled);
   if (fakeDns && !dnsServers.some((s) => s === "fakedns" || s?.address === "fakedns")) {
     dnsServers.unshift("fakedns");
     shiftArrayComments(comments, "dns.servers", 1);
   }
-  const hosts = parseHosts(d.hosts);
+  const hosts = parseHostsMap(d.hosts);
   const dns = {
     ...(hosts ? { hosts } : {}),
     servers: dnsServers.length ? dnsServers : ["1.1.1.1", "localhost"],
@@ -545,14 +530,14 @@ export function xrayConfig(
 export function isXrayNode(node) {
   return node && typeof node.tag === "string" && node.tag.trim() &&
     typeof node.protocol === "string" && node.protocol.trim() &&
-    !["freedom", "blackhole", "dns", "loopback"].includes(node.protocol);
+    !XRAY_NON_PROXY_PROTOCOLS.has(node.protocol);
 }
 
 export function parseXrayNodes(text) {
   const config = parseJsonc(text);
   const outbounds = Array.isArray(config) ? config : config?.outbounds ?? (config?.protocol ? [config] : []);
   if (!Array.isArray(outbounds)) throw Error("Xray outbounds 须为数组");
-  const nodes = outbounds.filter(node => !["freedom", "blackhole", "dns", "loopback"].includes(node?.protocol));
+  const nodes = outbounds.filter(node => !XRAY_NON_PROXY_PROTOCOLS.has(node?.protocol));
   if (!nodes.length || !nodes.every(isXrayNode)) throw Error("Xray 代理出站须填写 protocol 和唯一的 tag");
   if (new Set(nodes.map(node => node.tag)).size !== nodes.length) throw Error("Xray 出站标签重复");
   return nodes;

@@ -1,22 +1,25 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
-import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
-import UiModal from "@/components/ui/UiModal.vue";
+import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
-import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import CodeEditor from "@/components/studio/CodeEditor.vue";
 
+const props = defineProps({
+  initialPreview: { type: Object, default: null },
+});
+
 const store = useStudio();
+const modalRef = ref(null);
 const editorRef = ref(null);
 const modalTitle = ref(store.state.modal.title);
-const baseline = ref(store.state.previewDraft || "");
+const editing = ref(!props.initialPreview);
+const baseline = ref(props.initialPreview?.text ?? store.state.previewDraft);
 const draft = ref(baseline.value);
 const errors = ref([]);
 const saving = ref(false);
-const confirmExit = ref(false);
 let focusTimer = null;
 
 watch(
@@ -27,19 +30,24 @@ watch(
 );
 
 const format = computed(() => CLIENTS[store.state.project.client].ext);
-const currentEditorTheme = computed(() => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME);
-const dirty = computed(() => draft.value !== baseline.value);
-watch(dirty, (value) => { store.state.editorDirty = value; }, { flush: 'sync' });
-onBeforeUnmount(() => { store.state.editorDirty = false; });
+const dirty = computed(() => editing.value && draft.value !== baseline.value);
 
-function selectTheme(id, close) {
-  store.prefs.value.editorTheme = id;
-  store.savePrefs();
-  close();
+async function copyLink() {
+  try {
+    await store.copyPullLink();
+  } catch (err) {
+    store.toast(err.message);
+  }
+}
+
+async function beginEdit() {
+  editing.value = true;
+  await nextTick();
+  editorRef.value?.focus();
 }
 
 async function save({ closeAfter = false } = {}) {
-  if (saving.value) return;
+  if (!editing.value || saving.value) return;
   if (!dirty.value) {
     if (closeAfter) store.closeModal();
     return;
@@ -49,142 +57,72 @@ async function save({ closeAfter = false } = {}) {
   try {
     const result = await store.savePreviewEdit(draft.value, {
       closeModal: closeAfter,
+      initialPreview: props.initialPreview,
     });
     if (result?.errors?.length) {
       errors.value = result.errors;
-      confirmExit.value = false;
+      modalRef.value?.dismissConfirm();
       editorRef.value?.focusErrors(result.errors);
       return;
     }
     const synced = store.state.previewDraft || draft.value;
     draft.value = synced;
     baseline.value = synced;
-    confirmExit.value = false;
+    modalRef.value?.dismissConfirm();
   } catch (err) {
     errors.value = [err.message];
-    confirmExit.value = false;
+    modalRef.value?.dismissConfirm();
     store.toast(err.message);
   } finally {
     saving.value = false;
   }
 }
 
-function requestClose() {
-  if (saving.value) return;
-  if (confirmExit.value) {
-    confirmExit.value = false;
-    return;
-  }
-  if (!dirty.value) {
-    store.closeModal();
-    return;
-  }
-  confirmExit.value = true;
-}
-
-function discardAndClose() {
-  confirmExit.value = false;
-  store.closeModal();
-}
-
-function onWindowKeydown(event) {
-  if (
-    event.defaultPrevented ||
-    event.isComposing ||
-    confirmExit.value ||
-    !(event.ctrlKey || event.metaKey) ||
-    event.altKey ||
-    event.key.toLowerCase() !== "s"
-  ) {
-    return;
-  }
-  event.preventDefault();
-  void save({ closeAfter: false });
-}
-
 onMounted(() => {
-  window.addEventListener("keydown", onWindowKeydown);
-  focusTimer = setTimeout(() => editorRef.value?.focus(), 0);
+  if (editing.value) focusTimer = setTimeout(() => editorRef.value?.focus(), 0);
 });
 
 onBeforeUnmount(() => {
   clearTimeout(focusTimer);
-  window.removeEventListener("keydown", onWindowKeydown);
 });
 </script>
 
 <template>
-  <UiModal
-    open
-    editor
+  <CodeEditorModal
+    ref="modalRef"
     :title="modalTitle"
-    @close="requestClose"
+    :editing="editing"
+    :dirty="dirty"
+    :busy="saving"
+    track-dirty
+    title-id="preview-unsaved-title"
+    @save="save"
+    @discard="store.closeModal()"
   >
-    <template #header-actions>
-      <UiDropdown align="right" :min-width="210">
-        <template #trigger="{ toggle }">
-          <UiButton
-            variant="ghost"
-            size="sm"
-            icon-only
-            title="编辑器主题"
-            aria-label="编辑器主题"
-            @click="toggle"
-          >
-            <UiIcon name="palette" :size="15" />
-          </UiButton>
-        </template>
-        <template #menu="{ close }">
-          <div class="studio-menu-heading">编辑器主题</div>
-          <button
-            v-for="[id, label, desc] in EDITOR_THEMES"
-            :key="id"
-            type="button"
-            role="menuitemradio"
-            :aria-checked="currentEditorTheme === id"
-            :class="[
-              'studio-menu-item',
-              currentEditorTheme === id ? 'bg-hover font-semibold text-ink-strong' : '',
-            ]"
-            @click="selectTheme(id, close)"
-          >
-            <span class="flex min-w-0 flex-1 items-center gap-2">
-              <span
-                aria-hidden="true"
-                class="studio-editor-swatch size-3.5 shrink-0 rounded-full border border-line-control/80"
-                :data-editor-theme="id"
-              />
-              <span class="min-w-0 flex-1 truncate">
-                <span class="block truncate leading-tight">{{ label }}</span>
-                <small class="block truncate text-2xs font-normal text-muted">{{ desc }}</small>
-              </span>
-            </span>
-            <UiIcon
-              v-if="currentEditorTheme === id"
-              name="check"
-              :size="14"
-              class="shrink-0 text-accent"
-            />
-          </button>
-        </template>
-      </UiDropdown>
-
+    <template #header-before>
       <UiButton
-        :variant="dirty ? 'soft-primary' : 'ghost'"
+        v-if="!editing"
+        variant="ghost"
         size="sm"
         icon-only
-        class="relative"
-        :disabled="saving || !dirty"
-        title="保存 (Ctrl+S)"
-        aria-label="保存"
-        @click="save({ closeAfter: false })"
+        :disabled="!store.pullUrl.value"
+        title="复制链接"
+        aria-label="复制链接"
+        @click="copyLink"
       >
-        <UiIcon name="save" :size="16" />
-        <span
-          v-if="dirty"
-          aria-hidden="true"
-          class="absolute top-1 right-1 size-1.5 rounded-full bg-accent"
-        />
+        <UiIcon name="copy" :size="15" />
+      </UiButton>
+    </template>
+
+    <template #header-readonly-action>
+      <UiButton
+        variant="soft-primary"
+        size="sm"
+        :disabled="!draft"
+        @click="beginEdit"
+      >
+        <UiIcon name="edit" :size="14" />
+        <span>编辑</span>
       </UiButton>
     </template>
 
@@ -203,54 +141,12 @@ onBeforeUnmount(() => {
       v-model="draft"
       :format="format"
       scope="preview"
+      :readonly="!editing"
       :rows="20"
       tall
-      placeholder="在此编辑完整配置。"
+      :placeholder="editing ? '在此编辑完整配置。' : '暂无生成配置。'"
       @typing="errors = []"
       @save="save({ closeAfter: false })"
     />
-
-    <div
-      v-if="confirmExit"
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="preview-unsaved-title"
-      class="absolute inset-0 z-40 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
-    >
-      <div class="w-full max-w-sm rounded-2xl border border-line bg-modal p-5 shadow-modal">
-        <h3 id="preview-unsaved-title" class="text-md font-semibold text-ink-strong">
-          有未保存的修改
-        </h3>
-        <p class="mt-1.5 text-sm leading-relaxed text-muted">
-          是否在退出前保存对当前配置的修改？
-        </p>
-        <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
-          <UiButton
-            variant="ghost"
-            size="sm"
-            :disabled="saving"
-            @click="confirmExit = false"
-          >
-            继续编辑
-          </UiButton>
-          <UiButton
-            variant="danger-tint"
-            size="sm"
-            :disabled="saving"
-            @click="discardAndClose"
-          >
-            不保存退出
-          </UiButton>
-          <UiButton
-            variant="primary"
-            size="sm"
-            :disabled="saving"
-            @click="save({ closeAfter: true })"
-          >
-            {{ saving ? "保存中…" : "保存并退出" }}
-          </UiButton>
-        </div>
-      </div>
-    </div>
-  </UiModal>
+  </CodeEditorModal>
 </template>

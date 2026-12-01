@@ -20,7 +20,6 @@ export function createStudioStore() {
     state,
     cfg,
     prefs,
-    hasNodes,
     navList,
     validationIssues,
   } = createStudioState();
@@ -137,7 +136,6 @@ export function createStudioStore() {
     state,
     cfg,
     prefs,
-    hasNodes,
     navList,
     validationIssues,
     toast,

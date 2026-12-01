@@ -55,6 +55,9 @@ async function tree(repo, ref) {
     );
   }
   const data = await response.json();
+  if (!Array.isArray(data?.tree)) {
+    throw Error("GitHub 返回了无效的目录结构");
+  }
   if (data.truncated) {
     throw Error("这个目录的文件树被 GitHub 截断，请选择更小的目录。");
   }
@@ -65,14 +68,18 @@ async function tree(repo, ref) {
 export async function listRepository(id, requestedFolder) {
   const repo = REPOS.find((r) => r.id === id);
   if (!repo) throw Error("未知规则仓库");
-  const folder =
+  const rawFolder =
     requestedFolder ??
     (["meta", "sing"].includes(id)
       ? "geo/geosite"
       : repo.prefix.replace(/\/$/, ""));
+  if (typeof rawFolder !== "string" || rawFolder.startsWith("/") || rawFolder.includes("\\")) {
+    throw Error("目录不在指定仓库范围内");
+  }
+  const folder = rawFolder.replace(/\/+$/, "");
   if (
-    folder.split("/").some((part) => part === ".." || part === ".") ||
-    folder.startsWith("/") ||
+    (folder !== "" &&
+      folder.split("/").some((part) => !part || part === ".." || part === ".")) ||
     (repo.prefix &&
       folder !== repo.prefix.slice(0, -1) &&
       !folder.startsWith(repo.prefix))

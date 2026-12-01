@@ -3,7 +3,7 @@ import { CLIENTS, newBuiltinBackend, newProject, validateProject } from "../../s
 import { availableNavItems } from "../../utils/nav.js";
 
 export const STORAGE_KEY = "subscription-studio-v1";
-export const NAV_STORAGE_KEY = "subscription-studio-nav-v1";
+const NAV_STORAGE_KEY = "subscription-studio-nav-v1";
 const BACKEND_PROMPT_KEY = "subscription-studio-backend-prompt-v1";
 
 export function shouldShowBackendPrompt() {
@@ -24,7 +24,7 @@ export function dismissBackendPrompt() {
 
 const VALID_VIEWS = new Set(["convert", "config", "settings"]);
 
-export function loadNavState() {
+function loadNavState() {
   try {
     if (typeof sessionStorage === "undefined") return null;
     const raw = sessionStorage.getItem(NAV_STORAGE_KEY);
@@ -80,7 +80,7 @@ export function createStudioState() {
   initialProject.preferences ??= defaultPreferences();
   const savedNav = loadNavState();
   initialProject.client =
-    savedNav?.client && CLIENTS[savedNav.client]
+    savedNav?.client && Object.hasOwn(CLIENTS, savedNav.client)
       ? savedNav.client
       : initialProject.client;
 
@@ -165,16 +165,6 @@ export function createStudioState() {
   const fallbackPrefs = defaultPreferences();
   const prefs = computed(() => state.project.preferences || fallbackPrefs);
 
-  const hasNodes = computed(() => {
-    const c = cfg.value;
-    return Boolean(
-      c.nodes?.length ||
-        (state.project.client === "xray" &&
-          (c.sectionOverrides?.groups ||
-            c.nativeExtensionEntries?.groups?.some((e) => e.values.trim()))),
-    );
-  });
-
   const navList = computed(() => availableNavItems(state.project));
 
   const validationIssues = computed(() => {
@@ -191,7 +181,6 @@ export function createStudioState() {
     state,
     cfg,
     prefs,
-    hasNodes,
     navList,
     validationIssues,
   };

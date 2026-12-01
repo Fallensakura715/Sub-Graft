@@ -1,19 +1,17 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
-import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
-import UiModal from "@/components/ui/UiModal.vue";
+import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
-import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import CodeEditor from "@/components/studio/CodeEditor.vue";
 
 const store = useStudio();
+const modalRef = ref(null);
 const editorRef = ref(null);
 const modalTitle = ref(store.state.modal.title);
 const saving = ref(false);
-const confirmExit = ref(false);
 const editErrors = ref([]);
 let focusTimer = null;
 
@@ -25,7 +23,6 @@ watch(
 );
 
 const format = computed(() => CLIENTS[store.state.project.client].ext);
-const currentEditorTheme = computed(() => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME);
 const previewErrors = computed(() => store.state.sectionPreviewResult?.errors || []);
 const errors = computed(() =>
   editErrors.value.length ? editErrors.value : previewErrors.value,
@@ -39,12 +36,6 @@ const dirty = computed(
     store.state.sectionEditMode &&
     store.state.sectionDraft !== store.state.sectionBaseline,
 );
-
-function selectTheme(id, close) {
-  store.prefs.value.editorTheme = id;
-  store.savePrefs();
-  close();
-}
 
 function beginEdit() {
   editErrors.value = [];
@@ -69,14 +60,14 @@ async function saveEdit({ closeAfter = false } = {}) {
     const result = await store.applySectionEdit({ closeModal: closeAfter });
     if (result?.errors?.length) {
       editErrors.value = result.errors;
-      confirmExit.value = false;
+      modalRef.value?.dismissConfirm();
       editorRef.value?.focusErrors(result.errors);
       return;
     }
-    confirmExit.value = false;
+    modalRef.value?.dismissConfirm();
   } catch (err) {
     editErrors.value = [err.message];
-    confirmExit.value = false;
+    modalRef.value?.dismissConfirm();
     store.toast(err.message);
   } finally {
     saving.value = false;
@@ -105,61 +96,31 @@ async function copy() {
   store.toast("本部分配置已复制。");
 }
 
-function requestClose() {
-  if (saving.value) return;
-  if (confirmExit.value) {
-    confirmExit.value = false;
-    return;
-  }
-  if (store.state.sectionEditMode && dirty.value) {
-    confirmExit.value = true;
-    return;
-  }
-  store.state.sectionEditMode = false;
-  store.closeModal();
-}
-
 function discardAndClose() {
-  confirmExit.value = false;
-  store.state.sectionDraft = store.state.sectionBaseline;
-  store.state.sectionEditMode = false;
+  if (store.state.sectionEditMode) {
+    store.state.sectionDraft = store.state.sectionBaseline;
+    store.state.sectionEditMode = false;
+  }
   store.closeModal();
 }
-
-function onWindowKeydown(event) {
-  if (
-    event.defaultPrevented ||
-    event.isComposing ||
-    confirmExit.value ||
-    !store.state.sectionEditMode ||
-    !(event.ctrlKey || event.metaKey) ||
-    event.altKey ||
-    event.key.toLowerCase() !== "s"
-  ) {
-    return;
-  }
-  event.preventDefault();
-  void saveEdit({ closeAfter: false });
-}
-
-onMounted(() => {
-  window.addEventListener("keydown", onWindowKeydown);
-});
 
 onBeforeUnmount(() => {
   clearTimeout(focusTimer);
-  window.removeEventListener("keydown", onWindowKeydown);
 });
 </script>
 
 <template>
-  <UiModal
-    open
-    editor
+  <CodeEditorModal
+    ref="modalRef"
     :title="modalTitle"
-    @close="requestClose"
+    :editing="store.state.sectionEditMode"
+    :dirty="dirty"
+    :busy="saving"
+    title-id="section-unsaved-title"
+    @save="saveEdit"
+    @discard="discardAndClose"
   >
-    <template #header-actions>
+    <template #header-before>
       <template v-if="!store.state.sectionEditMode">
         <UiButton
           v-if="overridden"
@@ -191,75 +152,10 @@ onBeforeUnmount(() => {
           <UiIcon name="copy" :size="15" />
         </UiButton>
       </template>
+    </template>
 
-      <UiDropdown align="right" :min-width="210">
-        <template #trigger="{ toggle }">
-          <UiButton
-            variant="ghost"
-            size="sm"
-            icon-only
-            title="编辑器主题"
-            aria-label="编辑器主题"
-            @click="toggle"
-          >
-            <UiIcon name="palette" :size="15" />
-          </UiButton>
-        </template>
-        <template #menu="{ close }">
-          <div class="studio-menu-heading">编辑器主题</div>
-          <button
-            v-for="[id, label, desc] in EDITOR_THEMES"
-            :key="id"
-            type="button"
-            role="menuitemradio"
-            :aria-checked="currentEditorTheme === id"
-            :class="[
-              'studio-menu-item',
-              currentEditorTheme === id ? 'bg-hover font-semibold text-ink-strong' : '',
-            ]"
-            @click="selectTheme(id, close)"
-          >
-            <span class="flex min-w-0 flex-1 items-center gap-2">
-              <span
-                aria-hidden="true"
-                class="studio-editor-swatch size-3.5 shrink-0 rounded-full border border-line-control/80"
-                :data-editor-theme="id"
-              />
-              <span class="min-w-0 flex-1 truncate">
-                <span class="block truncate leading-tight">{{ label }}</span>
-                <small class="block truncate text-2xs font-normal text-muted">{{ desc }}</small>
-              </span>
-            </span>
-            <UiIcon
-              v-if="currentEditorTheme === id"
-              name="check"
-              :size="14"
-              class="shrink-0 text-accent"
-            />
-          </button>
-        </template>
-      </UiDropdown>
-
+    <template #header-readonly-action>
       <UiButton
-        v-if="store.state.sectionEditMode"
-        :variant="dirty ? 'soft-primary' : 'ghost'"
-        size="sm"
-        icon-only
-        class="relative"
-        :disabled="saving || !dirty"
-        title="保存 (Ctrl+S)"
-        aria-label="保存"
-        @click="saveEdit({ closeAfter: false })"
-      >
-        <UiIcon name="save" :size="16" />
-        <span
-          v-if="dirty"
-          aria-hidden="true"
-          class="absolute top-1 right-1 size-1.5 rounded-full bg-accent"
-        />
-      </UiButton>
-      <UiButton
-        v-else
         variant="soft-primary"
         size="sm"
         :disabled="!store.state.sectionDraft || previewErrors.length > 0"
@@ -301,48 +197,5 @@ onBeforeUnmount(() => {
       @typing="editErrors = []"
       @save="saveEdit({ closeAfter: false })"
     />
-
-    <div
-      v-if="confirmExit"
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="section-unsaved-title"
-      class="absolute inset-0 z-40 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
-    >
-      <div class="w-full max-w-sm rounded-2xl border border-line bg-modal p-5 shadow-modal">
-        <h3 id="section-unsaved-title" class="text-md font-semibold text-ink-strong">
-          有未保存的修改
-        </h3>
-        <p class="mt-1.5 text-sm leading-relaxed text-muted">
-          是否在退出前保存对当前配置的修改？
-        </p>
-        <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
-          <UiButton
-            variant="ghost"
-            size="sm"
-            :disabled="saving"
-            @click="confirmExit = false"
-          >
-            继续编辑
-          </UiButton>
-          <UiButton
-            variant="danger-tint"
-            size="sm"
-            :disabled="saving"
-            @click="discardAndClose"
-          >
-            不保存退出
-          </UiButton>
-          <UiButton
-            variant="primary"
-            size="sm"
-            :disabled="saving"
-            @click="saveEdit({ closeAfter: true })"
-          >
-            {{ saving ? "保存中…" : "保存并退出" }}
-          </UiButton>
-        </div>
-      </div>
-    </div>
-  </UiModal>
+  </CodeEditorModal>
 </template>

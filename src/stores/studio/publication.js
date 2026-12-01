@@ -283,7 +283,10 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
       const workspace = await openWorkspace(management, base, true);
       if (workspace) rememberWorkspace(management, base, workspace.importedTokens);
     }
-    const result = await backendApi("/api/publish/" + action, { client }, headers(management), base);
+    const refreshLink = action === "rotate-management" && old && !old.stale;
+    const result = await backendApi("/api/publish/" + action, {
+      ...(action !== "rotate-management" || refreshLink ? { client } : {}),
+    }, headers(management), base);
     if (result.revoked) {
       saveRecord(currentKey, undefined);
       versions.value.delete(JSON.stringify([state.project.publicationScope, client, resolveApiBase(base)]));
@@ -292,32 +295,51 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
       const workspace = workspaceKey(base);
       for (const entry of backendPublicationKeys(next, base)) {
         if (next[entry]?.managementToken === management) {
-          next[entry] = { ...next[entry], managementToken: result.managementToken };
+          next[entry] = {
+            ...next[entry],
+            managementToken: result.managementToken,
+            ...(entry === currentKey && result.url && { url: result.url }),
+          };
         }
       }
       if (next[workspace]) next[workspace] = { managementToken: result.managementToken };
       registry.value = next;
       persist(registryKey, next);
+      // Older backends rotate only the management token in this endpoint.
+      if (refreshLink && !result.url) {
+        const rotated = await backendApi("/api/publish/rotate", { client }, headers(result.managementToken), base);
+        const current = registry.value[currentKey];
+        if (current?.managementToken === result.managementToken) {
+          saveRecord(currentKey, { ...current, url: rotated.url });
+        }
+        result.url = rotated.url;
+      }
     } else {
       saveRecord(currentKey, { ...old, url: result.url });
     }
-    toast(result.revoked ? "已撤销链接" : result.managementToken ? "已换发管理令牌" : "已换发链接");
+    if (result.revoked) toast("已撤销链接");
+    else if (!result.managementToken) toast("已刷新订阅链接");
+    else toast(result.url ? "已刷新管理令牌和订阅链接" : "已刷新管理令牌");
     return result.url || "";
+  }
+
+  function hasClientSecrets(config) {
+    const normalized = {
+      ...config,
+      nodes: config.nodes || [],
+      nodeWarnings: config.nodeWarnings || [],
+      sectionOverrides: config.sectionOverrides || {},
+      ...(config.panel ? { panel: { secret: "", ...config.panel } } : {}),
+      ...(config.mitm ? { mitm: { p12: "", passphrase: "", ...config.mitm } } : {}),
+    };
+    return signature(normalized) !== signature(publicTemplate(normalized));
   }
 
   function hasVolatileDraft() {
     if (state.previewEdited) return true;
     if (state.editedSources.has(state.project.client)) return true;
     const payload = configPayload();
-    const config = payload.config;
-    const hasSecrets = payload.sources.length || config.nodes?.length || config.advanced ||
-      Object.values(config.sectionOverrides || {}).some(Boolean) ||
-      Object.values(config.nativeExtensions || {}).some(Boolean) ||
-      Object.values(config.nativeExtensionEntries || {}).some((entries) => entries?.some(({ values }) => values)) ||
-      config.panel?.secret || config.mitm?.p12 || config.mitm?.passphrase ||
-      config.inbound?.socksUsername || config.inbound?.socksPassword ||
-      config.inbound?.httpUsername || config.inbound?.httpPassword ||
-      config.inbound?.listeners?.some(({ username, password }) => username || password);
+    const hasSecrets = payload.sources.length > 0 || hasClientSecrets(payload.config);
     return Boolean(hasSecrets && versions.value.get(key.value) !== publicationVersion(payload));
   }
 

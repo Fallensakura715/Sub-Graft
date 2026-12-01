@@ -48,7 +48,7 @@ export const REPOS = [
   },
 ];
 
-export const RULE_TYPES = {
+const RULE_TYPES = {
   ruleset: "远程规则集",
   domain_suffix: "域名后缀",
   domain: "域名",
@@ -188,7 +188,7 @@ const ruleFields = {
 };
 
 export function ruleTypeField(type, client) {
-  if (type === "custom") return CLIENTS[client]?.ext?.toUpperCase() || "CUSTOM";
+  if (type === "custom") return Object.hasOwn(CLIENTS, client) ? CLIENTS[client].ext.toUpperCase() : "CUSTOM";
   if (type === "all") return "*";
   const qxFields = {
     domain: "host",
@@ -225,7 +225,7 @@ const normalizeRuleToken = (value) =>
     .replace(/[^a-z0-9]/g, "");
 
 export function ruleTypeLabel(type, client) {
-  if (type === "custom") return "自定义 " + CLIENTS[client].ext.toUpperCase();
+  if (type === "custom") return "自定义 " + (Object.hasOwn(CLIENTS, client) ? CLIENTS[client].ext.toUpperCase() : "CUSTOM");
   if (type === "all") return "全部流量（无匹配条件）";
   const field = ruleTypeField(type, client);
   const desc = RULE_TYPES[type] || type;
@@ -291,7 +291,7 @@ export function templatesFor(client) {
 
 export function selectedTemplate(project) {
   const { client, clients, customTemplates } = project;
-  const id = clients[client]?.templateId;
+  const id = clients && Object.hasOwn(clients, client) ? clients[client]?.templateId : undefined;
   return (
     templatesFor(client).find((template) => template.id === id) ??
     customTemplates.find(

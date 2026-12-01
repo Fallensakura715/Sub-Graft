@@ -23,8 +23,9 @@ const asNew = ref(false);
 const stale = ref(false);
 const storage = ref(store.record.value?.storage || store.storedBackend.value?.storage || "default");
 const existingStorage = computed(() => store.record.value?.storage);
-const managementToken = computed(() => store.workspaceToken.value || store.record.value?.managementToken);
 const hasPublication = computed(() => Boolean(store.record.value));
+const hasActivePublication = computed(() => hasPublication.value && !store.record.value.stale);
+const managementToken = computed(() => store.workspaceToken.value || (hasActivePublication.value ? store.record.value.managementToken : ""));
 const publishedClients = store.publishedClients;
 const needsChallenge = computed(() => Boolean(info.value?.turnstileSiteKey &&
   !store.workspaceToken.value && (!hasPublication.value || asNew.value) && !store.hasVerification()));
@@ -41,8 +42,8 @@ const actionLabel = computed(() => hasPublication.value && !asNew.value &&
 
 onMounted(() => {
   if (!props.manage) void perform(async () => { info.value = await store.backendInfo(undefined, true); });
-  else if (!publishedClients.value.some(([id]) => id === store.state.project.client)) {
-    store.switchClient(publishedClients.value[0]?.[0]);
+  else if (publishedClients.value.length && !publishedClients.value.some(([id]) => id === store.state.project.client)) {
+    store.switchClient(publishedClients.value[0][0]);
   }
 });
 
@@ -140,16 +141,16 @@ async function exportKind(mode) {
     <UiSelect v-if="manage && publishedClients.length" :model-value="store.state.project.client"
       :options="publishedClients" client-picker aria-label="已发布客户端" :disabled="busy || store.syncing.value"
       @change="id => store.switchClient(id)" />
-    <template v-if="manage && hasPublication">
+    <p v-if="manage && !publishedClients.length" class="text-sm text-muted">
+      {{ store.syncing.value ? '正在同步当前后端的发布…' : '当前后端没有可管理的发布。' }}
+    </p>
+    <template v-if="manage && hasActivePublication">
       <label v-if="pullUrl" class="flex flex-col gap-1.5">
         <span class="text-sm font-medium text-ink">客户端拉取链接</span>
         <input :value="pullUrl" readonly class="studio-input bg-canvas font-mono text-xs" />
       </label>
       <div class="flex flex-wrap gap-2">
         <UiButton v-if="pullUrl" size="sm" @click="perform(store.copyPullLink)">复制链接</UiButton>
-        <UiButton size="sm" :disabled="busy || store.syncing.value" @click="perform(() => store.manage('rotate'))">换发当前链接</UiButton>
-        <UiButton size="sm" :disabled="busy || store.syncing.value"
-          @click="perform(() => store.syncPublication({ restoreSources: true, refresh: true }))">同步订阅和节点</UiButton>
         <UiButton size="sm" :disabled="busy" @click="store.openModal('export', '更新配置')">更换发布存储</UiButton>
         <UiButton size="sm" variant="danger-tint" :disabled="busy"
           @click="perform(async () => { await store.manage('revoke'); store.closeModal(); })">撤销发布</UiButton>
@@ -171,11 +172,11 @@ async function exportKind(mode) {
         </div>
         <div class="flex flex-wrap gap-2">
           <UiButton size="sm" @click="perform(copyManagementToken)">复制令牌</UiButton>
-          <UiButton size="sm" :disabled="busy" @click="confirmTokenRotation = !confirmTokenRotation">换发管理令牌</UiButton>
+          <UiButton size="sm" :disabled="busy || store.syncing.value" @click="confirmTokenRotation = !confirmTokenRotation">刷新令牌</UiButton>
         </div>
         <div v-if="confirmTokenRotation" class="flex flex-wrap items-center gap-2">
-          <p class="text-xs text-muted">旧管理令牌将失效，现有订阅链接继续有效。</p>
-          <UiButton size="sm" variant="danger-tint" :disabled="busy" @click="perform(rotateManagementToken)">确认换发</UiButton>
+          <p class="text-xs text-muted">{{ hasActivePublication ? '旧管理令牌和当前客户端的旧订阅链接将失效。' : '旧管理令牌将失效。' }}</p>
+          <UiButton size="sm" variant="danger-tint" :disabled="busy || store.syncing.value" @click="perform(rotateManagementToken)">确认刷新</UiButton>
         </div>
       </section>
     </template>

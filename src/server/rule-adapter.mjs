@@ -24,7 +24,8 @@ export function normalizeList(text) {
     .map((s) => {
       if (s.includes(",")) {
         const [type, value, ...flags] = s.split(",").map((s) => s.trim()),
-          kind = aliases[type.toUpperCase()] || type.toUpperCase();
+          upper = type.toUpperCase(),
+          kind = Object.hasOwn(aliases, upper) ? aliases[upper] : upper;
         if (!supported.has(kind) || !value)
           throw Error("无法无损转换规则类型：" + type);
         return [kind, value, ...flags.filter((x) => x === "no-resolve")].join(

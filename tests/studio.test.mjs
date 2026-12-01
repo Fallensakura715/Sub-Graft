@@ -213,7 +213,7 @@ test("first publish saves the browser-generated token before sending and reuses 
   assert.deepEqual(requests[2], { newManagementToken: undefined, management: token });
 });
 
-test("claiming one workspace token restores every published client and applies a rotation to all records", async (t) => {
+test("claiming one workspace token restores every published client and refreshes the selected link on rotation", async (t) => {
   const store = createStudioStore();
   t.after(() => store.dispose());
   const token = "a".repeat(32);
@@ -223,7 +223,10 @@ test("claiming one workspace token restores every published client and applies a
   t.mock.method(globalThis, "fetch", async (url, request) => {
     assert.equal(request.headers["X-Studio-Management"], token);
     const data = JSON.parse(request.body);
-    if (url.endsWith("/rotate-management")) return Response.json({ managementToken: replacement });
+    if (url.endsWith("/rotate-management")) {
+      assert.equal(data.client, "loon");
+      return Response.json({ managementToken: replacement, url: "https://studio.example/s/renewed" });
+    }
     if (url.endsWith("/draft")) {
       const client = data.client || clients[0];
       return Response.json({ client, config: createPreset(client, "simple"), sources: [], workspaceClients: clients, url: urls[client] });
@@ -233,12 +236,13 @@ test("claiming one workspace token restores every published client and applies a
   await store.claimPublication(token);
   assert.equal(store.workspaceToken.value, token);
   assert.deepEqual(store.publishedClients.value.map(([client]) => client), clients);
+  store.switchClient("loon");
   await store.manage("rotate-management");
   assert.deepEqual(store.savedSyncPublication.value, { managementToken: replacement });
   for (const client of clients) {
     store.switchClient(client);
     assert.equal(store.record.value.managementToken, replacement);
-    assert.equal(store.pullUrl.value, urls[client]);
+    assert.equal(store.pullUrl.value, client === "loon" ? "https://studio.example/s/renewed" : urls[client]);
     assert.equal(store.cfg.value.templateId, "simple");
     assert.equal(store.hasUnpublishedChanges.value, false);
   }
@@ -848,6 +852,33 @@ test("preview modal editing validates before saving, undo/redo shortcuts surface
   }
 });
 
+test("home preview edits validate the generated text and save as full config", async (t) => {
+  const store = createStudioStore();
+  t.after(() => store.dispose());
+  const initialPreview = { client: "mihomo", mode: "full", extension: "yaml", text: "port: 7890\n" };
+  store.openModal("preview-edit", "Mihomo.yaml · 配置预览", { initialPreview });
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    assert.equal(path, "/api/validate-editor");
+    const { client, scope, text } = JSON.parse(request.body);
+    assert.equal(client, initialPreview.client);
+    assert.equal(scope, "preview");
+    return Response.json({ errors: text === "port: [" ? ["YAML 语法错误"] : [] });
+  });
+
+  const invalid = await store.savePreviewEdit("port: [", { initialPreview });
+  assert.equal(invalid.errors.length, 1);
+  assert.equal(store.state.compileResult, null);
+  assert.equal(store.state.modal.open, true);
+
+  await store.savePreviewEdit("port: 7891  \n", { initialPreview, closeModal: false });
+  assert.equal(store.state.appView, "convert");
+  assert.equal(store.state.modal.open, true);
+  assert.equal(store.state.previewDraft, "port: 7891\n");
+  assert.equal(store.state.previewEdited, true);
+  assert.equal(store.state.committedPreview.mode, "full");
+  assert.equal(store.state.committedPreview.extension, "yaml");
+});
+
 test("navigation location persists across reloads via sessionStorage and falls back safely for incompatible pages", (t) => {
   const mem = new Map();
   const prevSession = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
@@ -994,6 +1025,43 @@ test("savePrefs preserves compileResult without undo steps, full preview stays o
   }
 });
 
+test("hasVolatileDraft delegates secret checks to stripSecrets and toggleItemEnabled clears entryEnabled", () => {
+  const store = createStudioStore();
+  try {
+    assert.equal(store.hasVolatileDraft(), false);
 
+    // Non-secret native extension is preserved by stripSecrets, so not volatile
+    store.addNativeExtension("rules", "DOMAIN-SUFFIX,example.com,PROXY", "普通规则");
+    assert.equal(store.hasVolatileDraft(), false);
 
+    // Secret-bearing native extension IS stripped by stripSecrets -> volatile
+    store.addNativeExtension("general", "secret: top-secret-value", "含凭据片段");
+    assert.equal(store.hasVolatileDraft(), true);
+    store.cfg.value.nativeExtensionEntries.general = [];
+    assert.equal(store.hasVolatileDraft(), false);
 
+    // Custom outbound secret on sing-box (previously missed by manual checks) -> volatile
+    store.switchClient("singbox");
+    assert.equal(store.hasVolatileDraft(), false);
+    store.cfg.value.groups.push({
+      id: "sb-proto-1",
+      name: "ss-out",
+      type: "shadowsocks",
+      password: "ss-secret-password",
+    });
+    assert.equal(store.hasVolatileDraft(), true);
+    store.cfg.value.groups.pop();
+    assert.equal(store.hasVolatileDraft(), false);
+
+    // toggleItemEnabled disables item and removes stale entryEnabled override on re-enable
+    const rule = store.addRuleAt(0, "domain_suffix", "example.com");
+    store.cfg.value.entryEnabled = { ["rules:" + rule.id]: false };
+    store.toggleItemEnabled("rules", rule, 0, true);
+    assert.equal(rule.enabled, true);
+    assert.equal(Object.hasOwn(store.cfg.value.entryEnabled, "rules:" + rule.id), false);
+    store.toggleItemEnabled("rules", rule, 0, false);
+    assert.equal(rule.enabled, false);
+  } finally {
+    store.dispose();
+  }
+});

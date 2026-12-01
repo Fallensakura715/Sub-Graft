@@ -1,6 +1,6 @@
 import { CLIENTS } from "../shared/model.js";
 
-export const navItems = [
+const navItems = [
   ["general", "settings", "常规设置"],
   ["inbounds", "route", "入站"],
   ["groups", "network", "策略组"],

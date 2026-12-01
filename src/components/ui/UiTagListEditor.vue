@@ -108,7 +108,7 @@ function onTextBlur() {
         :title="item.title || (sortable ? '拖动可调整顺序' : item.label)"
         :class="[
           'studio-chip max-w-full',
-          sortable ? 'cursor-grab touch-none active:cursor-grabbing' : '',
+          sortable ? 'cursor-grab select-none active:cursor-grabbing' : '',
           item.invalid ? 'border-danger/30 bg-danger-soft text-danger dark:bg-danger-soft' : '',
         ]"
       >

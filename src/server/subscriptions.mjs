@@ -18,7 +18,7 @@ async function loadUtilities() {
   return import('data:text/javascript;base64,' + Buffer.from(prelude + code.toString('utf8')).toString('base64'));
 }
 
-export function parseUserinfo(value) {
+function parseUserinfo(value) {
   const result = {};
   for (const field of String(value || '').split(';')) {
     const part = field.trim().match(/^([a-z]+)\s*=\s*(\d{1,16})$/i);
@@ -85,8 +85,8 @@ function decodeSubscription(text) {
 }
 
 export async function parseUpstream(text, client, utilities = () => (utilityPromise ??= loadUtilities())) {
-  const target = targets[client];
-  if (!target && client !== 'xray') throw Error('未知客户端');
+  if (!Object.hasOwn(CLIENTS, client)) throw Error('未知客户端');
+  const target = Object.hasOwn(targets, client) ? targets[client] : null;
   text = decodeSubscription(text.trim());
   if (!/^[a-z][\w+.-]*:\/\//im.test(text)) {
     try {
@@ -140,7 +140,7 @@ function renameNode(node, name, client) {
   return renamed;
 }
 
-export function mergeNodes(client, entries, reserved = []) {
+function mergeNodes(client, entries, reserved = []) {
   const nodes = new Map();
   const sourceNames = new Map(entries.map(({ id, name }) => [id, name]));
   for (const { id, nodes: values } of entries) {
@@ -202,6 +202,7 @@ export async function mapSources(sources, concurrency, process) {
 }
 
 export async function compilePublished(data, options, compileRequest, getSnapshot) {
+  if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
   const direct = CLIENTS[data.client].remoteSubscriptions === true;
   const remote = direct ? data.sources : [];
   const fetched = await mapSources(data.sources, options.concurrency, async (source) => {

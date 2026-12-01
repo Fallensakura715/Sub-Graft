@@ -91,7 +91,7 @@ function onKeydown(event) {
         : wide
           ? 'w-[calc(100%-40px)] max-w-[min(920px,calc(100vw-40px))] rounded-2xl max-md:w-[calc(100%-20px)] max-md:max-w-[calc(100vw-20px)] max-md:rounded-xl'
           : 'w-[calc(100%-40px)] max-w-[540px] rounded-2xl max-md:w-[calc(100%-20px)] max-md:max-w-[calc(100vw-20px)] max-md:rounded-xl',
-      !editor && (tall ? 'min-h-[min(560px,88dvh)] max-h-[min(680px,88dvh)]' : 'max-h-[88dvh]'),
+      !editor && (tall ? 'md:min-h-[min(560px,88dvh)] md:max-h-[min(680px,88dvh)]' : 'md:max-h-[88dvh]'),
     ]"
     @cancel="onCancel"
     @keydown="onKeydown"
@@ -99,7 +99,7 @@ function onKeydown(event) {
     <header
       :class="[
         'flex flex-none items-center justify-between gap-3 border-b border-line',
-        editor ? 'py-2 pr-2.5 pl-3.5' : 'min-h-13 px-5 py-3 max-md:px-4',
+        editor ? 'py-2 pr-2.5 pl-3.5' : 'px-5 py-3 max-md:px-4 max-md:py-2 md:min-h-13',
       ]"
     >
       <h2 class="min-w-0 truncate text-md font-semibold text-ink-strong">{{ title }}</h2>
@@ -120,11 +120,12 @@ function onKeydown(event) {
 
     <div
       ref="bodyRef"
+      data-drag-scroll
       :class="[
         'overscroll-contain',
         editor
           ? 'flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2'
-          : ['min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5 max-md:p-4', tall ? '' : 'max-h-[66dvh]'],
+          : 'min-h-0 flex-auto space-y-3.5 overflow-y-auto p-5 max-md:p-4',
       ]"
     >
       <slot />
@@ -134,7 +135,7 @@ function onKeydown(event) {
       v-if="$slots.footer"
       :class="[
         'flex flex-none flex-wrap items-center justify-end gap-2',
-        editor ? 'gap-1.5 p-2' : 'border-t border-line px-5 py-3.5 max-md:px-4',
+        editor ? 'gap-1.5 p-2' : 'border-t border-line px-5 py-3.5 max-md:gap-1.5 max-md:px-4 max-md:py-2',
       ]"
     >
       <slot name="footer" />

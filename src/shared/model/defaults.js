@@ -134,38 +134,6 @@ export function newSingboxInbound(type = "mixed", index = 1) {
   };
 }
 
-export function migrateLegacySingboxInbounds(legacy = {}) {
-  return [
-    {
-      ...newSingboxInbound("mixed", 1),
-      enabled: legacy.mixed !== false,
-      listen: legacy.listen || "127.0.0.1",
-      port: legacy.port ?? 7890,
-      username: legacy.username || "",
-      password: legacy.password || "",
-      setSystemProxy: Boolean(legacy.setSystemProxy),
-      tcpFastOpen: Boolean(legacy.tcpFastOpen),
-      tcpMultiPath: Boolean(legacy.tcpMultiPath),
-      udpFragment: Boolean(legacy.udpFragment),
-    },
-    {
-      ...newSingboxInbound("tun", 1),
-      enabled: Boolean(legacy.tun),
-      device: legacy.device || "",
-      address: legacy.address || "172.18.0.1/30",
-      mtu: legacy.mtu ?? 1500,
-      autoRoute: legacy.autoRoute !== false,
-      strictRoute: Boolean(legacy.strictRoute),
-      autoRedirect: Boolean(legacy.autoRedirect),
-      dnsMode: legacy.dnsMode || "hijack",
-      dnsAddress: legacy.dnsAddress || "",
-      routeExclude: legacy.routeExclude || "",
-      routeAddress: legacy.routeAddress || "",
-      udpTimeout: legacy.udpTimeout || "",
-      udpMapping: Boolean(legacy.udpMapping),
-    },
-  ];
-}
 
 export function newMihomoListener(type = "mixed", index = 1) {
   if (type === "custom")
@@ -224,6 +192,7 @@ export function defaultClient(id) {
     templateName: BUILTIN_TEMPLATE_NAMES.simple,
     rules: [],
     entryEnabled: {},
+    sectionOverrides: {},
     groups: [
       {
         id: uid(),
@@ -240,16 +209,6 @@ export function defaultClient(id) {
     final: "PROXY",
     logLevel: "info",
     ipv6: false,
-    advanced: "",
-    nativeExtensions: {
-      dns: "",
-      rules: "",
-      groups: "",
-      inbounds: "",
-      panel: "",
-      mitm: "",
-      general: "",
-    },
     nativeExtensionEntries: {
       dns: [],
       rules: [],
@@ -261,7 +220,6 @@ export function defaultClient(id) {
     },
     nodes: [],
     nodeWarnings: [],
-    dnsTab: "general",
     mitmTab: "rewrite",
   };
 
@@ -598,30 +556,6 @@ export function defaultClient(id) {
         cacheCapacity: "",
         clientSubnet: "",
       },
-      inbound: {
-        mixed: true,
-        listen: "127.0.0.1",
-        port: 7890,
-        username: "",
-        password: "",
-        setSystemProxy: false,
-        tcpFastOpen: false,
-        tcpMultiPath: false,
-        udpFragment: false,
-        tun: false,
-        device: "",
-        address: "172.18.0.1/30",
-        mtu: 1500,
-        autoRoute: true,
-        strictRoute: true,
-        autoRedirect: false,
-        dnsMode: "hijack",
-        dnsAddress: "",
-        routeExclude: "",
-        routeAddress: "",
-        udpTimeout: "",
-        udpMapping: false,
-      },
       inbounds: [
         newSingboxInbound("mixed", 1),
         { ...newSingboxInbound("tun", 1), enabled: false },
@@ -649,8 +583,6 @@ export function defaultClient(id) {
     passphrase: "",
     skipCertVerify: false,
     h2: false,
-    rewrite: "",
-    script: "",
   };
   if (id === "loon")
     return {
@@ -762,16 +694,11 @@ export function newProject() {
     schemaVersion: 1,
     name: "SubGraft",
     client: "mihomo",
-    uiOrder: Object.fromEntries(
-      Object.keys(CLIENTS).map((id) => [
-        id,
-        {
-          inboundEntries:
-            id === "xray" ? ["socks", "http", "tun", "dns"] : ["mixed", "tun"],
-          mitmEntries: ["https", "rewrite", "script"],
-        },
-      ]),
-    ),
+    uiOrder: {
+      xray: {
+        inboundEntries: ["socks", "http", "tun", "dns"],
+      },
+    },
     clients: Object.fromEntries(
       Object.keys(CLIENTS).map((id) => [id, defaultClient(id)]),
     ),

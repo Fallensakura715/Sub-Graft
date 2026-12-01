@@ -25,19 +25,12 @@ const activeTemplateLabel = computed(() =>
   currentTpl.value?.name || store.cfg.value.templateName || "自定义配置",
 );
 
-const indicatorTransform = computed(() => {
-  if (store.state.appView === "config") return "translateX(calc(100% + 2px))";
-  if (store.state.appView === "settings") return "translateX(calc(200% + 4px))";
-  return "translateX(0)";
+const indicatorClass = computed(() => {
+  if (store.state.appView === "config") return "translate-x-[calc(100%+2px)]";
+  if (store.state.appView === "settings") return "translate-x-[calc(200%+4px)]";
+  return "translate-x-0";
 });
 
-function openHelpPlaceholder() {
-  store.toast("使用帮助入口已预留。");
-}
-
-function openGithubPlaceholder() {
-  store.toast("GitHub 链接已预留。");
-}
 </script>
 
 <template>
@@ -48,7 +41,7 @@ function openGithubPlaceholder() {
     <Transition name="studio-fade">
       <div
         v-if="store.state.appView === 'config'"
-        class="studio-mobile-top fixed top-[calc(10px+env(safe-area-inset-top))] left-3 z-30 flex max-w-[calc(100vw-112px)] items-center gap-1.5 md:hidden"
+        class="relative z-30 col-start-1 row-start-1 ml-3 flex min-w-0 items-center gap-1.5 self-center md:hidden"
       >
         <div
           class="studio-client-pill flex h-[42px] min-w-0 max-w-[144px] items-center rounded-full border border-glass-border bg-glass shadow-capsule backdrop-blur-xl"
@@ -95,12 +88,14 @@ function openGithubPlaceholder() {
     <div class="relative flex items-center justify-center max-md:contents">
       <nav
         aria-label="主导航"
-        class="studio-mobile-bottom relative isolate grid w-[min(352px,100%)] max-w-full grid-cols-3 gap-0.5 rounded-full border border-glass-border bg-glass p-1 shadow-capsule backdrop-blur-xl max-md:fixed max-md:bottom-[calc(10px+env(safe-area-inset-bottom))] max-md:left-1/2 max-md:z-30 max-md:w-[min(calc(100%-24px),368px)] max-md:-translate-x-1/2"
+        class="relative isolate grid w-[min(352px,100%)] max-w-full grid-cols-3 gap-0.5 rounded-full border border-glass-border bg-glass p-1 shadow-capsule backdrop-blur-xl max-md:col-span-2 max-md:row-start-3 max-md:mt-2 max-md:w-[min(calc(100%-24px),368px)] max-md:justify-self-center"
       >
         <span
           aria-hidden="true"
-          :style="{ transform: indicatorTransform }"
-          class="pointer-events-none absolute top-1 bottom-1 left-1 -z-10 w-[calc((100%-12px)/3)] rounded-full bg-glass-pill shadow-segment-thumb ring-1 ring-slate-900/[0.06] transition-transform duration-300 ease-studio dark:ring-white/15"
+          :class="[
+            'pointer-events-none absolute top-1 bottom-1 left-1 -z-10 w-[calc((100%-12px)/3)] rounded-full bg-glass-pill shadow-segment-thumb ring-1 ring-slate-900/[0.06] transition-transform duration-300 ease-studio dark:ring-white/15',
+            indicatorClass,
+          ]"
         />
 
         <button
@@ -121,30 +116,22 @@ function openGithubPlaceholder() {
         </button>
       </nav>
 
-      <!-- Floating elliptical Help (book) + GitHub pill adjacent to tab bar (top-right floating on mobile) -->
+      <!-- Floating GitHub pill adjacent to tab bar (top-right floating on mobile) -->
       <div
         role="group"
-        aria-label="帮助与项目链接"
-        class="studio-mobile-top inline-flex items-center gap-0.5 rounded-full border border-glass-border bg-glass shadow-capsule backdrop-blur-xl md:absolute md:top-1/2 md:left-[calc(100%+10px)] md:-translate-y-1/2 md:p-1 max-md:fixed max-md:top-[calc(10px+env(safe-area-inset-top))] max-md:right-3 max-md:z-30 max-md:h-[42px]"
+        aria-label="项目链接"
+        class="inline-flex items-center gap-0.5 rounded-full border border-glass-border bg-glass shadow-capsule backdrop-blur-xl max-md:col-start-2 max-md:row-start-1 max-md:mr-3 max-md:h-[42px] max-md:self-center max-md:justify-self-end md:absolute md:top-1/2 md:left-[calc(100%+10px)] md:-translate-y-1/2 md:p-1"
       >
-        <button
-          type="button"
-          title="使用帮助（预留）"
-          aria-label="使用帮助"
-          class="studio-desktop-control inline-flex w-8 items-center justify-center rounded-full text-ink/75 transition-colors duration-150 ease-studio hover:bg-hover/80 hover:text-ink-strong active:scale-95 max-md:size-10"
-          @click="openHelpPlaceholder"
-        >
-          <UiIcon name="bookOpen" :size="15" />
-        </button>
-        <button
-          type="button"
-          title="GitHub（预留）"
+        <a
+          href="https://github.com/Fallensakura715/Sub-Graft"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="GitHub"
           aria-label="GitHub"
           class="studio-desktop-control inline-flex w-8 items-center justify-center rounded-full text-ink/75 transition-colors duration-150 ease-studio hover:bg-hover/80 hover:text-ink-strong active:scale-95 max-md:size-10"
-          @click="openGithubPlaceholder"
         >
           <UiIcon name="github" :size="15" />
-        </button>
+        </a>
       </div>
     </div>
   </header>

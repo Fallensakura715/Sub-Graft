@@ -1,5 +1,6 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
+import { usePopover } from "@/composables/use-popover.js";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps({
@@ -13,18 +14,9 @@ const props = defineProps({
 
 const emit = defineEmits(["update:modelValue", "change"]);
 
-const open = ref(false);
-const visible = ref(false);
-const placement = ref("bottom");
 const activeIndex = ref(0);
 const triggerRef = ref(null);
 const clearBtnRef = ref(null);
-const menuRef = ref(null);
-const menuStyle = ref({});
-let closeTimer = null;
-let frameId = 0;
-let repositionFrameId = 0;
-let listenersBound = false;
 
 const normalized = computed(() =>
   props.options.map((item) =>
@@ -64,122 +56,34 @@ const showClear = computed(
   () => props.clearable && !props.disabled && selectedValues.value.length > 0,
 );
 
-function bindWindowListeners() {
-  if (listenersBound) return;
-  listenersBound = true;
-  window.addEventListener("pointerdown", onOutside, true);
-  window.addEventListener("keydown", onWindowKeydown, true);
-  window.addEventListener("resize", onViewportChange);
-  window.addEventListener("scroll", onViewportChange, {
-    capture: true,
-    passive: true,
-  });
-}
-
-function unbindWindowListeners() {
-  if (!listenersBound) return;
-  listenersBound = false;
-  window.removeEventListener("pointerdown", onOutside, true);
-  window.removeEventListener("keydown", onWindowKeydown, true);
-  window.removeEventListener("resize", onViewportChange);
-  window.removeEventListener("scroll", onViewportChange, true);
-}
-
-function positionMenu() {
-  const trigger = triggerRef.value;
-  if (!trigger) return;
-  const rect = trigger.getBoundingClientRect();
-  const pad = 8;
-  const gap = 5;
-  const maxMenuHeight = 360;
-  const spaceBelow = window.innerHeight - rect.bottom - gap - pad;
-  const spaceAbove = rect.top - gap - pad;
-  const openAbove = spaceBelow < 200 && spaceAbove > spaceBelow;
-  const width = Math.min(
-    window.innerWidth - pad * 2,
-    Math.max(rect.width, 200),
-  );
-  const left = Math.max(
-    pad,
-    Math.min(rect.left, window.innerWidth - width - pad),
-  );
-  placement.value = openAbove ? "top" : "bottom";
-  menuStyle.value = {
-    position: "fixed",
-    inset: "auto",
-    margin: "0",
-    left: `${left}px`,
-    width: `${width}px`,
-    maxHeight: `${Math.min(maxMenuHeight, Math.max(120, openAbove ? spaceAbove : spaceBelow))}px`,
-    transformOrigin: `${openAbove ? "bottom" : "top"} left`,
-    ...(openAbove
-      ? { bottom: `${window.innerHeight - rect.top + gap}px` }
-      : { top: `${rect.bottom + gap}px` }),
-    zIndex: 90,
-  };
-}
-
-function closeMenu(immediate = false) {
-  if (!open.value) return;
-  cancelAnimationFrame(frameId);
-  cancelAnimationFrame(repositionFrameId);
-  repositionFrameId = 0;
-  clearTimeout(closeTimer);
-  unbindWindowListeners();
-  visible.value = false;
-  const finalize = () => {
-    try {
-      if (menuRef.value?.matches?.(":popover-open")) {
-        menuRef.value.hidePopover();
-      }
-    } catch {
-      // Ignore environments without Popover API
-    }
-    open.value = false;
-  };
-  if (immediate) {
-    finalize();
-  } else {
-    closeTimer = setTimeout(finalize, 170);
-  }
-}
-
-async function toggleMenu() {
-  if (props.disabled) return;
-  if (open.value && visible.value) {
-    closeMenu();
-    return;
-  }
-  clearTimeout(closeTimer);
-  cancelAnimationFrame(frameId);
-  const firstSelected = normalized.value.findIndex(([v]) =>
-    selectedSet.value.has(v),
-  );
-  activeIndex.value = firstSelected >= 0 ? firstSelected : 0;
-  open.value = true;
-  bindWindowListeners();
-  await nextTick();
-  positionMenu();
-  try {
-    if (!menuRef.value?.matches?.(":popover-open")) {
-      menuRef.value?.showPopover?.();
-    }
-  } catch {
-    // Fallback to fixed positioning
-  }
-  frameId = requestAnimationFrame(() => {
-    visible.value = true;
-  });
-}
+const {
+  open,
+  visible,
+  placement,
+  menuRef,
+  menuStyle,
+  position: positionMenu,
+  toggle: toggleMenu,
+  close: closeMenu,
+} = usePopover({
+  anchorRef: triggerRef,
+  ignoreRefs: [clearBtnRef],
+  minWidth: 200,
+  restoreFocusOnEscape: true,
+  disabled: () => props.disabled,
+  onBeforeOpen: () => {
+    const firstSelected = normalized.value.findIndex(([v]) =>
+      selectedSet.value.has(v),
+    );
+    activeIndex.value = firstSelected >= 0 ? firstSelected : 0;
+  },
+});
 
 function toggleOption(val) {
   if (props.disabled) return;
   const nextSet = new Set(selectedValues.value);
-  if (nextSet.has(val)) {
-    nextSet.delete(val);
-  } else {
-    nextSet.add(val);
-  }
+  if (nextSet.has(val)) nextSet.delete(val);
+  else nextSet.add(val);
   const orderedKnown = normalized.value
     .map(([v]) => v)
     .filter((v) => nextSet.has(v));
@@ -222,44 +126,6 @@ function handleTriggerKeydown(event) {
     if (opt) toggleOption(opt[0]);
   }
 }
-
-function onWindowKeydown(event) {
-  if (open.value && event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    closeMenu();
-    triggerRef.value?.focus({ preventScroll: true });
-  }
-}
-
-function onOutside(event) {
-  if (!open.value) return;
-  if (
-    triggerRef.value?.contains(event.target) ||
-    clearBtnRef.value?.contains(event.target) ||
-    menuRef.value?.contains(event.target)
-  )
-    return;
-  closeMenu();
-}
-
-function onViewportChange(event) {
-  if (
-    !open.value ||
-    (event?.target instanceof Node && menuRef.value?.contains(event.target))
-  ) {
-    return;
-  }
-  if (repositionFrameId) return;
-  repositionFrameId = requestAnimationFrame(() => {
-    repositionFrameId = 0;
-    if (open.value) positionMenu();
-  });
-}
-
-onBeforeUnmount(() => {
-  closeMenu(true);
-});
 </script>
 
 <template>
