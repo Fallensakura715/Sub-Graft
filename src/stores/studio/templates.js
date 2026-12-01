@@ -1,4 +1,4 @@
-import { applyTemplate, publicTemplate, uid } from "../../shared/model.js";
+import { BUILTIN_TEMPLATE_NAMES, applyTemplate, publicTemplate, uid } from "../../shared/model.js";
 
 export function createTemplateController({
   state,
@@ -26,6 +26,7 @@ export function createTemplateController({
     );
     result.config.nodes = previous.nodes;
     result.config.nodeWarnings = previous.nodeWarnings;
+    if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, id)) result.config.templateName = BUILTIN_TEMPLATE_NAMES[id];
     state.project.clients[client] = result.config;
     return result.config;
   }

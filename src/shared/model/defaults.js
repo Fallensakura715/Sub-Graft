@@ -1,4 +1,4 @@
-import { CLIENTS, SUBSCRIPTION_ALL_ID, templatesFor } from "./clients.js";
+import { BUILTIN_TEMPLATE_NAMES, CLIENTS, SUBSCRIPTION_ALL_ID, templatesFor } from "./clients.js";
 
 export const uid = () =>
   globalThis.crypto?.randomUUID?.() ||
@@ -6,7 +6,12 @@ export const uid = () =>
 
 export const clone = (v) => JSON.parse(JSON.stringify(v));
 
-export const newBuiltinBackend = () => ({ id: "local", name: "当前工坊", url: "", storage: "default" });
+export const newBuiltinBackend = () => ({
+  id: "local",
+  name: import.meta.env?.VITE_SUBGRAFT_BACKEND_NAME?.trim() || "内置后端",
+  url: "",
+  storage: "default",
+});
 
 export const lines = (v) =>
   String(v ?? "")
@@ -216,7 +221,7 @@ export function newXrayExtraInbound(type = "socks", index = 1) {
 export function defaultClient(id) {
   const base = {
     templateId: "simple",
-    templateName: "简洁默认",
+    templateName: BUILTIN_TEMPLATE_NAMES.simple,
     rules: [],
     entryEnabled: {},
     groups: [
@@ -263,8 +268,6 @@ export function defaultClient(id) {
   if (id === "xray")
     return {
       ...base,
-      templateId: "simple",
-      templateName: "简洁默认",
       logLevel: "warning",
       groups: [],
       balancers: [],
@@ -757,7 +760,7 @@ export function defaultClient(id) {
 export function newProject() {
   return {
     schemaVersion: 1,
-    name: "我的日常配置",
+    name: "SubGraft",
     client: "mihomo",
     uiOrder: Object.fromEntries(
       Object.keys(CLIENTS).map((id) => [

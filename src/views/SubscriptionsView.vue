@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onActivated, ref, useId } from "vue";
+import { computed, onActivated, onDeactivated, ref, useId, watch } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS, templatesFor } from "@/shared/model.js";
 import { sourceDates, sourceStats } from "@/utils/subscriptions.js";
@@ -9,6 +9,7 @@ import UiIcon from "@/components/ui/UiIcon.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import ClientLogo from "@/components/ui/ClientLogo.vue";
+import { TurnstileModal } from "@/components/modals/turnstile-component.js";
 
 defineOptions({ name: "SubscriptionsView" });
 
@@ -16,6 +17,8 @@ const CLIENT_ENTRIES = Object.entries(CLIENTS);
 
 const store = useStudio();
 const previewBusy = ref(false);
+const publishBusy = ref(false);
+const challengeSiteKey = ref("");
 const linkInputId = useId();
 const clientGridRef = ref(null);
 const clientBtnRefs = new Map();
@@ -44,7 +47,6 @@ const sourceCards = computed(() =>
     return {
       source: s,
       index,
-      hasUrl: Boolean(String(s.url || "").trim()),
       stats: {
         ...st,
         percent: st.percent === null ? null : Math.floor(st.percent),
@@ -66,7 +68,7 @@ const backends = computed(() => {
 const backendName = computed(
   () =>
     backends.value.find((b) => b.url === store.state.project.backend)?.name ||
-    "工坊后端",
+    "发布后端",
 );
 
 const templateName = computed(() =>
@@ -79,6 +81,39 @@ const customTemplates = computed(() =>
 );
 
 const linkReady = computed(() => Boolean(store.pullUrl.value));
+const linkAction = computed(() => linkReady.value ? "更新配置" : "生成链接");
+const publishTarget = computed(() => JSON.stringify([
+  store.state.project.publicationScope, client.value, store.state.project.backend,
+]));
+watch(publishTarget, () => { challengeSiteKey.value = ""; });
+onDeactivated(() => { challengeSiteKey.value = ""; });
+
+async function publish(challenge) {
+  if (publishBusy.value || store.syncing.value) return;
+  const target = publishTarget.value;
+  publishBusy.value = true;
+  try {
+    if ((!store.record.value || store.record.value.stale) && !challenge) {
+      const info = await store.backendInfo();
+      if (target !== publishTarget.value || store.state.appView !== "convert") return;
+      challengeSiteKey.value = store.requiredSiteKey(info);
+      if (challengeSiteKey.value) {
+        return;
+      }
+    }
+    challengeSiteKey.value = "";
+    if (store.record.value && !store.record.value.stale) {
+      if (store.hasUnpublishedChanges.value) await store.publishConfig();
+      if (target === publishTarget.value && !store.pullUrl.value) await store.manage("rotate");
+    } else {
+      await store.publishConfig(store.publicationStorage(), challenge);
+    }
+  } catch (err) {
+    store.toast(err.message);
+  } finally {
+    publishBusy.value = false;
+  }
+}
 
 async function refresh(index) {
   try {
@@ -120,7 +155,7 @@ async function copyLink() {
 
 function openQr() {
   const url = store.pullUrl.value;
-  if (!url) return store.toast("请先发布订阅链接。");
+  if (!url) return store.toast("请先生成订阅链接");
   store.openModal("qr", "订阅二维码", { url });
 }
 
@@ -160,7 +195,7 @@ async function doImport() {
   <div
     class="flex flex-col gap-3 px-7 pt-5 pb-6 max-[1050px]:px-6 md:h-full max-md:min-h-full max-md:flex-none max-md:px-3.5 max-md:pt-1.5 max-md:pb-3"
   >
-    <h1 class="sr-only">订阅发布</h1>
+    <h1 class="sr-only">订阅转换</h1>
 
     <!-- Subscription sources -->
     <section
@@ -197,7 +232,7 @@ async function doImport() {
               variant="soft-primary"
               size="sm"
               class="shadow-card"
-              @click="store.openModal('source', '添加订阅', { index: -1 })"
+              @click="store.openModal('source', '添加订阅')"
             >
               <UiIcon name="plus" :size="15" />
               <span>添加订阅</span>
@@ -217,7 +252,8 @@ async function doImport() {
             :data-sort-zone="sourceCards.length > 1 ? 'subscriptions' : undefined"
             :data-sort-index="sourceCards.length > 1 ? i : undefined"
             :data-drag-grid="sourceCards.length > 1 ? 'true' : undefined"
-            class="grid min-w-0 touch-pan-y select-none gap-1 rounded-lg border border-line/70 bg-surface px-2.5 pt-2 pb-2.5 shadow-card transition-[border-color,box-shadow] duration-150 ease-studio hover:border-line-control hover:shadow-elevated dark:border-white/[0.06]"
+            data-drag-grid-motion="translate"
+            class="grid min-w-0 touch-pan-y select-none gap-2 rounded-lg border border-line/70 bg-surface px-3 pt-2.5 pb-3 shadow-card transition-[border-color,box-shadow] duration-150 ease-studio hover:border-line-control hover:shadow-elevated dark:border-white/[0.06]"
             :class="sourceCards.length > 1 ? 'cursor-grab active:cursor-grabbing' : ''"
           >
             <div class="flex items-center justify-between gap-1.5">
@@ -239,7 +275,7 @@ async function doImport() {
                   title="编辑订阅链接"
                   :aria-label="`编辑 ${s.name}`"
                   class="inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent text-muted transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong"
-                  @click="store.openModal('source', '编辑订阅链接', { index: i })"
+                  @click="store.openModal('source', '编辑订阅链接', { sourceId: s.id })"
                 >
                   <UiIcon name="edit" :size="14" />
                 </button>
@@ -304,9 +340,9 @@ async function doImport() {
               </div>
             </div>
 
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2.5">
               <svg
-                class="size-9.5 flex-none"
+                class="size-15 flex-none"
                 viewBox="0 0 44 44"
                 role="img"
                 :aria-label="
@@ -348,22 +384,15 @@ async function doImport() {
                 </text>
               </svg>
               <div class="min-w-0 flex-1">
-                <strong class="block truncate text-xs font-semibold text-ink-strong tabular-nums">
+                <strong class="block text-base leading-tight font-semibold text-ink-strong tabular-nums">
                   {{ stats.traffic }}
                 </strong>
-                <div class="mt-0.5 overflow-hidden">
-                  <Transition name="studio-subtle-fade" mode="out-in">
-                    <small
-                      :key="stats.nodeCount ?? 'pending'"
-                      class="block text-xs text-muted"
-                    >
-                      {{
-                        stats.nodeCount === undefined
-                          ? "节点数待更新"
-                          : `${stats.nodeCount} 个节点`
-                      }}
-                    </small>
-                  </Transition>
+                <div class="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs text-muted tabular-nums">
+                  <span class="whitespace-nowrap">
+                    {{ stats.nodeCount === undefined ? "节点数待更新" : `${stats.nodeCount} 个节点` }}
+                  </span>
+                  <span v-if="stats.upload !== null" class="whitespace-nowrap" title="已上传流量">↑{{ stats.upload }}</span>
+                  <span v-if="stats.download !== null" class="whitespace-nowrap" title="已下载流量">↓{{ stats.download }}</span>
                 </div>
               </div>
             </div>
@@ -387,7 +416,7 @@ async function doImport() {
             variant="primary"
             size="lg"
             class="rounded-xl px-6 text-base leading-none font-semibold"
-            @click="store.openModal('source', '添加订阅', { index: -1 })"
+            @click="store.openModal('source', '添加订阅')"
           >
             <UiIcon name="plus" :size="18" />
             <span>添加订阅</span>
@@ -489,7 +518,7 @@ async function doImport() {
               <button
                 type="button"
                 :aria-expanded="open"
-                :aria-label="`工坊后端：${backendName}`"
+                :aria-label="`发布后端：${backendName}`"
                 :data-open="open ? 'true' : 'false'"
                 class="studio-toolbar-btn flex h-9.5 w-full min-w-0 items-center gap-2 rounded-lg border-0 px-3 text-left transition-[background-color,box-shadow,color] duration-150 ease-studio"
                 @click="toggle"
@@ -513,7 +542,7 @@ async function doImport() {
               </button>
             </template>
             <template #menu="{ close }">
-              <div class="studio-menu-heading">工坊后端</div>
+              <div class="studio-menu-heading">发布后端</div>
               <button
                 v-for="b in backends"
                 :key="b.url"
@@ -547,7 +576,7 @@ async function doImport() {
                   class="studio-menu-item justify-start"
                   @click="close(); store.openModal('backend', '添加自定义后端', { index: -1 })"
                 >
-                  自定义工坊后端
+                  添加后端
                 </button>
                 <button
                   type="button"
@@ -709,13 +738,12 @@ async function doImport() {
             readonly
             aria-label="客户端拉取链接"
             :value="store.pullUrl.value"
-            placeholder="发布后生成固定链接"
+            :placeholder="store.syncing.value ? '正在同步链接' : '生成后显示订阅链接'"
             class="studio-input h-11 min-h-11 flex-1 truncate font-mono text-[13px]"
           />
           <div class="flex flex-none items-center gap-1.5 max-md:flex-wrap">
-            <UiButton size="lg" :disabled="!linkReady" @click="copyLink">
+            <UiButton size="lg" icon-only title="复制链接" aria-label="复制链接" :disabled="!linkReady" @click="copyLink">
               <UiIcon name="copy" :size="15" />
-              <span>复制</span>
             </UiButton>
             <UiButton
               size="lg"
@@ -735,7 +763,7 @@ async function doImport() {
               :disabled="previewBusy"
               @click="openPreview"
             >
-              <UiIcon name="eye" :size="15" />
+              <UiIcon name="fileCode" :size="15" />
             </UiButton>
             <UiButton
               size="lg"
@@ -759,10 +787,16 @@ async function doImport() {
                 </span>
               </Transition>
             </UiButton>
-            <UiButton variant="primary" size="lg" @click="store.openModal('export', '发布 / 导出配置')">
-              {{ store.record.value ? "管理发布" : "发布" }}
+            <UiButton variant="primary" size="lg" class="max-[420px]:ml-auto"
+              :disabled="publishBusy || !!challengeSiteKey || store.syncing.value || (linkReady && !store.hasUnpublishedChanges.value)"
+              @click="publish()">
+              {{ publishBusy ? "正在发布" : linkAction }}
             </UiButton>
           </div>
+        </div>
+        <div v-if="challengeSiteKey" class="mt-2 flex flex-wrap items-center gap-2">
+          <TurnstileModal v-if="TurnstileModal" inline :site-key="challengeSiteKey" :complete="proof => proof && publish(proof)" />
+          <UiButton size="sm" @click="challengeSiteKey = ''">取消验证</UiButton>
         </div>
       </section>
     </div>

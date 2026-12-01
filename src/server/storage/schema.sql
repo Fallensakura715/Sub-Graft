@@ -23,12 +23,29 @@ CREATE TABLE IF NOT EXISTS studio_publication (
 CREATE INDEX IF NOT EXISTS studio_publication_owner ON studio_publication (owner);
 CREATE INDEX IF NOT EXISTS studio_publication_activity ON studio_publication (last_used, created);
 
-CREATE TABLE IF NOT EXISTS studio_quota (
+CREATE TABLE IF NOT EXISTS subgraft_source_snapshot (
   id TEXT PRIMARY KEY,
-  expires BIGINT NOT NULL,
-  count INTEGER NOT NULL
+  version TEXT NOT NULL,
+  updated BIGINT NOT NULL,
+  lease TEXT NOT NULL,
+  lease_until BIGINT NOT NULL,
+  bytes BIGINT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS studio_quota_expiry ON studio_quota (expires);
+CREATE INDEX IF NOT EXISTS subgraft_source_snapshot_expiry ON subgraft_source_snapshot (updated, lease_until);
+
+CREATE TABLE IF NOT EXISTS subgraft_source_snapshot_part (
+  id TEXT NOT NULL REFERENCES subgraft_source_snapshot (id) ON DELETE CASCADE,
+  part INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY (id, part)
+);
+
+CREATE TABLE IF NOT EXISTS subgraft_publication_source (
+  publication_id TEXT NOT NULL REFERENCES studio_publication (id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  PRIMARY KEY (publication_id, source_id)
+);
 
 CREATE TABLE IF NOT EXISTS studio_cleanup (
   id TEXT PRIMARY KEY,

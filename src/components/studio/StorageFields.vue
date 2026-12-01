@@ -30,7 +30,7 @@ const fields = defineModel({ type: Object, required: true });
       <input v-model="fields.secretAccessKey" type="password" class="studio-input" autocomplete="new-password" />
     </label>
     <label class="flex flex-col gap-1 sm:col-span-2">
-      <span class="text-xs font-medium text-ink">会话 token（可选）</span>
+      <span class="text-xs font-medium text-ink">会话令牌（可选）</span>
       <input v-model="fields.sessionToken" type="password" class="studio-input" autocomplete="new-password" />
     </label>
   </fieldset>

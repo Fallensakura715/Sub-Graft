@@ -138,7 +138,11 @@
   }
 
   .studio-badge {
-    @apply inline-flex min-h-5 min-w-5 flex-none items-center justify-center rounded-sm bg-badge-bg px-1.5 text-xs/4 font-semibold text-badge-ink tabular-nums select-none;
+    @apply inline-flex min-h-5 min-w-5 flex-none items-center justify-center rounded-sm bg-badge-bg px-1.5 text-center text-xs/4 font-semibold text-badge-ink tabular-nums select-none;
+  }
+
+  .studio-badge-label {
+    text-box: trim-both cap alphabetic;
   }
 
   .studio-chip {
@@ -146,6 +150,6 @@
   }
 
   .studio-ext-tag {
-    @apply inline-flex min-h-5 min-w-7 flex-none items-center justify-center rounded-sm bg-badge-bg px-1.5 font-sans text-2xs/4 font-medium uppercase text-badge-ink select-none;
+    @apply inline-flex min-h-5 min-w-7 flex-none items-center justify-center rounded-sm bg-badge-bg px-1.5 text-center font-sans text-2xs/4 font-medium uppercase text-badge-ink select-none;
   }
 }

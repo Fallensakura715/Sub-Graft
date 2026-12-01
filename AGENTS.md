@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Guidance for coding agents working in `subscription-studio` (订阅工坊).
+Guidance for coding agents working on SubGraft.
 
 ## Project Overview
 
-Subscription Studio is a local-first web application and Node.js HTTP server that edits structured proxy configuration projects and compiles native configs for six clients: `mihomo` (YAML), `singbox` 1.15 (JSON), `loon` (CONF), `quantumultx` (CONF), `shadowrocket` (CONF), and `xray` (JSON). It embeds Sub-Store's standalone node parser and converter, browses allowlisted GitHub ruleset repositories, and explicitly publishes dynamic `/s/<token>` pull links.
+SubGraft is a local-first web application and Node.js HTTP server that edits structured proxy configuration projects and compiles native configs for six clients: `mihomo` (YAML), `singbox` 1.15 (JSON), `loon` (CONF), `quantumultx` (CONF), `shadowrocket` (CONF), and `xray` (JSON). It embeds Sub-Store's standalone node parser and converter, browses allowlisted GitHub ruleset repositories, and explicitly publishes dynamic `/s/<token>` pull links.
 
 - **Stack**: Plain ES Modules (`"type": "module"`), Node.js `>=24.11.0`, `pnpm` (`pnpm@11.25.0`), Vue 3 SFC (`<script setup>`), Vite 6, Tailwind CSS v4 (`@tailwindcss/vite`), `yaml`, `qrcode-generator`. No TypeScript, no ESLint/Prettier config, no external test runner.
 - **Language**: All user-facing UI labels, toasts, validation messages, and server error strings are in **Simplified Chinese (`zh-CN`)**.
@@ -21,7 +21,7 @@ pnpm test                        # Run all tests via `node --test tests/*.test.m
 
 - `pnpm dev` runs `src/scripts/dev.mjs`, which spawns `src/server/server.mjs` on port `3211` and Vite on `3210` with `/api` and `/s/` proxied to `3211`.
 - Production binds `HOST=127.0.0.1` and `PORT=3210` by default.
-- Never commit `dist/`, `.runtime/`, or `node_modules/`. Note `.runtime/` may hold local QA files or `published.json`—treat it as runtime data, not source.
+- Never commit `dist/`, `.runtime/`, or `node_modules/`. The `.runtime/` directory may hold local QA files and publication data.
 
 ## Repository Layout
 

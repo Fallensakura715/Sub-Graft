@@ -1,10 +1,11 @@
 <script setup>
-import { computed, ref, useId } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { useStudio } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
+import { builtinBackendAddress } from "@/utils/api.js";
 import { readUpload } from "@/utils/backup.js";
 import { storageLabel } from "@/utils/storage.js";
-import { EDITOR_THEMES } from "@/utils/editor-highlight.js";
+import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
@@ -17,11 +18,34 @@ const clientOptions = CLIENT_ENTRIES.map(([id, c]) => [id, c.name]);
 const store = useStudio();
 const testingId = ref("");
 const projectNameId = useId();
-const currentOrigin = globalThis.location?.origin || "当前站点";
+const syncToken = ref("");
+const tokenVisible = ref(false);
+const syncingToken = ref(false);
+watch([
+  () => store.state.project.backend,
+  store.tokenSyncClient,
+  store.savedSyncToken,
+], ([, , token]) => {
+  syncToken.value = token;
+  tokenVisible.value = false;
+}, { immediate: true });
 
 const backendOptions = computed(() =>
   store.prefs.value.backends.map((b) => [b.url, b.name]),
 );
+const syncBackendName = computed(() => store.storedBackend.value?.name || "当前后端");
+
+async function syncByToken() {
+  if (!syncToken.value || syncingToken.value || store.syncing.value) return;
+  syncingToken.value = true;
+  try {
+    await store.claimPublication(syncToken.value);
+  } catch (err) {
+    store.toast(err.message);
+  } finally {
+    syncingToken.value = false;
+  }
+}
 
 const themes = [
   ["light", "浅色"],
@@ -29,47 +53,15 @@ const themes = [
   ["system", "跟随系统"],
 ];
 
-const editorThemePreviews = {
-  auto: {
-    bg: "linear-gradient(90deg, #f8fafd 50%, #111927 50%)",
-    border: "#cbd6e6",
-    key: "#225ad4",
-    str: "#8ce0a8",
-    num: "#b35900",
-  },
-  "github-light": {
-    bg: "#ffffff",
-    border: "#d8dee4",
-    key: "#0550ae",
-    str: "#0a3069",
-    num: "#116329",
-  },
-  "one-dark": {
-    bg: "#282c34",
-    border: "#3e4451",
-    key: "#e06c75",
-    str: "#98c379",
-    num: "#61afef",
-  },
-  nord: {
-    bg: "#2e3440",
-    border: "#434c5e",
-    key: "#88c0d0",
-    str: "#a3be8c",
-    num: "#ebcb8b",
-  },
-  "tokyo-night": {
-    bg: "#1a1b26",
-    border: "#292e42",
-    key: "#7aa2f7",
-    str: "#9ece6a",
-    num: "#bb9af7",
-  },
-};
-
-const currentEditorTheme = computed(() => store.prefs.value.editorTheme || "auto");
+const currentEditorTheme = computed(() => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME);
 
 function setPreference(key, val) {
+  if (key === "defaultBackend" && store.state.project.backend === store.prefs.value.defaultBackend) {
+    store.state.project.backend = val;
+  }
+  if (key === "defaultClient" && store.state.project.client === store.prefs.value.defaultClient) {
+    store.switchClient(val, { deferSave: true });
+  }
   store.prefs.value[key] = val;
   store.savePrefs();
 }
@@ -148,6 +140,39 @@ function deleteSavedTemplate(id) {
 
 <template>
   <div class="mx-auto grid max-w-[820px] gap-4">
+    <section class="studio-panel p-5">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 class="flex items-center gap-2 text-md font-semibold text-ink-strong">
+          <UiIcon name="refresh" :size="16" class="text-muted" />
+          令牌同步
+        </h2>
+        <UiButton v-if="store.publishedClients.value.length" size="sm" :disabled="syncingToken || store.syncing.value"
+          @click="store.openModal('export', '管理发布', { manage: true })">
+          <UiIcon name="settings" :size="14" />
+          管理发布
+        </UiButton>
+      </div>
+      <form class="flex flex-wrap items-center gap-2" @submit.prevent="syncByToken()">
+        <UiSelect v-model="store.state.project.backend" :options="backendOptions" :disabled="syncingToken"
+          :aria-label="`同步后端：${syncBackendName}`" @change="store.save({ immediatePersist: true })" />
+        <div class="relative min-w-44 flex-1">
+          <input v-model.trim="syncToken" :type="tokenVisible ? 'text' : 'password'" aria-label="管理令牌" placeholder="输入管理令牌"
+            class="studio-input w-full pr-10 font-mono text-sm" autocomplete="off" :disabled="syncingToken" />
+          <button type="button" class="absolute inset-y-1 right-1 grid w-8 place-items-center rounded-sm text-muted hover:bg-hover hover:text-ink"
+            :aria-label="tokenVisible ? '隐藏令牌' : '显示令牌'" :aria-pressed="tokenVisible"
+            @click="tokenVisible = !tokenVisible">
+            <UiIcon :name="tokenVisible ? 'eyeOff' : 'eye'" :size="16" />
+          </button>
+        </div>
+        <UiButton type="submit" variant="primary" :disabled="!syncToken || syncingToken || store.syncing.value">
+          {{ syncingToken ? "正在同步" : "使用令牌并同步配置" }}
+        </UiButton>
+      </form>
+      <p v-if="store.savedSyncToken.value" class="mt-2 text-xs text-muted">
+        本机已保存 {{ CLIENTS[store.tokenSyncClient.value].name }} 的管理令牌
+      </p>
+    </section>
+
     <!-- Default preferences -->
     <section class="studio-panel p-5">
       <div class="mb-4 flex items-center gap-2">
@@ -176,7 +201,7 @@ function deleteSavedTemplate(id) {
         </div>
       </div>
       <p class="mt-2.5 text-xs leading-relaxed text-muted">
-        下次打开时使用默认选项；当前客户端可在工作区切换。
+        可在工作区切换当前客户端和后端
       </p>
     </section>
 
@@ -187,7 +212,7 @@ function deleteSavedTemplate(id) {
     >
       <div class="mb-4 flex items-center gap-2">
         <UiIcon name="server" :size="16" class="text-muted" />
-        <h2 class="text-md font-semibold text-ink-strong">工坊后端</h2>
+        <h2 class="text-md font-semibold text-ink-strong">发布后端</h2>
         <span class="flex-1" />
         <UiButton
           variant="soft-primary"
@@ -219,8 +244,8 @@ function deleteSavedTemplate(id) {
               <strong class="max-w-[55%] flex-none truncate text-sm font-medium text-ink-strong" :title="b.name">
                 {{ b.name }}
               </strong>
-              <small class="min-w-0 truncate text-xs text-muted" :title="b.url || currentOrigin">
-                {{ b.url || currentOrigin }}
+              <small class="min-w-0 truncate text-xs text-muted" :title="b.url || builtinBackendAddress">
+                {{ b.url || builtinBackendAddress }}
               </small>
             </div>
             <small class="mt-0.5 block text-xs text-muted">
@@ -242,14 +267,14 @@ function deleteSavedTemplate(id) {
             测速
           </UiButton>
           <UiButton
-            v-if="b.url"
             variant="ghost"
             size="sm"
-            icon-only
-            aria-label="编辑后端"
-            @click="store.openModal('backend', '编辑后端', { index: idx })"
+            :icon-only="Boolean(b.url)"
+            :aria-label="b.url ? '编辑后端' : '配置内置后端'"
+            @click="store.openModal('backend', b.url ? '编辑后端' : '配置内置后端', { index: idx })"
           >
-            <UiIcon name="edit" :size="15" />
+            <UiIcon v-if="b.url" name="edit" :size="15" />
+            <span v-else>配置</span>
           </UiButton>
           <UiButton
             v-if="b.url"
@@ -347,30 +372,23 @@ function deleteSavedTemplate(id) {
             >
               <span
                 aria-hidden="true"
-                class="flex h-7 w-9 flex-none flex-col justify-center gap-1 rounded-sm border p-1.5"
-                :style="{
-                  background: editorThemePreviews[id].bg,
-                  borderColor: editorThemePreviews[id].border,
-                }"
+                class="studio-editor-swatch flex h-7 w-9 flex-none flex-col justify-center gap-1 rounded-sm border p-1.5"
+                :data-editor-theme="id"
               >
                 <span class="flex items-center gap-1">
                   <i
-                    class="block h-1 w-3 rounded-[1px]"
-                    :style="{ backgroundColor: editorThemePreviews[id].key }"
+                    class="block h-1 w-3 rounded-[1px] bg-[var(--ed-tok-key)]"
                   />
                   <i
-                    class="block h-1 w-2.5 rounded-[1px]"
-                    :style="{ backgroundColor: editorThemePreviews[id].str }"
+                    class="block h-1 w-2.5 rounded-[1px] bg-[var(--ed-tok-string)]"
                   />
                 </span>
                 <span class="flex items-center gap-1 pl-1">
                   <i
-                    class="block h-1 w-2 rounded-[1px]"
-                    :style="{ backgroundColor: editorThemePreviews[id].num }"
+                    class="block h-1 w-2 rounded-[1px] bg-[var(--ed-tok-number)]"
                   />
                   <i
-                    class="block h-1 w-3 rounded-[1px]"
-                    :style="{ backgroundColor: editorThemePreviews[id].key }"
+                    class="block h-1 w-3 rounded-[1px] bg-[var(--ed-tok-key)]"
                   />
                 </span>
               </span>
@@ -414,14 +432,10 @@ function deleteSavedTemplate(id) {
           <UiIcon name="download" :size="15" />
           <span>普通备份</span>
         </UiButton>
-        <UiButton @click="store.openModal('encrypted-export', '加密导出工作台')">
-          <UiIcon name="shield" :size="15" />
-          <span>加密备份</span>
-        </UiButton>
         <UiButton @click="importBackup">导入备份</UiButton>
       </div>
       <p class="mt-2.5 text-xs leading-relaxed text-muted">
-        普通备份排除订阅和节点凭据。加密备份保留完整数据，使用密码在本机加密。
+        普通备份排除订阅和节点凭据
       </p>
     </section>
 

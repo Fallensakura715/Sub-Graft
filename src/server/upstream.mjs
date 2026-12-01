@@ -1,15 +1,21 @@
-import { lookup } from 'node:dns/promises';
+import dns from 'node:dns/promises';
 import { request as http } from 'node:http';
 import { request as https } from 'node:https';
 import ipaddr from 'ipaddr.js';
 
-export function upstreamUrl(value, { publicMode = true, allowHosts = [] } = {}) {
+const fakeIpRange = ipaddr.parseCIDR('198.18.0.0/15');
+const isPublic = (address) => ipaddr.isValid(address) && ipaddr.process(address).range() === 'unicast';
+
+export function upstreamUrl(value, { publicMode = true, allowHosts = [], ignoreFragment = false } = {}) {
   let url;
   try { url = new URL(value); } catch { throw Error('上游地址无效'); }
-  if (!(url.protocol === 'https:' || (!publicMode && url.protocol === 'http:')) ||
-      url.username || url.password || url.hash || (publicMode && url.port)) {
-    throw Error('上游地址需要使用允许的 HTTP(S) 协议和端口');
+  if (url.protocol !== 'https:' && (publicMode || url.protocol !== 'http:')) {
+    throw Error(publicMode ? '公共后端的上游地址须使用 HTTPS' : '上游地址须使用 HTTP 或 HTTPS');
   }
+  if (publicMode && url.port) throw Error('公共后端的上游地址须使用默认 HTTPS 端口 443');
+  if (url.username || url.password) throw Error('上游地址不能在域名前包含用户名或密码');
+  if (ignoreFragment) url.hash = '';
+  else if (url.hash) throw Error('上游地址不能包含 # 片段');
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   const trusted = !publicMode && allowHosts.includes(hostname);
   if (!trusted && (hostname === 'localhost' || (ipaddr.isValid(hostname) && ipaddr.process(hostname).range() !== 'unicast'))) {
@@ -20,14 +26,39 @@ export function upstreamUrl(value, { publicMode = true, allowHosts = [] } = {}) 
 
 export async function publicAddress(hostname, trusted = false, signal) {
   signal?.throwIfAborted();
-  const addresses = ipaddr.isValid(hostname)
+  const literal = ipaddr.isValid(hostname);
+  const addresses = literal
     ? [{ address: hostname, family: ipaddr.parse(hostname).kind() === 'ipv4' ? 4 : 6 }]
-    : await lookup(hostname, { all: true, verbatim: true });
+    : await dns.lookup(hostname, { all: true, verbatim: true });
   signal?.throwIfAborted();
-  if (!addresses.length || (!trusted && addresses.some(({ address }) => ipaddr.process(address).range() !== 'unicast'))) {
+  if (!trusted && !literal && addresses.length && addresses.every(({ address }) => {
+    const ip = ipaddr.process(address);
+    return ip.kind() === 'ipv4' && ip.match(fakeIpRange);
+  })) {
+    return resolvePublicDns(hostname, signal);
+  }
+  if (!addresses.length || (!trusted && addresses.some(({ address }) => !isPublic(address)))) {
     throw Error('上游地址指向受限网络');
   }
   return addresses[0];
+}
+
+export async function resolvePublicDns(hostname, signal) {
+  let addresses = [hostname];
+  if (!ipaddr.isValid(hostname)) {
+    const responses = await Promise.all([1, 28].map(async (type) => {
+      const url = new URL('https://1.1.1.1/dns-query');
+      url.search = new URLSearchParams({ name: hostname, type });
+      const response = await fetch(url, { headers: { Accept: 'application/dns-json' }, redirect: 'manual', signal });
+      if (!response.ok) throw Error('上游域名解析失败');
+      const result = await response.json();
+      if (result.Status !== 0 || result.TC) throw Error('上游域名解析失败');
+      return (result.Answer || []).filter((entry) => entry.type === type).map((entry) => entry.data);
+    }));
+    addresses = responses.flat();
+  }
+  if (!addresses.length || addresses.some((address) => !isPublic(address))) throw Error('上游地址指向受限网络');
+  return { address: addresses[0], family: ipaddr.parse(addresses[0]).kind() === 'ipv4' ? 4 : 6 };
 }
 
 export async function upstreamRequest(value, options = {}) {

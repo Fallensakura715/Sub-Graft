@@ -1,48 +1,54 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useStudio } from "@/stores";
 import { clone } from "@/shared/model.js";
+import { turnstileUnavailable } from "@/utils/api.js";
 import { STORAGE_OPTIONS } from "@/utils/storage.js";
 import StorageFields from "@/components/studio/StorageFields.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
-import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
-import TurnstileModal from "./TurnstileModal.vue";
+import UiIcon from "@/components/ui/UiIcon.vue";
+import { TurnstileModal } from "./turnstile-component.js";
 
+const props = defineProps({ manage: Boolean });
 const store = useStudio();
 const pullUrl = store.pullUrl;
 const busy = ref(false);
 const info = ref(null);
 const error = ref("");
-const dirty = ref(false);
 const challenge = ref("");
 const challengeVersion = ref(0);
+const asNew = ref(false);
+const stale = ref(false);
 const storage = ref(store.record.value?.storage || store.storedBackend.value?.storage || "default");
 const existingStorage = computed(() => store.record.value?.storage);
 const hasPublication = computed(() => Boolean(store.record.value));
+const publishedClients = store.publishedClients;
+const needsChallenge = computed(() => Boolean(info.value?.turnstileSiteKey &&
+  (!hasPublication.value || asNew.value) && !store.hasVerification()));
 const replaceBinding = ref(false);
 const creds = ref(store.getBackendStorageDraft(store.storedBackend.value, storage.value));
 const editStorage = computed(() => ["s3", "postgres"].includes(storage.value) &&
-  (replaceBinding.value || storage.value !== existingStorage.value));
+  (replaceBinding.value || asNew.value || storage.value !== existingStorage.value));
 const storageUnavailable = computed(() => editStorage.value && info.value && !info.value.storage.includes(storage.value));
-const restoreInput = ref();
 const tokenVisible = ref(false);
 const confirmTokenRotation = ref(false);
-const claimToken = ref("");
-const claimLink = ref("");
+const actionLabel = computed(() => hasPublication.value && !asNew.value &&
+  (store.hasUnpublishedChanges.value || replaceBinding.value || storage.value !== existingStorage.value)
+  ? "更新配置" : "生成链接");
 
-onMounted(async () => {
-  try {
-    [info.value, dirty.value] = await Promise.all([store.backendInfo(undefined, true), store.hasUnpublishedChanges()]);
-    if (["user", "environment"].includes(existingStorage.value)) {
-      const readToken = pullUrl.value?.split("/").at(-1);
-      const management = store.record.value.managementToken;
-      const result = await store.backendApi("/api/publish/status", { readToken }, { "X-Studio-Management": management });
-      store.record.value.storage = result.storage;
-      storage.value = result.storage;
-    }
-  } catch (err) { error.value = err.message; }
+onMounted(() => {
+  if (!props.manage) void perform(async () => { info.value = await store.backendInfo(undefined, true); });
+  else if (!publishedClients.value.some(([id]) => id === store.state.project.client)) {
+    store.switchClient(publishedClients.value[0]?.[0]);
+  }
+});
+
+watch(() => store.state.project.client, () => {
+  error.value = "";
+  tokenVisible.value = false;
+  confirmTokenRotation.value = false;
 });
 
 async function perform(action) {
@@ -63,9 +69,15 @@ function publish() {
     const binding = editStorage.value ? { mode: storage.value, ...creds.value }
       : storage.value === "default" ? { mode: "default" } : undefined;
     try {
-      await store.publishConfig(binding, challenge.value);
-      selectStorage();
-      dirty.value = false;
+      if (!hasPublication.value || asNew.value || store.hasUnpublishedChanges.value ||
+          replaceBinding.value || storage.value !== existingStorage.value) {
+        await store.publishConfig(binding, challenge.value, { asNew: asNew.value });
+      }
+      if (!pullUrl.value) await store.manage("rotate");
+      store.closeModal();
+    } catch (err) {
+      if (hasPublication.value && !asNew.value && err.code === "PUBLICATION_NOT_FOUND") stale.value = true;
+      throw err;
     } finally {
       challenge.value = "";
       challengeVersion.value++;
@@ -73,23 +85,9 @@ function publish() {
   });
 }
 
-async function adopt(restore) {
-  await restore();
-  storage.value = existingStorage.value;
-  selectStorage();
-  claimToken.value = claimLink.value = "";
-  tokenVisible.value = confirmTokenRotation.value = dirty.value = false;
-}
-
-function restore(event) {
-  const file = event.target.files?.[0];
-  if (file) void perform(() => adopt(() => store.restorePublication(file)));
-  event.target.value = "";
-}
-
 async function copyManagementToken() {
   await navigator.clipboard.writeText(store.record.value.managementToken);
-  store.toast("管理 token 已复制");
+  store.toast("管理令牌已复制");
 }
 
 async function rotateManagementToken() {
@@ -137,81 +135,73 @@ async function exportKind(mode) {
 </script>
 
 <template>
-  <UiModal open title="发布 / 导出配置" @close="store.closeModal()">
-    <label v-if="pullUrl" class="flex flex-col gap-1.5">
-      <span class="text-sm font-medium text-ink">客户端拉取链接</span>
-      <input :value="pullUrl" readonly class="studio-input bg-canvas font-mono text-xs" />
-    </label>
-    <p v-if="dirty" class="text-sm text-muted">有未发布更改</p>
-    <template v-if="hasPublication">
-      <p v-if="!pullUrl" class="text-xs text-muted">已载入发布。可在需要新拉取链接时换发链接。</p>
+  <UiModal open :title="manage ? '管理发布' : actionLabel" @close="store.closeModal()">
+    <UiSelect v-if="manage && publishedClients.length" :model-value="store.state.project.client"
+      :options="publishedClients" client-picker aria-label="已发布客户端" :disabled="busy || store.syncing.value"
+      @change="id => store.switchClient(id)" />
+    <template v-if="manage && hasPublication">
+      <label v-if="pullUrl" class="flex flex-col gap-1.5">
+        <span class="text-sm font-medium text-ink">客户端拉取链接</span>
+        <input :value="pullUrl" readonly class="studio-input bg-canvas font-mono text-xs" />
+      </label>
       <div class="flex flex-wrap gap-2">
         <UiButton v-if="pullUrl" size="sm" @click="perform(store.copyPullLink)">复制链接</UiButton>
-        <UiButton size="sm" :disabled="busy" @click="perform(() => store.manage('rotate'))">换发拉取链接</UiButton>
-        <UiButton size="sm" :disabled="busy" @click="perform(store.restorePublishedSources)">恢复已发布来源</UiButton>
-        <UiButton size="sm" :disabled="busy" @click="perform(store.exportPublication)">导出管理凭据</UiButton>
-        <UiButton size="sm" variant="danger-tint" :disabled="busy" @click="perform(() => store.manage('revoke'))">撤销发布</UiButton>
+        <UiButton size="sm" :disabled="busy || store.syncing.value" @click="perform(() => store.manage('rotate'))">重新生成链接</UiButton>
+        <UiButton size="sm" :disabled="busy || store.syncing.value"
+          @click="perform(() => store.syncPublication({ restoreSources: true, refresh: true }))">同步订阅和节点</UiButton>
+        <UiButton size="sm" :disabled="busy" @click="store.openModal('export', '更新配置')">更换发布存储</UiButton>
+        <UiButton size="sm" variant="danger-tint" :disabled="busy"
+          @click="perform(async () => { await store.manage('revoke'); store.closeModal(); })">撤销发布</UiButton>
       </div>
       <section class="space-y-2 border-t border-line-subtle pt-3">
-        <label class="flex flex-col gap-1.5">
-          <span class="text-sm font-medium text-ink">管理 token</span>
-          <input :value="store.record.value.managementToken" :type="tokenVisible ? 'text' : 'password'" readonly
-            class="studio-input bg-canvas font-mono text-xs" autocomplete="off" />
-        </label>
+        <div class="flex flex-col gap-1.5">
+          <span class="text-sm font-medium text-ink">管理令牌</span>
+          <div class="relative">
+            <input :value="store.record.value.managementToken" :type="tokenVisible ? 'text' : 'password'" aria-label="管理令牌" readonly
+              class="studio-input w-full bg-canvas pr-10 font-mono text-xs" autocomplete="off" />
+            <button type="button" class="absolute inset-y-1 right-1 grid w-8 place-items-center rounded-sm text-muted hover:bg-hover hover:text-ink"
+              :aria-label="tokenVisible ? '隐藏令牌' : '显示令牌'" :aria-pressed="tokenVisible"
+              @click="tokenVisible = !tokenVisible">
+              <UiIcon :name="tokenVisible ? 'eyeOff' : 'eye'" :size="16" />
+            </button>
+          </div>
+        </div>
         <div class="flex flex-wrap gap-2">
-          <UiButton size="sm" :aria-pressed="tokenVisible" @click="tokenVisible = !tokenVisible">
-            {{ tokenVisible ? "隐藏 token" : "显示 token" }}
-          </UiButton>
-          <UiButton size="sm" @click="perform(copyManagementToken)">复制 token</UiButton>
-          <UiButton size="sm" :disabled="busy" @click="confirmTokenRotation = !confirmTokenRotation">换发管理 token</UiButton>
+          <UiButton size="sm" @click="perform(copyManagementToken)">复制令牌</UiButton>
+          <UiButton size="sm" :disabled="busy" @click="confirmTokenRotation = !confirmTokenRotation">换发管理令牌</UiButton>
         </div>
         <div v-if="confirmTokenRotation" class="flex flex-wrap items-center gap-2">
-          <p class="text-xs text-muted">旧管理 token 和已导出的管理凭据将失效。</p>
+          <p class="text-xs text-muted">旧管理令牌将失效</p>
           <UiButton size="sm" variant="danger-tint" :disabled="busy" @click="perform(rotateManagementToken)">确认换发</UiButton>
         </div>
       </section>
     </template>
-    <details class="group rounded-lg border border-line px-3 py-2.5">
-      <summary class="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
-        管理另一端已发布的配置
-        <UiIcon name="chevron" :size="13" aria-hidden="true" class="shrink-0 text-muted transition-transform group-open:rotate-180" />
-      </summary>
-      <div class="mt-3 space-y-2">
-        <p class="text-xs text-muted">导入会载入该客户端的发布配置和订阅来源。</p>
-        <label class="flex flex-col gap-1">
-          <span class="text-xs font-medium text-ink">管理 token</span>
-          <input v-model.trim="claimToken" type="password" class="studio-input font-mono text-xs" autocomplete="off" />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-xs font-medium text-ink">客户端拉取链接（可选）</span>
-          <input v-model.trim="claimLink" type="url" class="studio-input font-mono text-xs" autocomplete="off" />
-        </label>
-        <div class="flex flex-wrap gap-2">
-          <UiButton size="sm" :disabled="busy || !info || !claimToken"
-            @click="perform(() => adopt(() => store.claimPublication(claimToken, claimLink)))">导入发布</UiButton>
-          <input ref="restoreInput" type="file" accept=".json,application/json" class="hidden" @change="restore" />
-          <UiButton size="sm" :disabled="busy || !info" @click="restoreInput.click()">导入凭据文件</UiButton>
-        </div>
-      </div>
-    </details>
-    <UiSelect v-model="storage" :options="STORAGE_OPTIONS" aria-label="发布存储" :disabled="busy" @change="selectStorage" />
-    <UiButton v-if="hasPublication && !editStorage && ['s3', 'postgres'].includes(storage) && info?.storage.includes(storage)" size="sm"
-      :disabled="busy" @click="replaceBinding = true">更换存储或凭据</UiButton>
-    <template v-if="editStorage">
-      <p class="text-xs text-muted">工坊加密保存访问凭据。公共工坊编译时会读取配置和节点。</p>
-      <StorageFields v-model="creds" :mode="storage" :disabled="busy" />
+    <template v-else-if="!manage">
+      <UiButton v-if="stale && !asNew" size="sm" :disabled="busy" @click="asNew = true; storage = store.storedBackend.value?.storage || 'default'; selectStorage()">
+        另生成新链接
+      </UiButton>
+      <UiSelect v-model="storage" :options="STORAGE_OPTIONS" aria-label="发布存储" :disabled="busy" @change="selectStorage" />
+      <UiButton v-if="hasPublication && !editStorage && ['s3', 'postgres'].includes(storage) && info?.storage.includes(storage)" size="sm"
+        :disabled="busy" @click="replaceBinding = true">更换存储或凭据</UiButton>
+      <template v-if="editStorage">
+        <p class="text-xs text-muted">发布后端加密保存访问凭据。公共后端在编译时会读取配置和节点。</p>
+        <StorageFields v-model="creds" :mode="storage" :disabled="busy" />
+      </template>
+      <p v-if="storageUnavailable" class="text-xs text-danger" role="status">此后端未开放自带存储，请选择默认存储或切换后端。</p>
+      <TurnstileModal v-if="needsChallenge && TurnstileModal" :key="challengeVersion" inline
+        :site-key="info.turnstileSiteKey" :complete="value => challenge = value" />
+      <p v-else-if="needsChallenge" class="text-sm text-danger" role="alert">{{ turnstileUnavailable }}</p>
     </template>
-    <p v-if="storageUnavailable" class="text-xs text-danger" role="status">此工坊未开放自带存储，请选择默认或切换后端。</p>
-    <TurnstileModal v-if="info?.turnstileSiteKey && !hasPublication" :key="challengeVersion" inline
-      :site-key="info.turnstileSiteKey" :complete="value => challenge = value" />
     <p v-if="error" class="text-sm text-danger" role="alert">{{ error }}</p>
     <template #footer>
-      <UiButton @click="exportKind('template')">下载基础模板</UiButton>
-      <UiButton @click="exportKind('full')">下载完整配置</UiButton>
-      <UiButton @click="store.openModal('encrypted-export', '加密导出工作台')">加密备份项目</UiButton>
-      <UiButton variant="primary" :disabled="busy || !info || storageUnavailable || Boolean(info.turnstileSiteKey && !hasPublication && !challenge)" @click="publish">
-        {{ hasPublication ? "更新发布" : "发布" }}
-      </UiButton>
+      <UiButton v-if="manage" @click="store.closeModal()">关闭</UiButton>
+      <template v-else>
+        <UiButton @click="exportKind('template')">下载基础模板</UiButton>
+        <UiButton @click="exportKind('full')">下载完整配置</UiButton>
+        <UiButton variant="primary" :disabled="busy || !info || storageUnavailable || (needsChallenge && !challenge)" @click="publish">
+          {{ actionLabel }}
+        </UiButton>
+      </template>
     </template>
   </UiModal>
 </template>

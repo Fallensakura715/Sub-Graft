@@ -10,7 +10,7 @@ export const CLIENTS = {
     ruleSetNames: true,
     remoteSubscriptions: true,
   },
-  shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true },
+  shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true, remoteSubscriptions: true },
 };
 
 export const REPOS = [
@@ -274,10 +274,18 @@ export function ruleTypesFor(client) {
   return supported.map((type) => [type, ruleTypeLabel(type, client)]);
 }
 
-export function templatesFor() {
+export const BUILTIN_TEMPLATE_NAMES = Object.freeze({
+  routing: "完整分流+去广告",
+  simple: "默认分流",
+});
+
+export function templatesFor(client) {
+  const routingDescription = client === "mihomo" || client === "singbox"
+    ? "按本地网络、域名和地理规则选择出口，并拦截广告。"
+    : "按本地网络、域名和地理规则选择出口。";
   return [
-    { id: "routing", name: "分流", description: "按本地网络、域名和地理规则选择出口。", icon: "route", tags: ["策略组", "分流规则"] },
-    { id: "simple", name: "简洁默认", description: "保留基础连接和一个代理入口。", icon: "globe", tags: ["基础配置"] },
+    { id: "routing", name: BUILTIN_TEMPLATE_NAMES.routing, description: routingDescription, icon: "route", tags: ["策略组", "分流规则"] },
+    { id: "simple", name: BUILTIN_TEMPLATE_NAMES.simple, description: "保留基础连接和一个代理入口。", icon: "globe", tags: ["基础配置"] },
   ];
 }
 

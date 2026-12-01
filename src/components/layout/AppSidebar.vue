@@ -145,7 +145,7 @@ onBeforeUnmount(() => {
           type="button"
           :aria-current="store.state.page === id ? 'page' : undefined"
           :class="[
-            'relative flex min-h-8 shrink-0 items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-150 ease-studio max-md:px-2.5 max-md:text-xs md:min-h-9 md:w-full md:justify-start',
+            'relative flex min-h-8 shrink-0 items-center justify-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-150 ease-studio max-md:px-2.5 max-md:text-center max-md:text-xs md:min-h-9 md:w-full md:justify-start',
             store.state.page === id
               ? 'font-semibold text-accent'
               : 'font-medium text-muted hover:bg-hover/70 hover:text-ink-strong',

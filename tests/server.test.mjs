@@ -44,7 +44,7 @@ test('default-template API serves routing and simple presets for every supported
       const data=await response.json();
       assert.equal(response.status,200);
       assert.equal(data.config.templateId,mode);
-      assert.equal(data.config.templateName, mode === "routing" ? "分流" : "简洁默认");
+      assert.equal(data.config.templateName, mode === "routing" ? "完整分流+去广告" : "默认分流");
     }
   }finally{await close(app);}
 });

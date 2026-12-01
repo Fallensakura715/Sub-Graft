@@ -18,9 +18,6 @@ export function createNavigationController({ state, getHandlers }) {
     if (state.modal.kind === "rule-picker") {
       getHandlers().clearRulePicker();
     }
-    if (state.modal.kind === "encrypted-import") {
-      state.pendingImport = null;
-    }
     state.modal.open = false;
     state.modal.kind = "";
     state.modal.title = "";

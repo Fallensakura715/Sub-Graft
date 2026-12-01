@@ -1,5 +1,5 @@
 export {
-  STUDIO_KEY,
+  SUBGRAFT_KEY,
   createStudioStore,
   loadProject,
   provideStudio,

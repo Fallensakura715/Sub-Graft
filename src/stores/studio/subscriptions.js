@@ -12,7 +12,7 @@ function stripNodeMeta(node) {
   return rest;
 }
 
-function tagNodesWithSub(nodes, subId) {
+export function tagNodesWithSub(nodes, subId) {
   return (nodes || []).map((n) => {
     if (!n || typeof n !== "object") return n;
     const existing = Array.isArray(n._subIds)
@@ -26,20 +26,30 @@ function tagNodesWithSub(nodes, subId) {
   });
 }
 
-function mergeSubscriptionNodes(subs, clientKey, existing = []) {
+function sourceIds(node) {
+  return node?._subIds?.length ? node._subIds : node?._subId ? [node._subId] : [];
+}
+
+export function subscriptionNodes(source, client) {
+  return source?.liveNodesByClient?.[client] ?? source?.nodesByClient?.[client];
+}
+
+export function mergeSubscriptionNodes(subs, clientKey, existing = [], { keepUncached = false } = {}) {
   const byContent = new Map();
-  const manual = existing.filter((node) => !node._subId && !node._subIds?.length || node._subIds?.includes(SUBSCRIPTION_MANUAL_ID));
+  const cachedIds = keepUncached && new Set(subs
+    .filter((sub) => Array.isArray(subscriptionNodes(sub, clientKey)))
+    .map(({ id }) => id));
+  const manual = existing.filter((node) => {
+    const ids = sourceIds(node);
+    return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || (cachedIds && ids.every((id) => !cachedIds.has(id)));
+  });
   for (const sub of [{ id: SUBSCRIPTION_MANUAL_ID, nodesByClient: { [clientKey]: manual } }, ...subs]) {
-    const list = sub.nodesByClient?.[clientKey] || [];
+    const list = subscriptionNodes(sub, clientKey) || [];
     for (const raw of list) {
       const clean = stripNodeMeta(raw);
       const fp = JSON.stringify(clean);
-      const ids =
-        Array.isArray(raw?._subIds) && raw._subIds.length
-          ? raw._subIds
-          : sub.id
-            ? [sub.id]
-            : [SUBSCRIPTION_MANUAL_ID];
+      const membership = sourceIds(raw);
+      const ids = membership.length ? membership : [sub.id];
       const prev = byContent.get(fp);
       if (prev) {
         prev._subIds = [...new Set([...(prev._subIds || []), ...ids])];
@@ -49,6 +59,17 @@ function mergeSubscriptionNodes(subs, clientKey, existing = []) {
     }
   }
   return [...byContent.values()];
+}
+
+export function hydratePublishedSources(sources, client) {
+  return sources.map(({ nodes, ...source }) => {
+    if (!Array.isArray(nodes)) return source;
+    return {
+      ...source,
+      nodesByClient: { [client]: tagNodesWithSub(nodes.map(stripNodeMeta), source.id) },
+      nodeCounts: { [client]: nodes.length },
+    };
+  });
 }
 
 export function createSubscriptionController({
@@ -76,50 +97,64 @@ export function createSubscriptionController({
   }
 
   async function refreshSources(index) {
-    const list =
-      index === undefined
-        ? state.project.subscriptions.map((s, i) => [s, i])
-        : [[state.project.subscriptions[index], index]];
+    const list = index === undefined ? [...state.project.subscriptions] : [state.project.subscriptions[index]].filter(Boolean);
     if (!list.length) throw Error("请先添加订阅链接。");
     const key = state.project.client;
-    const failureSlots = new Array(list.length).fill(null);
+    const project = state.project;
+    const base = project.backend;
+    const notices = [];
+    const touchedClients = new Set();
     if (index === undefined) state.refreshingAll = true;
-    else state.refreshingSourceIds.add(list[0][0].id);
+    else state.refreshingSourceIds.add(list[0].id);
     try {
-      const sources = list.map(([{ id, name, url, remote }]) => ({ id, name, url, remote })).filter((source) => source.url);
-      const challenge = sources.length ? await getChallenge() : undefined;
-      const response = sources.length ? await backendApi("/api/source", { client: key, sources, challenge }) : { entries: [] };
-      for (const [[source], slot] of list.map((entry, i) => [entry, i])) {
-        const result = response.entries.find(({ id }) => id === source.id);
-        if (!source.url || !result || result.error) {
-          failureSlots[slot] = source.name + "：" + (result?.error || "请先填写订阅链接");
+      const sources = list.map(({ id, name, url }) => ({ id, name, url })).filter((source) => source.url);
+      const challenge = sources.length ? await getChallenge(base) : undefined;
+      const response = sources.length
+        ? await backendApi("/api/source", { client: key, allClients: true, sources, challenge }, undefined, base)
+        : { entries: [] };
+      if (state.project !== project || project.backend !== base) return;
+      const byId = new Map(response.entries.map((entry) => [entry.id, entry]));
+      for (const request of list) {
+        const source = project.subscriptions.find(({ id, url }) => id === request.id && url === request.url);
+        if (!source) continue;
+        const result = byId.get(source.id);
+        if (!result || (!result.conversions && result.error)) {
+          notices.push(source.name + "：" + (result?.error || "请先填写订阅链接"));
           continue;
         }
-        source.nodesByClient ??= {};
-        source.nodesByClient[key] = tagNodesWithSub(result.nodes, source.id);
-        source.nodeCounts ??= {};
-        source.nodeCounts[key] = result.nodes.length || undefined;
-        source.updatedAt = new Date().toISOString();
+        if (result.updatedAt && Date.parse(source.updatedAt) > Date.parse(result.updatedAt)) continue;
+        const warnings = [];
+        for (const [client, converted] of Object.entries(result.conversions ?? { [key]: result })) {
+          if (!Object.hasOwn(CLIENTS, client)) continue;
+          if (Array.isArray(converted.nodes) && !converted.error) {
+            (source.liveNodesByClient ??= {})[client] = tagNodesWithSub(converted.nodes, source.id);
+            (source.nodeCounts ??= {})[client] = converted.nodes.length;
+            touchedClients.add(client);
+          }
+          if (client === key) {
+            warnings.push(...(converted.warnings || []));
+            if (converted.error) warnings.push(converted.error);
+          }
+        }
+        source.updatedAt = result.updatedAt || new Date().toISOString();
         source.info = result.info;
-        source.warnings = result.warnings;
+        source.warnings = warnings;
+        for (const warning of warnings) notices.push(source.name + "：" + warning);
       }
-      const failures = failureSlots.filter(Boolean);
-      const merged = mergeSubscriptionNodes(state.project.subscriptions, key, state.project.clients[key].nodes);
-      state.project.clients[key].nodes = merged;
-      state.project.clients[key].nodeWarnings = failures;
+      for (const client of touchedClients) {
+        const config = project.clients[client];
+        config.nodes = mergeSubscriptionNodes(project.subscriptions, client, config.nodes, { keepUncached: true });
+      }
+      project.clients[key].nodeWarnings = notices;
       save({ immediatePersist: true });
-      toast(
-        failures.length
-          ? failures.join("；")
-          : `已更新 ${list.length} 个订阅，共 ${merged.length} 个节点。`,
-      );
+      toast(notices.join("；") || `已更新 ${list.length} 个订阅，共 ${project.clients[key].nodes.length} 个节点。`);
     } finally {
       if (index === undefined) state.refreshingAll = false;
-      else state.refreshingSourceIds.delete(list[0][0].id);
+      else state.refreshingSourceIds.delete(list[0].id);
     }
   }
 
-  function saveSource(index, { name, url: rawUrl, remote }) {
+  function saveSource(index, { name, url: rawUrl }) {
     const trimmedUrl = String(rawUrl || "").trim();
     let parsed;
     try {
@@ -137,22 +172,18 @@ export function createSubscriptionController({
     }
     if (label.length > 80) throw Error("订阅名称最多 80 个字符");
     if (used.has(label.toLowerCase())) throw Error("订阅名称不能重复");
-    const entry = { id: uid(), name: label, url: trimmedUrl, remote: Boolean(remote) };
+    const entry = { id: uid(), name: label, url: trimmedUrl };
     if (index >= 0) {
       const prev = state.project.subscriptions[index];
       state.project.subscriptions[index] = {
         ...prev,
         ...entry,
         id: prev.id,
-        ...(prev.url === trimmedUrl
+          ...(prev.url === trimmedUrl
           ? {}
-          : { nodesByClient: {}, nodeCounts: {}, info: null, updatedAt: null }),
+          : { nodesByClient: {}, liveNodesByClient: {}, nodeCounts: {}, info: null, updatedAt: null }),
       };
-      cfg.value.nodes = mergeSubscriptionNodes(
-        state.project.subscriptions,
-        state.project.client,
-        cfg.value.nodes,
-      );
+      rebuildClientNodes();
     } else {
       state.project.subscriptions.push(entry);
     }
@@ -164,12 +195,14 @@ export function createSubscriptionController({
   function deleteSource(index) {
     state.editedSources.add(state.project.client);
     state.project.subscriptions.splice(index, 1);
-    cfg.value.nodes = mergeSubscriptionNodes(
-      state.project.subscriptions,
-      state.project.client,
-      cfg.value.nodes,
-    );
+    rebuildClientNodes();
     save({ immediatePersist: true });
+  }
+
+  function rebuildClientNodes() {
+    for (const [client, config] of Object.entries(state.project.clients)) {
+      config.nodes = mergeSubscriptionNodes(state.project.subscriptions, client, config.nodes);
+    }
   }
 
   async function saveNodesFromEditor(text, index, { closeModal: shouldClose = true } = {}) {
@@ -182,11 +215,13 @@ export function createSubscriptionController({
       cfg.value.nodeWarnings = d.warnings;
     } else {
       const s = state.project.subscriptions[index];
+      if (s.liveNodesByClient) delete s.liveNodesByClient[state.project.client];
       (s.nodesByClient ??= {})[state.project.client] = tagNodesWithSub(
         d.nodes,
         s.id,
       );
       (s.nodeCounts ??= {})[state.project.client] = d.nodes.length;
+      s.warnings = d.warnings;
       cfg.value.nodes = mergeSubscriptionNodes(
         state.project.subscriptions,
         state.project.client,
@@ -196,16 +231,14 @@ export function createSubscriptionController({
     state.editedSources.add(state.project.client);
     if (shouldClose) closeModal();
     save({ immediatePersist: true });
-    toast(`已保存 ${d.nodes.length} 个节点。`);
+    toast(`已保存 ${d.nodes.length} 个节点。` + (d.warnings || []).join(" "));
   }
 
   async function exportNodes(index) {
     const nodes =
       index === undefined || index === null
         ? cfg.value.nodes
-        : state.project.subscriptions[index]?.nodesByClient?.[
-            state.project.client
-          ] || [];
+        : subscriptionNodes(state.project.subscriptions[index], state.project.client) || [];
     if (!nodes.length) throw Error("尚无节点，请先更新订阅或导入节点文件。");
     download(
       "nodes-" + state.project.client + "." + CLIENTS[state.project.client].ext,
@@ -217,7 +250,7 @@ export function createSubscriptionController({
     for (const clientKey of Object.keys(state.project.clients)) {
       if (
         state.project.subscriptions.some(
-          (sub) => sub.nodesByClient?.[clientKey]?.length,
+          (sub) => subscriptionNodes(sub, clientKey)?.length,
         )
       ) {
         state.project.clients[clientKey].nodes = mergeSubscriptionNodes(

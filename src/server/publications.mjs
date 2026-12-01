@@ -1,9 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { CLIENTS } from '../shared/model.js';
-import { openDatabase } from './storage/database.mjs';
 import { createObjectStorage, normalizeBinding, openVault, storageMode } from './storage/objects.mjs';
-import { compilePublished, isRemoteSource, normalizeSources, refreshSource } from './subscriptions.mjs';
+import { compilePublished, mapSources, normalizeSources, parseUpstream } from './subscriptions.mjs';
+import { createSourceSnapshots } from './storage/source-snapshots.mjs';
 
 const day = 86400000;
 const token = () => randomBytes(24).toString('base64url');
@@ -21,81 +21,76 @@ function integer(env, key, defaultValue, min = 1) {
   return value;
 }
 
-export function publicationOptions(env = process.env) {
-  const publicMode = env.STUDIO_PUBLIC === '1' || env.VERCEL === '1';
-  const databaseUrl = env.STUDIO_DATABASE_URL?.trim();
-  const driver = env.STUDIO_DB_DRIVER || (databaseUrl ? 'postgres' : 'sqlite');
-  if (!['sqlite', 'postgres'].includes(driver) || (env.VERCEL === '1' && driver !== 'postgres')) throw Error('Vercel 需要配置 PostgreSQL 主库');
+export function publicationOptions(env = process.env, { openDatabase, createProtection } = {}) {
+  const publicMode = Boolean(openDatabase) || env.SUBGRAFT_PUBLIC === '1' || env.VERCEL === '1';
+  const databaseUrl = env.SUBGRAFT_DATABASE_URL?.trim();
+  const driver = openDatabase ? 'd1' : env.SUBGRAFT_DB_DRIVER || (databaseUrl ? 'postgres' : 'sqlite');
+  if (env.VERCEL === '1' && driver !== 'postgres') throw Error('Vercel 需要配置 PostgreSQL 主库');
+  if (!openDatabase && !['sqlite', 'postgres'].includes(driver)) throw Error('SUBGRAFT_DB_DRIVER 须为 sqlite 或 postgres');
   let publicUrl = '';
-  if (env.STUDIO_PUBLIC_URL) {
-    const url = new URL(env.STUDIO_PUBLIC_URL);
-    if (url.origin !== env.STUDIO_PUBLIC_URL.replace(/\/$/, '') ||
+  if (env.SUBGRAFT_PUBLIC_URL) {
+    const url = new URL(env.SUBGRAFT_PUBLIC_URL);
+    if (url.origin !== env.SUBGRAFT_PUBLIC_URL.replace(/\/$/, '') ||
       (url.protocol !== 'https:' && (publicMode || url.protocol !== 'http:'))) throw Error('公开站点地址无效');
     publicUrl = url.origin;
   }
-  if (env.VERCEL === '1' && !env.STUDIO_PULL_PROXY_SECRET) throw Error('Vercel 公共订阅需要配置无路径访问令牌的代理入口');
-  if (publicMode && (!publicUrl || !env.STUDIO_STORAGE_KEY || !env.TURNSTILE_SECRET_KEY || !env.TURNSTILE_SITE_KEY)) {
-    throw Error('公共模式需要配置公开站点地址、存储密钥和 Turnstile');
+  if (publicMode && (!publicUrl || !env.SUBGRAFT_STORAGE_KEY)) {
+    throw Error('公共模式需要配置公开站点地址和存储密钥');
   }
   const options = {
-    publicMode, driver, publicUrl,
-    sqlitePath: path.resolve(env.STUDIO_SQLITE_PATH || '.runtime/studio.sqlite'),
-    databaseUrl, key: env.STUDIO_STORAGE_KEY,
-    allowedOrigins: (env.STUDIO_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean),
-    policy: { publicMode, allowHosts: (env.STUDIO_TRUSTED_UPSTREAM_HOSTS || '').split(',').map((value) => value.trim()).filter(Boolean) },
-    allowUserStorage: env.STUDIO_ALLOW_USER_STORAGE !== '0',
-    postgresStorageHosts: (env.STUDIO_POSTGRES_STORAGE_HOSTS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean),
-    refreshMs: integer(env, 'STUDIO_REFRESH_SECONDS', publicMode ? 60 : 0, 0) * 1000,
-    unusedMs: integer(env, 'STUDIO_UNUSED_DAYS', 30) * day,
-    unbuiltMs: integer(env, 'STUDIO_NEVER_PULLED_DAYS', 7) * day,
-    maxSources: integer(env, 'STUDIO_MAX_SOURCES', 8),
-    maxConfigBytes: integer(env, 'STUDIO_MAX_CONFIG_BYTES', 512 * 1024),
-    maxArtifactBytes: integer(env, 'STUDIO_MAX_ARTIFACT_BYTES', 1024 * 1024),
-    maxDbBytes: integer(env, 'STUDIO_MAX_DB_BYTES', 128 * 1024 * 1024),
-    maxPublications: integer(env, 'STUDIO_MAX_PUBLICATIONS', publicMode ? 500 : 1000),
-    maxPerOwner: integer(env, 'STUDIO_MAX_PER_BROWSER', publicMode ? 5 : 100),
-    createPerIp: integer(env, 'STUDIO_CREATE_PER_IP_HOUR', 10),
-    globalPerMinute: integer(env, 'STUDIO_REQUESTS_GLOBAL_PER_MINUTE', 300),
-    apiPerIp: integer(env, 'STUDIO_REQUESTS_PER_IP_MINUTE', 50),
-    managementPerIp: integer(env, 'STUDIO_MANAGEMENT_PER_IP_MINUTE', 20),
-    managementPerPublication: integer(env, 'STUDIO_MANAGEMENT_PER_PUBLICATION_MINUTE', 10),
-    managementRotations: integer(env, 'STUDIO_MANAGEMENT_ROTATIONS_PER_HOUR', 4),
-    readsPerLink: integer(env, 'STUDIO_REQUESTS_PER_LINK_MINUTE', 30),
-    refreshPerDay: integer(env, 'STUDIO_UPSTREAM_REQUESTS_PER_DAY', 1500),
-    upstreamBytes: integer(env, 'STUDIO_MAX_UPSTREAM_BYTES', 1024 * 1024),
-    upstreamTimeout: integer(env, 'STUDIO_UPSTREAM_TIMEOUT_MS', 8000),
-    concurrency: integer(env, 'STUDIO_UPSTREAM_CONCURRENCY', 3),
-    turnstileSecret: env.TURNSTILE_SECRET_KEY,
-    turnstileSiteKey: env.TURNSTILE_SITE_KEY,
+    publicMode, driver, publicUrl, openDatabase,
+    sqlitePath: path.resolve(env.SUBGRAFT_SQLITE_PATH || '.runtime/studio.sqlite'),
+    databaseUrl, key: env.SUBGRAFT_STORAGE_KEY,
+    allowedOrigins: (env.SUBGRAFT_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean),
+    policy: { publicMode, allowHosts: (env.SUBGRAFT_TRUSTED_UPSTREAM_HOSTS || '').split(',').map((value) => value.trim()).filter(Boolean) },
+    allowUserStorage: env.SUBGRAFT_ALLOW_USER_STORAGE !== '0',
+    postgresStorageHosts: (env.SUBGRAFT_POSTGRES_STORAGE_HOSTS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean),
+    refreshMs: integer(env, 'SUBGRAFT_REFRESH_SECONDS', publicMode ? 60 : 0, 0) * 1000,
+    unusedMs: integer(env, 'SUBGRAFT_UNUSED_DAYS', 30) * day,
+    unbuiltMs: integer(env, 'SUBGRAFT_NEVER_PULLED_DAYS', 7) * day,
+    maxSources: integer(env, 'SUBGRAFT_MAX_SOURCES', 8),
+    maxConfigBytes: integer(env, 'SUBGRAFT_MAX_CONFIG_BYTES', 512 * 1024),
+    maxArtifactBytes: integer(env, 'SUBGRAFT_MAX_ARTIFACT_BYTES', 1024 * 1024),
+    maxDbBytes: integer(env, 'SUBGRAFT_MAX_DB_BYTES', 128 * 1024 * 1024),
+    maxPublications: integer(env, 'SUBGRAFT_MAX_PUBLICATIONS', publicMode ? 500 : 1000),
+    maxPerOwner: integer(env, 'SUBGRAFT_MAX_PER_BROWSER', publicMode ? Object.keys(CLIENTS).length : 100),
+    upstreamBytes: integer(env, 'SUBGRAFT_MAX_UPSTREAM_BYTES', 1024 * 1024),
+    upstreamTimeout: integer(env, 'SUBGRAFT_UPSTREAM_TIMEOUT_MS', 8000),
+    concurrency: integer(env, 'SUBGRAFT_UPSTREAM_CONCURRENCY', 3),
     cronSecret: env.CRON_SECRET,
-    proxySecret: env.STUDIO_PULL_PROXY_SECRET,
   };
-  const defaultMode = env.STUDIO_DEFAULT_STORAGE || 'database';
-  if (!['database', 's3'].includes(defaultMode)) throw Error('STUDIO_DEFAULT_STORAGE 须为 database 或 s3');
-  if (env.STUDIO_S3_ENDPOINT || defaultMode === 's3') {
+  const defaultMode = env.SUBGRAFT_DEFAULT_STORAGE || 'database';
+  if (!['database', 's3'].includes(defaultMode)) throw Error('SUBGRAFT_DEFAULT_STORAGE 须为 database 或 s3');
+  if (env.SUBGRAFT_S3_ENDPOINT || defaultMode === 's3') {
     options.environmentStorage = normalizeBinding({
-      mode: 's3', endpoint: env.STUDIO_S3_ENDPOINT, bucket: env.STUDIO_S3_BUCKET,
-      region: env.STUDIO_S3_REGION, accessKeyId: env.STUDIO_S3_ACCESS_KEY, secretAccessKey: env.STUDIO_S3_SECRET_KEY,
+      mode: 's3', endpoint: env.SUBGRAFT_S3_ENDPOINT, bucket: env.SUBGRAFT_S3_BUCKET,
+      region: env.SUBGRAFT_S3_REGION, accessKeyId: env.SUBGRAFT_S3_ACCESS_KEY, secretAccessKey: env.SUBGRAFT_S3_SECRET_KEY,
     }, { ...options, allowUserStorage: true });
   }
   options.defaultStorage = { type: 'default' };
   if (defaultMode === 's3') {
     options.defaultStorage = { ...options.environmentStorage, defaultStorage: true };
-  } else if (env.STUDIO_DEFAULT_DATABASE_URL?.trim()) {
-    const defaultDatabaseUrl = env.STUDIO_DEFAULT_DATABASE_URL.trim();
+  } else if (env.SUBGRAFT_DEFAULT_DATABASE_URL?.trim()) {
+    const defaultDatabaseUrl = env.SUBGRAFT_DEFAULT_DATABASE_URL.trim();
     let url;
     try { url = new URL(defaultDatabaseUrl); } catch {}
     if (!url || !['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname ||
         !/^\/[^/]+$/.test(url.pathname) || url.hash) {
-      throw Error('STUDIO_DEFAULT_DATABASE_URL 须为包含数据库名的 PostgreSQL 连接地址');
+      throw Error('SUBGRAFT_DEFAULT_DATABASE_URL 须为包含数据库名的 PostgreSQL 连接地址');
     }
     options.defaultStorage = { type: 'postgres', databaseUrl: defaultDatabaseUrl, defaultStorage: true };
+  }
+  if (env.SUBGRAFT_PROTECTION === '1' || env.SUBGRAFT_RATE_LIMIT === '1' || env.SUBGRAFT_TURNSTILE === '1' ||
+      env.SUBGRAFT_TURNSTILE !== '0' && (env.TURNSTILE_SITE_KEY || env.TURNSTILE_SECRET_KEY)) {
+    if (typeof createProtection !== 'function') throw Error('已启用部署防护，但缺少私有防护模块');
+    options.protection = createProtection(options, env);
   }
   return options;
 }
 
 function expired(row, options, now) {
-  return row.last_used ? Number(row.last_used) <= now - options.unusedMs : Number(row.created) <= now - options.unbuiltMs;
+  const lastUsed = Number(row.last_used);
+  return lastUsed > 0 ? lastUsed <= now - options.unusedMs : Number(row.created) <= now - options.unbuiltMs;
 }
 
 export function secretsEqual(a, b) {
@@ -103,81 +98,49 @@ export function secretsEqual(a, b) {
 }
 
 export function createPublications(options, compileRequest) {
+  const { protection } = options;
   const objects = options.objects || createObjectStorage(options);
   let resources;
   const open = () => (resources ??= (async () => {
     const vault = await openVault(options);
-    return { vault, db: await openDatabase(options) };
+    const db = await options.openDatabase(options);
+    try {
+      await protection?.initialize?.(db);
+    } catch (error) {
+      await db.close();
+      throw error;
+    }
+    return { vault, db };
   })().catch((error) => { resources = undefined; throw error; }));
   const active = new Map();
+  const storedBytes = (value) => options.objectBytes?.(value) ?? Buffer.byteLength(value);
 
-  async function budget(tx, key, interval, limit, cost, now) {
-    if (!cost) return true;
-    const end = Math.floor(now / interval) * interval + interval;
-    const id = key + ':' + end;
-    const [row] = await tx.all('SELECT count FROM studio_quota WHERE id = ?', id);
-    if (Number(row?.count || 0) + cost > limit) return false;
-    await tx.all('INSERT INTO studio_quota (id, expires, count) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET count = studio_quota.count + EXCLUDED.count',
-      id, end, cost);
-    return true;
+  const chargeApi = (ip, create) => protection?.chargeApi?.(open, ip, create);
+  const verifyChallenge = (data, browser) => protection?.verifyChallenge?.(data, browser);
+
+  async function verifyBrowser(data, ip, browser) {
+    await chargeApi(ip);
+    return { ok: true, verification: await verifyChallenge(data, browser) };
   }
 
-  async function rate(tx, key, interval, limit, now) {
-    if (!await budget(tx, key, interval, limit, 1, now)) throw serviceError(429, '请求过于频繁，请稍后重试');
-  }
-
-  async function verifyChallenge(proof) {
-    if (!options.publicMode) return;
-    if (typeof proof !== 'string' || !proof || proof.length > 2048) throw serviceError(403, '请完成人机验证');
-    try {
-      const verify = options.verifyChallenge || (async () => {
-        const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-          method: 'POST', body: new URLSearchParams({ secret: options.turnstileSecret, response: proof }),
-          signal: AbortSignal.timeout(5000),
-        });
-        const result = await res.json();
-        return result.success && options.allowedOrigins.concat(options.publicUrl).some((origin) => {
-          return origin && new URL(origin).hostname === result.hostname;
-        });
-      });
-      if (await verify(proof)) return;
-    } catch {}
-    throw serviceError(403, '人机验证失败，请重试');
-  }
-
-  async function chargeApi(ip, create = false) {
-    if (!options.publicMode) return;
-    const { db } = await open();
-    const now = Date.now();
-    await chargeGlobal(db, now);
-    await db.transaction(async (tx) => {
-      await rate(tx, 'ip:' + digest(ip), 60000, options.apiPerIp, now);
-      if (create) await rate(tx, 'new:' + digest(ip), 3600000, options.createPerIp, now);
-    });
-  }
-
-  async function chargeGlobal(db, now) {
-    if (!options.publicMode) return;
-    await db.transaction(async (tx) => {
-      const minuteEnd = Math.floor(now / 60000) * 60000 + 60000;
-      const [current] = await tx.all('SELECT id FROM studio_quota WHERE id = ?', 'all:' + minuteEnd);
-      if (!current) await tx.all('DELETE FROM studio_quota WHERE expires <= ?', now);
-      await rate(tx, 'all', 60000, options.globalPerMinute, now);
-    });
-  }
-
-  function validate(data) {
+  function validate(data, sourceOptions) {
     if (!Object.hasOwn(CLIENTS, data.client) || !data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少有效的客户端配置');
     if ((data.config.nodes?.length || 0) > 4000 || !Array.isArray(data.config.groups) || !Array.isArray(data.config.rules)) throw Error('客户端配置结构无效或节点过多');
-    const input = { client: data.client, sources: normalizeSources(data.sources || [], options), config: data.config };
+    const input = { client: data.client, sources: normalizeSources(data.sources || [], options, sourceOptions), config: data.config };
     if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
     return input;
   }
 
   async function assertCapacity(tx, { change = 0, added = false, owner = '' }) {
     const [usage] = await tx.all('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM studio_publication');
-    if (added && Number(usage.count) >= options.maxPublications || change > 0 && Number(usage.bytes) + change > options.maxDbBytes) {
+    if (added && Number(usage.count) >= options.maxPublications) {
       throw serviceError(503, '发布存储容量已达上限');
+    }
+    if (change > 0) {
+      const [snapshots] = await tx.all('SELECT COALESCE(SUM(bytes), 0) AS bytes FROM subgraft_source_snapshot');
+      if (Number(usage.bytes) + Number(snapshots.bytes) + change > options.maxDbBytes) {
+        throw serviceError(503, '发布存储容量已达上限');
+      }
     }
     if (added) {
       const [current] = await tx.all('SELECT COUNT(*) AS count FROM studio_publication WHERE owner = ?', owner);
@@ -185,9 +148,34 @@ export function createPublications(options, compileRequest) {
     }
   }
 
+  const snapshots = createSourceSnapshots(options, protection?.chargeUpstream, assertCapacity);
+
+  function snapshotReader(db, vault, mode) {
+    const pendingByUrl = new Map();
+    return (source) => {
+      if (!pendingByUrl.has(source.url)) {
+        pendingByUrl.set(source.url, snapshots.get(source, { db, vault, ...mode }));
+      }
+      return pendingByUrl.get(source.url);
+    };
+  }
+
+  async function snapshotNodes(snapshot, client) {
+    try {
+      return await parseUpstream(snapshot.text, client, options.loadUtilities);
+    } catch (error) {
+      return { nodes: [], warnings: [], error: error.message };
+    }
+  }
+
+  function publicationBinding(row, vault) {
+    const saved = vault.read(row.binding, row.id);
+    return saved.storage ? saved : { storage: saved };
+  }
+
   async function payload(row, kind, vault) {
     if (!row[kind]) return null;
-    const binding = vault.read(row.binding, row.id);
+    const { storage: binding } = publicationBinding(row, vault);
     const stored = binding.type === 'default' ? row[kind] : await objects.get(binding, row[kind]);
     return vault.read(stored, row.id + ':' + kind);
   }
@@ -195,7 +183,8 @@ export function createPublications(options, compileRequest) {
   async function stage(binding, bindingBlob, id, kind, value, db, vault) {
     const stored = vault.seal(value, id + ':' + kind);
     if (binding.type === 'default') return { value: stored, bytes: Buffer.byteLength(stored) };
-    const key = 'subscription-studio/' + id + '/' + kind + '-' + token();
+    const suffix = options.objectKeySuffix?.(binding, stored.length) || '';
+    const key = 'subscription-studio/' + id + '/' + kind + '-' + token() + suffix;
     await db.transaction(async (tx) => {
       const [cleanup] = await tx.all('SELECT COUNT(*) AS count FROM studio_cleanup');
       if (Number(cleanup.count) >= options.maxPublications * 8) throw serviceError(503, '存储清理队列已达上限');
@@ -203,13 +192,28 @@ export function createPublications(options, compileRequest) {
     });
     await objects.put(binding, key, stored);
     if (kind === 'config' && await objects.get(binding, key) !== stored) throw Error('无法读回存储中的发布配置');
-    return { value: key, bytes: Buffer.byteLength(key), staged: true };
+    return { value: key, bytes: storedBytes(key), staged: true };
   }
 
   async function verifyRemoval(binding, bindingBlob, id, db, vault) {
     const probe = await stage(binding, bindingBlob, id, 'config', { probe: true }, db, vault);
     await objects.remove(binding, probe.value);
     await db.all('DELETE FROM studio_cleanup WHERE id = ?', probe.value);
+  }
+
+  async function testStorage(data, ip, browser) {
+    await chargeApi(ip);
+    const verification = await verifyChallenge(data, browser);
+    const binding = normalizeBinding(data.storage, options);
+    const { db, vault } = await open();
+    if (binding.type === 'default') {
+      const [row] = await db.all('SELECT id FROM studio_lock WHERE id = 1');
+      if (!row) throw serviceError(503, '发布数据库尚未初始化');
+    } else {
+      const id = token();
+      await verifyRemoval(binding, vault.seal(binding, id), id, db, vault);
+    }
+    return { ok: true, verification };
   }
 
   async function enqueue(tx, binding, key, due = Date.now()) {
@@ -225,47 +229,66 @@ export function createPublications(options, compileRequest) {
     await tx.all('DELETE FROM studio_publication WHERE id = ?', row.id);
   }
 
-  async function publish(data, { management, owner, ip }) {
+  async function publish(data, { management, owner, ip, browser }) {
     const hasManagement = management !== undefined;
+    let verification;
     if (!hasManagement) {
       await chargeApi(ip, true);
-      await verifyChallenge(data.challenge);
+      verification = await verifyChallenge(data, browser);
     }
     const { db, vault } = await open();
     const current = hasManagement ? await authorizeManagement(db, management, ip) : null;
-    const input = validate(data);
+    const input = validate(data, { keepNodes: true });
     const now = Date.now();
     if (current && current.client !== input.client) throw Error('发布的客户端类型不可更改');
     const id = current?.id || token();
-    const previousBinding = current && vault.read(current.binding, id);
+    const previous = current && publicationBinding(current, vault);
+    const previousBinding = previous?.storage;
     if (current) {
-      const previous = await payload(current, 'config', vault);
-      const names = new Set(input.sources.map(({ id }) => id));
+      const savedConfig = await payload(current, 'config', vault);
+      const previousById = new Map(savedConfig.sources.map((source) => [source.id, source]));
+      for (const source of input.sources) {
+        const saved = previousById.get(source.id);
+        if (source.nodes === undefined && saved?.nodes !== undefined &&
+            source.url === saved.url) source.nodes = saved.nodes;
+        if (saved && source.updatedAt === undefined && source.url === saved.url) {
+          source.info ??= saved.info;
+          source.updatedAt = saved.updatedAt;
+        }
+        previousById.delete(source.id);
+      }
       const retained = Array.isArray(data.sourceIds) ? new Set(data.sourceIds) : null;
-      const savedSources = previous.sources.filter(({ id }) => !names.has(id) && (!retained || retained.has(id)));
-      input.sources = normalizeSources([...input.sources, ...savedSources], options);
-      if (!input.config.nodes?.length && previous.config.nodes?.length) input.config = { ...input.config, nodes: previous.config.nodes };
+      const savedSources = [...previousById.values()].filter(({ id }) => !retained || retained.has(id));
+      input.sources = normalizeSources([...input.sources, ...savedSources], options, { keepNodes: true });
+      if (!input.config.nodes?.length && savedConfig.config.nodes?.length && !retained) input.config = { ...input.config, nodes: savedConfig.config.nodes };
       if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
     }
     const checked = await compileRequest({ ...input, mode: 'template', structuralOnly: true });
     if (checked.errors?.length) throw Error(checked.errors.join('；'));
     const binding = data.storage || !current ? normalizeBinding(data.storage, options) : previousBinding;
     const changeStorage = current && JSON.stringify(binding) !== JSON.stringify(previousBinding);
-    const bindingBlob = current && !changeStorage ? current.binding : vault.seal(binding, id);
-    if (binding.type !== 'default' && (!current || changeStorage)) {
+    const readToken = current ? undefined : token();
+    const bindingBlob = current && !changeStorage ? current.binding : vault.seal({ storage: binding, readToken: readToken || previous?.readToken }, id);
+    if (binding.type !== 'default' && binding.type !== options.embeddedStorageType && (!current || changeStorage)) {
       await verifyRemoval(binding, bindingBlob, id, db, vault);
     }
     const config = await stage(binding, bindingBlob, id, 'config', input, db, vault);
     const oldArtifact = changeStorage && current.artifact ? await payload(current, 'artifact', vault) : null;
     const artifact = oldArtifact && await stage(binding, bindingBlob, id, 'artifact', oldArtifact, db, vault);
-    const readToken = current ? undefined : token();
     const managementToken = current ? undefined : token();
     await db.transaction(async (tx) => {
       const latest = current && (await tx.all('SELECT * FROM studio_publication WHERE id = ?', id))[0];
-      if (current && (!latest || latest.version !== current.version || latest.manage_digest !== current.manage_digest ||
+      if (current && (!latest || latest.version !== current.version || latest.manage_digest !== current.manage_digest || latest.read_digest !== current.read_digest || latest.binding !== current.binding ||
         changeStorage && latest.artifact !== current.artifact)) throw serviceError(409, '发布已变化，请重试');
+      if (!latest && validToken(browser)) {
+        const existing = await tx.all('SELECT * FROM studio_publication WHERE owner = ? AND client = ?', owner, input.client);
+        if (existing.some((row) => !expired(row, options, Date.now()))) {
+          throw serviceError(409, '当前浏览器已有该客户端的发布，请使用已保存的管理令牌或同步令牌');
+        }
+        for (const row of existing) await removeRow(tx, row);
+      }
       const artifactValue = artifact ? artifact.value : latest?.artifact || '';
-      const bytes = Buffer.byteLength(bindingBlob + artifactValue) + config.bytes;
+      const bytes = Buffer.byteLength(bindingBlob) + storedBytes(artifactValue) + config.bytes;
       await assertCapacity(tx, { change: bytes - Number(latest?.bytes || 0), added: !latest, owner });
       if (latest) {
         await enqueue(tx, latest.binding, latest.config);
@@ -279,49 +302,88 @@ export function createPublications(options, compileRequest) {
       if (config.staged) await tx.all('DELETE FROM studio_cleanup WHERE id = ?', config.value);
       if (artifact?.staged) await tx.all('DELETE FROM studio_cleanup WHERE id = ?', artifact.value);
     });
-    return { readToken, managementToken, storage: storageMode(binding), version: Number(current?.version || 0) + 1 };
+    return { readToken, managementToken, storage: storageMode(binding), version: Number(current?.version || 0) + 1, verification };
   }
 
   async function getManagement(db, management, now) {
-    if (!validToken(management)) throw serviceError(404, '发布不存在或管理凭据无效');
-    const [row] = await db.all('SELECT * FROM studio_publication WHERE manage_digest = ?', digest(management));
-    if (!row || expired(row, options, now)) throw serviceError(404, '发布不存在或管理凭据无效');
-    return row;
+    if (validToken(management)) {
+      const [row] = await db.all('SELECT * FROM studio_publication WHERE manage_digest = ?', digest(management));
+      if (row && !expired(row, options, now)) return row;
+    }
+    throw Object.assign(serviceError(404, '发布不存在或管理凭据无效'), { publicCode: 'PUBLICATION_NOT_FOUND' });
   }
 
   async function authorizeManagement(db, management, ip) {
     await chargeApi(ip);
     const now = Date.now();
-    await db.transaction((tx) => rate(tx, 'manage-ip:' + digest(ip), 60000, options.managementPerIp, now));
-    return db.transaction(async (tx) => {
-      const row = await getManagement(tx, management, now);
-      await rate(tx, 'manage-pub:' + row.id, 60000, options.managementPerPublication, now);
-      return row;
-    });
+    const lookup = (tx) => getManagement(tx, management, now);
+    return protection?.authorizeManagement
+      ? protection.authorizeManagement(db, ip, now, lookup)
+      : lookup(db);
   }
 
-  async function manage(action, management, ip, readToken) {
+  async function manage(action, management, ip, { readToken, refresh = false } = {}) {
     const { db, vault } = await open();
     const row = await authorizeManagement(db, management, ip);
     if (action === 'status' || action === 'draft') {
-      const storage = storageMode(vault.read(row.binding, row.id));
+      const saved = publicationBinding(row, vault);
+      const storage = storageMode(saved.storage);
       const matches = validToken(readToken) && secretsEqual(digest(readToken), row.read_digest);
       if (action === 'status') return { matches, client: row.client, storage };
-      return { ...await payload(row, 'config', vault), matches, storage };
+      const draft = await payload(row, 'config', vault);
+      let savedReadToken = saved.readToken;
+      if (!savedReadToken && matches) {
+        await db.transaction(async (tx) => {
+          const current = await getManagement(tx, management, Date.now());
+          if (current.read_digest !== row.read_digest || current.binding !== row.binding) throw serviceError(409, '发布已变化，请重试');
+          await saveReadToken(tx, current, saved.storage, readToken, vault);
+        });
+        savedReadToken = readToken;
+      }
+      let artifact;
+      if (refresh === true && draft.sources.length) {
+        const lookup = async (tx) => {
+          const [latest] = await tx.all('SELECT * FROM studio_publication WHERE id = ? AND manage_digest = ?', row.id, row.manage_digest);
+          return latest?.version === row.version ? latest : undefined;
+        };
+        try {
+          artifact = await refreshArtifact(db, vault, lookup, { version: row.version, minAge: 60000 });
+        } catch (error) {
+          if (error.status !== 503) throw error;
+        }
+      }
+      if (!artifact && row.artifact && Number(row.built_version) === Number(row.version)) {
+        try { artifact = await payload(row, 'artifact', vault); } catch {}
+      }
+      const sources = draft.sources.map(({ remote, ...source }) => source);
+      const getSnapshot = snapshotReader(db, vault, { cachedOnly: true });
+      const current = await mapSources(sources, options.concurrency, async (source) => {
+        const snapshot = await getSnapshot(source);
+        if (!snapshot) return null;
+        const { nodes } = await snapshotNodes(snapshot, draft.client);
+        return { id: source.id, info: snapshot.info, updatedAt: snapshot.updatedAt, nodes };
+      });
+      const sourceStats = new Map((artifact?.sourceStats || []).map((entry) => [entry.id, entry]));
+      const sourceNodes = new Map((artifact?.sourceNodes || []).map((entry) => [entry.id, entry]));
+      for (const entry of current.filter(Boolean)) {
+        const { id, info, updatedAt, nodes } = entry;
+        sourceStats.set(id, { id, info, updatedAt, nodeCount: nodes.length });
+        sourceNodes.set(id, { id, nodes });
+      }
+      return { ...draft, sources, matches, storage, readToken: savedReadToken,
+        sourceStats: [...sourceStats.values()], sourceNodes: [...sourceNodes.values()] };
     }
     return db.transaction(async (tx) => {
       const current = await getManagement(tx, management, Date.now());
       if (action === 'rotate-management') {
-        if (!await budget(tx, 'manage-rotate:' + row.id, 3600000, options.managementRotations, 1, Date.now())) {
-          throw serviceError(429, '管理 token 换发过于频繁，请稍后重试');
-        }
+        await protection?.chargeRotation?.(tx, current.id, Date.now());
         const managementToken = token();
         await tx.all('UPDATE studio_publication SET manage_digest = ? WHERE id = ?', digest(managementToken), current.id);
         return { managementToken };
       }
       if (action === 'rotate') {
         const nextReadToken = token();
-        await tx.all('UPDATE studio_publication SET read_digest = ? WHERE id = ?', digest(nextReadToken), current.id);
+        await saveReadToken(tx, current, publicationBinding(current, vault).storage, nextReadToken, vault);
         return { readToken: nextReadToken };
       }
       await removeRow(tx, current);
@@ -329,23 +391,36 @@ export function createPublications(options, compileRequest) {
     });
   }
 
+  async function saveReadToken(tx, row, storage, readToken, vault) {
+    const binding = vault.seal({ storage, readToken }, row.id);
+    const change = Buffer.byteLength(binding) - Buffer.byteLength(row.binding);
+    await assertCapacity(tx, { change });
+    await tx.all('UPDATE studio_publication SET read_digest = ?, binding = ?, bytes = bytes + ? WHERE id = ?',
+      digest(readToken), binding, change, row.id);
+  }
+
   async function finish(row, lease, db, vault) {
     const input = await payload(row, 'config', vault);
-    const result = await compilePublished(input, options, compileRequest);
+    const result = await compilePublished(input, options, compileRequest, snapshotReader(db, vault));
     if (result.errors.length || !result.text) throw Error('配置生成失败');
     const text = result.extension === 'json' ? JSON.stringify(result.config, null, 2) + '\n' : result.text;
     if (Buffer.byteLength(text) > options.maxArtifactBytes) throw Error('配置产物超过大小限制');
-    const value = { text, extension: result.extension, info: result.info };
-    const binding = vault.read(row.binding, row.id);
+    const value = { text, extension: result.extension, info: result.info, sourceStats: result.sourceStats };
+    const { storage: binding } = publicationBinding(row, vault);
     const artifact = await stage(binding, row.binding, row.id, 'artifact', value, db, vault);
     return db.transaction(async (tx) => {
       const [latest] = await tx.all('SELECT * FROM studio_publication WHERE id = ?', row.id);
       if (!latest || latest.version !== row.version || latest.lease !== lease) return null;
-      const bytes = Buffer.byteLength(latest.config + latest.binding) + artifact.bytes;
+      const bytes = storedBytes(latest.config) + Buffer.byteLength(latest.binding) + artifact.bytes;
       await assertCapacity(tx, { change: bytes - Number(latest.bytes) });
       await enqueue(tx, latest.binding, latest.artifact);
       await tx.all('UPDATE studio_publication SET artifact = ?, bytes = ?, built = ?, built_version = version, lease = ?, lease_until = 0 WHERE id = ?',
         artifact.value, bytes, Date.now(), '', row.id);
+      await tx.all('DELETE FROM subgraft_publication_source WHERE publication_id = ?', row.id);
+      for (const [url, version] of result.sourceVersions) {
+        await tx.all('INSERT INTO subgraft_publication_source (publication_id, source_id, version) VALUES (?, ?, ?)',
+          row.id, vault.sourceKey(url), version);
+      }
       if (artifact.staged) await tx.all('DELETE FROM studio_cleanup WHERE id = ?', artifact.value);
       return value;
     });
@@ -354,17 +429,27 @@ export function createPublications(options, compileRequest) {
   async function pull(readToken, ip) {
     const { db, vault } = await open();
     const key = digest(readToken);
-    const now = Date.now();
-    await chargeGlobal(db, now);
-    if (options.publicMode) await db.transaction((tx) => rate(tx, 'ip:' + digest(ip), 60000, options.apiPerIp, now));
+    await chargeApi(ip);
     const lookup = async (tx) => (await tx.all('SELECT * FROM studio_publication WHERE read_digest = ?', key))[0];
+    return refreshArtifact(db, vault, lookup, { pull: true });
+  }
+
+  async function refreshArtifact(db, vault, lookup, { pull = false, version, minAge = 0 }) {
+    const now = Date.now();
     const slot = await db.transaction(async (tx) => {
       const row = await lookup(tx);
       if (!row || expired(row, options, now)) throw serviceError(404, '订阅链接不存在或已撤销');
-      if (options.publicMode) await rate(tx, 'read:' + row.id, 60000, options.readsPerLink, now);
-      if (row.built_version === row.version && now - Number(row.built) < options.refreshMs) return { row };
+      if (pull) await protection?.chargePull?.(tx, row.id, now);
+      if (row.built_version === row.version && now - Number(row.built) < Math.max(options.refreshMs, minAge)) {
+        if (!Number(row.source_count)) return { row };
+        const [sources] = await tx.all(`SELECT COUNT(*) AS tracked,
+          COALESCE(SUM(CASE WHEN snapshot.version <> publication.version THEN 1 ELSE 0 END), 0) AS changed
+          FROM subgraft_publication_source AS publication
+          LEFT JOIN subgraft_source_snapshot AS snapshot ON snapshot.id = publication.source_id
+          WHERE publication.publication_id = ?`, row.id);
+        if (Number(sources.tracked) && !Number(sources.changed)) return { row };
+      }
       if (Number(row.lease_until) > now) return { row, waiting: true };
-      if (options.publicMode && !await budget(tx, 'upstream', day, options.refreshPerDay, row.source_count, now)) return { row };
       const lease = token();
       await tx.all('UPDATE studio_publication SET lease = ?, lease_until = ? WHERE id = ?', lease, now + Math.max(45000, options.upstreamTimeout + 33000), row.id);
       return { row, lease };
@@ -384,7 +469,7 @@ export function createPublications(options, compileRequest) {
       else {
         const waitUntil = Date.now() + (row.artifact ? 1000 : Math.min(30000, options.upstreamTimeout + 10000));
         while (Date.now() < waitUntil) {
-          await new Promise((resolve) => setTimeout(resolve, 125));
+          await new Promise((resolve) => setTimeout(resolve, options.leasePollInterval || 125));
           const latest = await lookup(db);
           if (!latest || latest.version !== row.version || latest.lease !== row.lease) break;
         }
@@ -392,50 +477,61 @@ export function createPublications(options, compileRequest) {
     }
     const latest = await lookup(db);
     if (!latest || expired(latest, options, Date.now())) throw serviceError(404, '订阅链接不存在或已撤销');
+    if (version !== undefined && latest.built_version !== version) return null;
     if (!result || latest.version !== row.version) {
       try { result = await payload(latest, 'artifact', vault); } catch { result = null; }
     }
     if (!result) throw serviceError(503, '订阅暂不可用，请稍后重试');
-    if (!latest.last_used || now - Number(latest.last_used) >= Math.min(3600000, options.unusedMs / 4)) {
+    const lastUsed = Number(latest.last_used);
+    if (pull && (lastUsed === 0 || now - lastUsed >= Math.min(3600000, options.unusedMs / 4))) {
       await db.all('UPDATE studio_publication SET last_used = ? WHERE id = ? AND last_used < ?', now, latest.id, now);
     }
     return result;
   }
 
-  async function preview(data, ip, sourceOnly = false) {
+  async function preview(data, ip, sourceOnly = false, browser) {
     await chargeApi(ip);
-    await verifyChallenge(data.challenge);
-    const input = validate(sourceOnly ? { ...data, config: { groups: [], rules: [] } } : data);
-    if (options.publicMode) {
-      const { db } = await open();
-      if (!await db.transaction((tx) => budget(tx, 'upstream', day, options.refreshPerDay, input.sources.length, Date.now()))) {
+    const verification = await verifyChallenge(data, browser);
+    const input = sourceOnly
+      ? validate({ ...data, config: { groups: [], rules: [] } }, { allowInvalidUrls: true })
+      : validate(data);
+    const { db, vault } = await open();
+    const getSnapshot = snapshotReader(db, vault, { force: sourceOnly });
+    if (sourceOnly) {
+      const clients = data.allClients === true ? Object.keys(CLIENTS) : [input.client];
+      const entries = await mapSources(input.sources, options.concurrency, async (source) => {
+        const { id } = source;
+        if (source.error) return { id, error: source.error };
+        try {
+          const snapshot = await getSnapshot(source);
+          const results = await Promise.all(clients.map(async (client) => [client, await snapshotNodes(snapshot, client)]));
+          const conversions = Object.fromEntries(results);
+          return { id, info: snapshot.info, updatedAt: snapshot.updatedAt, ...conversions[input.client],
+            ...(data.allClients === true && { conversions }) };
+        } catch (error) {
+          return { id, error: error.message, ...(error.status && { status: error.status }) };
+        }
+      });
+      if (entries.length && entries.every(({ status }) => status === 429)) {
         throw serviceError(429, '今日刷新次数已达上限');
       }
+      return { entries, verification };
     }
-    if (sourceOnly) {
-      const entries = [];
-      const signal = AbortSignal.timeout(options.upstreamTimeout);
-      for (let i = 0; i < input.sources.length; i += options.concurrency) {
-        entries.push(...await Promise.all(input.sources.slice(i, i + options.concurrency).map(async (source) => {
-          try {
-            const { nodes, info, warnings = [] } = await refreshSource(input.client, source, { ...options, signal }, isRemoteSource(input.client, source));
-            return { id: source.id, nodes, info, warnings };
-          } catch (error) { return { id: source.id, error: error.message }; }
-        })));
-      }
-      return { entries };
-    }
-    return compilePublished(input, options, compileRequest);
+    const { sourceVersions, ...result } = await compilePublished(input, options, compileRequest, getSnapshot);
+    return { ...result, verification };
   }
 
   async function cleanup() {
     const { db, vault } = await open();
     const now = Date.now();
-    const jobs = await db.transaction(async (tx) => {
-      await tx.all('DELETE FROM studio_quota WHERE expires <= ?', now);
+    await db.transaction(async (tx) => {
+      await protection?.cleanup?.(tx, now);
+      await snapshots.cleanup(tx, now);
       const rows = await tx.all('SELECT * FROM studio_publication WHERE (last_used = 0 AND created <= ?) OR (last_used > 0 AND last_used <= ?) LIMIT 50',
         now - options.unbuiltMs, now - options.unusedMs);
       for (const row of rows) await removeRow(tx, row);
+    });
+    const jobs = await db.transaction(async (tx) => {
       const jobs = await tx.all('SELECT * FROM studio_cleanup WHERE due <= ? LIMIT 12', now);
       for (const job of jobs) await tx.all('UPDATE studio_cleanup SET due = ? WHERE id = ?', now + 3600000, job.id);
       return jobs;
@@ -444,7 +540,7 @@ export function createPublications(options, compileRequest) {
     for (const job of jobs) {
       try {
         const id = job.object_key.split('/')[1];
-        await objects.remove(vault.read(job.binding, id), job.object_key);
+        await objects.remove(publicationBinding({ binding: job.binding, id }, vault).storage, job.object_key);
         await db.all('DELETE FROM studio_cleanup WHERE id = ?', job.id);
       } catch {
         failed++;
@@ -456,7 +552,7 @@ export function createPublications(options, compileRequest) {
     return { processed: jobs.length, failed };
   }
 
-  return { publish, manage, pull, preview, cleanup, chargeApi, close: async () => {
+  return { publish, manage, pull, preview, verifyBrowser, testStorage, cleanup, chargeApi, close: async () => {
     if (resources) await (await resources).db.close();
   } };
 }

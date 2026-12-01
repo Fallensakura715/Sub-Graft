@@ -1,11 +1,10 @@
-import { readFile } from "node:fs/promises";
+import singboxDefault from "../../public/defaults/singbox-1.15.json" with { type: "json" };
 import path from "node:path";
 import {
-  CLIENTS, SUBSCRIPTION_ALL_ID, defaultClient, newRule, newSingboxInbound, uid,
+  BUILTIN_TEMPLATE_NAMES, CLIENTS, SUBSCRIPTION_ALL_ID, defaultClient, newRule, newSingboxInbound, uid,
 } from "../shared/model.js";
 import { extractSingboxDialerFields, parseDurationSeconds } from "./compiler/shared.mjs";
 
-const singboxDefault = JSON.parse(await readFile(new URL("../../public/defaults/singbox-1.15.json", import.meta.url), "utf8"));
 const tagAlias = (tag) =>
   tag === "🟢 DIRECT" ? "DIRECT" : tag === "🔴 REJECT" ? "REJECT" : tag;
 const routeType = (rule) =>
@@ -122,8 +121,6 @@ function routingSingbox(client) {
       defaultNetworkStrategy: base.route?.default_network_strategy || "",
       defaultInterface: base.route?.default_interface || "",
     };
-    c.templateId = 'routing';
-    c.templateName = "分流";
     c.nativeBase = base;
     const isVisualRouteRule = (rule) =>
       Boolean(rule.outbound) ||
@@ -339,8 +336,6 @@ function routingSingbox(client) {
     return c;
   }
   const c = defaultClient("mihomo");
-  c.templateId = 'routing';
-  c.templateName = "分流";
   c.logLevel = base.log?.level || "info";
   c.nativeSource = "singbox";
   c.nodeWarnings = [
@@ -502,7 +497,7 @@ function routingDefaults(client) {
 
 export function createPreset(client, mode) {
   if (!Object.hasOwn(CLIENTS, client)) throw Error("不支持的客户端");
-  if (!["routing", "simple"].includes(mode)) throw Error("模板类型无效");
+  if (!Object.hasOwn(BUILTIN_TEMPLATE_NAMES, mode)) throw Error("模板类型无效");
   const config = mode === "simple"
     ? defaultClient(client)
     : ["mihomo", "singbox"].includes(client)
@@ -510,6 +505,6 @@ export function createPreset(client, mode) {
       : routingDefaults(client);
   if (mode === "simple") config.rules = [];
   config.templateId = mode;
-  config.templateName = mode === "routing" ? "分流" : "简洁默认";
+  config.templateName = BUILTIN_TEMPLATE_NAMES[mode];
   return config;
 }

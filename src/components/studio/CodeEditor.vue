@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
 import { useStudio } from "@/stores";
+import { DEFAULT_EDITOR_THEME } from "@/shared/editor-themes.js";
 import {
   EDITOR_PAIRS,
   editorDiagnostic,
@@ -62,7 +63,7 @@ let highlightTimer = null;
 let scrollRaf = 0;
 
 const activeTheme = computed(
-  () => props.theme || store.prefs.value.editorTheme || "auto",
+  () => props.theme || store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME,
 );
 
 const normalizedText = computed(() =>

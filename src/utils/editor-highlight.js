@@ -1,11 +1,3 @@
-export const EDITOR_THEMES = [
-  ["auto", "跟随外观", "随浅色 / 深色主题自动切换"],
-  ["github-light", "清爽亮色", "高对比 GitHub 浅色配色"],
-  ["one-dark", "暗夜代码", "One Dark 护眼深色配色"],
-  ["nord", "北欧冷蓝", "Nord 柔和冷色调深色配色"],
-  ["tokyo-night", "东京夜色", "Tokyo Night 高清深色配色"],
-];
-
 const RULE_KEYWORDS = new Set([
   "DOMAIN",
   "DOMAIN-SUFFIX",
