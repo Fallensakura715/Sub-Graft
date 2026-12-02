@@ -3,6 +3,7 @@ import { CLIENTS, newBuiltinBackend, newProject, validateProject } from "../../s
 import { availableNavItems } from "../../utils/nav.js";
 
 export const STORAGE_KEY = "subgraft-v1";
+export const UNHYDRATED_STORAGE_KEY = "subgraft-unhydrated-v1";
 const NAV_STORAGE_KEY = "subgraft-nav-v1";
 const BACKEND_PROMPT_KEY = "subgraft-backend-prompt-v1";
 
@@ -59,13 +60,42 @@ export function saveNavState(state) {
   }
 }
 
-export function loadProject() {
+function loadProjectState() {
   try {
-    if (typeof localStorage === "undefined") return newProject();
-    return validateProject(JSON.parse(localStorage.getItem(STORAGE_KEY)));
+    if (typeof localStorage === "undefined") {
+      return { project: newProject(), unhydrated: new Set(Object.keys(CLIENTS)) };
+    }
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return { project: newProject(), unhydrated: new Set(Object.keys(CLIENTS)) };
+    }
+    const project = validateProject(JSON.parse(raw));
+    const savedUnhydrated = JSON.parse(localStorage.getItem(UNHYDRATED_STORAGE_KEY) || "[]");
+    const unhydrated = new Set(
+      Array.isArray(savedUnhydrated)
+        ? savedUnhydrated.filter((id) => Object.hasOwn(CLIENTS, id))
+        : [],
+    );
+    return { project, unhydrated };
   } catch {
-    return newProject();
+    return { project: newProject(), unhydrated: new Set(Object.keys(CLIENTS)) };
   }
+}
+
+export function saveUnhydratedClients(clients) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (!localStorage.getItem(STORAGE_KEY)) return;
+    const list = [...clients].filter((id) => Object.hasOwn(CLIENTS, id));
+    if (list.length) localStorage.setItem(UNHYDRATED_STORAGE_KEY, JSON.stringify(list));
+    else localStorage.removeItem(UNHYDRATED_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+export function loadProject() {
+  return loadProjectState().project;
 }
 
 export const defaultPreferences = () => ({
@@ -76,7 +106,7 @@ export const defaultPreferences = () => ({
 });
 
 export function createSubGraftState() {
-  const initialProject = loadProject();
+  const { project: initialProject, unhydrated: unhydratedClients } = loadProjectState();
   initialProject.preferences ??= defaultPreferences();
   const savedNav = loadNavState();
   initialProject.client =
@@ -183,5 +213,6 @@ export function createSubGraftState() {
     prefs,
     navList,
     validationIssues,
+    unhydratedClients,
   };
 }

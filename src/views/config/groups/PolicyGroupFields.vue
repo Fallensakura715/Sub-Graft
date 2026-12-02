@@ -38,6 +38,31 @@ const defaultMemberOptions = computed(() => {
   if (g.defaultMember) push(g.defaultMember);
   return out;
 });
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getMeta(key) {
+  const re = new RegExp("^" + escapeRegExp(key) + "\\s*=\\s*(.*)$", "i");
+  const entry = (props.item.sourceMeta || []).find((item) => re.test(item));
+  return entry ? entry.replace(re, "$1").trim() : "";
+}
+
+function setMeta(key, value) {
+  const list = [...(props.item.sourceMeta || [])];
+  const re = new RegExp("^" + escapeRegExp(key) + "\\s*=", "i");
+  const idx = list.findIndex((item) => re.test(item));
+  const trimmed = String(value ?? "").trim();
+  if (!trimmed) {
+    if (idx >= 0) list.splice(idx, 1);
+  } else if (idx >= 0) {
+    list[idx] = key + "=" + trimmed;
+  } else {
+    list.push(key + "=" + trimmed);
+  }
+  props.item.sourceMeta = list;
+}
 </script>
 
 <template>
@@ -97,6 +122,15 @@ const defaultMemberOptions = computed(() => {
           placeholder="5000"
           @update:model-value="item.timeout = $event"
           @typing="store.saveTyping(`group-to:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          label="策略组图标 · icon"
+          :model-value="item.icon"
+          wide
+          placeholder="https://...（可选）"
+          @update:model-value="item.icon = $event"
+          @typing="store.saveTyping(`group-icon:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
@@ -178,18 +212,61 @@ const defaultMemberOptions = computed(() => {
     />
   </UiDisclosure>
 
-  <!-- iOS url-test tolerance -->
-  <UiField
-    v-else-if="['loon', 'shadowrocket', 'quantumultx'].includes(client) && item.type === 'url-test'"
-    label="延迟容差（ms）· tolerance"
-    :model-value="item.tolerance"
-    type="number"
-    inline
-    wide
-    narrow
-    placeholder="100"
-    @update:model-value="item.tolerance = $event"
-    @typing="store.saveTyping(`group-tol:${item.id}`, { markCustom: true })"
-    @commit="store.endEditGroup()"
-  />
+  <!-- iOS extras -->
+  <UiDisclosure
+    v-else-if="['loon', 'shadowrocket', 'quantumultx'].includes(client)"
+    :disclosure-key="`group-more-${item.id}`"
+    title="更多策略组参数"
+  >
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <UiField
+        v-if="item.type === 'url-test'"
+        label="延迟容差（ms）· tolerance"
+        :model-value="item.tolerance"
+        type="number"
+        placeholder="100"
+        @update:model-value="item.tolerance = $event"
+        @typing="store.saveTyping(`group-tol:${item.id}`, { markCustom: true })"
+        @commit="store.endEditGroup()"
+      />
+      <UiField
+        v-if="client === 'loon'"
+        label="远程过滤器名称 · Remote Filter"
+        :model-value="item.filterTag"
+        placeholder="留空自动生成"
+        @update:model-value="item.filterTag = $event"
+        @typing="store.saveTyping(`group-ftag:${item.id}`, { markCustom: true })"
+        @commit="store.endEditGroup()"
+      />
+      <template v-if="client === 'shadowrocket'">
+        <UiField
+          label="测速超时（秒）· timeout"
+          :model-value="getMeta('timeout')"
+          type="number"
+          placeholder="3"
+          @update:model-value="setMeta('timeout', $event)"
+          @typing="store.saveTyping(`group-srto:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          label="默认选中索引 · select"
+          :model-value="getMeta('select')"
+          type="number"
+          placeholder="0"
+          @update:model-value="setMeta('select', $event)"
+          @typing="store.saveTyping(`group-srsel:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+      </template>
+      <UiField
+        label="策略组图标 · img-url"
+        :model-value="getMeta('img-url')"
+        wide
+        placeholder="https://...（可选）"
+        @update:model-value="setMeta('img-url', $event)"
+        @typing="store.saveTyping(`group-img:${item.id}`, { markCustom: true })"
+        @commit="store.endEditGroup()"
+      />
+    </div>
+  </UiDisclosure>
 </template>

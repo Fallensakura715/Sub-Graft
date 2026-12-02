@@ -6,7 +6,6 @@ import {createPreset} from '../src/server/presets.mjs';
 import {mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {normalizeList,inlineList} from '../src/server/rule-adapter.mjs';
 import {serviceError} from '../src/server/publications.mjs';
 import {parseUpstream,compilePublished} from '../src/server/subscriptions.mjs';
 
@@ -14,10 +13,20 @@ const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolv
 const close=async(...servers)=>{for(const server of servers){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
 const post=(url,data,headers={})=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
 
-test('normalizes domain-only and CIDR lists with explicit unsupported-pattern errors',()=>{
-  assert.equal(normalizeList('+.example.com\nexact.example.org\n192.0.2.0/24'),'DOMAIN-SUFFIX,example.com\nDOMAIN,exact.example.org\nIP-CIDR,192.0.2.0/24,no-resolve');
-  assert.deepEqual(inlineList('+.example.com','PROXY'),['DOMAIN-SUFFIX,example.com,PROXY']);
-  assert.throws(()=>normalizeList('prefix*.example.com'));
+test('static presets directory serves all client presets while legacy default-template API is removed',async()=>{
+  const app=createServer({sqlitePath:':memory:',staticDir:path.resolve('public')}),url=await listen(app);
+  try{
+    assert.ok(!('surge' in CLIENTS));
+    const legacy=await fetch(url+'/api/default-template?client=mihomo&mode=simple');
+    assert.equal(legacy.status,404);
+    for(const client of Object.keys(CLIENTS))for(const mode of ['routing','simple']){
+      const response=await fetch(url+'/presets/'+client+'-'+mode+'.json');
+      const data=await response.json();
+      assert.equal(response.status,200,client+' '+mode);
+      assert.equal(data.templateId,mode);
+      assert.equal(data.templateName, mode === "routing" ? "完整分流+去广告" : "默认分流");
+    }
+  }finally{await close(app);}
 });
 
 test('repository browser descends into indexed folders without retrieving rule contents',async()=>{
@@ -40,18 +49,30 @@ test('repository browser descends into indexed folders without retrieving rule c
   }finally{globalThis.fetch=original;}
 });
 
-test('default-template API serves routing and simple presets for every supported client',async()=>{
-  const app=createServer(),url=await listen(app);
+test('compiling iOS presets emits native remote rule links without server-side outbound fetches',async()=>{
+  const app=createServer({sqlitePath:':memory:'}),url=await listen(app);
+  const originalFetch=globalThis.fetch;
+  const externalFetches=[];
+  globalThis.fetch=async(input,init)=>{
+    const u=new URL(typeof input==='string'?input:input.url);
+    if(u.origin!==url){externalFetches.push(u.toString());throw Error('Unexpected outbound fetch '+u);}
+    return originalFetch(input,init);
+  };
   try{
-    assert.ok(!('surge' in CLIENTS));
-    for(const client of Object.keys(CLIENTS))for(const mode of ['routing','simple']){
-      const response=await fetch(url+'/api/default-template?client='+client+'&mode='+mode);
+    for(const client of ['loon','quantumultx','shadowrocket'])for(const mode of ['simple','routing']){
+      const response=await post(url+'/api/compile',{client,config:createPreset(client,mode),mode:'template'});
       const data=await response.json();
-      assert.equal(response.status,200);
-      assert.equal(data.config.templateId,mode);
-      assert.equal(data.config.templateName, mode === "routing" ? "完整分流+去广告" : "默认分流");
+      assert.equal(response.status,200,client+' '+mode);
+      assert.deepEqual(data.errors,[],client+' '+mode);
+      if(client==='loon')assert.match(data.text,/\[Remote Rule\]/);
+      else if(client==='quantumultx')assert.match(data.text,/\[filter_remote\]/);
+      else assert.match(data.text,/RULE-SET,https:\/\//);
     }
-  }finally{await close(app);}
+    assert.deepEqual(externalFetches,[]);
+  }finally{
+    globalThis.fetch=originalFetch;
+    await close(app);
+  }
 });
 
 test('section preview compiles the full template then returns only the selected native section',async()=>{
@@ -227,9 +248,7 @@ test('prototype keys are rejected as unknown clients across all endpoints and pa
   const app=createServer({sqlitePath:':memory:'}),url=await listen(app);
   try{
     for(const client of ['toString','constructor','valueOf','__proto__']){
-      const tpl=await fetch(url+'/api/default-template?client='+encodeURIComponent(client));
-      assert.equal(tpl.status,400,client+' default-template');
-      assert.match((await tpl.json()).error,/未知客户端/);
+
 
       for(const [route,payload] of [
         ['/api/validate-editor',{client,scope:'preview',text:'{}'}],
@@ -274,7 +293,6 @@ test('all high-cost endpoints invoke rate-limit protection while health remains 
 
     const endpoints=[
       ['GET','/api/rules?repo=meta'],
-      ['GET','/api/default-template?client=mihomo&mode=simple'],
       ['POST','/api/validate-editor',{client:'mihomo',scope:'preview',text:'{}'}],
       ['POST','/api/compile',{client:'mihomo',config}],
       ['POST','/api/compile-section',{client:'mihomo',section:'dns',config}],

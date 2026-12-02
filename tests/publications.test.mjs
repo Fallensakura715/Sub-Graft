@@ -488,7 +488,7 @@ test('native remote subscriptions preserve direct URLs when upstream usage is un
         assert.doesNotMatch('我的订阅 AAABx1', new RegExp(pattern));
       } else {
         assert.ok(text.includes(`[Remote Proxy]\n${name} = ${addr}, enabled=true`), client);
-        assert.ok(text.includes(`PROXY = select, ${name}, DIRECT`), client);
+        assert.ok(text.includes(`🟣 Default = select, ${name}, PROXY`), client);
       }
     }
     assert.deepEqual(methods, ['GET', 'GET', 'GET']);
@@ -515,7 +515,7 @@ test('Shadowrocket preview and publish resolve source-scoped regex to local grou
     };
     const preview = await (await post(origin + '/api/preview', data)).json();
     assert.deepEqual(preview.errors, []);
-    assert.match(preview.text, /^PROXY = select, HK-01, DIRECT$/m);
+    assert.match(preview.text, /^🟣 Default = select, HK-01, PROXY, /m);
     assert.doesNotMatch(preview.text, /https:\/\/nodes\.example/);
     const publication = await post(origin + '/api/publish', data);
     assert.equal(publication.status, 201);

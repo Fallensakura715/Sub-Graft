@@ -5,7 +5,6 @@ const challengeSources = protectionIncluded ? ' https://challenges.cloudflare.co
 const frameSources = protectionIncluded ? 'https://challenges.cloudflare.com' : "'none'";
 const contentSecurityPolicy = `default-src 'self'; script-src 'self'${challengeSources}; frame-src ${frameSources}; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`;
 const coreFiles = [
-  'public/defaults/**',
   'src/server/storage/schema.sql',
   'src/server/vendor/proxy-utils.esm.mjs',
 ];

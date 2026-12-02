@@ -1,5 +1,4 @@
 import { BUILTIN_TEMPLATE_NAMES, CLIENTS, SUBSCRIPTION_ALL_ID, templatesFor } from "./clients.js";
-import builtinPresets from "./builtin-presets.json" with { type: "json" };
 
 export const uid = () =>
   globalThis.crypto?.randomUUID?.() ||
@@ -277,6 +276,8 @@ export function defaultClient(id) {
             queryStrategy: "",
             domains: "",
             expectIPs: "",
+            unexpectedIPs: "",
+            timeoutMs: "",
             skipFallback: false,
             finalQuery: false,
           },
@@ -287,6 +288,8 @@ export function defaultClient(id) {
             queryStrategy: "",
             domains: "",
             expectIPs: "",
+            unexpectedIPs: "",
+            timeoutMs: "",
             skipFallback: false,
             finalQuery: false,
           },
@@ -593,13 +596,22 @@ export function defaultClient(id) {
         wifiHttpPort: 7222,
         wifiSocksPort: 7221,
         allowUdpProxy: true,
+        interfaceMode: "",
+        sniSniffing: false,
+        disconnectOnPolicyChange: false,
+        domainRejectMode: "",
+        dnsRejectMode: "",
+        udpFallbackMode: "",
         disableStun: false,
         enableDnsHijack: false,
+        hijackDns: "",
         proxyTestUrl: "http://connectivitycheck.gstatic.com/generate_204",
         internetTestUrl: "http://connectivitycheck.gstatic.com/generate_204",
         testTimeout: 5,
         resourceParser: "",
         ssidTrigger: "",
+        geoipUrl: "",
+        ipasnUrl: "",
         skipProxy: "",
         bypassTun: "",
         realIp: "",
@@ -673,8 +685,11 @@ export function defaultClient(id) {
       tunExcludedRoutes: "",
       tunIncludedRoutes: "",
       alwaysRealIp: "",
+      hijackDns: "",
       dnsHijack: "",
       privateIpAnswer: "",
+      blockQuic: "",
+      udpPolicyNotSupportedBehaviour: "",
     },
     dns: {
       servers: "223.5.5.5, 1.1.1.1",
@@ -690,15 +705,49 @@ export function defaultClient(id) {
   };
 }
 
-export function builtinClientConfig(client, mode = "simple") {
-  const config = structuredClone(builtinPresets[mode]?.[client]);
-  if (!config) return defaultClient(client);
-  for (const entries of [config.rules, config.groups, config.inbounds, config.listeners,
-    config.dns.servers, config.dns.rules, config.dns.policies]) {
-    for (const entry of entries || []) entry.id = uid();
+export function hydratePresetConfig(raw, mode = "simple") {
+  const config = structuredClone(raw);
+  for (const entries of [
+    config.rules,
+    config.groups,
+    config.balancers,
+    config.inbounds,
+    config.listeners,
+    config.extraInbounds,
+    config.dns?.servers,
+    config.dns?.rules,
+    config.dns?.policies,
+    ...Object.values(config.nativeExtensionEntries || {}),
+  ]) {
+    for (const entry of entries || []) {
+      if (entry && typeof entry === "object") entry.id = uid();
+    }
   }
-  config.templateId = mode;
-  config.templateName = BUILTIN_TEMPLATE_NAMES[mode];
+  if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, mode)) {
+    config.templateId = mode;
+    config.templateName = BUILTIN_TEMPLATE_NAMES[mode];
+  }
+  return config;
+}
+
+export function defaultRoutingPreset(client) {
+  const config = defaultClient(client);
+  const policy = client === "xray" ? "PROXY" : config.groups[0].name;
+  config.rules = [
+    { ...newRule(), name: "本地网络直连", type: "ip_cidr", values: "10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16", policy: "DIRECT" },
+    { ...newRule(), name: "国内域名直连", type: "domain_suffix", values: "cn", policy: "DIRECT" },
+    { ...newRule(), name: "中国 IP 直连", type: "geoip", values: "CN", policy: "DIRECT" },
+  ];
+  if (client === "xray") {
+    config.dns.fakeDnsEnabled = true;
+    config.inbound.sniffDestOverride = "fakedns+others";
+    config.inbound.sniffRouteOnly = false;
+    config.inbound.dnsInbound = true;
+    config.rules.unshift({ ...newRule(), name: "DNS 入站转发", type: "inbound_tag", values: "dns-in", policy: "dns-out" });
+  }
+  config.final = policy;
+  config.templateId = "routing";
+  config.templateName = BUILTIN_TEMPLATE_NAMES.routing;
   return config;
 }
 
@@ -713,7 +762,7 @@ export function newProject() {
       },
     },
     clients: Object.fromEntries(
-      Object.keys(CLIENTS).map((id) => [id, builtinClientConfig(id)]),
+      Object.keys(CLIENTS).map((id) => [id, defaultClient(id)]),
     ),
     subscriptions: [],
     backend: "",
@@ -723,7 +772,7 @@ export function newProject() {
   };
 }
 
-export function applyTemplate(project, id) {
+export function applyTemplate(project, id, presetConfig = null) {
   const key = project.client,
     old = project.clients[key];
   const custom = project.customTemplates.find(
@@ -731,7 +780,13 @@ export function applyTemplate(project, id) {
   );
   const t = templatesFor(key).find((t) => t.id === id);
   if (!custom && !t && id !== "custom") throw Error("找不到模板");
-  const c = custom ? clone(custom.config) : t ? builtinClientConfig(key, id) : defaultClient(key);
+  const c = custom
+    ? clone(custom.config)
+    : presetConfig
+      ? hydratePresetConfig(presetConfig, id)
+      : id === "routing"
+        ? defaultRoutingPreset(key)
+        : defaultClient(key);
   c.nodes = old.nodes;
   c.nodeWarnings = old.nodeWarnings;
   c.templateId = id;

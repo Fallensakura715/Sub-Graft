@@ -401,10 +401,11 @@
         "outbound": "🔔 Google CN"
       },
       {
-        "rule_set": [
-          "Category-Games-!CN@cn",
-          "ACL4SSR-SteamRegionCheck"
-        ],
+        "rule_set": "Category-Games-!CN@cn",
+        "outbound": "🟢 DIRECT"
+      },
+      {
+        "rule_set": "ACL4SSR-SteamRegionCheck",
         "outbound": "🟢 DIRECT"
       },
       {

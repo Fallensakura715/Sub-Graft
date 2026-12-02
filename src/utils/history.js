@@ -29,6 +29,10 @@ export function createEditHistory(limit = 50) {
       }
       current = next;
     },
+    replaceCurrent(snapshot) {
+      current = serialize(snapshot);
+      lastGroup = undefined;
+    },
     endGroup() {
       lastGroup = undefined;
     },

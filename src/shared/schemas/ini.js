@@ -17,12 +17,12 @@ const groupTypes = "select url-test fallback load-balance relay ssid";
 const policyTypes = "static available round-robin dest-hash url-latency-benchmark ssid";
 const nodeTypes = "shadowsocks vmess vless trojan http socks5 hysteria2 tuic anytls";
 const lineOptions = {
-  remote: fields(["tag force-policy via-interface policy-regex-filter resource-tag-regex server-tag-regex img-url", string],
+  remote: fields(["tag policy force-policy via-interface policy-regex-filter resource-tag-regex server-tag-regex img-url", string],
     ["enabled opt-parser insert", boolean], ["update-interval", integer]),
   node: fields(["username password method obfs obfs-host obfs-uri sni servername tag server_check_url ws-path ws-headers", string],
     ["udp-relay fast-open tls tls-verification tfo udp", boolean]),
   group: fields(["url policy-regex-filter icon img-url resource-tag-regex server-tag-regex", string],
-    ["interval tolerance timeout check-interval alive-checking", integer], ["hidden", boolean]),
+    ["interval tolerance timeout check-interval alive-checking select", integer], ["hidden", boolean]),
 };
 const settings = kind => ({ ...object(lineOptions[kind]), additionalProperties: string });
 const record = (style, properties, required) => ({
@@ -44,11 +44,16 @@ const resourceRows = record("resource", { url: string, arguments: list, options:
 export const iniSchemas = {
   loon: object({
     General: section({
-      ...fields(["skip-proxy bypass-tun dns-server doh-server doq-server real-ip", endpoints],
-        ["allow-udp-proxy allow-wifi-access disable-stun enable-dns-hijack", boolean],
+      ...fields(["skip-proxy bypass-tun dns-server doh-server doq-server real-ip hijack-dns", endpoints],
+        ["allow-udp-proxy allow-wifi-access disable-stun enable-dns-hijack sni-sniffing disconnect-on-policy-change", boolean],
         ["wifi-access-http-port wifi-access-socket5-port test-timeout", integer],
-        ["proxy-test-url internet-test-url resource-parser ssid-trigger", string]),
+        ["proxy-test-url internet-test-url resource-parser ssid-trigger geoip-url ipasn-url", string]),
       "ip-mode": choice("v4-only", "dual", "prefer-v4", "prefer-v6", "v6-only"),
+      "interface-mode": choice("auto", "wifi", "cellular"),
+      "domain-reject-mode": choice("DNS", "HTTP", "CLOSE"),
+      "dns-reject-mode": choice("LoopbackIP", "NXDOMAIN"),
+      "udp-fallback-mode": choice("REJECT", "DIRECT"),
+      "ipv6-vif": choice("off", "auto", "always"),
     }),
     Host: hosts,
     Proxy: proxyRows(), "Proxy Group": groupRows(), Rule: ruleRows("loon"),
@@ -70,15 +75,20 @@ export const iniSchemas = {
     policy: groupRows(true), server_local: proxyRows(true), filter_local: ruleRows("quantumultx"),
     server_remote: resourceRows, filter_remote: resourceRows, rewrite_remote: resourceRows,
     ...rawSections(["rewrite_local", "task_local", "http_backend"]),
-    mitm: section(fields(["hostname", endpoints], ["passphrase p12", string], ["skip-server-cert-verify", boolean])),
+    mitm: section(fields(["hostname", endpoints], ["passphrase p12", string], ["skip_validating_cert", boolean])),
   }),
   shadowrocket: object({
-    General: section(fields(
-      ["ipv6 prefer-ipv6 bypass-system dns-fallback-system dns-direct-system dns-direct-fallback-proxy auto-update icmp-auto-reply always-reject-url-rewrite use-local-host-item-for-proxy", boolean],
-      ["skip-proxy bypass-tun tun-excluded-routes tun-included-routes dns-server fallback-dns-server dns-hijack always-real-ip hijack-dns private-ip-answer", endpoints],
-      ["proxy-test-url internet-test-url update-url replica local-ipv4 local-ipv6", string],
-      ["test-timeout resource-timeout", integer],
-    )),
+    General: section({
+      ...fields(
+        ["ipv6 prefer-ipv6 bypass-system dns-fallback-system dns-direct-system dns-direct-fallback-proxy auto-update icmp-auto-reply always-reject-url-rewrite use-local-host-item-for-proxy", boolean],
+        ["skip-proxy bypass-tun tun-excluded-routes tun-included-routes dns-server fallback-dns-server dns-hijack always-real-ip hijack-dns", endpoints],
+        ["proxy-test-url internet-test-url update-url replica local-ipv4 local-ipv6", string],
+        ["test-timeout resource-timeout", integer],
+      ),
+      "private-ip-answer": either(boolean, endpoints),
+      "block-quic": choice("all", "on", "off"),
+      "udp-policy-not-supported-behaviour": choice("REJECT", "DIRECT"),
+    }),
     Host: hosts,
     Proxy: proxyRows(),
     "Proxy Group": groupRows(false, { ...settings("group"), properties: { ...lineOptions.group, use: boolean } }),

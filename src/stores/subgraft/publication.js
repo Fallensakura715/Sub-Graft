@@ -52,7 +52,7 @@ function publicationVersion({ client, config, sources }) {
   });
 }
 
-export function createPublicationController({ state, cfg, prefs, api, toast, openModal, closeModal, switchClient, save }) {
+export function createPublicationController({ state, cfg, prefs, api, toast, openModal, closeModal, switchClient, save, markClientHydrated }) {
   const registry = ref(load(registryKey, {}));
   let pendingTokens = load(pendingTokensKey, {});
   const health = new Map();
@@ -530,6 +530,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
       if (restoreConfig) {
         // Local persistence omits credentials, so restore those fields when the saved config still matches.
         cfg.value.nodes = mergeSubscriptionNodes(state.project.subscriptions, client, remote.config.nodes, { keepUncached: true });
+        markClientHydrated?.(client);
         state.project.clients[client] = { ...remote.config, nodes: cfg.value.nodes };
       } else if (!versions.value.has(currentKey) && !current.config.nodes.some(isManualNode)) {
         const manualNodes = (remote.config.nodes || []).filter(isManualNode);
@@ -593,6 +594,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
       if (published.some((source) => source.nodesByClient || source.liveNodesByClient)) {
         item.config.nodes = mergeSubscriptionNodes(published, item.client, item.config.nodes, { keepUncached: true });
       }
+      markClientHydrated?.(item.client);
       state.project.clients[item.client] = item.config;
       saveRecord(recordKey(item.client), {
         url: item.url || "", managementToken, storage: item.storage || "default",

@@ -4,11 +4,9 @@ import {readFile} from 'node:fs/promises';
 import {createPreset} from '../src/server/presets.mjs';
 import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni,parseJsonc,extractConfigSection} from '../src/server/compiler.mjs';
 import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,defaultClient,hasSensitiveText,newProject,newRule,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
-import {normalizeList} from '../src/server/rule-adapter.mjs';
 import {syncSectionToConfig} from '../src/server/section-sync.mjs';
 
 const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
-const resolveRules=config=>Object.fromEntries(sources(config).map(file=>[file.url,'DOMAIN-SUFFIX,example.org']));
 
 test('entry switches omit disabled rules, groups, DNS entries, and native extensions from compiled output',()=>{
   const config=createPreset('singbox','routing'), rule=newRule(), group={...config.groups[0],id:'disabled-group',name:'Disabled group'},
@@ -45,12 +43,13 @@ test('MITM native extension switches comment out disabled rewrite and script ent
   const config=createPreset('loon','routing');
   const rewriteEntry={id:'mw-1',name:'Rewrite',values:'[Rewrite]\n^https://example.com/old url 302 https://example.com/new'};
   const scriptEntry={id:'ms-1',name:'Script',values:'[Script]\nhttp-request ^https://example.com/ script-path=example.js'};
+  config.mitm.hostname='*.example.com';
   config.nativeExtensionEntries.mitm=[rewriteEntry,scriptEntry];
   config.entryEnabled={
     [entryStateKey('extensions:mitm',rewriteEntry)]:false,
     [entryStateKey('extensions:mitm',scriptEntry)]:false,
   };
-  const active=activeClientConfig(config), result=compile(config,'loon',{mode:'template',resolvedRules:resolveRules(config)});
+  const active=activeClientConfig(config), result=compile(config,'loon',{mode:'template'});
   assert.deepEqual(result.errors,[]);
   assert.deepEqual(active.nativeExtensionEntries.mitm,[]);
   assert.deepEqual(parseIni(result.text).Rewrite,[]);
@@ -79,7 +78,7 @@ test('section drag order persists for xray inbound entries and rejects unknown e
 test('all client templates compile with the provided default configurations',()=>{
   for(const client of clients)for(const mode of ['routing','simple']){
     const config=createPreset(client,mode);
-    const result=compile(config,client,{mode:'template',resolvedRules:resolveRules(config)});
+    const result=compile(config,client,{mode:'template'});
     assert.deepEqual(result.errors,[],client+' '+mode);
     assert.ok(result.text.length>100,client+' '+mode);
   }
@@ -157,11 +156,11 @@ test('Mihomo conversion uses its own YAML fields and preserves default groups an
   assert.ok(!('external-controller-cors' in result.config));
 });
 
-test('default projects and template installs use the native presets and sing-box filters regions at export', () => {
+test('default projects start lightweight and native presets filter regions at export', () => {
   const project = newProject();
   for (const client of ['mihomo', 'singbox']) {
+    assert.deepEqual(compile(project.clients[client], client).errors, []);
     const simple = compile(createPreset(client, 'simple'), client).config;
-    assert.deepEqual(compile(project.clients[client], client).config, simple);
     if (client === 'mihomo') assert.ok(!('external-controller-cors' in simple));
     else {
       assert.ok(!('access_control_allow_origin' in simple.experimental.clash_api));
@@ -205,33 +204,64 @@ test('deep merge rejects prototype-pollution keys and handles non-object bases s
   assert.equal(entryStateKey('rules',null,3),'rules:3');
 });
 
-test('Quantumult X remote HOST aliases compile to native Loon and Shadowrocket rules',()=>{
-  const remote='HOST,exact.example.org,old-policy\nhost-suffix,example.com,old-policy\nHOST-KEYWORD,video,old-policy\nIP6-CIDR,2001:db8::/32,old-policy,no-resolve\nDEST-PORT,443,old-policy';
-  for(const client of ['loon','shadowrocket']){
-    const config=createPreset(client,'routing');
-    config.rules.push({ ...newRule(), type: 'ruleset', policy: 'PROXY', sources: [{ url: 'https://example.org/fixture.list', ext: 'list' }] });
-    const resolvedRules=Object.fromEntries(sources(config).map(file=>[file.url,remote]));
-    const result=compile(config,client,{resolvedRules});
-    assert.deepEqual(result.errors,[],client);
-    for(const prefix of ['DOMAIN,exact.example.org,','DOMAIN-SUFFIX,example.com,','DOMAIN-KEYWORD,video,','IP-CIDR6,2001:db8::/32,','DST-PORT,443,']) assert.ok(result.text.includes(prefix),client+' '+prefix);
-    assert.ok(!result.text.includes('old-policy'));
-  }
-  assert.throws(()=>normalizeList('HOST-WILDCARD,*.example.com'),/无法无损转换/);
-});
-
-test('large inline rule sets compile without exceeding the argument limit',()=>{
-  const count=150000;
-  const values=Array.from({length:count},(_,index)=>'DOMAIN,rule-'+index+'.example.com').join('\n');
-  const url='https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/large.list';
+test('iOS clients compile rulesets directly to native remote rule references without inlining',()=>{
+  const url='https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/AI.list';
   for(const client of ['loon','quantumultx','shadowrocket']){
     const config=defaultClient(client);config.templateId='custom';
-    config.rules=[{...newRule(),type:'ruleset',policy:'DIRECT',sources:[{name:'large',path:'large.list',ext:'list',url}]}];
-    const result=compile(config,client,{resolvedRules:{[url]:values}});
+    config.rules=[
+      {...newRule(),type:'ruleset',name:'AI',policy:'PROXY',sources:[{tag:'AI',name:'AI',path:'AI.list',ext:'list',url,updateInterval:86400,optParser:false}]},
+      {...newRule(),enabled:false,type:'ruleset',name:'Muted',policy:'DIRECT',sources:[{tag:'Muted',name:'Muted',path:'Muted.list',ext:'list',url}]},
+    ];
+    const result=compile(config,client,{mode:'template'});
     assert.deepEqual(result.errors,[],client);
-    assert.ok(result.text.includes('rule-0.example.com'),client);
-    assert.ok(result.text.includes('rule-'+(count-1)+'.example.com'),client);
-    assert.equal(result.text.split('\n').filter(line=>/rule-\d+\.example\.com/.test(line)).length,count,client);
+    assert.ok(!result.warnings.some((w)=>w.includes('展开到本地规则')),client);
+    const ini=parseIni(result.text);
+    if(client==='loon'){
+      assert.equal(ini['Remote Rule'].length,1);
+      assert.equal(ini['Remote Rule'][0],url+', policy=PROXY, tag=AI, update-interval=86400, enabled=true');
+      assert.match(result.text,/# https:\/\/raw\.githubusercontent\.com\/Repcz\/Tool\/X\/Loon\/Rules\/AI\.list, policy=DIRECT, tag=Muted/);
+    } else if(client==='quantumultx'){
+      assert.equal(ini.filter_remote.length,1);
+      assert.equal(ini.filter_remote[0],url+', tag=AI, force-policy=proxy, update-interval=86400, opt-parser=false, enabled=true');
+      assert.match(result.text,/# https:\/\/raw\.githubusercontent\.com\/Repcz\/Tool\/X\/Loon\/Rules\/AI\.list, tag=Muted, force-policy=direct/);
+    } else {
+      assert.ok(ini.Rule.includes('RULE-SET,'+url+',PROXY'));
+      assert.match(result.text,/# RULE-SET,https:\/\/raw\.githubusercontent\.com\/Repcz\/Tool\/X\/Loon\/Rules\/AI\.list,DIRECT/);
+    }
   }
+});
+
+test('iOS presets round-trip general, dns, groups, rules, and mitm sections losslessly via syncIni',async()=>{
+  const {buildAllPresets} = await import('../src/scripts/generate-presets.mjs');
+  const generated = buildAllPresets();
+  for (const [file, config] of generated) {
+    const disk = await readFile(new URL('../public/presets/' + file, import.meta.url), 'utf8');
+    const expected = JSON.stringify(config, (key, item) => (key === 'id' ? undefined : item), 2) + '\n';
+    assert.equal(disk, expected, file + ' is out of date');
+  }
+  for (const client of ['loon', 'quantumultx', 'shadowrocket']) {
+    for (const mode of ['simple', 'routing']) {
+      const cfg = createPreset(client, mode);
+      const compiled = compile(cfg, client, { mode: 'template' });
+      assert.deepEqual(compiled.errors, [], client + ' ' + mode);
+      for (const sec of ['general', 'dns', 'groups', 'rules', 'mitm']) {
+        const ext = extractConfigSection(compiled, client, sec);
+        if (!ext.text.trim()) continue;
+        const synced = syncSectionToConfig(client, sec, ext.text, cfg);
+        assert.deepEqual(synced.errors, [], client + ' ' + mode + ' ' + sec);
+        assert.equal(synced.exactMatch, true, client + ' ' + mode + ' ' + sec + ' exactMatch');
+      }
+    }
+  }
+  // Quantumult X [mitm] emits skip_validating_cert instead of skip-server-cert-verify
+  const qx = createPreset('quantumultx', 'simple');
+  qx.mitm.enabled = true;
+  qx.mitm.hostname = '*.example.com';
+  qx.mitm.skipCertVerify = true;
+  const qxOut = compile(qx, 'quantumultx', { mode: 'template' });
+  assert.deepEqual(qxOut.errors, []);
+  assert.ok(parseIni(qxOut.text).mitm.includes('skip_validating_cert = true'));
+  assert.ok(!parseIni(qxOut.text).mitm.includes('skip-server-cert-verify = true'));
 });
 
 test('custom rules retain their position, native syntax, and disabled state for every client',()=>{
@@ -305,7 +335,7 @@ test('multiple native YAML, JSON, and CONF fragments are validated and compiled 
 
   const loon=createPreset('loon','routing');
   loon.nativeExtensionEntries.mitm=[{id:'first',name:'Rewrite',values:'[Rewrite]\n^https://example.com/old url 302 https://example.com/new'}];
-  const conf=compile(loon,'loon',{resolvedRules:resolveRules(loon)});
+  const conf=compile(loon,'loon');
   assert.deepEqual(conf.errors,[]);
   assert.match(conf.text,/\[Rewrite\][\s\S]*https:\/\/example\.com\/new/);
 });
@@ -322,7 +352,7 @@ test('editable client configurations and native fragments reject malformed forma
 
 test('section extraction keeps native INI groups while excluding unrelated sections',()=>{
   const config=createPreset('loon','routing');
-  const compiled=compile(config,'loon',{mode:'template',resolvedRules:resolveRules(config)});
+  const compiled=compile(config,'loon',{mode:'template'});
   const dns=extractConfigSection(compiled,'loon','dns');
   const groups=extractConfigSection(compiled,'loon','groups');
   assert.match(dns.text,/\[General\]/);
@@ -331,14 +361,14 @@ test('section extraction keeps native INI groups while excluding unrelated secti
   assert.match(groups.text,/\[Proxy Group\]/);
   assert.doesNotMatch(groups.text,/\[General\]/);
   const singbox=createPreset('singbox','routing');
-  const mitm=extractConfigSection(compile(singbox,'singbox',{mode:'template',resolvedRules:resolveRules(singbox)}),'singbox','mitm');
+  const mitm=extractConfigSection(compile(singbox,'singbox',{mode:'template'}),'singbox','mitm');
   assert.equal(mitm.text,'');
 });
 
 test('section previews expose only native sections for every supported client',()=>{
   for(const client of clients){
     const config=createPreset(client,'routing');
-    const compiled=compile(config,client,{mode:'template',resolvedRules:resolveRules(config)});
+    const compiled=compile(config,client,{mode:'template'});
     assert.deepEqual(compiled.errors,[],client);
     const dns=extractConfigSection(compiled,client,'dns');
     const rules=extractConfigSection(compiled,client,'rules');
@@ -363,7 +393,7 @@ test('saved section edits replace their native section in generated output and s
   for(const client of ['singbox','mihomo','loon']){
     const config=createPreset(client,'routing');
     config.sectionOverrides={dns:client==='singbox'?' {"dns":{"servers":[],"final":"custom-dns"}}':client==='mihomo'?'dns:\n  enable: false\n  nameserver: [9.9.9.9]':'[General]\ndns-server = 9.9.9.9'};
-    const result=compile(config,client,{mode:'template',resolvedRules:resolveRules(config)});
+    const result=compile(config,client,{mode:'template'});
     assert.deepEqual(result.errors,[],client);
     if(client==='singbox'){
       assert.deepEqual(result.config.dns,{servers:[],final:'custom-dns'});
@@ -841,7 +871,7 @@ test('iOS configs use client-specific remote regex and compile matching local no
     if (client === 'shadowrocket') {
       assert.equal(ini['Remote Proxy'], undefined);
       assert.equal(ini['Remote Filter'], undefined);
-      assert.match(line, /select, Local-HK, DIRECT$/);
+      assert.match(line, /^🟣 Default = select, Local-HK, PROXY, /);
       continue;
     }
     const pattern = client === 'loon'
@@ -965,7 +995,7 @@ test('sing-box clears stale nativeBase fields on edit/type-switch and requires n
 
   for(const client of Object.keys(CLIENTS)){
     const cfg=createPreset(client,'routing');
-    const res=compile(cfg,client,{mode:'full',resolvedRules:resolveRules(cfg)});
+    const res=compile(cfg,client,{mode:'full'});
     if (client === 'singbox') {
       assert.match(res.errors.join('\n'), /没有可用代理节点/);
       assert.equal(res.text, '');

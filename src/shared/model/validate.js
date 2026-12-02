@@ -229,11 +229,12 @@ export function validateProject(p) {
                   name: String(item.name ?? ""),
                   values: String(item.values || ""),
                   ...(item.remote === true ? { remote: true } : {}),
+                  ...(item.enabled === false ? { enabled: false } : {}),
                 }))
             : [],
         ]),
       ),
-      mitmTab: ["rewrite", "hostnames", "certificate"].includes(saved.mitmTab)
+      mitmTab: ["rewrite", "remote", "hostnames", "certificate"].includes(saved.mitmTab)
         ? saved.mitmTab
         : "rewrite",
       nodes: [],
