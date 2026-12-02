@@ -1,13 +1,13 @@
 <script setup>
-import { useStudio } from "@/stores";
-import SectionHeader from "@/components/studio/SectionHeader.vue";
-import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import { useSubGraft } from "@/stores";
+import SectionHeader from "@/components/subgraft/SectionHeader.vue";
+import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 import SingboxDns from "./dns/SingboxDns.vue";
 import MihomoDns from "./dns/MihomoDns.vue";
 import XrayDns from "./dns/XrayDns.vue";
 import IosDns from "./dns/IosDns.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 </script>
 
 <template>

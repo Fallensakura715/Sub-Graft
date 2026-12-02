@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, useId } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS, lines, withoutRemoteNodes } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
@@ -12,7 +12,7 @@ const props = defineProps({
   groupIndex: { type: Number, required: true },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const search = ref("");
 const searchId = useId();
 
@@ -181,7 +181,7 @@ function editMembers(next) {
                 name="chevron"
                 :size="11"
                 :class="[
-                  'opacity-75 transition-transform duration-200 ease-studio',
+                  'opacity-75 transition-transform duration-200 ease-subgraft',
                   open ? 'rotate-180' : '',
                 ]"
               />
@@ -197,7 +197,7 @@ function editMembers(next) {
                 type="text"
                 placeholder="搜索策略组或节点…"
                 aria-label="搜索成员"
-                class="studio-input min-h-8 text-xs"
+                class="subgraft-input min-h-8 text-xs"
                 @keydown.enter.prevent="canAddCustomSearch && addCustomMember()"
               />
             </div>
@@ -205,14 +205,14 @@ function editMembers(next) {
             <div class="space-y-0.5">
               <!-- Built-in policies -->
               <template v-if="filteredBuiltin.length">
-                <div class="studio-menu-heading">内置策略</div>
+                <div class="subgraft-menu-heading">内置策略</div>
                 <button
                   v-for="name in filteredBuiltin"
                   :key="'bi:' + name"
                   type="button"
                   role="menuitemcheckbox"
                   :aria-checked="memberSet.has(name)"
-                  class="studio-menu-item"
+                  class="subgraft-menu-item"
                   @click="toggleMember(name)"
                 >
                   <span class="min-w-0 flex-1 truncate">{{ name }}</span>
@@ -222,7 +222,7 @@ function editMembers(next) {
 
               <!-- Other policy groups / outbounds -->
               <template v-if="filteredGroups.length">
-                <div class="studio-menu-heading">
+                <div class="subgraft-menu-heading">
                   {{ client === "singbox" ? "其他出站与策略组" : "其他策略组" }}
                 </div>
                 <button
@@ -231,7 +231,7 @@ function editMembers(next) {
                   type="button"
                   role="menuitemcheckbox"
                   :aria-checked="memberSet.has(name)"
-                  class="studio-menu-item"
+                  class="subgraft-menu-item"
                   @click="toggleMember(name)"
                 >
                   <span class="min-w-0 flex-1 truncate">{{ name }}</span>
@@ -241,7 +241,7 @@ function editMembers(next) {
 
               <!-- Individual nodes -->
               <template v-if="filteredNodes.length">
-                <div class="studio-menu-heading">
+                <div class="subgraft-menu-heading">
                   订阅节点（{{ nodeNames.length }}）
                 </div>
                 <button
@@ -250,7 +250,7 @@ function editMembers(next) {
                   type="button"
                   role="menuitemcheckbox"
                   :aria-checked="memberSet.has(name)"
-                  class="studio-menu-item"
+                  class="subgraft-menu-item"
                   @click="toggleMember(name)"
                 >
                   <span class="min-w-0 flex-1 truncate">{{ name }}</span>
@@ -262,7 +262,7 @@ function editMembers(next) {
               <button
                 v-if="canAddCustomSearch"
                 type="button"
-                class="studio-menu-item mt-1 justify-start text-accent"
+                class="subgraft-menu-item mt-1 justify-start text-accent"
                 @click="addCustomMember"
               >
                 <UiIcon name="plus" :size="14" />

@@ -281,7 +281,7 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
       mode,
       remote: remoteProxies,
       addLoonFilter: (value) => remoteFilters.push(active ? value : "# " + value),
-      filterTag: availableTag("Studio-Filter-" + (idx + 1)),
+      filterTag: availableTag("SubGraft-Filter-" + (idx + 1)),
     };
     if (active) {
       groups.push(buildIniGroupLine(g, c, client, policy, groupOptions));

@@ -11,7 +11,7 @@ const props = defineProps({
 
 const classes = computed(() => {
   const base =
-    "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-studio active:scale-[0.985] disabled:opacity-45 disabled:active:scale-100";
+    "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-subgraft active:scale-[0.985] disabled:opacity-45 disabled:active:scale-100";
 
   const sizes = props.iconOnly
     ? props.size === "xs"

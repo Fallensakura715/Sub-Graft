@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import {
   CLIENTS,
   isEntryEnabled,
@@ -10,19 +10,19 @@ import {
 import { ruleDisplayName, withAddRow } from "@/utils/format-label.js";
 import { isRemoteFragment } from "@/utils/remote.js";
 import { readUpload } from "@/utils/backup.js";
-import SectionHeader from "@/components/studio/SectionHeader.vue";
+import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
-import CustomFragmentCard from "@/components/studio/CustomFragmentCard.vue";
-import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import CustomFragmentCard from "@/components/subgraft/CustomFragmentCard.vue";
+import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 import RulesOnlinePanel from "./rules/RulesOnlinePanel.vue";
 import RuleGlobalsPanel from "./rules/RuleGlobalsPanel.vue";
 import RuleEntryCard from "./rules/RuleEntryCard.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const hasOnline = computed(() => client.value !== "xray");
@@ -150,7 +150,7 @@ async function importRuleFragment() {
       </template>
     </UiTabs>
 
-    <Transition name="studio-tab" mode="out-in">
+    <Transition name="subgraft-tab" mode="out-in">
       <RulesOnlinePanel v-if="activeTab === 'online'" key="online" />
 
       <div v-else key="arrange" class="space-y-3">

@@ -14,12 +14,12 @@ function serviceError(status, message) {
 }
 
 export const quotaSchema = [
-  `CREATE TABLE IF NOT EXISTS studio_quota (
+  `CREATE TABLE IF NOT EXISTS subgraft_quota (
     id TEXT PRIMARY KEY,
     expires BIGINT NOT NULL,
     count INTEGER NOT NULL
   )`,
-  'CREATE INDEX IF NOT EXISTS studio_quota_expiry ON studio_quota (expires)',
+  'CREATE INDEX IF NOT EXISTS subgraft_quota_expiry ON subgraft_quota (expires)',
 ];
 
 function integer(env, key, defaultValue, min = 1) {
@@ -57,9 +57,9 @@ export function createProtection({ publicMode, publicUrl, allowedOrigins, driver
   async function budget(tx, key, interval, limit, cost, now) {
     const end = Math.floor(now / interval) * interval + interval;
     const id = key + ':' + end;
-    const [row] = await tx.all('SELECT count FROM studio_quota WHERE id = ?', id);
+    const [row] = await tx.all('SELECT count FROM subgraft_quota WHERE id = ?', id);
     if (Number(row?.count || 0) + cost > limit) return false;
-    await tx.all('INSERT INTO studio_quota (id, expires, count) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET count = studio_quota.count + EXCLUDED.count',
+    await tx.all('INSERT INTO subgraft_quota (id, expires, count) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET count = subgraft_quota.count + EXCLUDED.count',
       id, end, cost);
     return true;
   }
@@ -114,7 +114,7 @@ export function createProtection({ publicMode, publicUrl, allowedOrigins, driver
   async function chargeGlobal(db, now) {
     await db.transaction(async (tx) => {
       const minuteEnd = Math.floor(now / minute) * minute + minute;
-      const [current] = await tx.all('SELECT id FROM studio_quota WHERE id = ?', 'all:' + minuteEnd);
+      const [current] = await tx.all('SELECT id FROM subgraft_quota WHERE id = ?', 'all:' + minuteEnd);
       if (!current) await cleanup(tx, now);
       await rate(tx, 'all', minute, options.globalPerMinute, now);
     });
@@ -123,7 +123,7 @@ export function createProtection({ publicMode, publicUrl, allowedOrigins, driver
   async function initialize(db) {
     await db.transaction(async (tx) => {
       for (const statement of quotaSchema) await tx.all(statement);
-      if (driver === 'postgres') await tx.all('ALTER TABLE studio_quota ENABLE ROW LEVEL SECURITY');
+      if (driver === 'postgres') await tx.all('ALTER TABLE subgraft_quota ENABLE ROW LEVEL SECURITY');
     });
   }
 
@@ -153,7 +153,7 @@ export function createProtection({ publicMode, publicUrl, allowedOrigins, driver
   }
 
   function cleanup(tx, now) {
-    return tx.all('DELETE FROM studio_quota WHERE expires <= ?', now);
+    return tx.all('DELETE FROM subgraft_quota WHERE expires <= ?', now);
   }
 
   return {

@@ -24,25 +24,10 @@
       },
       {
         "type": "https",
-        "tag": "Tencent-DoH",
-        "server": "1.12.12.12",
-        "server_port": 443,
-        "path": "/dns-query"
-      },
-      {
-        "type": "https",
-        "tag": "Cloudflare-DoH",
-        "detour": "🟣 Default",
-        "server": "1.1.1.1",
-        "server_port": 853,
-        "path": "/dns-query"
-      },
-      {
-        "type": "https",
         "tag": "Google-DoH",
         "detour": "🟣 Default",
         "server": "8.8.8.8",
-        "server_port": 853,
+        "server_port": 443,
         "path": "/dns-query"
       }
     ],
@@ -118,7 +103,6 @@
     {
       "type": "tun",
       "tag": "tun-in",
-      "interface_name": "sing-box",
       "mtu": 9000,
       "address": [
         "172.18.0.1/30",
@@ -390,16 +374,16 @@
         "outbound": "🟢 DIRECT"
       },
       {
+        "rule_set": "Anti-AD",
+        "action": "reject"
+      },
+      {
         "clash_mode": "direct",
         "outbound": "🟢 DIRECT"
       },
       {
         "clash_mode": "global",
         "outbound": "🟣 Default"
-      },
-      {
-        "protocol": "bittorrent",
-        "outbound": "🟢 DIRECT"
       },
       {
         "rule_set": "GeoSite-Bilibili",
@@ -509,169 +493,169 @@
       {
         "type": "remote",
         "tag": "Anti-AD",
-        "url": "https://testingcf.jsdelivr.net/gh/privacy-protection-tools/anti-ad.github.io@master/docs/anti-ad-sing-box.srs",
+        "url": "https://raw.githubusercontent.com/privacy-protection-tools/anti-ad.github.io/master/docs/anti-ad-sing-box.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "FakeIP-Filter",
-        "url": "https://testingcf.jsdelivr.net/gh/DustinWin/ruleset_geodata@sing-box-ruleset/fakeip-filter.srs",
+        "url": "https://raw.githubusercontent.com/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "ACL4SSR-SteamRegionCheck",
-        "url": "https://testingcf.jsdelivr.net/gh/KaringX/karing-ruleset@sing/ACL4SSR/Ruleset/SteamRegionCheck.srs",
+        "url": "https://raw.githubusercontent.com/KaringX/karing-ruleset/sing/ACL4SSR/Ruleset/SteamRegionCheck.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Bilibili",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/bilibili.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/bilibili.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-TikTok",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/tiktok.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/tiktok.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Github",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/github.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/github.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Telegram",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/telegram.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoIP-Telegram",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/telegram.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/telegram.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Netflix",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/netflix.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netflix.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoIP-Netflix",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/netflix.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/netflix.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-AI-!CN",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ai-!cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-!cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Games-!CN@cn",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-games-!cn@cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-games-!cn@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Games-!CN",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-games-!cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-games-!cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Social-Media-!CN",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-social-media-!cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-social-media-!cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Social-Media-!CN@cn",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-social-media-!cn@cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-social-media-!cn@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Spotify",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/spotify.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/spotify.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Game-Platforms-Download",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-game-platforms-download.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-game-platforms-download.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Microsoft@cn",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/microsoft@cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/microsoft@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Microsoft",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/microsoft.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/microsoft.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Apple@cn",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/apple@cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Apple",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/apple.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Google@cn",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/google@cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-GoogleFCM",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/googlefcm.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/googlefcm.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Private",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/private.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoIP-Private",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/private.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoIP-CN",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-CN",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoLocation-!CN",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/geolocation-!cn.srs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs",
         "update_interval": "24h0m0s"
       }
     ],
@@ -688,14 +672,12 @@
       "store_dns": true
     },
     "clash_api": {
-      "external_controller": "localhost:9090",
+      "external_controller": "127.0.0.1:9090",
       "external_ui": "ui",
       "external_ui_download_url": "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip",
       "external_ui_download_detour": "🟣 Default",
       "secret": "",
-      "default_mode": "rule",
-      "access_control_allow_origin": "*",
-      "access_control_allow_private_network": true
+      "default_mode": "rule"
     }
   }
 }

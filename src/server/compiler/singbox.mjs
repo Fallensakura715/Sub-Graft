@@ -384,7 +384,7 @@ function buildSingboxInbound(item) {
   return obj;
 }
 
-export function singboxConfig(c, rawConfig = null, comments = null) {
+export function singboxConfig(c, rawConfig = null, comments = null, omittedGroups = new Set()) {
   const d = c.dns,
     p = c.panel,
     gen = c.general || {},
@@ -405,6 +405,7 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
   );
   const direct = firstDirectGroup?.name || firstNativeDirect?.tag || "DIRECT";
 
+  const activeGroups = new Map(c.groups.map((group) => [group.id || group.name, group]));
   const groupMap = new Map(
       c.groups.map((g) => [g.nativeTag || g.name, g.name]),
     ),
@@ -621,10 +622,11 @@ export function singboxConfig(c, rawConfig = null, comments = null) {
   const nativeByTag = new Map(nativeOutbounds.map((o) => [o.tag, o]));
   const builtGroups = [];
   for (const [idx, g] of allRawGroups.entries()) {
+    if (omittedGroups.has(g.name)) continue;
     const active = rawConfig ? isEntryEnabled(rawConfig, "groups", g, idx) : true;
     const baseObj = g.nativeObject || nativeByTag.get(g.nativeTag || g.name) || {};
     if (active) {
-      builtGroups.push(buildSingboxOutbound(g, baseObj, ctx));
+      builtGroups.push(buildSingboxOutbound(activeGroups.get(g.id || g.name), baseObj, ctx));
     } else if (comments) {
       let block;
       try {

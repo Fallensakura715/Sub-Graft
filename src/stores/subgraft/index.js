@@ -1,6 +1,6 @@
 import { inject, provide } from "vue";
 import { apiRequest } from "../../utils/api.js";
-import { createStudioState, loadProject } from "./state.js";
+import { createSubGraftState, loadProject } from "./state.js";
 import { createPersistenceController } from "./persistence.js";
 import { createNavigationController } from "./navigation.js";
 import { createPreviewController } from "./preview.js";
@@ -15,14 +15,14 @@ export { loadProject };
 
 export const SUBGRAFT_KEY = Symbol("SubGraft");
 
-export function createStudioStore() {
+export function createSubGraftStore() {
   const {
     state,
     cfg,
     prefs,
     navList,
     validationIssues,
-  } = createStudioState();
+  } = createSubGraftState();
 
   let toastTimer = null;
 
@@ -165,14 +165,14 @@ export function createStudioStore() {
   };
 }
 
-export function provideStudio() {
-  const store = createStudioStore();
+export function provideSubGraft() {
+  const store = createSubGraftStore();
   provide(SUBGRAFT_KEY, store);
   return store;
 }
 
-export function useStudio() {
+export function useSubGraft() {
   const store = inject(SUBGRAFT_KEY);
-  if (!store) throw new Error("useStudio() must be used inside provideStudio()");
+  if (!store) throw new Error("useSubGraft() must be used inside provideSubGraft()");
   return store;
 }

@@ -1,7 +1,7 @@
 import { onBeforeUnmount, onMounted } from "vue";
 
 /**
- * Briefly reveal the scrollbar thumb only on opted-in `.studio-code-scroll` containers
+ * Briefly reveal the scrollbar thumb only on opted-in `.subgraft-code-scroll` containers
  * while they are actively scrolling.
  */
 export function useScrollReveal(hideDelayMs = 800) {
@@ -9,7 +9,7 @@ export function useScrollReveal(hideDelayMs = 800) {
 
   function handleAnyScroll(event) {
     const target = event.target;
-    if (!(target instanceof Element) || !target.matches(".studio-code-scroll")) {
+    if (!(target instanceof Element) || !target.matches(".subgraft-code-scroll")) {
       return;
     }
     if (target.dataset.scrolling !== "true") {

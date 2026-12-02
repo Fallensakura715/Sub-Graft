@@ -1,12 +1,12 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 const g = computed(() => c.value.general || {});
 
@@ -161,11 +161,11 @@ function setGen(key, value) {
       </div>
 
       <div
-        class="studio-collapse"
+        class="subgraft-collapse"
         :data-open="g.observatoryMode === 'burstObservatory' ? 'true' : 'false'"
       >
         <div
-          class="studio-collapse-inner"
+          class="subgraft-collapse-inner"
           :inert="g.observatoryMode !== 'burstObservatory'"
         >
           <div class="grid grid-cols-1 gap-3 px-0.5 pt-0.5 pb-1 sm:grid-cols-2">
@@ -202,11 +202,11 @@ function setGen(key, value) {
       />
 
       <div
-        class="studio-collapse"
+        class="subgraft-collapse"
         :data-open="g.observatoryMode !== 'burstObservatory' ? 'true' : 'false'"
       >
         <div
-          class="studio-collapse-inner"
+          class="subgraft-collapse-inner"
           :inert="g.observatoryMode === 'burstObservatory'"
         >
           <div class="px-0.5 pb-0.5">

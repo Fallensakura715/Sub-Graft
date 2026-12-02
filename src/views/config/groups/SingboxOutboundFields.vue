@@ -1,10 +1,10 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
-import CodeEditor from "@/components/studio/CodeEditor.vue";
+import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
 const props = defineProps({
   item: { type: Object, required: true },
@@ -12,7 +12,7 @@ const props = defineProps({
   dnsServerOptions: { type: Array, default: () => [] },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 
 const isCustom = computed(() => props.item.type === "custom");

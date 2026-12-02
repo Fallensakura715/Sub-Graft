@@ -34,7 +34,7 @@ function toggle() {
     :title="ariaLabel"
     :disabled="disabled"
     :class="[
-      'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent p-0.5 transition-colors duration-200 ease-studio',
+      'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent p-0.5 transition-colors duration-200 ease-subgraft',
       checked
         ? 'bg-accent-solid'
         : 'bg-switch-track',
@@ -45,7 +45,7 @@ function toggle() {
     <span
       aria-hidden="true"
       :class="[
-        'block size-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 ease-studio',
+        'block size-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 ease-subgraft',
         checked ? 'translate-x-4' : 'translate-x-0',
       ]"
     />

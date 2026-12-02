@@ -137,12 +137,12 @@ function handleKeydown(event) {
       :aria-label="ariaLabel ? `${ariaLabel}：${currentLabel}` : undefined"
       :disabled="disabled"
       :class="[
-        'flex w-full min-w-0 items-center justify-between gap-2 text-left whitespace-nowrap transition-colors duration-150 ease-studio disabled:opacity-45',
+        'flex w-full min-w-0 items-center justify-between gap-2 text-left whitespace-nowrap transition-colors duration-150 ease-subgraft disabled:opacity-45',
         bare
           ? [
               'rounded-lg border border-transparent bg-transparent font-bold tracking-tight text-black hover:bg-hover dark:text-white',
               showClear ? 'pr-8 pl-2.5' : 'px-2.5',
-              size === 'sm' ? 'min-h-8 py-1.5 text-base' : 'studio-desktop-control text-lg',
+              size === 'sm' ? 'min-h-8 py-1.5 text-base' : 'subgraft-desktop-control text-lg',
               open && visible ? 'bg-hover' : '',
             ]
           : [
@@ -169,7 +169,7 @@ function handleKeydown(event) {
         :name="bare ? 'chevronsUpDown' : 'chevron'"
         :size="bare ? 15 : 14"
         :class="[
-          'flex-none transition-transform duration-200 ease-studio',
+          'flex-none transition-transform duration-200 ease-subgraft',
           bare
             ? open && visible
               ? 'text-ink-strong'
@@ -185,7 +185,7 @@ function handleKeydown(event) {
       type="button"
       aria-label="清除选择"
       title="清除（不填写）"
-      class="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong"
+      class="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong"
       @click.stop="clearValue"
     >
       <UiIcon name="close" :size="13" />
@@ -199,7 +199,7 @@ function handleKeydown(event) {
       :data-open="visible ? 'true' : 'false'"
       :data-placement="placement"
       :style="menuStyle"
-      class="studio-popover overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1.5 text-ink shadow-popover"
+      class="subgraft-popover overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1.5 text-ink shadow-popover"
     >
       <button
         v-for="([val, label], idx) in normalized"
@@ -208,7 +208,7 @@ function handleKeydown(event) {
         role="option"
         :aria-selected="effective === val"
         :class="[
-          'studio-menu-item',
+          'subgraft-menu-item',
           clientPicker ? 'min-h-9 text-sm' : '',
           idx === activeIndex ? 'bg-hover text-ink-strong' : '',
         ]"
@@ -219,7 +219,7 @@ function handleKeydown(event) {
           <span class="min-w-0 truncate leading-5">{{ label }}</span>
           <span
             v-if="clientPicker && CLIENTS[val]?.ext"
-            class="studio-ext-tag normal-case"
+            class="subgraft-ext-tag normal-case"
           >
             .{{ CLIENTS[val].ext }}
           </span>

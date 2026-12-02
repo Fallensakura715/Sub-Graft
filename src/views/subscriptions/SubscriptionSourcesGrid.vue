@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import { sourceDates, sourceStats } from "@/utils/subscriptions.js";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -8,7 +8,7 @@ import UiIcon from "@/components/ui/UiIcon.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const sources = computed(() => store.state.project.subscriptions);
 const client = computed(() => store.state.project.client);
 
@@ -56,12 +56,12 @@ async function exportSourceNodes(index) {
         class="flex items-center gap-2 text-md font-semibold text-ink-strong"
       >
         <span>订阅源</span>
-        <span class="studio-badge min-w-5 bg-segment-track text-muted">
+        <span class="subgraft-badge min-w-5 bg-segment-track text-muted">
           {{ sources.length }}
         </span>
       </h2>
 
-      <Transition name="studio-fade">
+      <Transition name="subgraft-fade">
         <div v-if="sources.length" class="absolute right-0 flex items-center gap-2">
           <UiButton
             variant="ghost"
@@ -101,7 +101,7 @@ async function exportSourceNodes(index) {
         :data-sort-index="sourceCards.length > 1 ? i : undefined"
         :data-drag-grid="sourceCards.length > 1 ? 'true' : undefined"
         data-drag-grid-motion="translate"
-        class="grid min-w-0 touch-pan-y select-none gap-2 rounded-lg border border-line/70 bg-surface px-3 pt-2.5 pb-3 shadow-card transition-[border-color,box-shadow] duration-150 ease-studio hover:border-line-control hover:shadow-elevated dark:border-white/[0.06]"
+        class="grid min-w-0 touch-pan-y select-none gap-2 rounded-lg border border-line/70 bg-surface px-3 pt-2.5 pb-3 shadow-card transition-[border-color,box-shadow] duration-150 ease-subgraft hover:border-line-control hover:shadow-elevated dark:border-white/[0.06]"
         :class="sourceCards.length > 1 ? 'cursor-grab active:cursor-grabbing' : ''"
       >
         <div class="flex items-center justify-between gap-1.5">
@@ -118,7 +118,7 @@ async function exportSourceNodes(index) {
               type="button"
               title="编辑订阅链接"
               :aria-label="`编辑 ${s.name}`"
-              class="inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent text-muted transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong"
+              class="inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong"
               @click="store.openModal('source', '编辑订阅链接', { sourceId: s.id })"
             >
               <UiIcon name="edit" :size="14" />
@@ -128,7 +128,7 @@ async function exportSourceNodes(index) {
               title="更新订阅"
               :aria-label="`更新 ${s.name}`"
               :disabled="store.state.refreshingSourceIds.has(s.id)"
-              class="inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent text-muted transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong disabled:opacity-45"
+              class="inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong disabled:opacity-45"
               @click="refresh(i)"
             >
               <UiIcon
@@ -145,7 +145,7 @@ async function exportSourceNodes(index) {
                   aria-label="更多订阅操作"
                   title="更多操作"
                   :class="[
-                    'inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong',
+                    'inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong',
                     open ? 'bg-hover text-ink-strong' : 'text-muted',
                   ]"
                   @click="toggle"
@@ -157,7 +157,7 @@ async function exportSourceNodes(index) {
                 <button
                   type="button"
                   role="menuitem"
-                  class="studio-menu-item justify-start"
+                  class="subgraft-menu-item justify-start"
                   @click="close(); store.openModal('nodes', `${s.name} · 节点文件`, { mode: 'view', index: i })"
                 >
                   查看 / 编辑节点文件
@@ -165,7 +165,7 @@ async function exportSourceNodes(index) {
                 <button
                   type="button"
                   role="menuitem"
-                  class="studio-menu-item justify-start"
+                  class="subgraft-menu-item justify-start"
                   @click="close(); exportSourceNodes(i)"
                 >
                   导出节点
@@ -173,7 +173,7 @@ async function exportSourceNodes(index) {
                 <button
                   type="button"
                   role="menuitem"
-                  class="studio-menu-item justify-start text-danger hover:bg-danger-soft hover:text-danger"
+                  class="subgraft-menu-item justify-start text-danger hover:bg-danger-soft hover:text-danger"
                   @click="close(); store.deleteSource(i)"
                 >
                   <UiIcon name="trash" :size="14" />
@@ -214,7 +214,7 @@ async function exportSourceNodes(index) {
               pathLength="100"
               :stroke-dasharray="`${stats.percent} 100`"
               transform="rotate(-90 22 22)"
-              class="transition-[stroke-dasharray] duration-300 ease-studio"
+              class="transition-[stroke-dasharray] duration-300 ease-subgraft"
             />
             <text
               x="22"
@@ -272,7 +272,7 @@ async function exportSourceNodes(index) {
     <!-- Minimal borderless node status & actions row -->
     <div class="flex items-center gap-4 pt-2 text-xs text-muted">
       <span class="min-w-0 flex-1 overflow-hidden tabular-nums">
-        <Transition name="studio-subtle-fade" mode="out-in">
+        <Transition name="subgraft-subtle-fade" mode="out-in">
           <span :key="store.cfg.value.nodes.length" class="inline-block">
             {{ store.cfg.value.nodes.length }} 个可用节点
           </span>
@@ -280,7 +280,7 @@ async function exportSourceNodes(index) {
       </span>
       <button
         type="button"
-        class="inline-flex min-h-5.5 items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-muted transition-colors duration-150 ease-studio hover:text-accent"
+        class="inline-flex min-h-5.5 items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-muted transition-colors duration-150 ease-subgraft hover:text-accent"
         @click="store.openModal('nodes', '全部 · 节点文件', { mode: 'view' })"
       >
         <UiIcon name="code" :size="13" />
@@ -288,7 +288,7 @@ async function exportSourceNodes(index) {
       </button>
       <button
         type="button"
-        class="inline-flex min-h-5.5 items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-muted transition-colors duration-150 ease-studio hover:text-accent"
+        class="inline-flex min-h-5.5 items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-muted transition-colors duration-150 ease-subgraft hover:text-accent"
         @click="store.openModal('nodes', `导入 ${CLIENTS[client].name} 节点`, { mode: 'import' })"
       >
         <span>导入节点</span>

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS, isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName } from "@/utils/format-label.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
@@ -9,7 +9,7 @@ import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiField from "@/components/ui/UiField.vue";
-import CodeEditor from "@/components/studio/CodeEditor.vue";
+import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
 const props = defineProps({
   sectionKey: { type: String, required: true },
@@ -17,7 +17,7 @@ const props = defineProps({
   filterFn: { type: Function, default: () => true },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 
 const format = computed(() => CLIENTS[store.state.project.client].ext);
 

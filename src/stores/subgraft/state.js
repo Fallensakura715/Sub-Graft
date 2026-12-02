@@ -2,9 +2,9 @@ import { computed, reactive } from "vue";
 import { CLIENTS, newBuiltinBackend, newProject, validateProject } from "../../shared/model.js";
 import { availableNavItems } from "../../utils/nav.js";
 
-export const STORAGE_KEY = "subscription-studio-v1";
-const NAV_STORAGE_KEY = "subscription-studio-nav-v1";
-const BACKEND_PROMPT_KEY = "subscription-studio-backend-prompt-v1";
+export const STORAGE_KEY = "subgraft-v1";
+const NAV_STORAGE_KEY = "subgraft-nav-v1";
+const BACKEND_PROMPT_KEY = "subgraft-backend-prompt-v1";
 
 export function shouldShowBackendPrompt() {
   try {
@@ -75,7 +75,7 @@ export const defaultPreferences = () => ({
   backends: [newBuiltinBackend()],
 });
 
-export function createStudioState() {
+export function createSubGraftState() {
   const initialProject = loadProject();
   initialProject.preferences ??= defaultPreferences();
   const savedNav = loadNavState();

@@ -4,9 +4,9 @@ import { buildImportUrl } from "../../utils/subscriptions.js";
 import { resolveApiBase, turnstileEnabled, turnstileUnavailable } from "../../utils/api.js";
 import { hydratePublishedSources, mergeSubscriptionNodes, subscriptionNodes, tagNodesWithSub } from "./subscriptions.js";
 
-const browserKey = "subscription-studio-browser-v2";
-const registryKey = "subscription-studio-publications-v2";
-const pendingTokensKey = "subscription-studio-pending-tokens-v1";
+const browserKey = "subgraft-browser-v2";
+const registryKey = "subgraft-publications-v2";
+const pendingTokensKey = "subgraft-pending-tokens-v1";
 const validToken = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{32}$/.test(value);
 
 function isManualNode(node) {
@@ -119,7 +119,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
   }
 
   async function backendApi(path, data, requestHeaders, base = state.project.backend) {
-    if (!["/api/source", "/api/preview", "/api/publish", "/api/storage/test", "/api/verify"].includes(path) || requestHeaders?.["X-Studio-Management"]) {
+    if (!["/api/source", "/api/preview", "/api/publish", "/api/storage/test", "/api/verify"].includes(path) || requestHeaders?.["X-SubGraft-Management"]) {
       return api(path, data, { base, headers: requestHeaders });
     }
     const verification = !data.challenge && hasVerification(base) ? verifications.value.get(base).token : undefined;
@@ -197,7 +197,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
       browser = createToken();
       persist(browserKey, browser);
     }
-    return { "X-Studio-Browser": browser, ...(management && { "X-Studio-Management": management }) };
+    return { "X-SubGraft-Browser": browser, ...(management && { "X-SubGraft-Management": management }) };
   }
 
   async function publishConfig(storage, challenge, { asNew = false } = {}) {

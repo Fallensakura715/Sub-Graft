@@ -11,145 +11,145 @@
   }
 
   /* Opt-in thin zero-shift scrollbar for code editors (reveals on scroll/hover) */
-  .studio-code-scroll {
+  .subgraft-code-scroll {
     scrollbar-width: auto;
     scrollbar-gutter: stable;
   }
 
-  .studio-code-scroll::-webkit-scrollbar {
+  .subgraft-code-scroll::-webkit-scrollbar {
     display: block;
     width: 6px;
     height: 6px;
   }
 
-  .studio-code-scroll::-webkit-scrollbar-track {
+  .subgraft-code-scroll::-webkit-scrollbar-track {
     background: transparent;
   }
 
-  .studio-code-scroll::-webkit-scrollbar-thumb {
+  .subgraft-code-scroll::-webkit-scrollbar-thumb {
     border-radius: 999px;
     border: 1.5px solid transparent;
     background-clip: padding-box;
     background-color: transparent;
   }
 
-  .studio-code-scroll[data-scrolling="true"]::-webkit-scrollbar-thumb,
-  .studio-code-scroll:hover::-webkit-scrollbar-thumb {
+  .subgraft-code-scroll[data-scrolling="true"]::-webkit-scrollbar-thumb,
+  .subgraft-code-scroll:hover::-webkit-scrollbar-thumb {
     background-color: var(--scrollbar-thumb);
   }
 
-  .studio-code-scroll::-webkit-scrollbar-thumb:hover {
+  .subgraft-code-scroll::-webkit-scrollbar-thumb:hover {
     background-color: var(--scrollbar-thumb-hover);
   }
 
-  .studio-code-scroll::-webkit-scrollbar-thumb:active {
+  .subgraft-code-scroll::-webkit-scrollbar-thumb:active {
     background-color: var(--scrollbar-thumb-active);
   }
 
-  .studio-code-scroll::-webkit-scrollbar-corner {
+  .subgraft-code-scroll::-webkit-scrollbar-corner {
     background: transparent;
   }
 
-  .studio-code-scroll::-webkit-scrollbar-button {
+  .subgraft-code-scroll::-webkit-scrollbar-button {
     display: none;
     width: 0;
     height: 0;
   }
 
   @supports not selector(::-webkit-scrollbar) {
-    .studio-code-scroll {
+    .subgraft-code-scroll {
       scrollbar-width: thin;
       scrollbar-color: transparent transparent;
     }
 
-    .studio-code-scroll[data-scrolling="true"],
-    .studio-code-scroll:hover {
+    .subgraft-code-scroll[data-scrolling="true"],
+    .subgraft-code-scroll:hover {
       scrollbar-color: var(--scrollbar-thumb) transparent;
     }
   }
 
-  .studio-input {
-    @apply min-h-9 w-full min-w-0 rounded-md border border-line-control/75 bg-input px-3 py-1.5 text-sm leading-snug text-ink-strong placeholder:text-muted transition-colors duration-150 ease-studio hover:border-line-control focus:border-accent focus:bg-surface focus:outline-none;
+  .subgraft-input {
+    @apply min-h-9 w-full min-w-0 rounded-md border border-line-control/75 bg-input px-3 py-1.5 text-sm leading-snug text-ink-strong placeholder:text-muted transition-colors duration-150 ease-subgraft hover:border-line-control focus:border-accent focus:bg-surface focus:outline-none;
   }
 
-  :root[data-theme="dark"] .studio-input:focus {
+  :root[data-theme="dark"] .subgraft-input:focus {
     background-color: var(--input-bg);
   }
 
   /* Primary surface containers */
-  .studio-panel {
+  .subgraft-panel {
     @apply rounded-xl border border-line/80 bg-surface shadow-card;
   }
 
-  .studio-list-panel {
+  .subgraft-list-panel {
     @apply rounded-none border-0 bg-transparent shadow-none;
   }
 
-  .studio-list-panel-head {
+  .subgraft-list-panel-head {
     @apply px-0.5 pt-0.5 pb-2;
   }
 
-  .studio-list-panel-note {
+  .subgraft-list-panel-note {
     @apply -mt-1 px-0.5 pt-0 pb-2.5;
   }
 
-  .studio-list-panel-body {
+  .subgraft-list-panel-body {
     @apply px-0 pt-0 pb-0;
   }
 
-  .studio-subcard {
+  .subgraft-subcard {
     @apply border border-line/70 bg-canvas/85 shadow-none;
   }
 
-  .studio-empty {
+  .subgraft-empty {
     @apply rounded-xl border border-dashed border-line-control/75 bg-surface/65 p-8 text-center text-sm text-muted;
   }
 
-  .studio-toolbar-btn {
+  .subgraft-toolbar-btn {
     @apply bg-transparent hover:bg-hover/70;
   }
 
-  .studio-toolbar-btn[data-open="true"] {
+  .subgraft-toolbar-btn[data-open="true"] {
     @apply bg-hover;
   }
 
-  .studio-generated {
+  .subgraft-generated {
     @apply rounded-xl border border-generated-border bg-generated shadow-card;
   }
 
-  .studio-resolver-group {
+  .subgraft-resolver-group {
     @apply border-t border-line/85 pt-2.5;
   }
 
-  .studio-menu-item {
-    @apply flex min-h-8 w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm text-ink transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong;
+  .subgraft-menu-item {
+    @apply flex min-h-8 w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm text-ink transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong;
   }
 
-  .studio-menu-item:where([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
+  .subgraft-menu-item:where([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
     @apply bg-hover font-semibold text-ink-strong;
   }
 
-  .studio-desktop-control {
+  .subgraft-desktop-control {
     @apply md:h-8 md:min-h-8 md:py-0;
   }
 
-  .studio-menu-heading {
+  .subgraft-menu-heading {
     @apply px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted;
   }
 
-  .studio-badge {
+  .subgraft-badge {
     @apply inline-flex min-h-5 min-w-5 flex-none items-center justify-center rounded-sm bg-badge-bg px-1.5 text-center text-xs/4 font-semibold text-badge-ink tabular-nums select-none;
   }
 
-  .studio-badge-label {
+  .subgraft-badge-label {
     text-box: trim-both cap alphabetic;
   }
 
-  .studio-chip {
-    @apply inline-flex min-h-7 max-w-full items-center gap-1 rounded-md border border-line/80 bg-canvas/75 py-0.5 pr-1 pl-2 text-xs/5 font-medium text-ink-strong select-none transition-colors duration-150 ease-studio hover:border-line-control dark:border-white/[0.08] dark:bg-control/80;
+  .subgraft-chip {
+    @apply inline-flex min-h-7 max-w-full items-center gap-1 rounded-md border border-line/80 bg-canvas/75 py-0.5 pr-1 pl-2 text-xs/5 font-medium text-ink-strong select-none transition-colors duration-150 ease-subgraft hover:border-line-control dark:border-white/[0.08] dark:bg-control/80;
   }
 
-  .studio-ext-tag {
+  .subgraft-ext-tag {
     @apply inline-flex min-h-5 min-w-7 flex-none items-center justify-center rounded-sm bg-badge-bg px-1.5 text-center font-sans text-2xs/4 font-medium uppercase text-badge-ink select-none;
   }
 }

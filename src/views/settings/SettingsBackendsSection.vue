@@ -1,13 +1,13 @@
 <script setup>
 import { ref } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { builtinBackendAddress } from "@/utils/api.js";
 import { storageLabel } from "@/utils/storage.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const testingId = ref("");
 
 async function testBackend(target) {
@@ -42,7 +42,7 @@ function deleteBackend(idx) {
 </script>
 
 <template>
-  <section id="backend-settings" class="studio-panel scroll-mt-4 p-5">
+  <section id="backend-settings" class="subgraft-panel scroll-mt-4 p-5">
     <div class="mb-4 flex items-center gap-2">
       <UiIcon name="server" :size="16" class="text-muted" />
       <h2 class="text-md font-semibold text-ink-strong">发布后端</h2>
@@ -87,7 +87,7 @@ function deleteBackend(idx) {
         </div>
         <span
           v-if="b.url === store.prefs.value.defaultBackend"
-          class="studio-badge bg-success-soft px-2 font-medium whitespace-nowrap text-success"
+          class="subgraft-badge bg-success-soft px-2 font-medium whitespace-nowrap text-success"
         >
           默认
         </span>

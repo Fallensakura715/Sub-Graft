@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import {
   CLIENTS,
   MIHOMO_LISTENER_TYPES,
@@ -18,7 +18,7 @@ const props = defineProps({
   index: { type: Number, default: 0 },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 
 const meta = computed(() => {
   if (props.target === "rule") {

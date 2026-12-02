@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { revealExpanded } from "@/utils/scroll.js";
 import UiIcon from "./UiIcon.vue";
 import FormattedLabel from "./FormattedLabel.vue";
@@ -10,7 +10,7 @@ const props = defineProps({
   title: { type: String, required: true },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const fullKey = computed(() => store.entryKey("more", props.disclosureKey));
 const open = computed(() => store.isExpanded(fullKey.value));
 const disclosureRef = ref(null);
@@ -37,7 +37,7 @@ async function toggle() {
     <button
       type="button"
       :aria-expanded="open"
-      class="group -mx-2 flex min-h-9 w-[calc(100%+16px)] items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 ease-studio select-none hover:bg-hover/55 active:bg-hover/80"
+      class="group -mx-2 flex min-h-9 w-[calc(100%+16px)] items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 ease-subgraft select-none hover:bg-hover/55 active:bg-hover/80"
       @click="toggle"
     >
       <span class="min-w-0 truncate text-sm leading-snug font-medium text-ink-strong">
@@ -63,14 +63,14 @@ async function toggle() {
           name="chevron"
           :size="13"
           :class="[
-            'transition-transform duration-200 ease-studio',
+            'transition-transform duration-200 ease-subgraft',
             open ? 'rotate-180' : '',
           ]"
         />
       </span>
     </button>
-    <div ref="collapseRef" class="studio-collapse" :data-open="open ? 'true' : 'false'">
-      <div class="studio-collapse-inner" :inert="!open">
+    <div ref="collapseRef" class="subgraft-collapse" :data-open="open ? 'true' : 'false'">
+      <div class="subgraft-collapse-inner" :inert="!open">
         <div class="space-y-2.5 px-0.5 pt-2 pb-1">
           <slot />
         </div>

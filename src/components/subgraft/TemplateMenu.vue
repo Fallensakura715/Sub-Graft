@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { selectedTemplate, templatesFor } from "@/shared/model.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 
@@ -8,7 +8,7 @@ const props = defineProps({
   close: { type: Function, required: true },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 
 const currentTpl = computed(() => selectedTemplate(store.state.project));
 
@@ -33,7 +33,7 @@ async function onChooseTemplate(id) {
 </script>
 
 <template>
-  <div class="studio-menu-heading">内置模板</div>
+  <div class="subgraft-menu-heading">内置模板</div>
   <button
     v-for="tpl in builtInTemplates"
     :key="tpl.id"
@@ -41,7 +41,7 @@ async function onChooseTemplate(id) {
     role="menuitemradio"
     :aria-checked="store.cfg.value.templateId === tpl.id"
     :class="[
-      'studio-menu-item',
+      'subgraft-menu-item',
       store.cfg.value.templateId === tpl.id
         ? 'bg-hover font-semibold text-ink-strong'
         : '',
@@ -58,7 +58,7 @@ async function onChooseTemplate(id) {
   </button>
 
   <template v-if="customTemplates.length">
-    <div class="studio-menu-heading mt-1">我的模板</div>
+    <div class="subgraft-menu-heading mt-1">我的模板</div>
     <button
       v-for="tpl in customTemplates"
       :key="tpl.id"
@@ -66,7 +66,7 @@ async function onChooseTemplate(id) {
       role="menuitemradio"
       :aria-checked="store.cfg.value.templateId === tpl.id"
       :class="[
-        'studio-menu-item',
+        'subgraft-menu-item',
         store.cfg.value.templateId === tpl.id
           ? 'bg-hover font-semibold text-ink-strong'
           : '',
@@ -88,7 +88,7 @@ async function onChooseTemplate(id) {
     <button
       type="button"
       role="menuitem"
-      class="studio-menu-item justify-start"
+      class="subgraft-menu-item justify-start"
       @click="close(); store.openModal('save-template', '保存为自定义模板')"
     >
       <UiIcon name="save" :size="14" class="text-muted" />
@@ -98,7 +98,7 @@ async function onChooseTemplate(id) {
       v-if="currentTpl"
       type="button"
       role="menuitem"
-      class="studio-menu-item justify-start"
+      class="subgraft-menu-item justify-start"
       @click="close(); store.openModal('reset-template', '恢复模板默认值')"
     >
       <UiIcon name="refresh" :size="14" class="text-muted" />
@@ -107,7 +107,7 @@ async function onChooseTemplate(id) {
     <button
       type="button"
       role="menuitem"
-      class="studio-menu-item justify-start"
+      class="subgraft-menu-item justify-start"
       @click="close(); store.newBlankTemplate()"
     >
       <UiIcon name="plus" :size="14" class="text-muted" />
@@ -116,7 +116,7 @@ async function onChooseTemplate(id) {
     <button
       type="button"
       role="menuitem"
-      class="studio-menu-item justify-start"
+      class="subgraft-menu-item justify-start"
       @click="close(); store.navigate('settings')"
     >
       <UiIcon name="settings" :size="14" class="text-muted" />

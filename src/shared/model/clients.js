@@ -285,7 +285,9 @@ export function templatesFor(client) {
     : "按本地网络、域名和地理规则选择出口。";
   return [
     { id: "routing", name: BUILTIN_TEMPLATE_NAMES.routing, description: routingDescription, icon: "route", tags: ["策略组", "分流规则"] },
-    { id: "simple", name: BUILTIN_TEMPLATE_NAMES.simple, description: "保留基础连接和一个代理入口。", icon: "globe", tags: ["基础配置"] },
+    { id: "simple", name: BUILTIN_TEMPLATE_NAMES.simple, description: client === "mihomo" || client === "singbox"
+      ? "按本地网络、域名和地理规则分流，提供手动选择和自动测速。"
+      : "保留基础连接和一个代理入口。", icon: "globe", tags: ["基础配置"] },
   ];
 }
 
@@ -321,6 +323,7 @@ export function fileTag(file) {
 export function configuredRuleSources(config) {
   const files = new Map();
   for (const source of [
+    ...(config.nativeBase?.ruleProviders || []),
     ...(config.nativeBase?.route?.rule_set || []),
     ...(config.rules || []).flatMap((rule) => rule.sources || []),
   ]) {

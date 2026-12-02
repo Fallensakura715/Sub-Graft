@@ -1,16 +1,16 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName, withAddRow } from "@/utils/format-label.js";
 import { readUpload } from "@/utils/backup.js";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
-import CustomFragmentCard from "@/components/studio/CustomFragmentCard.vue";
+import CustomFragmentCard from "@/components/subgraft/CustomFragmentCard.vue";
 import SingboxInboundCard from "./SingboxInboundCard.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 
 const inboundsList = computed(() =>
@@ -122,8 +122,8 @@ async function importCustom() {
         </template>
       </UiEntryList>
 
-      <Transition name="studio-fade">
-        <div v-if="!inboundsList.length" class="studio-empty">
+      <Transition name="subgraft-fade">
+        <div v-if="!inboundsList.length" class="subgraft-empty">
           还没有配置入站。点击上方「在此添加」创建 Mixed、TUN、SOCKS5、HTTP 等入站。
         </div>
       </Transition>

@@ -1,8 +1,8 @@
 <script setup>
 import { computed, ref, useId } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
-import SectionHeader from "@/components/studio/SectionHeader.vue";
+import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -11,9 +11,9 @@ import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import FormattedLabel from "@/components/ui/FormattedLabel.vue";
-import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const showSecret = ref(false);
 const secretId = useId();
 const client = computed(() => store.state.project.client);
@@ -196,7 +196,7 @@ const detourOptions = computed(() =>
                   placeholder="仅当前会话保留，完整配置会包含"
                   autocomplete="new-password"
                   aria-label="面板 Token"
-                  class="studio-input pr-9"
+                  class="subgraft-input pr-9"
                   @input="
                     setPanel('secret', $event.target.value);
                     store.saveTyping('panel.secret', { markCustom: true });
@@ -207,7 +207,7 @@ const detourOptions = computed(() =>
                   type="button"
                   :aria-label="showSecret ? '隐藏 Token' : '显示 Token'"
                   :title="showSecret ? '隐藏 Token' : '显示 Token'"
-                  class="absolute right-1 inline-flex size-7 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong"
+                  class="absolute right-1 inline-flex size-7 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong"
                   @click="showSecret = !showSecret"
                 >
                   <UiIcon :name="showSecret ? 'eyeOff' : 'eye'" :size="15" />

@@ -3,6 +3,7 @@ import {
   CLIENTS,
   activeClientConfig,
   isEntryEnabled,
+  lines,
   withoutRemoteNodes,
 } from "../../shared/model.js";
 import {
@@ -20,6 +21,8 @@ import {
   formatDuration,
   fullConfigSections,
   groupIncludedSubscriptions,
+  groupSources,
+  members,
   mergeIni,
   parseConfigSection,
   parseDurationSeconds,
@@ -179,6 +182,23 @@ export function compile(
   } else {
     c.nodes = withoutRemoteNodes(c.nodes, remoteSubscriptions);
   }
+  const omittedGroups = new Set();
+  if (mode === "full" && ["mihomo", "singbox"].includes(client)) {
+    for (const group of c.groups) {
+      if (!group.omitWhenEmpty || groupSources(group, remoteSubscriptions).length || lines(group.use).length) continue;
+      try {
+        if (!members(group, c).length) omittedGroups.add(group.name);
+      } catch {
+        // Group validation reports invalid filters.
+      }
+    }
+    if (omittedGroups.size) {
+      c.groups = c.groups.filter((group) => !omittedGroups.has(group.name));
+      for (const group of c.groups) {
+        if (group.members) group.members = group.members.filter((member) => !omittedGroups.has(member));
+      }
+    }
+  }
   const report = validate(c, client, mode, {
     remoteSubscriptions,
   });
@@ -188,7 +208,7 @@ export function compile(
     const comments = createDisabledComments();
     let config, text;
     if (client === "mihomo") config = mihomoConfig(c, rawConfig, comments, remoteSubscriptions);
-    else if (client === "singbox") config = singboxConfig(c, rawConfig, comments);
+    else if (client === "singbox") config = singboxConfig(c, rawConfig, comments, omittedGroups);
     else if (client === "xray")
       config = xrayConfig(c, { customRules, rawConfig, comments, mode });
     else text = iniConfig(c, client, resolvedRules, rawConfig, remoteSubscriptions, mode);

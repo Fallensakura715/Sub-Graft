@@ -1,8 +1,8 @@
 export {
   SUBGRAFT_KEY,
-  createStudioStore,
+  createSubGraftStore,
   loadProject,
-  provideStudio,
-  useStudio,
-} from "./studio/index.js";
+  provideSubGraft,
+  useSubGraft,
+} from "./subgraft/index.js";
 export { setPath } from "../utils/object-path.js";

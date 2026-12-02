@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { isEntryEnabled } from "@/shared/model.js";
 import { ruleDisplayName, withAddRow } from "@/utils/format-label.js";
 import UiTabs from "@/components/ui/UiTabs.vue";
@@ -14,9 +14,9 @@ import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
-import DnsTextServerList from "@/components/studio/DnsTextServerList.vue";
+import DnsTextServerList from "@/components/subgraft/DnsTextServerList.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 const d = computed(() => c.value.dns);
 
@@ -62,14 +62,14 @@ const resolverCounts = computed(() =>
       ]"
     />
 
-    <Transition name="studio-tab" mode="out-in">
+    <Transition name="subgraft-tab" mode="out-in">
       <div :key="activeTab" class="space-y-3.5">
         <div
           v-if="activeTab !== 'general'"
-          class="studio-collapse"
+          class="subgraft-collapse"
           :data-open="!d.enabled ? 'true' : 'false'"
         >
-          <div class="studio-collapse-inner" :inert="Boolean(d.enabled)">
+          <div class="subgraft-collapse-inner" :inert="Boolean(d.enabled)">
             <div class="rounded-lg bg-accent-soft/75 px-3 py-2 text-xs leading-relaxed text-ink">
               当前 Mihomo 内置 DNS 未启用，可在「常规 → 基础设置」中开启。
             </div>
@@ -84,7 +84,7 @@ const resolverCounts = computed(() =>
           <section
             v-for="[key, title, fieldKey, purpose] in resolverGroups"
             :key="key"
-            class="studio-resolver-group min-w-0"
+            class="subgraft-resolver-group min-w-0"
           >
             <header class="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-0.5">
               <h2 class="text-sm font-semibold text-ink-strong">
@@ -93,7 +93,7 @@ const resolverCounts = computed(() =>
                   {{ fieldKey }}
                 </span>
               </h2>
-              <span class="studio-badge">
+              <span class="subgraft-badge">
                 {{ resolverCounts[key] }}
               </span>
               <small class="ml-auto text-xs text-muted">{{ purpose }}</small>
@@ -250,11 +250,11 @@ const resolverCounts = computed(() =>
         </UiPanel>
 
         <div
-          class="studio-collapse -mx-0.5"
+          class="subgraft-collapse -mx-0.5"
           :data-open="d.enabled && d.mode === 'fake-ip' ? 'true' : 'false'"
         >
           <div
-            class="studio-collapse-inner"
+            class="subgraft-collapse-inner"
             :inert="!(d.enabled && d.mode === 'fake-ip')"
           >
             <div class="p-0.5">
@@ -326,10 +326,10 @@ const resolverCounts = computed(() =>
           />
 
           <div
-            class="studio-collapse -mx-1.5"
+            class="subgraft-collapse -mx-1.5"
             :data-open="d.enabled ? 'true' : 'false'"
           >
-            <div class="studio-collapse-inner" :inert="!d.enabled">
+            <div class="subgraft-collapse-inner" :inert="!d.enabled">
               <div class="px-1.5">
                 <div class="border-t border-line-subtle pt-2">
                   <UiDisclosure

@@ -1,13 +1,13 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS, selectedTemplate } from "@/shared/model.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
-import TemplateMenu from "@/components/studio/TemplateMenu.vue";
+import TemplateMenu from "@/components/subgraft/TemplateMenu.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 
 const tabs = [
   ["convert", "link", "订阅发布"],
@@ -38,13 +38,13 @@ const indicatorClass = computed(() => {
     class="relative z-20 flex h-11 flex-none items-center justify-center px-1 max-md:contents"
   >
     <!-- Mobile floating top-left pills (config view): Client switcher + Template switcher -->
-    <Transition name="studio-fade">
+    <Transition name="subgraft-fade">
       <div
         v-if="store.state.appView === 'config'"
         class="relative z-30 col-start-1 row-start-1 ml-3 flex min-w-0 items-center gap-1.5 self-center md:hidden"
       >
         <div
-          class="studio-client-pill flex h-[42px] min-w-0 max-w-[144px] items-center rounded-full border border-glass-border bg-glass shadow-capsule backdrop-blur-xl"
+          class="subgraft-client-pill flex h-[42px] min-w-0 max-w-[144px] items-center rounded-full border border-glass-border bg-glass shadow-capsule backdrop-blur-xl"
         >
           <UiSelect
             :model-value="store.state.project.client"
@@ -65,7 +65,7 @@ const indicatorClass = computed(() => {
                 :aria-expanded="open"
                 :aria-label="`当前模板：${activeTemplateLabel}`"
                 :class="[
-                  'flex h-[42px] max-w-full items-center gap-1 rounded-full border border-glass-border bg-glass px-3.5 text-xs font-medium shadow-capsule backdrop-blur-xl transition-colors duration-150 ease-studio',
+                  'flex h-[42px] max-w-full items-center gap-1 rounded-full border border-glass-border bg-glass px-3.5 text-xs font-medium shadow-capsule backdrop-blur-xl transition-colors duration-150 ease-subgraft',
                   open
                     ? 'border-accent text-accent'
                     : 'text-ink-strong hover:bg-hover/70',
@@ -93,7 +93,7 @@ const indicatorClass = computed(() => {
         <span
           aria-hidden="true"
           :class="[
-            'pointer-events-none absolute top-1 bottom-1 left-1 -z-10 w-[calc((100%-12px)/3)] rounded-full bg-glass-pill shadow-segment-thumb ring-1 ring-slate-900/[0.06] transition-transform duration-300 ease-studio dark:ring-white/15',
+            'pointer-events-none absolute top-1 bottom-1 left-1 -z-10 w-[calc((100%-12px)/3)] rounded-full bg-glass-pill shadow-segment-thumb ring-1 ring-slate-900/[0.06] transition-transform duration-300 ease-subgraft dark:ring-white/15',
             indicatorClass,
           ]"
         />
@@ -104,7 +104,7 @@ const indicatorClass = computed(() => {
           type="button"
           :aria-pressed="store.state.appView === id"
           :class="[
-            'studio-desktop-control relative inline-flex items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-center text-sm whitespace-nowrap transition-colors duration-150 ease-studio max-md:min-h-10 max-md:flex-col max-md:gap-0.5 max-md:px-1 max-md:py-1 max-md:text-[11px] max-md:leading-none',
+            'subgraft-desktop-control relative inline-flex items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-center text-sm whitespace-nowrap transition-colors duration-150 ease-subgraft max-md:min-h-10 max-md:flex-col max-md:gap-0.5 max-md:px-1 max-md:py-1 max-md:text-[11px] max-md:leading-none',
             store.state.appView === id
               ? 'font-semibold text-accent dark:text-[#b4d2ff]'
               : 'font-medium text-ink/70 hover:text-ink-strong dark:text-[#98b4dc] dark:hover:text-white',
@@ -128,7 +128,7 @@ const indicatorClass = computed(() => {
           rel="noopener noreferrer"
           title="GitHub"
           aria-label="GitHub"
-          class="studio-desktop-control inline-flex w-8 items-center justify-center rounded-full text-ink/75 transition-colors duration-150 ease-studio hover:bg-hover/80 hover:text-ink-strong active:scale-95 max-md:size-10"
+          class="subgraft-desktop-control inline-flex w-8 items-center justify-center rounded-full text-ink/75 transition-colors duration-150 ease-subgraft hover:bg-hover/80 hover:text-ink-strong active:scale-95 max-md:size-10"
         >
           <UiIcon name="github" :size="15" />
         </a>

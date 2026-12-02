@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -8,7 +8,7 @@ import UiField from "@/components/ui/UiField.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 const g = computed(() => c.value.general || {});
 

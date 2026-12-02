@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { entryStateKey, isEntryEnabled } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
@@ -15,7 +15,7 @@ const props = defineProps({
   label: { type: String, required: true },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const draftValues = ref({});
 const savedRowIds = ref([]);
 const pendingRowId = ref(null);
@@ -266,7 +266,7 @@ function deleteRow(row) {
               type="text"
               :value="draftValues[entry.item.rowId] ?? entry.item.value"
               placeholder="例如 https://1.1.1.1/dns-query"
-              class="studio-input"
+              class="subgraft-input"
               @input="draftValues[entry.item.rowId] = $event.target.value"
               @change="commitRow(entry.item, $event.target.value)"
             />

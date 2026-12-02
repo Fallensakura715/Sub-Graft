@@ -23,8 +23,8 @@ const post = (url, data, managementToken, browser) => fetch(url, {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    ...(managementToken && { 'X-Studio-Management': managementToken }),
-    ...(browser && { 'X-Studio-Browser': browser }),
+    ...(managementToken && { 'X-SubGraft-Management': managementToken }),
+    ...(browser && { 'X-SubGraft-Browser': browser }),
   },
   body: JSON.stringify(data),
 });
@@ -183,7 +183,7 @@ test('PostgreSQL timestamp strings allow updating and pulling the original publi
     const pulled = await fetch(url);
     assert.equal(pulled.status, 200);
     assert.equal(YAML.parse(await pulled.text())['proxy-providers'].First.url, addr);
-    const [row] = await db.all('SELECT last_used FROM studio_publication');
+    const [row] = await db.all('SELECT last_used FROM subgraft_publication');
     assert.ok(row.last_used > 0);
   } finally { await close(app); }
 });
@@ -197,8 +197,8 @@ test('a saved link upgrades a digest-only publication without changing the link'
   try {
     const body = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
     const { managementToken, readToken, url } = await (await post(origin + '/api/publish', body)).json();
-    const [row] = await db.all('SELECT id FROM studio_publication');
-    await db.all('UPDATE studio_publication SET binding = ? WHERE id = ?', vault.seal({ type: 'default' }, row.id), row.id);
+    const [row] = await db.all('SELECT id FROM subgraft_publication');
+    await db.all('UPDATE subgraft_publication SET binding = ? WHERE id = ?', vault.seal({ type: 'default' }, row.id), row.id);
     const getDraft = async (data = {}) => (await post(origin + '/api/publish/draft', data, managementToken)).json();
     assert.equal((await getDraft()).url, undefined);
     assert.equal((await getDraft({ readToken: 'x'.repeat(32) })).url, undefined);
@@ -238,7 +238,7 @@ test('testing the selected database verifies write, read and removal without cre
     const invalid = await testDatabase('wrong-password');
     assert.equal(invalid.status, 400);
     assert.match((await invalid.json()).error, /PostgreSQL 发布存储操作失败/);
-    assert.deepEqual(await db.all('SELECT id FROM studio_publication'), []);
+    assert.deepEqual(await db.all('SELECT id FROM subgraft_publication'), []);
   } finally { await close(app); }
 });
 
@@ -298,7 +298,7 @@ test('refresh keeps valid HTTPS sources when other addresses fail the public URL
 });
 
 test('public deployment starts without protection and explicit enablement requires the private module', () => {
-  const env = { VERCEL: '1', SUBGRAFT_DB_DRIVER: 'postgres', SUBGRAFT_PUBLIC_URL: 'https://studio.example', SUBGRAFT_STORAGE_KEY: 'fixture' };
+  const env = { VERCEL: '1', SUBGRAFT_DB_DRIVER: 'postgres', SUBGRAFT_PUBLIC_URL: 'https://subgraft.example', SUBGRAFT_STORAGE_KEY: 'fixture' };
   assert.equal(publicationOptions(env).publicMode, true);
   assert.equal(publicationOptions(env).protection, undefined);
   for (const setting of [{ SUBGRAFT_PROTECTION: '1' }, { SUBGRAFT_RATE_LIMIT: '1' }, { TURNSTILE_SITE_KEY: 'fixture' }]) {
@@ -350,7 +350,7 @@ test('fixed links update, preserve source stats on failure, rotate and revoke wi
 });
 
 test('two server instances share a refresh lease and preserve multi-source memberships', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'studio-lease-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'subgraft-lease-'));
   const sqlitePath = path.join(dir, 'sqlite.db');
   const hits = [];
   const request = async (url) => {
@@ -363,7 +363,8 @@ test('two server instances share a refresh lease and preserve multi-source membe
   const [urlA, urlB] = await Promise.all([listen(a), listen(b)]);
   try {
     const config = createPreset('singbox', 'simple');
-    config.groups[0].includeSubscriptions = ['first'];
+    const select = config.groups.find(({ name }) => name === '🔵 SELECT');
+    select.includeSubscriptions = ['first'];
     const response = await post(urlA + '/api/publish', {
       client: 'singbox', config, sources: [source('first', 'Alpha'), source('second', 'Beta', 'https://nodes.example/second')],
     });
@@ -377,7 +378,7 @@ test('two server instances share a refresh lease and preserve multi-source membe
     assert.deepEqual(output, await second.json());
     assert.equal(hits.length, 2);
     assert.ok(output.outbounds.some((node) => node.tag === 'Shared Beta'));
-    const group = output.outbounds.find((node) => node.tag === 'PROXY');
+    const group = output.outbounds.find((node) => node.tag === select.name);
     assert.ok(group.outbounds.includes('Shared Alpha'));
     assert.ok(!group.outbounds.includes('Shared Beta'));
   } finally {
@@ -477,7 +478,7 @@ test('native remote subscriptions preserve direct URLs when upstream usage is un
       if (client === 'mihomo') {
         const config = YAML.parse(text);
         assert.equal(config['proxy-providers'][name].url, addr);
-        assert.deepEqual(config['proxy-groups'][0].use, [name]);
+        assert.deepEqual(config['proxy-groups'].find((group) => group.name === '🔵 SELECT').use, [name]);
         assert.deepEqual(config.proxies, []);
       } else if (client === 'quantumultx') {
         assert.ok(text.includes(`[server_remote]\n${addr}, tag=${name}, enabled=true`));
@@ -599,7 +600,7 @@ test('a browser-generated management token registers once and safely recovers th
 });
 
 test('one workspace token manages all six clients and rotates with the selected link', async () => {
-  const app = createServer({ sqlitePath: ':memory:' });
+  const app = createServer({ sqlitePath: ':memory:', request: async () => good(sample('Workspace')) });
   const url = await listen(app);
   try {
     const firstBrowser = 'a'.repeat(32);
@@ -609,6 +610,7 @@ test('one workspace token manages all six clients and rotates with the selected 
     const publications = new Map();
     for (const [index, client] of endpoints.entries()) {
       const input = { client, config: createPreset(client, 'simple') };
+      if (client === 'singbox') input.sources = [source('one', 'Workspace')];
       const created = index === 0
         ? await post(url + '/api/publish', { ...input, newManagementToken: oldToken }, undefined, firstBrowser)
         : await post(url + '/api/publish', input, oldToken, secondBrowser);
@@ -669,7 +671,7 @@ test('legacy publications are attached only with their existing tokens and keep 
 });
 
 test('publication capacity and idle cleanup work without the private module', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'studio-quota-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'subgraft-quota-'));
   const sqlitePath = path.join(dir, 'sqlite.db');
   const app = createServer({
     sqlitePath, publicMode: true, maxPublications: 1, maxPerOwner: 1, unbuiltMs: 10000,
@@ -689,14 +691,14 @@ test('publication capacity and idle cleanup work without the private module', as
     const { url: pullUrl } = await response.json();
     assert.equal((await post(url + '/api/publish', input)).status, 503);
     db = await openDatabase({ driver: 'sqlite', sqlitePath });
-    assert.deepEqual(await db.all("SELECT name FROM sqlite_master WHERE name = 'studio_quota'"), []);
-    const [row] = await db.all('SELECT * FROM studio_publication');
+    assert.deepEqual(await db.all("SELECT name FROM sqlite_master WHERE name = 'subgraft_quota'"), []);
+    const [row] = await db.all('SELECT * FROM subgraft_publication');
     assert.equal(row.config.includes(addr), false);
     assert.equal(pullUrl.includes(row.read_digest), false);
-    await db.all('UPDATE studio_publication SET created = ?', Date.now() - 20000);
+    await db.all('UPDATE subgraft_publication SET created = ?', Date.now() - 20000);
     assert.equal((await fetch(pullUrl)).status, 404);
     await app.cleanup();
-    assert.deepEqual(await db.all('SELECT id FROM studio_publication'), []);
+    assert.deepEqual(await db.all('SELECT id FROM subgraft_publication'), []);
     assert.equal((await post(url + '/api/publish', input)).status, 201);
   } finally {
     if (db) await db.close();
@@ -778,7 +780,7 @@ test('storage follows the deployment default and accepts an explicit PostgreSQL 
 });
 
 test('the default publication database uses its own URL and exposes only the storage type', async () => {
-  const databaseUrl = 'postgresql://studio:fixture@postgres.example.org:5432/releases?sslmode=verify-full';
+  const databaseUrl = 'postgresql://subgraft:fixture@postgres.example.org:5432/releases?sslmode=verify-full';
   const options = publicationOptions({ SUBGRAFT_DEFAULT_DATABASE_URL: databaseUrl, SUBGRAFT_ALLOW_USER_STORAGE: '0' });
   assert.equal(options.driver, 'sqlite');
   assert.equal(options.allowUserStorage, false);

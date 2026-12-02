@@ -18,14 +18,14 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
     :data-sort-zone="sortZone || undefined"
     :data-sort-index="sortZone ? addIndex : undefined"
     :data-sort-add="sortZone ? 'true' : undefined"
-    class="relative flex min-w-0 items-stretch rounded-lg border border-dashed border-accent-border/65 bg-accent-soft/65 transition-[border-color,background-color] duration-150 ease-studio hover:border-accent/80"
+    class="relative flex min-w-0 items-stretch rounded-lg border border-dashed border-accent-border/65 bg-accent-soft/65 transition-[border-color,background-color] duration-150 ease-subgraft hover:border-accent/80"
   >
     <button
       type="button"
       :data-drag-handle="sortZone ? '' : undefined"
       :aria-label="ariaLabel"
       :class="[
-        'flex min-h-9 flex-1 items-center justify-start gap-2 border-0 bg-transparent px-3 py-1.5 text-left text-sm font-medium text-accent transition-colors duration-150 ease-studio select-none hover:bg-accent-soft',
+        'flex min-h-9 flex-1 items-center justify-start gap-2 border-0 bg-transparent px-3 py-1.5 text-left text-sm font-medium text-accent transition-colors duration-150 ease-subgraft select-none hover:bg-accent-soft',
         sortZone ? 'cursor-grab touch-pan-y active:cursor-grabbing' : '',
         showFragmentMenu ? 'rounded-l-lg rounded-r-none' : 'rounded-lg',
       ]"
@@ -54,7 +54,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
           aria-label="自定义或导入片段"
           title="自定义或导入片段"
           :class="[
-            'flex min-h-9 flex-none items-center gap-1 rounded-l-none rounded-r-lg border-0 border-l border-dashed border-accent-border/45 bg-transparent px-2.5 text-xs font-medium text-accent transition-colors duration-150 ease-studio hover:bg-accent-soft',
+            'flex min-h-9 flex-none items-center gap-1 rounded-l-none rounded-r-lg border-0 border-l border-dashed border-accent-border/45 bg-transparent px-2.5 text-xs font-medium text-accent transition-colors duration-150 ease-subgraft hover:bg-accent-soft',
             open ? 'bg-accent-soft' : '',
           ]"
           @click="toggle"
@@ -65,7 +65,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
             name="chevron"
             :size="12"
             :class="[
-              'transition-transform duration-200 ease-studio',
+              'transition-transform duration-200 ease-subgraft',
               open ? 'rotate-180' : '',
             ]"
           />
@@ -76,7 +76,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
         <button
           type="button"
           role="menuitem"
-          class="studio-menu-item justify-start"
+          class="subgraft-menu-item justify-start"
           @click="close(); emit('add-custom')"
         >
           <UiIcon name="code" :size="14" class="text-muted" />
@@ -85,7 +85,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
         <button
           type="button"
           role="menuitem"
-          class="studio-menu-item justify-start"
+          class="subgraft-menu-item justify-start"
           @click="close(); emit('import-fragment')"
         >
           <UiIcon name="upload" :size="14" class="text-muted" />

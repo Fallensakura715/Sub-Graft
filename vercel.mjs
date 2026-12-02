@@ -16,15 +16,15 @@ export const config = {
   "buildCommand": "pnpm build",
   "outputDirectory": "dist",
   "functions": {
-    "api/studio.mjs": {
+    "api/subgraft.mjs": {
       "includeFiles": `{${[...coreFiles, ...(protectionIncluded ? [protectionEntry] : [])].join(',')}}`,
       ...(!protectionIncluded && { excludeFiles: protectionEntry }),
       "maxDuration": 60
     }
   },
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/studio?__studio_path=:path*" },
-    { "source": "/s/:token", "destination": "/api/studio?__studio_read=:token" }
+    { "source": "/api/:path*", "destination": "/api/subgraft?__subgraft_path=:path*" },
+    { "source": "/s/:token", "destination": "/api/subgraft?__subgraft_read=:token" }
   ],
   "crons": [{ "path": "/api/cleanup", "schedule": "0 3 * * *" }],
   "headers": [{

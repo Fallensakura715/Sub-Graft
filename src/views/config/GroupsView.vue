@@ -1,9 +1,9 @@
 <script setup>
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import XrayOutboundsView from "./groups/XrayOutboundsView.vue";
 import PolicyGroupsView from "./groups/PolicyGroupsView.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 </script>
 
 <template>

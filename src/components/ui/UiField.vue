@@ -174,7 +174,7 @@ function handleChoice(value) {
       :aria-label="plainLabel(label)"
       :data-sensitive="sensitive ? '' : undefined"
       :class="[
-        'studio-input',
+        'subgraft-input',
         autoGrow ? 'max-h-80 resize-none overflow-y-auto' : 'resize-y',
         mono ? 'font-mono' : 'font-sans',
       ]"
@@ -207,7 +207,7 @@ function handleChoice(value) {
         autocomplete="new-password"
         :aria-label="plainLabel(label)"
         :data-sensitive="sensitive ? '' : undefined"
-        class="studio-input pr-9"
+        class="subgraft-input pr-9"
         @input="handleInput"
         @blur="emit('commit', modelValue)"
       />
@@ -215,7 +215,7 @@ function handleChoice(value) {
         type="button"
         :aria-label="showSecret ? '隐藏密码' : '显示密码'"
         :title="showSecret ? '隐藏密码' : '显示密码'"
-        class="absolute right-1 inline-flex size-7 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong"
+        class="absolute right-1 inline-flex size-7 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong"
         @click="showSecret = !showSecret"
       >
         <UiIcon :name="showSecret ? 'eyeOff' : 'eye'" :size="15" />
@@ -233,7 +233,7 @@ function handleChoice(value) {
       :autocomplete="sensitive ? 'off' : undefined"
       :aria-label="plainLabel(label)"
       :data-sensitive="sensitive ? '' : undefined"
-      :class="['studio-input', inlineControlClass]"
+      :class="['subgraft-input', inlineControlClass]"
       @input="handleInput"
       @blur="emit('commit', modelValue)"
     />

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName, withAddRow } from "@/utils/format-label.js";
 import { readUpload } from "@/utils/backup.js";
@@ -13,9 +13,9 @@ import UiField from "@/components/ui/UiField.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
-import CustomFragmentCard from "@/components/studio/CustomFragmentCard.vue";
+import CustomFragmentCard from "@/components/subgraft/CustomFragmentCard.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 
 const extraAddPos = computed(() => {
@@ -121,10 +121,10 @@ async function importCustomXrayInbound() {
             </div>
             <div
               v-if="entry.item.type === 'socks'"
-              class="studio-collapse"
+              class="subgraft-collapse"
               :data-open="entry.item.auth === 'password' ? 'true' : 'false'"
             >
-              <div class="studio-collapse-inner" :inert="entry.item.auth !== 'password'">
+              <div class="subgraft-collapse-inner" :inert="entry.item.auth !== 'password'">
                 <div class="grid grid-cols-1 gap-3 px-0.5 pb-1 sm:grid-cols-2">
                   <UiField label="用户名" :model-value="entry.item.username" sensitive @update:model-value="entry.item.username = $event" @typing="store.saveTyping(`xei-u:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
                   <UiField label="密码" :model-value="entry.item.password" type="password" sensitive @update:model-value="entry.item.password = $event" @typing="store.saveTyping(`xei-pw:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />

@@ -1,17 +1,17 @@
 <script setup>
 import { nextTick, ref, useId } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { uid } from "@/shared/model.js";
 import { builtinBackendAddress, parseBackendAddress } from "@/utils/api.js";
 import { STORAGE_OPTIONS } from "@/utils/storage.js";
-import { dismissBackendPrompt } from "@/stores/studio/state.js";
-import StorageFields from "@/components/studio/StorageFields.vue";
+import { dismissBackendPrompt } from "@/stores/subgraft/state.js";
+import StorageFields from "@/components/subgraft/StorageFields.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import { TurnstileModal } from "./turnstile-component.js";
 
-const store = useStudio();
+const store = useSubGraft();
 const selection = ref(store.state.project.backend);
 const customAddress = ref("");
 const skipPrompt = ref(false);
@@ -148,7 +148,7 @@ async function selectCustom() {
         </label>
         <label v-if="selection === null" class="block space-y-1.5">
           <span class="block text-sm text-ink">后端地址</span>
-          <input ref="addressInput" v-model="customAddress" type="url" class="studio-input" placeholder="https://studio.example.com" />
+          <input ref="addressInput" v-model="customAddress" type="url" class="subgraft-input" placeholder="https://subgraft.example.com" />
         </label>
       </fieldset>
       <div v-if="selection === ''" class="space-y-2">

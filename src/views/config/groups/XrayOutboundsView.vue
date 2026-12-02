@@ -1,10 +1,10 @@
 <script setup>
-import GroupSubscriptionsEditor from "@/components/studio/GroupSubscriptionsEditor.vue";
+import GroupSubscriptionsEditor from "@/components/subgraft/GroupSubscriptionsEditor.vue";
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { isEntryEnabled } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
-import SectionHeader from "@/components/studio/SectionHeader.vue";
+import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -17,9 +17,9 @@ import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
-import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 const o = computed(() => c.value.outbound || {});
 const nodes = computed(() => c.value.nodes || []);
@@ -97,7 +97,7 @@ function deleteXrayNode(index) {
       ]"
     />
 
-    <Transition name="studio-tab" mode="out-in">
+    <Transition name="subgraft-tab" mode="out-in">
       <!-- Balancers tab -->
       <div v-if="activeTab === 'balancers'" key="balancers" class="flex flex-col gap-2">
         <UiEntryList class="flex flex-col gap-2">
@@ -181,10 +181,10 @@ function deleteXrayNode(index) {
           </template>
         </UiEntryList>
 
-        <Transition name="studio-fade">
+        <Transition name="subgraft-fade">
           <div
             v-if="!(c.balancers || []).length"
-            class="studio-empty"
+            class="subgraft-empty"
           >
             还没有负载均衡器。使用 leastPing / leastLoad 时，请在「常规设置」中启用节点连接观测。
           </div>
@@ -199,7 +199,7 @@ function deleteXrayNode(index) {
               tag="ul"
               :class="[
                 'm-0 list-none p-0',
-                nodes.length ? 'studio-subcard rounded-lg' : '',
+                nodes.length ? 'subgraft-subcard rounded-lg' : '',
               ]"
             >
               <li
@@ -231,14 +231,14 @@ function deleteXrayNode(index) {
                 </UiButton>
               </li>
             </UiEntryList>
-            <Transition name="studio-fade" mode="out-in">
+            <Transition name="subgraft-fade" mode="out-in">
               <p v-if="nodes.length" key="hint" class="mt-2.5 text-xs text-muted">
                 首个代理出站将作为 Xray 默认出站（PROXY）。可在「订阅发布」刷新订阅，或点击右上角导入原生 JSON 出站。
               </p>
               <div
                 v-else
                 key="empty"
-                class="studio-subcard rounded-lg border-dashed py-8 text-center text-xs text-muted"
+                class="subgraft-subcard rounded-lg border-dashed py-8 text-center text-xs text-muted"
               >
                 尚无代理出站节点。可在「订阅发布」添加订阅自动转换，或点击右上角「导入出站」粘贴原生 Xray JSON。
               </div>
@@ -267,8 +267,8 @@ function deleteXrayNode(index) {
               :model-value="Boolean(o.fragmentEnabled)"
               @update:model-value="updateOutbound('fragmentEnabled', $event); store.save({ markCustom: true })"
             />
-            <div class="studio-collapse" :data-open="o.fragmentEnabled ? 'true' : 'false'">
-              <div class="studio-collapse-inner" :inert="!o.fragmentEnabled">
+            <div class="subgraft-collapse" :data-open="o.fragmentEnabled ? 'true' : 'false'">
+              <div class="subgraft-collapse-inner" :inert="!o.fragmentEnabled">
                 <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 px-0.5 pt-2 pb-1 sm:grid-cols-2">
                   <UiField
                     label="分片包范围 · packets"

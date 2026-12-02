@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createStudioStore, setPath } from "../src/stores/index.js";
-import { STORAGE_KEY, dismissBackendPrompt, shouldShowBackendPrompt } from "../src/stores/studio/state.js";
+import { createSubGraftStore, setPath } from "../src/stores/index.js";
+import { STORAGE_KEY, dismissBackendPrompt, shouldShowBackendPrompt } from "../src/stores/subgraft/state.js";
 import { createEditHistory } from "../src/utils/history.js";
 import { isRemoteFragment } from "../src/utils/remote.js";
 import {
@@ -46,17 +46,17 @@ test("first-time backend selection keeps prompting until explicitly dismissed", 
 });
 
 test("synchronizing a publication replaces the browser token only after a successful claim", async (t) => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   t.after(() => store.dispose());
   const token = "a".repeat(32);
   const replacement = "b".repeat(32);
-  const oldLink = "https://studio.example/s/" + "c".repeat(32);
-  const newLink = "https://studio.example/s/" + "d".repeat(32);
+  const oldLink = "https://subgraft.example/s/" + "c".repeat(32);
+  const newLink = "https://subgraft.example/s/" + "d".repeat(32);
   let nextResponse = { url: oldLink, managementToken: token };
   let status = 201;
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, request) => {
-    calls.push({ url, management: request.headers["X-Studio-Management"], data: JSON.parse(request.body) });
+    calls.push({ url, management: request.headers["X-SubGraft-Management"], data: JSON.parse(request.body) });
     return Response.json(nextResponse, { status });
   });
   await store.publishConfig(undefined);
@@ -96,9 +96,9 @@ test("synchronizing a publication replaces the browser token only after a succes
   assert.equal(store.pullUrl.value, newLink);
 });
 
-test("studio store instances keep project and UI state independent", () => {
-  const first = createStudioStore();
-  const second = createStudioStore();
+test("SubGraft store instances keep project and UI state independent", () => {
+  const first = createSubGraftStore();
+  const second = createSubGraftStore();
   try {
     first.state.project.name = "First workspace";
     first.state.expandedEntries.add("entry");
@@ -131,12 +131,12 @@ test("settings read the saved token per backend across client switches and reloa
   const homeToken = "a".repeat(32);
   const loonToken = "b".repeat(32);
   const otherBackendToken = "c".repeat(32);
-  const otherBackend = "https://studio.example";
-  const store = createStudioStore();
+  const otherBackend = "https://subgraft.example";
+  const store = createSubGraftStore();
   t.after(() => store.dispose());
   t.mock.method(globalThis, "fetch", async (url, request) => {
     if (url === "/api/publish") return Response.json({ managementToken: homeToken });
-    const token = request.headers["X-Studio-Management"];
+    const token = request.headers["X-SubGraft-Management"];
     if (url === "/api/publish/draft" && token === loonToken) {
       return Response.json({ client: "loon", config: createPreset("loon", "simple"), sources: [] });
     }
@@ -163,7 +163,7 @@ test("settings read the saved token per backend across client switches and reloa
   assert.equal(store.savedSyncPublication.value.managementToken, loonToken);
   store.save({ immediatePersist: true });
 
-  const reopened = createStudioStore();
+  const reopened = createSubGraftStore();
   t.after(() => reopened.dispose());
   assert.equal(reopened.state.project.client, "xray");
   assert.equal(reopened.savedSyncPublication.value.managementToken, loonToken);
@@ -183,13 +183,13 @@ test("first publish saves the browser-generated token before sending and reuses 
     else delete globalThis.localStorage;
   });
 
-  const writer = createStudioStore();
-  const pullUrl = "https://studio.example/s/" + "r".repeat(32);
+  const writer = createSubGraftStore();
+  const pullUrl = "https://subgraft.example/s/" + "r".repeat(32);
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, request) => {
     assert.equal(url, "/api/publish");
     const { newManagementToken } = JSON.parse(request.body);
-    const management = request.headers["X-Studio-Management"];
+    const management = request.headers["X-SubGraft-Management"];
     requests.push({ newManagementToken, management });
     if (management) return Response.json({ version: 2 });
     assert.match(newManagementToken, /^[\w-]{32}$/);
@@ -202,7 +202,7 @@ test("first publish saves the browser-generated token before sending and reuses 
   assert.equal(writer.record.value, undefined);
   writer.dispose();
 
-  const reopened = createStudioStore();
+  const reopened = createSubGraftStore();
   t.after(() => reopened.dispose());
   assert.equal(await reopened.publishConfig(), pullUrl);
   const token = requests[0].newManagementToken;
@@ -214,18 +214,18 @@ test("first publish saves the browser-generated token before sending and reuses 
 });
 
 test("claiming one workspace token restores every published client and refreshes the selected link on rotation", async (t) => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   t.after(() => store.dispose());
   const token = "a".repeat(32);
   const replacement = "b".repeat(32);
   const clients = Object.keys(CLIENTS);
-  const urls = Object.fromEntries(clients.map((client) => [client, "https://studio.example/s/" + client]));
+  const urls = Object.fromEntries(clients.map((client) => [client, "https://subgraft.example/s/" + client]));
   t.mock.method(globalThis, "fetch", async (url, request) => {
-    assert.equal(request.headers["X-Studio-Management"], token);
+    assert.equal(request.headers["X-SubGraft-Management"], token);
     const data = JSON.parse(request.body);
     if (url.endsWith("/rotate-management")) {
       assert.equal(data.client, "loon");
-      return Response.json({ managementToken: replacement, url: "https://studio.example/s/renewed" });
+      return Response.json({ managementToken: replacement, url: "https://subgraft.example/s/renewed" });
     }
     if (url.endsWith("/draft")) {
       const client = data.client || clients[0];
@@ -242,14 +242,14 @@ test("claiming one workspace token restores every published client and refreshes
   for (const client of clients) {
     store.switchClient(client);
     assert.equal(store.record.value.managementToken, replacement);
-    assert.equal(store.pullUrl.value, client === "loon" ? "https://studio.example/s/renewed" : urls[client]);
+    assert.equal(store.pullUrl.value, client === "loon" ? "https://subgraft.example/s/renewed" : urls[client]);
     assert.equal(store.cfg.value.templateId, "simple");
     assert.equal(store.hasUnpublishedChanges.value, false);
   }
 });
 
 test("one subscription refresh populates all clients without publishing copies of fetched nodes", async (t) => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   t.after(() => store.dispose());
   const source = { id: "one", name: "Subscription", url: "https://nodes.example/feed" };
   store.state.project.subscriptions = [source];
@@ -283,11 +283,11 @@ test("one subscription refresh populates all clients without publishing copies o
 });
 
 test("published source snapshots restore source cards and merged client nodes", async (t) => {
-  const author = createStudioStore();
-  const reader = createStudioStore();
+  const author = createSubGraftStore();
+  const reader = createSubGraftStore();
   t.after(() => { author.dispose(); reader.dispose(); });
   const token = "a".repeat(32);
-  const pullLink = "https://studio.example/s/" + "b".repeat(32);
+  const pullLink = "https://subgraft.example/s/" + "b".repeat(32);
   const node = { name: "Node", type: "ss", server: "proxy.example", _subIds: ["one"] };
   author.state.project.subscriptions = [{
     id: "one", name: "Source", url: "https://nodes.example/feed", nodesByClient: { mihomo: [node] },
@@ -297,7 +297,7 @@ test("published source snapshots restore source cards and merged client nodes", 
   let published;
   t.mock.method(globalThis, "fetch", async (url, request) => {
     if (url.endsWith("/api/publish/draft")) {
-      assert.equal(request.headers["X-Studio-Management"], token);
+      assert.equal(request.headers["X-SubGraft-Management"], token);
       return Response.json({ ...published, url: pullLink, storage: "default" });
     }
     assert.match(url, /\/api\/publish$/);
@@ -337,9 +337,9 @@ test("reloading a linked project restores source data and keeps the update butto
     if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
     else delete globalThis.localStorage;
   });
-  const writer = createStudioStore();
+  const writer = createSubGraftStore();
   const token = "a".repeat(32);
-  const url = "https://studio.example/s/" + "b".repeat(32);
+  const url = "https://subgraft.example/s/" + "b".repeat(32);
   const manualNode = { name: "Manual", _native: "Manual = ss, manual.example, 443", _subIds: [SUBSCRIPTION_MANUAL_ID] };
   const draft = {
     client: "loon", config: createPreset("loon", "simple"), url, storage: "default",
@@ -353,12 +353,12 @@ test("reloading a linked project restores source data and keeps the update butto
   const replacementNode = { name: "New manual", _native: "New manual = ss, replacement.example, 443" };
   t.mock.method(globalThis, "fetch", async (requestUrl, request) => {
     if (requestUrl.endsWith("/api/parse-nodes")) return Response.json({ nodes: [replacementNode], warnings: [] });
-    assert.equal(request.headers["X-Studio-Management"], token);
+    assert.equal(request.headers["X-SubGraft-Management"], token);
     return Response.json(draft);
   });
   await writer.claimPublication(token);
   writer.dispose();
-  const reader = createStudioStore();
+  const reader = createSubGraftStore();
   t.after(() => reader.dispose());
   assert.equal(reader.state.project.client, "loon");
   assert.equal(reader.state.project.subscriptions[0].url, "");
@@ -370,9 +370,9 @@ test("reloading a linked project restores source data and keeps the update butto
   assert.equal(reader.state.project.subscriptions[0].url, draft.sources[0].url);
   assert.equal(reader.state.project.subscriptions[0].info.download, 256);
   assert.deepEqual(reader.cfg.value.nodes.map(({ name }) => name), [manualNode.name, currentNode.name]);
-  assert.equal(saved.get("subscription-studio-v1").includes(currentNode.server), false);
-  assert.equal(saved.get("subscription-studio-v1").includes("manual.example"), false);
-  assert.equal(saved.get("subscription-studio-v1").includes(draft.sources[0].url), false);
+  assert.equal(saved.get("subgraft-v1").includes(currentNode.server), false);
+  assert.equal(saved.get("subgraft-v1").includes("manual.example"), false);
+  assert.equal(saved.get("subgraft-v1").includes(draft.sources[0].url), false);
   assert.equal(reader.hasUnpublishedChanges.value, false);
   reader.cfg.value.general["mixed-port"] = 7891;
   assert.equal(reader.hasUnpublishedChanges.value, true);
@@ -381,7 +381,7 @@ test("reloading a linked project restores source data and keeps the update butto
   assert.equal(reader.hasUnpublishedChanges.value, true);
   reader.save({ immediatePersist: true });
 
-  const afterLocalEdit = createStudioStore();
+  const afterLocalEdit = createSubGraftStore();
   t.after(() => afterLocalEdit.dispose());
   afterLocalEdit.state.editorDirty = true;
   await afterLocalEdit.syncPublication();
@@ -389,7 +389,7 @@ test("reloading a linked project restores source data and keeps the update butto
   assert.equal(afterLocalEdit.state.project.subscriptions[0].url, draft.sources[0].url);
   assert.deepEqual(afterLocalEdit.cfg.value.nodes.map(({ name }) => name), [manualNode.name, currentNode.name]);
 
-  const afterImport = createStudioStore();
+  const afterImport = createSubGraftStore();
   t.after(() => afterImport.dispose());
   await afterImport.saveNodesFromEditor(replacementNode._native);
   assert.equal(afterImport.state.project.subscriptions[0].url, "");
@@ -397,7 +397,7 @@ test("reloading a linked project restores source data and keeps the update butto
   assert.equal(afterImport.state.project.subscriptions[0].url, draft.sources[0].url);
   assert.deepEqual(afterImport.cfg.value.nodes, [{ ...replacementNode, _subIds: [SUBSCRIPTION_MANUAL_ID] }]);
   afterImport.deleteSource(0);
-  const afterDelete = createStudioStore();
+  const afterDelete = createSubGraftStore();
   t.after(() => afterDelete.dispose());
   await afterDelete.syncPublication();
   assert.deepEqual(afterDelete.state.project.subscriptions, []);
@@ -406,7 +406,7 @@ test("reloading a linked project restores source data and keeps the update butto
 
 test("rule picker uses configured files and saves their selected order on confirmation", (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   try {
     const files = ["alpha", "beta", "gamma"].map((name) => ({
       name,
@@ -416,6 +416,7 @@ test("rule picker uses configured files and saves their selected order on confir
     const rule = { ...newRule(), type: "ruleset", sources: files.slice(0, 2) };
     const other = { ...newRule(), type: "ruleset", sources: files.slice(2) };
     store.cfg.value.rules = [rule, other];
+    delete store.cfg.value.nativeBase;
     store.state.repoFiles = [
       { name: "cached", url: "https://example.test/cached.mrs", ext: "mrs" },
     ];
@@ -435,7 +436,7 @@ test("rule picker uses configured files and saves their selected order on confir
 });
 
 test("template installation updates the requested client when client changes while loading", async () => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   const original = store.state.project.clients.mihomo;
   original.nodes = [{ name: "Retained node" }];
   let resolveResponse;
@@ -462,7 +463,7 @@ test("template installation updates the requested client when client changes whi
 });
 
 test("restoring the selected template preserves project sources and nodes, and invalidates edited previews", async (t) => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   Object.assign(store.cfg.value, {
     templateId: "routing",
     rules: [],
@@ -563,7 +564,7 @@ test("store undo/redo updates reactive canUndo/canRedo and debounces typing pers
     else delete globalThis.localStorage;
   });
 
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   try {
     // Rapid typing should not write synchronously on every keystroke
     store.state.project.name = "A";
@@ -677,7 +678,7 @@ test("field labels parse middle dots before English keys and general nav tab com
 });
 
 test("structured validationIssues routes accurately without regex guessing and jumpToValidationSection switches view", () => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   try {
     store.state.appView = "config";
     store.state.page = "rules";
@@ -702,7 +703,7 @@ test("structured validationIssues routes accurately without regex guessing and j
 });
 
 test("saving a custom template stays on the current config page, peeking config preserves template state, and setPath blocks prototype pollution", () => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   try {
     store.state.appView = "config";
     store.state.page = "dns";
@@ -729,7 +730,7 @@ test("saving a custom template stays on the current config page, peeking config 
 });
 
 test("handleHistoryKeydown supports Ctrl+Z, Ctrl+Shift+Z, and Ctrl+Y, and group-members zone reorders members", () => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   try {
     store.state.project.name = "Step 1";
     store.save();
@@ -786,7 +787,7 @@ test("handleHistoryKeydown supports Ctrl+Z, Ctrl+Shift+Z, and Ctrl+Y, and group-
 });
 
 test("preview modal editing validates before saving, undo/redo shortcuts surface toast actions, and add-row positions track drags", async (t) => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   try {
     store.state.appView = "config";
     store.state.page = "preview";
@@ -853,7 +854,7 @@ test("preview modal editing validates before saving, undo/redo shortcuts surface
 });
 
 test("home preview edits validate the generated text and save as full config", async (t) => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   t.after(() => store.dispose());
   const initialPreview = { client: "mihomo", mode: "full", extension: "yaml", text: "port: 7890\n" };
   store.openModal("preview-edit", "Mihomo.yaml · 配置预览", { initialPreview });
@@ -895,7 +896,7 @@ test("navigation location persists across reloads via sessionStorage and falls b
     else delete globalThis.sessionStorage;
   });
 
-  const first = createStudioStore();
+  const first = createSubGraftStore();
   try {
     first.switchClient("singbox");
     first.navigate("config", "rules");
@@ -905,7 +906,7 @@ test("navigation location persists across reloads via sessionStorage and falls b
   }
 
   // Simulated reload creates a brand-new store instance
-  const reloaded = createStudioStore();
+  const reloaded = createSubGraftStore();
   try {
     assert.equal(reloaded.state.appView, "config");
     assert.equal(reloaded.state.page, "rules");
@@ -918,10 +919,10 @@ test("navigation location persists across reloads via sessionStorage and falls b
 
   // Incompatible saved page (mitm on mihomo) falls back cleanly to general
   mem.set(
-    "subscription-studio-nav-v1",
+    "subgraft-nav-v1",
     JSON.stringify({ appView: "config", page: "mitm", client: "mihomo", tabs: {} }),
   );
-  const fallback = createStudioStore();
+  const fallback = createSubGraftStore();
   try {
     assert.equal(fallback.state.appView, "config");
     assert.equal(fallback.state.page, "general");
@@ -944,7 +945,7 @@ test("inbounds precedes groups without TUN prefix, Ctrl+S save keeps modal open,
   }
 
   // In-place modal save (Ctrl+S) keeps modal open
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   try {
     store.state.compileResult = { text: "a: 1\n", mode: "template", client: "mihomo", errors: [] };
     store.state.previewDraft = "a: 1\n";
@@ -975,7 +976,7 @@ test("inbounds precedes groups without TUN prefix, Ctrl+S save keeps modal open,
 });
 
 test("savePrefs preserves compileResult without undo steps, full preview stays on preview page, and in-place node save preserves _subIds", async (t) => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   try {
     store.state.appView = "config";
     store.state.page = "preview";
@@ -1026,7 +1027,7 @@ test("savePrefs preserves compileResult without undo steps, full preview stays o
 });
 
 test("hasVolatileDraft delegates secret checks to stripSecrets and toggleItemEnabled clears entryEnabled", () => {
-  const store = createStudioStore();
+  const store = createSubGraftStore();
   try {
     assert.equal(store.hasVolatileDraft(), false);
 

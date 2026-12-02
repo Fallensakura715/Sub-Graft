@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
@@ -8,7 +8,7 @@ const props = defineProps({
   sourceId: String,
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const sourceIndex = computed(() => store.state.project.subscriptions.findIndex(({ id }) => id === props.sourceId));
 const existing = computed(() => store.state.project.subscriptions[sourceIndex.value]);
 const saved = computed(() => ({
@@ -65,7 +65,7 @@ function submit() {
         type="text"
         maxlength="80"
         placeholder="例如：我的日常订阅"
-        class="studio-input"
+        class="subgraft-input"
       />
     </label>
     <label :for="urlId" class="flex flex-col gap-1.5">
@@ -77,7 +77,7 @@ function submit() {
         type="url"
         autocomplete="off"
         placeholder="https://example.com/subscribe?token=…"
-        class="studio-input"
+        class="subgraft-input"
       />
       <span v-if="sourceId && !url && store.syncing.value" role="status" class="text-xs text-muted">
         正在同步已保存的订阅链接

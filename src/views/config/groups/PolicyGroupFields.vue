@@ -1,18 +1,18 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
-import GroupSubscriptionsEditor from "@/components/studio/GroupSubscriptionsEditor.vue";
-import PolicyMembersEditor from "@/components/studio/PolicyMembersEditor.vue";
+import GroupSubscriptionsEditor from "@/components/subgraft/GroupSubscriptionsEditor.vue";
+import PolicyMembersEditor from "@/components/subgraft/PolicyMembersEditor.vue";
 
 const props = defineProps({
   item: { type: Object, required: true },
   index: { type: Number, required: true },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 

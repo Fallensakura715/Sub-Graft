@@ -1,7 +1,7 @@
 <script setup>
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 
-const store = useStudio();
+const store = useSubGraft();
 </script>
 
 <template>
@@ -17,7 +17,7 @@ const store = useStudio();
         <button
           v-if="issue.section"
           type="button"
-          class="inline border-0 bg-transparent p-0 text-left whitespace-normal text-inherit underline decoration-danger/70 underline-offset-2 transition-colors duration-150 ease-studio hover:decoration-danger"
+          class="inline border-0 bg-transparent p-0 text-left whitespace-normal text-inherit underline decoration-danger/70 underline-offset-2 transition-colors duration-150 ease-subgraft hover:decoration-danger"
           @click="store.jumpToValidationSection(issue.section)"
         >
           {{ issue.message }}

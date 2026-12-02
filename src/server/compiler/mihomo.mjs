@@ -135,7 +135,7 @@ function buildMihomoRuleItems(r) {
   }
   if (r.type === "ruleset") {
     for (const f of r.sources || [])
-      out.push("RULE-SET," + fileTag(f) + "," + r.policy);
+      out.push("RULE-SET," + fileTag(f) + "," + r.policy + (r.noResolve ? ",no-resolve" : ""));
     return out;
   }
   if (r.type === "native") {
@@ -206,8 +206,19 @@ function buildMihomoBase(c, remoteSubscriptions) {
     i = c.inbound,
     p = c.panel,
     g = c.general || {};
+  const dnsProviderTags = new Set(
+    [...lines(d.mode === "fake-ip" ? d.fakeFilter : ""), ...d.policies.flatMap((r) => lines(r.domains))]
+      .filter((name) => name.startsWith("rule-set:"))
+      .flatMap((name) => name.slice("rule-set:".length).split(",").map((tag) => tag.trim())),
+  );
+  const ruleSources = new Map(
+    (c.nativeBase?.ruleProviders || [])
+      .filter((source) => dnsProviderTags.has(source.tag))
+      .map((source) => [source.tag, source]),
+  );
+  for (const source of sources(c)) ruleSources.set(source.tag, source);
   const providers = Object.fromEntries(
-    sources(c).map((f) => [
+    [...ruleSources.values()].map((f) => [
       f.tag,
       {
         type: "http",
@@ -220,7 +231,8 @@ function buildMihomoBase(c, remoteSubscriptions) {
             : ["yaml", "yml"].includes(f.ext)
               ? "yaml"
               : "text",
-        interval: 86400,
+        interval: f.interval ?? 86400,
+        ...(f.proxy ? { proxy: f.proxy } : {}),
       },
     ]),
   );
@@ -311,7 +323,12 @@ function buildMihomoBase(c, remoteSubscriptions) {
       lines(raw).map((token) => (/^\d+$/.test(token) ? Number(token) : token));
     const sniff = {};
     if (lines(g.snifferHttpPorts).length)
-      sniff.HTTP = { ports: parsePorts(g.snifferHttpPorts) };
+      sniff.HTTP = {
+        ports: parsePorts(g.snifferHttpPorts),
+        ...(g.snifferHttpOverrideDestination === undefined ? {} : {
+          "override-destination": g.snifferHttpOverrideDestination,
+        }),
+      };
     if (lines(g.snifferTlsPorts).length)
       sniff.TLS = { ports: parsePorts(g.snifferTlsPorts) };
     if (lines(g.snifferQuicPorts).length)

@@ -18,7 +18,7 @@ COPY --from=build --chown=node:node /app/src/server ./src/server
 COPY --from=build --chown=node:node /app/src/shared ./src/shared
 RUN mkdir -p /data && chown node:node /data
 USER node
-ENV HOST=0.0.0.0 PORT=3210 SUBGRAFT_SQLITE_PATH=/data/studio.sqlite
+ENV HOST=0.0.0.0 PORT=3210 SUBGRAFT_SQLITE_PATH=/data/subgraft.sqlite
 VOLUME ["/data"]
 EXPOSE 3210
 CMD ["node", "src/server/server.mjs"]

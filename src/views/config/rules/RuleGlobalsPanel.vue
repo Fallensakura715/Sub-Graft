@@ -1,11 +1,11 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const rt = computed(() => c.value.route || {});
@@ -30,7 +30,7 @@ const defaultDomainResolverOptions = computed(() =>
 </script>
 
 <template>
-  <section class="studio-panel p-3.5">
+  <section class="subgraft-panel p-3.5">
     <div class="flex flex-wrap items-center gap-x-5 gap-y-2.5">
       <div class="min-w-[260px] flex-1 sm:max-w-xs">
         <UiField

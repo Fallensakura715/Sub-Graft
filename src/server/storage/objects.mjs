@@ -130,12 +130,12 @@ export function createObjectStorage(options) {
       });
       try {
         if (method === 'PUT') {
-          await sql`INSERT INTO public.studio_objects (object_key, payload) VALUES (${key}, ${body}) ON CONFLICT (object_key) DO UPDATE SET payload = EXCLUDED.payload`;
+          await sql`INSERT INTO public.subgraft_objects (object_key, payload) VALUES (${key}, ${body}) ON CONFLICT (object_key) DO UPDATE SET payload = EXCLUDED.payload`;
         } else if (method === 'DELETE') {
-          await sql`DELETE FROM public.studio_objects WHERE object_key = ${key}`;
+          await sql`DELETE FROM public.subgraft_objects WHERE object_key = ${key}`;
         } else {
           const maxBytes = Math.max(options.maxConfigBytes, options.maxArtifactBytes) * 3;
-          const [row] = await sql`SELECT payload FROM public.studio_objects WHERE object_key = ${key} AND octet_length(payload) <= ${maxBytes}`;
+          const [row] = await sql`SELECT payload FROM public.subgraft_objects WHERE object_key = ${key} AND octet_length(payload) <= ${maxBytes}`;
           if (!row) throw Error();
           return row.payload;
         }

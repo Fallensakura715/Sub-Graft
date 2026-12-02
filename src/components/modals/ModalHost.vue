@@ -7,7 +7,7 @@ import {
   ref,
   watch,
 } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { TurnstileModal } from "./turnstile-component.js";
 
 const MODAL_CLOSE_DELAY_MS = 220;
@@ -26,14 +26,14 @@ const AddItemModal = defineAsyncComponent(() => import("./AddItemModal.vue"));
 const QrModal = defineAsyncComponent(() => import("./QrModal.vue"));
 const PreviewEditModal = defineAsyncComponent(() => import("./PreviewEditModal.vue"));
 
-const store = useStudio();
+const store = useSubGraft();
 const modalOpen = computed(() => store.state.modal.open);
 const renderedKind = ref("");
 const renderedProps = ref({});
 const renderSeq = ref(0);
 let unmountTimer = null;
 
-provide("studio-modal-open", modalOpen);
+provide("subgraft-modal-open", modalOpen);
 
 watch(
   [

@@ -1,13 +1,13 @@
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { provideStudio } from "@/stores";
-import { shouldShowBackendPrompt } from "@/stores/studio/state.js";
+import { provideSubGraft } from "@/stores";
+import { shouldShowBackendPrompt } from "@/stores/subgraft/state.js";
 import { useDragSort } from "@/composables/use-drag-sort.js";
 import { useScrollReveal } from "@/composables/use-scroll-reveal.js";
 import AppTopbar from "@/components/layout/AppTopbar.vue";
 import AppSidebar from "@/components/layout/AppSidebar.vue";
 import SubscriptionsView from "@/views/SubscriptionsView.vue";
-import ValidationBanner from "@/components/studio/ValidationBanner.vue";
+import ValidationBanner from "@/components/subgraft/ValidationBanner.vue";
 import ModalHost from "@/components/modals/ModalHost.vue";
 import UiToast from "@/components/ui/UiToast.vue";
 
@@ -21,7 +21,7 @@ const PanelView = defineAsyncComponent(() => import("@/views/config/PanelView.vu
 const MitmView = defineAsyncComponent(() => import("@/views/config/MitmView.vue"));
 const PreviewView = defineAsyncComponent(() => import("@/views/config/PreviewView.vue"));
 
-const store = provideStudio();
+const store = provideSubGraft();
 const mainRef = ref(null);
 
 useDragSort((zone, from, to, meta) => {
@@ -123,7 +123,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="studio-shell mx-auto flex h-dvh min-h-0 w-[min(960px,calc(100vw-56px))] flex-col justify-center gap-2.5 max-[1050px]:w-[calc(100vw-32px)]">
+  <div class="subgraft-shell mx-auto flex h-dvh min-h-0 w-[min(960px,calc(100vw-56px))] flex-col justify-center gap-2.5 max-[1050px]:w-[calc(100vw-32px)]">
     <AppTopbar />
 
     <div
@@ -149,13 +149,13 @@ onBeforeUnmount(() => {
           <KeepAlive>
             <SubscriptionsView
               v-if="store.state.appView === 'convert'"
-              class="animate-studio-view flex min-h-0 flex-1 flex-col"
+              class="animate-subgraft-view flex min-h-0 flex-1 flex-col"
             />
           </KeepAlive>
 
           <div
             v-if="store.state.appView === 'settings'"
-            class="animate-studio-view"
+            class="animate-subgraft-view"
           >
             <SettingsView />
           </div>
@@ -164,7 +164,7 @@ onBeforeUnmount(() => {
             v-else-if="store.state.appView === 'config'"
             :key="configRouteKey"
             :class="[
-              'animate-studio-view',
+              'animate-subgraft-view',
               isPreviewPage ? 'flex min-h-0 flex-1 flex-col' : '',
             ]"
           >

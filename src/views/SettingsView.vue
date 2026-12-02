@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import { readUpload } from "@/utils/backup.js";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -13,7 +13,7 @@ import SettingsTemplatesSection from "./settings/SettingsTemplatesSection.vue";
 
 const clientOptions = Object.entries(CLIENTS).map(([id, c]) => [id, c.name]);
 
-const store = useStudio();
+const store = useSubGraft();
 
 const backendOptions = computed(() =>
   store.prefs.value.backends.map((b) => [b.url, b.name]),
@@ -52,7 +52,7 @@ async function importBackup() {
     <SettingsSyncSection :backend-options="backendOptions" />
 
     <!-- Default preferences -->
-    <section class="studio-panel p-5">
+    <section class="subgraft-panel p-5">
       <div class="mb-4 flex items-center gap-2">
         <UiIcon name="settings" :size="16" class="text-muted" />
         <h2 class="text-md font-semibold text-ink-strong">默认选项</h2>
@@ -88,7 +88,7 @@ async function importBackup() {
     <SettingsAppearanceSection />
 
     <!-- Data backup -->
-    <section class="studio-panel p-5">
+    <section class="subgraft-panel p-5">
       <div class="mb-4 flex items-center gap-2">
         <UiIcon name="shield" :size="16" class="text-muted" />
         <h2 class="text-md font-semibold text-ink-strong">数据备份</h2>

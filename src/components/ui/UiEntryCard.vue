@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { revealExpanded } from "@/utils/scroll.js";
 import UiIcon from "./UiIcon.vue";
 
@@ -17,7 +17,7 @@ const props = defineProps({
   sortIndex: { type: Number, default: undefined },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const cardRef = ref(null);
 const stateKey = computed(() => store.entryKey(props.kind, props.itemId));
 const open = computed(() => store.isExpanded(stateKey.value));
@@ -57,9 +57,9 @@ watch(open, async (expanded, _, onCleanup) => {
     data-entry-card=""
     :data-sort-zone="sortZone || undefined"
     :data-sort-index="sortIndex !== undefined ? sortIndex : undefined"
-    class="relative overflow-hidden rounded-lg border border-line/70 bg-surface shadow-card transition-[border-color,box-shadow] duration-150 ease-studio hover:border-line-control/75"
+    class="relative overflow-hidden rounded-lg border border-line/70 bg-surface shadow-card transition-[border-color,box-shadow] duration-150 ease-subgraft hover:border-line-control/75"
   >
-    <div class="relative flex min-h-10 items-center transition-colors duration-150 ease-studio hover:bg-hover/55">
+    <div class="relative flex min-h-10 items-center transition-colors duration-150 ease-subgraft hover:bg-hover/55">
       <button
         type="button"
         :data-drag-handle="sortZone ? '' : undefined"
@@ -79,7 +79,7 @@ watch(open, async (expanded, _, onCleanup) => {
             name="arrow"
             :size="13"
             :class="[
-              'transition-transform duration-200 ease-studio',
+              'transition-transform duration-200 ease-subgraft',
               open ? 'rotate-90' : '',
             ]"
           />
@@ -97,7 +97,7 @@ watch(open, async (expanded, _, onCleanup) => {
           </span>
           <span
             v-if="nameBadge"
-            class="studio-badge"
+            class="subgraft-badge"
           >
             {{ nameBadge }}
           </span>
@@ -136,7 +136,7 @@ watch(open, async (expanded, _, onCleanup) => {
             disabled ? 'opacity-50' : '',
           ]"
         >
-          <span class="studio-badge-label">{{ targetBadge }}</span>
+          <span class="subgraft-badge-label">{{ targetBadge }}</span>
         </span>
       </button>
 
@@ -149,8 +149,8 @@ watch(open, async (expanded, _, onCleanup) => {
       </div>
     </div>
 
-    <div ref="bodyRef" class="studio-collapse" :data-open="open ? 'true' : 'false'">
-      <div class="studio-collapse-inner" :inert="!open">
+    <div ref="bodyRef" class="subgraft-collapse" :data-open="open ? 'true' : 'false'">
+      <div class="subgraft-collapse-inner" :inert="!open">
         <div v-if="renderBody" class="space-y-2.5 border-t border-line-subtle bg-surface px-3.5 py-3 text-sm">
           <slot />
         </div>
