@@ -2,9 +2,12 @@ import { isEntryEnabled, lines } from "../shared/model.js";
 import {
   addArrayComment,
   addMapComment,
+  groupIncludedSubscriptions,
+  matchGroupNodes,
   optInt,
   parseHostsMap,
   parseJsonc,
+  sectionError,
   shiftArrayComments,
 } from "./compiler/shared.mjs";
 
@@ -15,15 +18,65 @@ export const XRAY_NON_PROXY_PROTOCOLS = new Set([
   "loopback",
 ]);
 
-function buildXrayBalancer(b) {
+function buildXrayBalancer(b, selector = lines(b.selector)) {
   return {
     tag: String(b.tag || "").trim(),
-    selector: lines(b.selector),
+    selector,
     strategy: { type: b.strategy || "random" },
     ...(String(b.fallbackTag || "").trim()
       ? { fallbackTag: String(b.fallbackTag).trim() }
       : {}),
   };
+}
+
+function buildXrayBalancers(config, rawConfig, outbounds, { mode, comments }) {
+  const balancers = [];
+  const disabled = [];
+  const nodes = (config.nodes || []).filter(isXrayNode);
+  const tags = outbounds.map(({ tag }) => tag).filter(Boolean).sort();
+  const prefixTags = new Set(tags.filter((tag, index) => tags[index + 1]?.startsWith(tag)));
+  const used = new Set(tags);
+  const manualSelectors = (config.balancers || []).flatMap((b) => lines(b.selector));
+  const outboundsByTag = new Map(outbounds.map((node) => [node.tag, node]));
+  const aliases = new Map();
+  let aliasIndex = 0;
+  const aliasConflicts = (alias) => tags.some((tag) => tag.startsWith(alias) || alias.startsWith(tag)) ||
+    manualSelectors.some((prefix) => alias.startsWith(prefix));
+  function exactSelector(tag) {
+    if (!prefixTags.has(tag)) return tag;
+    if (aliases.has(tag)) return aliases.get(tag);
+    // Xray expands every selector as a prefix. Give ambiguous tags their own outbound.
+    let alias;
+    do {
+      alias = "SubGraft-" + ++aliasIndex + ":";
+      if (aliasConflicts(alias)) {
+        alias = String.fromCodePoint(0xf0000 + aliasIndex) + alias;
+      }
+    } while (used.has(alias) || aliasConflicts(alias));
+    used.add(alias);
+    aliases.set(tag, alias);
+    outbounds.push({ ...outboundsByTag.get(tag), tag: alias });
+    return alias;
+  }
+
+  for (const [idx, b] of (rawConfig?.balancers || config.balancers || []).entries()) {
+    if (rawConfig && !isEntryEnabled(rawConfig, "balancers", b, idx)) {
+      if (comments) disabled.push({ idx: balancers.length, block: JSON.stringify(buildXrayBalancer(b), null, 2) });
+      continue;
+    }
+    if (!String(b.tag || "").trim()) continue;
+    const selector = lines(b.selector);
+    const includesSources = groupIncludedSubscriptions(b).length > 0;
+    const matches = matchGroupNodes(b, nodes, (node) => node.tag);
+    if (mode === "full" && includesSources && !matches.length && !selector.length && !String(b.fallbackTag || "").trim()) {
+      throw sectionError("groups", "负载均衡器 " + b.tag + " 没有匹配的出站");
+    }
+    for (const tag of matches) {
+      if (!selector.some((prefix) => tag.startsWith(prefix))) selector.push(exactSelector(tag));
+    }
+    if (selector.length || includesSources) balancers.push(buildXrayBalancer(b, selector));
+  }
+  return { balancers, disabled, aliases };
 }
 
 function buildXrayDnsServer(s) {
@@ -147,7 +200,7 @@ function buildXrayRuleItems(r, { customRules, resolveTarget }) {
 
 export function xrayConfig(
   config,
-  { customRules, rawConfig = null, comments = null } = {},
+  { customRules, rawConfig = null, comments = null, mode = "template" } = {},
 ) {
   const g = config.general || {};
   const d = config.dns || {};
@@ -155,23 +208,6 @@ export function xrayConfig(
   const o = config.outbound || {};
   const p = config.panel || {};
   const routing = config.routing || {};
-
-  const balancers = [];
-  const disabledBalancerBlocks = [];
-  for (const [idx, b] of (rawConfig ? rawConfig.balancers || [] : config.balancers || []).entries()) {
-    const active = rawConfig
-      ? isEntryEnabled(rawConfig, "balancers", b, idx)
-      : true;
-    if (active) {
-      if (String(b.tag || "").trim() && lines(b.selector).length) {
-        balancers.push(buildXrayBalancer(b));
-      }
-    } else if (comments) {
-      const block = JSON.stringify(buildXrayBalancer(b), null, 2);
-      disabledBalancerBlocks.push({ idx: balancers.length, block });
-    }
-  }
-  const balancerTags = new Set(balancers.map((b) => b.tag));
 
   const rawNodes = Array.isArray(config.nodes) ? config.nodes : [];
   const nodes = rawNodes.map((node) => {
@@ -212,6 +248,10 @@ export function xrayConfig(
 
   const needDnsOut = Boolean(i.dnsInbound) || (config.rules || []).some((r) => r.enabled && r.policy === "dns-out");
   if (needDnsOut) outbounds.push({ tag: "dns-out", protocol: "dns" });
+  const { balancers, disabled: disabledBalancerBlocks, aliases } = buildXrayBalancers(
+    config, rawConfig, outbounds, { mode, comments },
+  );
+  const balancerTags = new Set(balancers.map((b) => b.tag));
 
   // Log
   const log = {
@@ -504,6 +544,11 @@ export function xrayConfig(
   // Observatory
   if (g.observatoryEnabled) {
     const subjectSelector = lines(g.observatorySubjectSelector);
+    for (const [tag, alias] of aliases) {
+      if (subjectSelector.some((prefix) => tag.startsWith(prefix)) && !subjectSelector.some((prefix) => alias.startsWith(prefix))) {
+        subjectSelector.push(alias);
+      }
+    }
     if (g.observatoryMode === "burstObservatory") {
       result.burstObservatory = {
         subjectSelector,

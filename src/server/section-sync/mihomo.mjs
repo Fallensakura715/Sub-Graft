@@ -1,8 +1,12 @@
-import { MIHOMO_LISTENER_TYPES, uid, newMihomoListener, lines } from "../../shared/model.js";
-import { parseDurationSeconds } from "../compiler/shared.mjs";
+import {
+  MIHOMO_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
+  uid, newMihomoListener, lines, withoutRemoteNodes,
+} from "../../shared/model.js";
+import { groupIncludedSubscriptions, groupSources, parseDurationSeconds } from "../compiler/shared.mjs";
+import { mihomoExcludeFilter, mihomoSubscriptions } from "../compiler/mihomo.mjs";
 import { boolVal, csvStr, hostsStr, intVal, listStr, syncGroupMembers } from "./helpers.mjs";
 
-export function syncMihomo(section, parsed, c) {
+export function syncMihomo(section, parsed, c, subscriptions = []) {
   const g = (c.general ??= {});
   const d = (c.dns ??= {});
   const i = (c.inbound ??= {});
@@ -230,24 +234,51 @@ export function syncMihomo(section, parsed, c) {
 
   if (section === "groups" && Array.isArray(parsed["proxy-groups"])) {
     const prev = c.groups || [];
-    const nodeSet = new Set((c.nodes || []).map((n) => n.name || n.tag));
+    const remote = mihomoSubscriptions(subscriptions, prev);
+    const byTag = new Map(remote.map(({ tag, id }) => [tag, id]));
+    const remoteIds = new Set(byTag.values());
+    const localConfig = { ...c, nodes: withoutRemoteNodes(c.nodes || [], remote) };
+    const nodeSet = new Set(localConfig.nodes.map((n) => n.name || n.tag));
     c.groups = parsed["proxy-groups"].map((grp) => {
       const existing = prev.find((x) => x.name === grp.name);
       const proxies = Array.isArray(grp.proxies) ? grp.proxies.map(String) : [];
-      const use = listStr(grp.use);
-      const preserveLocalFilters = !use && !lines(existing?.use).length;
+      const providerNames = lines(listStr(grp.use));
+      const use = providerNames.filter((tag) => !byTag.has(tag)).join("\n");
+      const synced = syncGroupMembers(proxies, existing, localConfig, nodeSet, "PROXY_NODE");
+      const selectedRemote = providerNames.flatMap((tag) => byTag.has(tag) ? [byTag.get(tag)] : []);
+      const previousRemote = groupSources(existing, remote).map(({ id }) => id);
+      if (selectedRemote.length || previousRemote.length) {
+        const previous = groupIncludedSubscriptions(existing);
+        if (selectedRemote.length === previousRemote.length && selectedRemote.every((id, i) => id === previousRemote[i])) {
+          synced.includeSubscriptions = previous;
+        } else {
+          const local = previous.includes(SUBSCRIPTION_ALL_ID)
+            ? [SUBSCRIPTION_MANUAL_ID]
+            : previous.filter((id) => !remoteIds.has(id));
+          synced.includeSubscriptions = [...new Set([...selectedRemote, ...local])];
+        }
+      }
+      const preserveLocalFilters = !providerNames.length && !previousRemote.length && !lines(existing?.use).length;
+      let excludeFilter = String(grp["exclude-filter"] ?? (preserveLocalFilters ? existing?.excludeFilter || "" : ""));
+      if (existing?.excludeFilter && excludeFilter !== existing.excludeFilter) {
+        try {
+          if (excludeFilter === mihomoExcludeFilter(existing)) excludeFilter = existing.excludeFilter;
+        } catch {
+          // A malformed draft has no compiled exclusion to restore.
+        }
+      }
       return {
         id: existing?.id || uid(),
         name: String(grp.name || ""),
         type: String(grp.type || "select"),
-        ...syncGroupMembers(proxies, existing, c, nodeSet, "PROXY_NODE"),
+        ...synced,
         url: grp.url ? String(grp.url) : existing?.url || "https://www.gstatic.com/generate_204",
         interval: parseDurationSeconds(grp.interval) ?? (existing?.interval || 300),
         tolerance: intVal(grp.tolerance, ""),
         timeout: intVal(grp.timeout, ""),
         strategy: grp.strategy ? String(grp.strategy) : existing?.strategy || "consistent-hashing",
         filter: String(grp.filter ?? (preserveLocalFilters ? existing?.filter || "" : "")),
-        excludeFilter: String(grp["exclude-filter"] ?? (preserveLocalFilters ? existing?.excludeFilter || "" : "")),
+        excludeFilter,
         use,
         lazy: grp.lazy !== false,
         hidden: boolVal(grp.hidden, false),

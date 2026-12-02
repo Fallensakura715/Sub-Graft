@@ -14,7 +14,8 @@ import {
 import { tokenizeCode } from "@/utils/editor-highlight.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 
-const HIGHLIGHT_LINE_LIMIT = 4000;
+const EDITOR_LINE_HEIGHT = 20; // Matches the fixed line height in editor-themes.css.
+const SCROLL_OVERSCAN_LINES = 12;
 const HIGHLIGHT_DEBOUNCE_LINES = 600;
 const HIGHLIGHT_DEBOUNCE_MS = 80;
 
@@ -61,6 +62,7 @@ let validationTimer = null;
 let validationSeq = 0;
 let highlightTimer = null;
 let scrollRaf = 0;
+let resizeObserver;
 
 const activeTheme = computed(
   () => props.theme || store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME,
@@ -76,37 +78,41 @@ const gutterWidth = computed(
   () => Math.min(6, Math.max(2, String(lineCount.value).length)) * 8 + 16,
 );
 
-const useHighlight = computed(() => lineCount.value <= HIGHLIGHT_LINE_LIMIT);
-
+const scrollTop = ref(0);
+const viewportHeight = ref(props.rows * EDITOR_LINE_HEIGHT);
+const firstRenderedLine = computed(() =>
+  Math.min(
+    lineCount.value - 1,
+    Math.max(0, Math.floor(scrollTop.value / EDITOR_LINE_HEIGHT) - SCROLL_OVERSCAN_LINES),
+  ),
+);
+const lastRenderedLine = computed(() =>
+  Math.min(
+    lineCount.value,
+    Math.ceil((scrollTop.value + viewportHeight.value) / EDITOR_LINE_HEIGHT) + SCROLL_OVERSCAN_LINES,
+  ),
+);
 const highlightedLines = shallowRef([]);
+const renderedHighlights = computed(() =>
+  highlightedLines.value.slice(firstRenderedLine.value, lastRenderedLine.value),
+);
 
 watch(
-  [normalizedText, () => props.format, useHighlight],
-  ([text, fmt, enabled], prev) => {
+  [normalizedText, () => props.format],
+  ([text, format], previous) => {
     clearTimeout(highlightTimer);
     highlightTimer = null;
-    if (!enabled) {
-      if (highlightedLines.value.length) highlightedLines.value = [];
-      return;
-    }
-    const isInitial = !prev;
-    const prevText = prev?.[0];
-    const formatChanged = !prev || fmt !== prev[1];
-    const justEnabled = !prev || !prev[2];
     if (
-      isInitial ||
-      !prevText ||
-      formatChanged ||
-      justEnabled ||
+      !previous?.[0] ||
+      format !== previous[1] ||
+      props.readonly ||
       lineCount.value <= HIGHLIGHT_DEBOUNCE_LINES
     ) {
-      highlightedLines.value = tokenizeCode(text, fmt);
+      highlightedLines.value = tokenizeCode(text, format);
     } else {
       highlightTimer = setTimeout(() => {
         highlightTimer = null;
-        highlightedLines.value = useHighlight.value
-          ? tokenizeCode(normalizedText.value, props.format)
-          : [];
+        highlightedLines.value = tokenizeCode(text, format);
       }, HIGHLIGHT_DEBOUNCE_MS);
     }
   },
@@ -208,11 +214,14 @@ function flushScroll() {
   if (!editor) return;
   const top = editor.scrollTop;
   const left = editor.scrollLeft;
+  scrollTop.value = top;
+  viewportHeight.value = editor.clientHeight;
+  const offsetY = firstRenderedLine.value * EDITOR_LINE_HEIGHT - top;
   if (gutterInnerRef.value) {
-    gutterInnerRef.value.style.transform = `translate3d(0, ${-top}px, 0)`;
+    gutterInnerRef.value.style.transform = `translate3d(0, ${offsetY}px, 0)`;
   }
   if (highlightRef.value) {
-    highlightRef.value.style.transform = `translate3d(${-left}px, ${-top}px, 0)`;
+    highlightRef.value.style.transform = `translate3d(${-left}px, ${offsetY}px, 0)`;
   }
 }
 
@@ -453,14 +462,11 @@ watch(
   },
 );
 
-watch(
-  () => [props.modelValue, useHighlight.value],
-  () => {
-    void nextTick(syncScroll);
-  },
-);
+watch(() => props.modelValue, syncScroll, { flush: "post" });
 
 onMounted(() => {
+  resizeObserver = new ResizeObserver(syncScroll);
+  resizeObserver.observe(textareaRef.value);
   syncScroll();
   if (!props.readonly) {
     void loadEditorCompletion();
@@ -469,6 +475,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
   clearTimeout(validationTimer);
   clearTimeout(highlightTimer);
   if (scrollRaf) {
@@ -502,33 +509,30 @@ defineExpose({
       >
         <div ref="gutterInnerRef" class="studio-editor-gutter-inner">
           <div
-            v-for="n in lineCount"
-            :key="n"
+            v-for="n in lastRenderedLine - firstRenderedLine"
+            :key="firstRenderedLine + n"
             :class="[
               'studio-editor-gutter-line',
-              errorLines.has(n) ? 'is-error-line' : '',
+              errorLines.has(firstRenderedLine + n) ? 'is-error-line' : '',
             ]"
           >
-            {{ n }}
+            {{ firstRenderedLine + n }}
           </div>
         </div>
       </div>
 
       <div :class="['studio-editor-body', tall ? 'flex min-h-0 flex-col' : '']">
-        <div
-          v-if="useHighlight"
-          class="studio-editor-highlight-clip"
-        >
+        <div class="studio-editor-highlight-clip">
           <pre
             ref="highlightRef"
             aria-hidden="true"
             class="studio-editor-layer studio-editor-highlight"
           ><span
-              v-for="(tokens, lineIdx) in highlightedLines"
-              :key="lineIdx"
+              v-for="(tokens, lineIdx) in renderedHighlights"
+              :key="firstRenderedLine + lineIdx"
               :class="[
                 'studio-editor-line',
-                errorLines.has(lineIdx + 1) ? 'is-error-line' : '',
+                errorLines.has(firstRenderedLine + lineIdx + 1) ? 'is-error-line' : '',
               ]"
             ><span
                 v-for="(tok, tokIdx) in tokens"
@@ -550,8 +554,7 @@ defineExpose({
           wrap="off"
           spellcheck="false"
           :class="[
-            'studio-editor-layer studio-editor-textarea studio-code-scroll',
-            useHighlight ? 'is-highlighted' : '',
+            'studio-editor-layer studio-editor-textarea studio-code-scroll is-highlighted',
             tall ? 'h-full min-h-0 flex-1 resize-none' : 'min-h-36 resize-y',
             readonly ? 'cursor-text' : '',
           ]"
@@ -576,22 +579,14 @@ defineExpose({
           type="button"
           role="option"
           :aria-selected="idx === completionIndex"
-          :class="[
-            'flex min-h-7 w-full items-center justify-between gap-2.5 rounded-sm border px-2.5 py-1 text-left font-mono text-xs transition-colors duration-150 ease-studio',
-            idx === completionIndex
-              ? 'border-accent bg-accent-soft/60 text-ink-strong'
-              : 'border-transparent bg-transparent text-ink hover:bg-hover hover:text-ink-strong',
-          ]"
+          class="studio-menu-item font-mono text-xs"
           @click="insertCompletion(field)"
           @mouseenter="completionIndex = idx"
         >
           <span class="min-w-0 truncate">{{ field }}</span>
           <span
             v-if="completionKinds[field]"
-            :class="[
-              'studio-badge font-sans font-medium',
-              idx === completionIndex ? 'text-accent' : '',
-            ]"
+            class="studio-badge font-sans font-medium"
           >
             {{ completionKinds[field] }}
           </span>

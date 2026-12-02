@@ -7,7 +7,7 @@
     "servers": [
       {
         "type": "local",
-        "tag": "Local-DNS-Local"
+        "tag": "System-DNS"
       },
       {
         "type": "fakeip",
@@ -17,52 +17,55 @@
       },
       {
         "type": "https",
-        "tag": "Local-DNS",
+        "tag": "Alibaba-DoH",
         "server": "223.5.5.5",
         "server_port": 443,
         "path": "/dns-query"
       },
       {
-        "type": "udp",
-        "tag": "Local-DNS-Resolver",
-        "server": "223.5.5.5",
-        "server_port": 53
+        "type": "https",
+        "tag": "Tencent-DoH",
+        "server": "1.12.12.12",
+        "server_port": 443,
+        "path": "/dns-query"
       },
       {
-        "type": "tls",
-        "tag": "Remote-DNS",
+        "type": "https",
+        "tag": "Cloudflare-DoH",
         "detour": "🟣 Default",
         "server": "1.1.1.1",
-        "server_port": 853
+        "server_port": 853,
+        "path": "/dns-query"
       },
       {
-        "type": "udp",
-        "tag": "Remote-DNS-Resolver",
+        "type": "https",
+        "tag": "Google-DoH",
         "detour": "🟣 Default",
-        "server": "1.1.1.1",
-        "server_port": 53
+        "server": "8.8.8.8",
+        "server_port": 853,
+        "path": "/dns-query"
       }
     ],
     "rules": [
       {
         "rule_set": "GeoSite-Private",
-        "server": "Local-DNS-Local"
+        "server": "System-DNS"
+      },
+      {
+        "rule_set": "Anti-AD",
+        "action": "reject"
       },
       {
         "clash_mode": "direct",
-        "server": "Local-DNS-Local"
+        "server": "System-DNS"
       },
       {
-        "query_type": [
-          "A",
-          "AAAA"
-        ],
-        "clash_mode": "global",
-        "server": "FakeIP-DNS"
+        "rule_set": "FakeIP-Filter",
+        "server": "System-DNS"
       },
       {
         "clash_mode": "global",
-        "server": "Remote-DNS"
+        "server": "Google-DoH"
       },
       {
         "domain": [
@@ -70,39 +73,29 @@
           "crypto.cloudflare.com",
           "encryptedsni.com"
         ],
-        "server": "Local-DNS"
-      },
-      {
-        "domain_suffix": [
-          "ea.com",
-          "respawn.com"
-        ],
-        "server": "Local-DNS-Local"
-      },
-      {
-        "domain_regex": "^qos-nlb-.*\\.elb\\..*\\.amazonaws\\.com$",
-        "server": "Local-DNS-Local"
+        "server": "Alibaba-DoH"
       },
       {
         "rule_set": [
           "Category-Games-!CN@cn",
           "Category-Game-Platforms-Download",
-          "Category-Games-!CN",
-          "ACL4SSR-SteamCN",
-          "ACL4SSR-GameDownload",
           "ACL4SSR-SteamRegionCheck"
         ],
-        "server": "Local-DNS-Local"
+        "server": "System-DNS"
+      },
+      {
+        "rule_set": "GeoSite-Bilibili",
+        "server": "Alibaba-DoH"
       },
       {
         "rule_set": [
           "Category-Social-Media-!CN@cn",
           "GeoSite-Microsoft@cn",
           "GeoSite-Apple@cn",
-          "GeoSite-Google@cn.srs",
+          "GeoSite-Google@cn",
           "GeoSite-CN"
         ],
-        "server": "Local-DNS"
+        "server": "Alibaba-DoH"
       },
       {
         "query_type": [
@@ -112,29 +105,16 @@
         "server": "FakeIP-DNS"
       }
     ],
-    "final": "Remote-DNS",
-    "strategy": "ipv4_only",
-    "optimistic": false
+    "final": "Google-DoH",
+    "strategy": "prefer_ipv4"
   },
   "http_clients": [
-    {
-      "tag": "default"
-    },
     {
       "tag": "🟣 Default",
       "detour": "🟣 Default"
     }
   ],
   "inbounds": [
-    {
-      "type": "mixed",
-      "tag": "mixed-in",
-      "listen": "127.0.0.1",
-      "listen_port": 7890,
-      "tcp_fast_open": false,
-      "tcp_multi_path": false,
-      "udp_fragment": false
-    },
     {
       "type": "tun",
       "tag": "tun-in",
@@ -144,12 +124,8 @@
         "172.18.0.1/30",
         "fdfe:dcba:9876::1/126"
       ],
-      "dns_mode": "hijack",
       "auto_route": true,
-      "route_exclude_address": [
-        "192.168.0.0/16",
-        "fc00::/7"
-      ]
+      "strict_route": true
     }
   ],
   "outbounds": [
@@ -157,66 +133,41 @@
       "type": "selector",
       "tag": "🟣 Default",
       "outbounds": [
-        "🔘 SELECT",
-        "🔶 AUTO",
-        "🇹🇼 TW",
+        "🔵 SELECT",
         "🇭🇰 HK",
-        "🇺🇸 US",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
         "🇸🇬 SG",
-        "🇯🇵 JP"
+        "🇺🇸 US",
+        "🟡 AUTO"
       ],
       "interrupt_exist_connections": true
     },
     {
       "type": "selector",
-      "tag": "🔘 SELECT",
+      "tag": "🔵 SELECT",
       "outbounds": [],
       "interrupt_exist_connections": true
     },
     {
-      "type": "selector",
-      "tag": "🎵 Spotify",
-      "outbounds": [
-        "🟣 Default",
-        "🔶 AUTO",
-        "🇭🇰 HK"
-      ],
-      "interrupt_exist_connections": true
-    },
-    {
-      "type": "selector",
-      "tag": "♣️ Games",
-      "outbounds": [
-        "🟢 DIRECT",
-        "🔘 SELECT",
-        "🔶 AUTO",
-        "🟣 Default"
-      ],
-      "interrupt_exist_connections": true
-    },
-    {
-      "type": "selector",
-      "tag": "📩 Games Download",
-      "outbounds": [
-        "🟢 DIRECT",
-        "🔘 SELECT",
-        "🔶 AUTO",
-        "🟣 Default"
-      ],
-      "interrupt_exist_connections": true
+      "type": "urltest",
+      "tag": "🟡 AUTO",
+      "outbounds": [],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": "5m0s",
+      "tolerance": 80,
+      "interrupt_exist_connections": false
     },
     {
       "type": "selector",
       "tag": "🪩 AI",
       "outbounds": [
         "🟣 Default",
-        "🔘 SELECT",
-        "🔶 AUTO",
-        "🇭🇰 HK",
-        "🇹🇼 TW",
+        "🔵 SELECT",
+        "🇺🇸 US",
         "🇯🇵 JP",
         "🇸🇬 SG",
-        "🇺🇸 US"
+        "🇹🇼 TW"
       ],
       "interrupt_exist_connections": true
     },
@@ -225,13 +176,13 @@
       "tag": "💬 Telegram",
       "outbounds": [
         "🟣 Default",
-        "🔘 SELECT",
-        "🔶 AUTO",
-        "🇹🇼 TW",
-        "🇭🇰 HK",
         "🇸🇬 SG",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
         "🇯🇵 JP",
-        "🇺🇸 US"
+        "🇺🇸 US",
+        "🔵 SELECT",
+        "🟡 AUTO"
       ],
       "interrupt_exist_connections": true
     },
@@ -240,13 +191,55 @@
       "tag": "👥 Social Media",
       "outbounds": [
         "🟣 Default",
-        "🔘 SELECT",
-        "🔶 AUTO",
-        "🇹🇼 TW",
+        "🔵 SELECT",
+        "🟡 AUTO",
         "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "🎶 TikTok",
+      "outbounds": [
+        "🟣 Default",
+        "🔵 SELECT",
+        "🇯🇵 JP",
         "🇺🇸 US",
         "🇸🇬 SG",
-        "🇯🇵 JP"
+        "🇹🇼 TW",
+        "🟡 AUTO"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "📺 Bilibili",
+      "outbounds": [
+        "🟢 DIRECT",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🟣 Default",
+        "🔵 SELECT"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "🎵 Spotify",
+      "outbounds": [
+        "🟣 Default",
+        "🔵 SELECT",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US",
+        "🟢 DIRECT"
       ],
       "interrupt_exist_connections": true
     },
@@ -255,13 +248,50 @@
       "tag": "📹 Netflix",
       "outbounds": [
         "🟣 Default",
-        "🔘 SELECT",
-        "🔶 AUTO",
+        "🔵 SELECT",
+        "🇸🇬 SG",
         "🇭🇰 HK",
         "🇹🇼 TW",
         "🇺🇸 US",
+        "🇯🇵 JP",
+        "🟡 AUTO"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "♣️ Games",
+      "outbounds": [
+        "🟢 DIRECT",
+        "🟣 Default",
+        "🔵 SELECT",
+        "🇭🇰 HK",
+        "🇯🇵 JP",
+        "🇹🇼 TW",
         "🇸🇬 SG",
-        "🇯🇵 JP"
+        "🇺🇸 US"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "📩 Games Download",
+      "outbounds": [
+        "🟢 DIRECT",
+        "🟣 Default",
+        "🔵 SELECT",
+        "🟡 AUTO"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "🔔 Google CN",
+      "outbounds": [
+        "🟢 DIRECT",
+        "🟣 Default",
+        "🔵 SELECT",
+        "🟡 AUTO"
       ],
       "interrupt_exist_connections": true
     },
@@ -271,8 +301,8 @@
       "outbounds": [
         "🟢 DIRECT",
         "🟣 Default",
-        "🔘 SELECT",
-        "🔶 AUTO"
+        "🔵 SELECT",
+        "🟡 AUTO"
       ],
       "interrupt_exist_connections": true
     },
@@ -282,19 +312,8 @@
       "outbounds": [
         "🟢 DIRECT",
         "🟣 Default",
-        "🔘 SELECT",
-        "🔶 AUTO"
-      ],
-      "interrupt_exist_connections": true
-    },
-    {
-      "type": "selector",
-      "tag": "🔔 Google FCM",
-      "outbounds": [
-        "🟢 DIRECT",
-        "🟣 Default",
-        "🔘 SELECT",
-        "🔶 AUTO"
+        "🔵 SELECT",
+        "🟡 AUTO"
       ],
       "interrupt_exist_connections": true
     },
@@ -329,32 +348,8 @@
       "interrupt_exist_connections": true
     },
     {
-      "type": "urltest",
-      "tag": "🔶 AUTO",
-      "outbounds": [],
-      "url": "https://www.gstatic.com/generate_204",
-      "interval": "5m0s",
-      "tolerance": 150,
-      "interrupt_exist_connections": true
-    },
-    {
       "type": "direct",
       "tag": "🟢 DIRECT"
-    },
-    {
-      "type": "selector",
-      "tag": "🌍 GLOBAL",
-      "outbounds": [
-        "🟣 Default",
-        "🔘 SELECT",
-        "🔶 AUTO",
-        "🇹🇼 TW",
-        "🇭🇰 HK",
-        "🇺🇸 US",
-        "🇸🇬 SG",
-        "🇯🇵 JP"
-      ],
-      "interrupt_exist_connections": true
     }
   ],
   "route": {
@@ -384,10 +379,6 @@
         "method": "drop"
       },
       {
-        "ip_is_private": true,
-        "outbound": "🟢 DIRECT"
-      },
-      {
         "rule_set": [
           "GeoSite-Private",
           "GeoIP-Private"
@@ -407,35 +398,52 @@
         "outbound": "🟣 Default"
       },
       {
-        "domain": [
-          "cloud.oracle.com"
-        ],
-        "outbound": "🟢 DIRECT"
-      },
-      {
-        "domain_suffix": [
-          "garmin.com"
-        ],
-        "outbound": "🟣 Default"
-      },
-      {
         "protocol": "bittorrent",
         "outbound": "🟢 DIRECT"
       },
       {
-        "rule_set": "Category-Ads-All",
-        "action": "reject"
+        "rule_set": "GeoSite-Bilibili",
+        "outbound": "📺 Bilibili"
+      },
+      {
+        "rule_set": "Category-Game-Platforms-Download",
+        "outbound": "📩 Games Download"
       },
       {
         "rule_set": [
-          "GeoSite-Google@cn.srs",
-          "GeoSite-Microsoft@cn",
-          "GeoSite-Apple@cn",
-          "ACL4SSR-SteamCN",
-          "ACL4SSR-SteamRegionCheck",
-          "Category-Games-!CN@cn"
+          "GeoSite-GoogleFCM",
+          "GeoSite-Google@cn"
+        ],
+        "outbound": "🔔 Google CN"
+      },
+      {
+        "rule_set": [
+          "Category-Games-!CN@cn",
+          "ACL4SSR-SteamRegionCheck"
         ],
         "outbound": "🟢 DIRECT"
+      },
+      {
+        "rule_set": [
+          "GeoSite-Microsoft@cn",
+          "GeoSite-Apple@cn",
+          "Category-Social-Media-!CN@cn"
+        ],
+        "outbound": "🟢 DIRECT"
+      },
+      {
+        "rule_set": [
+          "GeoSite-CN"
+        ],
+        "outbound": "🟢 DIRECT"
+      },
+      {
+        "protocol": "quic",
+        "action": "reject"
+      },
+      {
+        "rule_set": "Category-AI-!CN",
+        "outbound": "🪩 AI"
       },
       {
         "rule_set": "GeoSite-Github",
@@ -446,15 +454,8 @@
         "outbound": "🎵 Spotify"
       },
       {
-        "rule_set": "Category-AI-!CN",
-        "outbound": "🪩 AI"
-      },
-      {
-        "rule_set": [
-          "Category-Game-Platforms-Download",
-          "ACL4SSR-GameDownload"
-        ],
-        "outbound": "📩 Games Download"
+        "rule_set": "GeoSite-TikTok",
+        "outbound": "🎶 TikTok"
       },
       {
         "rule_set": "Category-Games-!CN",
@@ -473,10 +474,6 @@
         "outbound": "📹 Netflix"
       },
       {
-        "rule_set": "GeoSite-GoogleFCM",
-        "outbound": "🔔 Google FCM"
-      },
-      {
         "rule_set": "GeoSite-Microsoft",
         "outbound": "Ⓜ️ Microsoft"
       },
@@ -485,14 +482,7 @@
         "outbound": "🍎 Apple"
       },
       {
-        "rule_set": "GeoSite-CN",
-        "outbound": "🟢 DIRECT"
-      },
-      {
-        "rule_set": [
-          "GeoSite-GFW",
-          "GeoLocation-!CN"
-        ],
+        "rule_set": "GeoLocation-!CN",
         "outbound": "🟣 Default"
       },
       {
@@ -518,176 +508,176 @@
     "rule_set": [
       {
         "type": "remote",
+        "tag": "Anti-AD",
+        "url": "https://testingcf.jsdelivr.net/gh/privacy-protection-tools/anti-ad.github.io@master/docs/anti-ad-sing-box.srs",
+        "update_interval": "24h0m0s"
+      },
+      {
+        "type": "remote",
+        "tag": "FakeIP-Filter",
+        "url": "https://testingcf.jsdelivr.net/gh/DustinWin/ruleset_geodata@sing-box-ruleset/fakeip-filter.srs",
+        "update_interval": "24h0m0s"
+      },
+      {
+        "type": "remote",
         "tag": "ACL4SSR-SteamRegionCheck",
-        "url": "https://raw.githubusercontent.com/KaringX/karing-ruleset/sing/ACL4SSR/Ruleset/SteamRegionCheck.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/KaringX/karing-ruleset@sing/ACL4SSR/Ruleset/SteamRegionCheck.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
-        "tag": "ACL4SSR-SteamCN",
-        "url": "https://raw.githubusercontent.com/KaringX/karing-ruleset/sing/ACL4SSR/Ruleset/SteamCN.srs",
+        "tag": "GeoSite-Bilibili",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/bilibili.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
-        "tag": "ACL4SSR-GameDownload",
-        "url": "https://raw.githubusercontent.com/KaringX/karing-ruleset/sing/ACL4SSR/Ruleset/GameDownload.srs",
+        "tag": "GeoSite-TikTok",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/tiktok.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Github",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/github.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/github.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Telegram",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/telegram.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoIP-Telegram",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/telegram.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/telegram.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Netflix",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netflix.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/netflix.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoIP-Netflix",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/netflix.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/netflix.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-AI-!CN",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-!cn.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ai-!cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Games-!CN@cn",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-games-!cn@cn.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-games-!cn@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Games-!CN",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-games-!cn.srs",
-        "update_interval": "24h0m0s"
-      },
-      {
-        "type": "remote",
-        "tag": "Category-Ads-All",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-all.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-games-!cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Social-Media-!CN",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-social-media-!cn.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-social-media-!cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Social-Media-!CN@cn",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-social-media-!cn@cn.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-social-media-!cn@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Spotify",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/spotify.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/spotify.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "Category-Game-Platforms-Download",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-game-platforms-download.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-game-platforms-download.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Microsoft@cn",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/microsoft@cn.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/microsoft@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Microsoft",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/microsoft.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/microsoft.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Apple@cn",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple@cn.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/apple@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Apple",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/apple.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
-        "tag": "GeoSite-Google@cn.srs",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google@cn.srs",
+        "tag": "GeoSite-Google@cn",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/google@cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-GoogleFCM",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/googlefcm.srs",
-        "update_interval": "24h0m0s"
-      },
-      {
-        "type": "remote",
-        "tag": "GeoSite-GFW",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/gfw.srs",
-        "update_interval": "24h0m0s"
-      },
-      {
-        "type": "remote",
-        "tag": "GeoIP-Private",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/googlefcm.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-Private",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/private.srs",
+        "update_interval": "24h0m0s"
+      },
+      {
+        "type": "remote",
+        "tag": "GeoIP-Private",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/private.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoIP-CN",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoSite-CN",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/cn.srs",
         "update_interval": "24h0m0s"
       },
       {
         "type": "remote",
         "tag": "GeoLocation-!CN",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/geolocation-!cn.srs",
         "update_interval": "24h0m0s"
       }
     ],
     "final": "🟣 Default",
     "auto_detect_interface": true,
-    "default_domain_resolver": "Local-DNS",
+    "default_domain_resolver": "Alibaba-DoH",
     "default_http_client": "🟣 Default"
   },
   "experimental": {
@@ -704,7 +694,8 @@
       "external_ui_download_detour": "🟣 Default",
       "secret": "",
       "default_mode": "rule",
-      "access_control_allow_origin": "*"
+      "access_control_allow_origin": "*",
+      "access_control_allow_private_network": true
     }
   }
 }

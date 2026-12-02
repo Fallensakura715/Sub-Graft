@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { CLIENTS, SUBSCRIPTION_MANUAL_ID } from '../shared/model.js';
+import { CLIENTS, SUBSCRIPTION_MANUAL_ID, withoutRemoteNodes } from '../shared/model.js';
 import { parseNodes } from './compiler.mjs';
 import { clashToXray } from './xray.mjs';
 import { upstreamRequest, upstreamUrl } from './upstream.mjs';
@@ -219,10 +219,7 @@ export async function compilePublished(data, options, compileRequest, getSnapsho
       return { ...source, nodes: [], warnings: [error.message], info: null, version: '' };
     }
   });
-  const manual = (data.config.nodes || []).filter((node) => {
-    const ids = node?._subIds || (node?._subId ? [node._subId] : []);
-    return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !data.sources.some((source) => source.id === id));
-  });
+  const manual = withoutRemoteNodes(data.config.nodes || [], data.sources);
   const config = {
     ...data.config,
     nodeWarnings: [
@@ -234,7 +231,7 @@ export async function compilePublished(data, options, compileRequest, getSnapsho
   };
   const result = await compileRequest({ ...data, config, mode: 'full', sources: remote });
   const sourceStats = fetched.filter(({ updatedAt }) => updatedAt)
-    .map(({ id, info, nodes, updatedAt }) => ({ id, info, nodeCount: nodes.length, updatedAt }));
+    .map(({ id, info, nodes, updatedAt }) => ({ id, info, updatedAt, ...(!direct && { nodeCount: nodes.length }) }));
   const sourceVersions = new Map(fetched.map(({ url, version }) => [url, version]));
   return { ...result, info: data.sources.length === 1 ? fetched[0]?.info : null, sourceStats, sourceVersions };
 }

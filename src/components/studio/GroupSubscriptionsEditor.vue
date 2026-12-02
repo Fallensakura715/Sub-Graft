@@ -224,11 +224,11 @@ function editFilter(key, value) {
 
 <template>
   <UiTagListEditor
-    label="订阅节点来源"
+    label="节点来源"
     :items="subscriptionItems"
     :sort-zone="sortZone"
     :count-label="selectedSet.has(SUBSCRIPTION_ALL_ID) ? '全部' : ''"
-    empty-label="不引入订阅节点，点击「选择订阅」添加。"
+    empty-label="选择订阅或手动导入节点作为筛选来源。"
     :text="subscriptionText"
     text-hint="每行一个订阅来源。同名时保留名称后的 ID。"
     :parse-text="parseText"
@@ -246,7 +246,7 @@ function editFilter(key, value) {
               @click="toggle"
             >
               <UiIcon name="plus" :size="13" />
-              <span>选择订阅</span>
+              <span>选择来源</span>
               <UiIcon
                 name="chevron"
                 :size="11"
@@ -268,22 +268,6 @@ function editFilter(key, value) {
                 placeholder="搜索订阅来源…"
                 aria-label="搜索订阅来源"
                 class="studio-input min-h-8 text-xs"
-              />
-            </div>
-            <div class="mb-1 grid grid-cols-2 gap-2 border-b border-line-subtle px-2 pt-1 pb-2">
-              <UiField
-                label="包含正则"
-                placeholder="香港|HK"
-                :model-value="group.filter"
-                @update:model-value="editFilter('filter', $event)"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                label="排除正则"
-                placeholder="过期|Expire"
-                :model-value="group.excludeFilter"
-                @update:model-value="editFilter('excludeFilter', $event)"
-                @commit="store.endEditGroup()"
               />
             </div>
             <div class="space-y-0.5">
@@ -377,4 +361,22 @@ function editFilter(key, value) {
         </UiDropdown>
     </template>
   </UiTagListEditor>
+  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <UiField
+      label="节点名包含正则"
+      placeholder="例如 香港|HK"
+      :model-value="group.filter"
+      mono
+      @update:model-value="editFilter('filter', $event)"
+      @commit="store.endEditGroup()"
+    />
+    <UiField
+      label="节点名排除正则"
+      placeholder="例如 过期|Expire"
+      :model-value="group.excludeFilter"
+      mono
+      @update:model-value="editFilter('excludeFilter', $event)"
+      @commit="store.endEditGroup()"
+    />
+  </div>
 </template>

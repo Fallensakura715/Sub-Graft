@@ -381,7 +381,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
         ...source,
         info: stats.info,
         updatedAt: stats.updatedAt,
-        nodeCounts: { ...source.nodeCounts, [draft.client]: stats.nodeCount },
+        ...(stats.nodeCount !== undefined && { nodeCounts: { ...source.nodeCounts, [draft.client]: stats.nodeCount } }),
         ...(Array.isArray(nodes) && { liveNodesByClient: { [draft.client]: tagNodesWithSub(nodes, source.id) } }),
       };
     });

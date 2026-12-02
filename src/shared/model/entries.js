@@ -1,4 +1,4 @@
-import { fileTag } from "./clients.js";
+import { fileTag, SUBSCRIPTION_MANUAL_ID } from "./clients.js";
 import { clone, lines } from "./defaults.js";
 
 export const entryStateKey = (kind, item, index = 0) =>
@@ -89,4 +89,18 @@ export function activeClientConfig(config) {
     );
   }
   return c;
+}
+
+export function nodeSubscriptionIds(node) {
+  if (Array.isArray(node?._subIds) && node._subIds.length) return node._subIds;
+  return node?._subId ? [node._subId] : [];
+}
+
+export function withoutRemoteNodes(nodes, remoteSubscriptions) {
+  if (!remoteSubscriptions.length) return nodes;
+  const remoteIds = new Set(remoteSubscriptions.map(({ id }) => id));
+  return nodes.filter((node) => {
+    const ids = nodeSubscriptionIds(node);
+    return ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !remoteIds.has(id));
+  });
 }

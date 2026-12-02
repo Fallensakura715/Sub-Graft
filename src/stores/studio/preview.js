@@ -1,10 +1,11 @@
-import { CLIENTS, clone } from "../../shared/model.js";
+import { CLIENTS, clone, nodeSubscriptionIds } from "../../shared/model.js";
 import { download } from "../../utils/backup.js";
 
 export function createPreviewController({
   state,
   cfg,
   api,
+  previewRemote,
   toast,
   checkpoint,
   save,
@@ -52,14 +53,19 @@ export function createPreviewController({
     try {
       const configPayload = clone(state.project.clients[key]);
       if (!configPayload.templateId) configPayload.templateId = "custom";
-      const result = await api("/api/compile", {
-        client: key,
-        config: configPayload,
-        mode,
-        ...fullPreviewSources(key, mode),
-      });
+      const cachedIds = new Set((configPayload.nodes || []).flatMap(nodeSubscriptionIds));
+      const remote = mode === "full" && !CLIENTS[key].remoteSubscriptions &&
+        state.project.subscriptions.some(({ id, url }) => url && !cachedIds.has(id));
+      const result = remote
+        ? await previewRemote()
+        : await api("/api/compile", {
+            client: key,
+            config: configPayload,
+            mode,
+            ...fullPreviewSources(key, mode),
+          });
       if (seq !== compileSeq || key !== state.project.client) return null;
-      state.compileResult = { ...result, mode, client: key };
+      state.compileResult = { ...result, mode, client: key, remote };
       state.previewDraft = result.text || "";
       state.previewEdited = false;
       state.committedPreview = undefined;
@@ -92,7 +98,7 @@ export function createPreviewController({
     const mode = preview.mode || "template";
     const text = nextText !== undefined ? String(nextText) : state.previewDraft;
     let result;
-    if (initialPreview) {
+    if (initialPreview || preview.remote) {
       // Home previews can contain nodes and rules resolved by the publishing backend.
       const { errors } = await api("/api/validate-editor", { client: key, scope: "preview", text });
       result = {
@@ -138,6 +144,7 @@ export function createPreviewController({
         client,
         config: configPayload,
         section,
+        ...(section === "groups" && fullPreviewSources(client, "full")),
       });
       if (
         seq !== sectionPreviewSeq ||
@@ -168,6 +175,7 @@ export function createPreviewController({
       section: state.previewSection,
       text: nextText,
       config: clone(cfg.value),
+      ...(state.previewSection === "groups" && fullPreviewSources(state.project.client, "full")),
     });
     if (result.errors?.length) return result;
     state.sectionBaseline = nextText;

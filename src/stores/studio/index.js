@@ -68,6 +68,7 @@ export function createStudioStore() {
     state,
     cfg,
     api: apiRequest,
+    previewRemote: () => publication.previewRemote(),
     toast,
     checkpoint: persistence.checkpoint,
     save: persistence.save,

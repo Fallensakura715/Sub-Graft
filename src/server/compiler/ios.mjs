@@ -1,8 +1,6 @@
 import { normalizeList, inlineNormalizedList } from "../rule-adapter.mjs";
 import {
   CLIENTS,
-  SUBSCRIPTION_ALL_ID,
-  SUBSCRIPTION_MANUAL_ID,
   isEntryEnabled,
   lines,
 } from "../../shared/model.js";
@@ -10,6 +8,7 @@ import {
   atom,
   customRules,
   groupIncludedSubscriptions,
+  groupSources,
   line,
   members,
   optInt,
@@ -63,9 +62,7 @@ function buildIniGroupLine(
 ) {
   const q = client === "quantumultx";
   const subIds = groupIncludedSubscriptions(g);
-  const selected = subIds.includes(SUBSCRIPTION_ALL_ID)
-    ? remote
-    : subIds.flatMap((id) => remote.filter((source) => source.id === id));
+  const selected = groupSources(g, remote);
   const metaList = [...(g.sourceMeta || [])];
   const filter = remoteNodeFilter(g);
   const mem = members(g, c).map(policy);
@@ -125,20 +122,11 @@ function buildIniGroupLine(
       (meta ? ", " + meta : "")
     );
   }
-  const shadowrocketFilter = client === "shadowrocket" && hasRemoteMembers && filter
-    ? line(filter, "节点过滤表达式")
-    : "";
   return (
     atom(g.name, "组名") +
     " = " +
     g.type +
     (mem.length ? ", " + mem.join(", ") : "") +
-    (shadowrocketFilter
-      ? ", use=true, policy-regex-filter=" +
-        (/[,"]/.test(shadowrocketFilter)
-          ? '"' + shadowrocketFilter.replaceAll('"', '\\"') + '"'
-          : shadowrocketFilter)
-      : "") +
     (g.type === "select"
       ? ""
       : ", url=" +
@@ -263,11 +251,7 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
       (s[k] = v.filter((x) => x !== null && x !== undefined && x !== "")),
     policy = (x) =>
       q ? (x === "DIRECT" ? "direct" : x === "REJECT" ? "reject" : x) : x;
-  const remoteIds = new Set(remoteSubscriptions.map(({ id }) => id).filter(Boolean));
-  const localNodes = c.nodes.filter((node) => {
-    const ids = node?._subIds || (node?._subId ? [node._subId] : []);
-    return ids.includes(SUBSCRIPTION_MANUAL_ID) || !ids.some((id) => remoteIds.has(id));
-  });
+  const localNodes = c.nodes;
   const native = localNodes.map((n) => n._native || "").filter(Boolean);
   if (native.length !== localNodes.length)
     throw sectionError("convert", "节点格式不匹配，请为当前客户端重新获取");
@@ -290,7 +274,6 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
     return { ...source, tag: availableTag(tag) };
   });
   const remoteFilters = [];
-  const localConfig = { ...c, nodes: localNodes };
   const groups = [];
   for (const [idx, g] of (rawConfig ? rawConfig.groups || [] : c.groups).entries()) {
     const active = rawConfig ? isEntryEnabled(rawConfig, "groups", g, idx) : true;
@@ -301,10 +284,10 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
       filterTag: availableTag("Studio-Filter-" + (idx + 1)),
     };
     if (active) {
-      groups.push(buildIniGroupLine(g, localConfig, client, policy, groupOptions));
+      groups.push(buildIniGroupLine(g, c, client, policy, groupOptions));
     } else {
       try {
-        groups.push("# " + buildIniGroupLine(g, localConfig, client, policy, { ...groupOptions, allowEmpty: true }));
+        groups.push("# " + buildIniGroupLine(g, c, client, policy, { ...groupOptions, allowEmpty: true }));
       } catch {
         groups.push("# " + String(g?.name || g?.type || "group"));
       }
@@ -530,7 +513,7 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
     }
     put("General", general);
     put("Proxy", native);
-    if (remoteProxies.length)
+    if (client === "loon" && remoteProxies.length)
       put("Remote Proxy", remoteProxies.map(({ url, tag }) => tag + " = " + url + ", enabled=true"));
     put("Proxy Group", groups);
     put("Rule", inline);

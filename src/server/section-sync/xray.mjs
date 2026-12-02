@@ -6,7 +6,29 @@ const XRAY_EXTRA_INBOUND_TYPE_SET = new Set(
   XRAY_EXTRA_INBOUND_TYPES.map(([t]) => t),
 );
 
-export function syncXray(section, parsed, c) {
+function syncBalancers(parsed, previous, compiled) {
+  return (Array.isArray(parsed) ? parsed : []).map((b, idx) => {
+    const existing = previous.find(({ tag }) => tag === b.tag);
+    const selector = listStr(b.selector);
+    const generated = compiled.find(({ tag }) => tag === b.tag);
+    const preserveSources = existing && generated && selector === listStr(generated.selector);
+    return {
+      id: existing?.id || uid(),
+      tag: String(b.tag || "balancer-" + (idx + 1)),
+      selector: preserveSources ? existing.selector : selector,
+      strategy: b.strategy?.type || "random",
+      fallbackTag: b.fallbackTag ? String(b.fallbackTag) : "",
+      ...(preserveSources && {
+        includeSubscriptions: existing.includeSubscriptions,
+        includeNodes: existing.includeNodes,
+        filter: existing.filter,
+        excludeFilter: existing.excludeFilter,
+      }),
+    };
+  });
+}
+
+export function syncXray(section, parsed, c, compiledBalancers = []) {
   const g = (c.general ??= {});
   const d = (c.dns ??= {});
   const i = (c.inbound ??= {});
@@ -297,18 +319,7 @@ export function syncXray(section, parsed, c) {
       }
     }
     if (parsed.routing && typeof parsed.routing === "object") {
-      if (Array.isArray(parsed.routing.balancers)) {
-        const prev = c.balancers || [];
-        c.balancers = parsed.routing.balancers.map((b, idx) => ({
-          id: prev.find((x) => x.tag === b.tag)?.id || uid(),
-          tag: String(b.tag || `balancer-${idx + 1}`),
-          selector: listStr(b.selector),
-          strategy: b.strategy?.type || "random",
-          fallbackTag: b.fallbackTag ? String(b.fallbackTag) : "",
-        }));
-      } else {
-        c.balancers = [];
-      }
+      c.balancers = syncBalancers(parsed.routing.balancers, c.balancers || [], compiledBalancers);
     }
     return;
   }
@@ -316,18 +327,7 @@ export function syncXray(section, parsed, c) {
   if (section === "rules" && parsed.routing && typeof parsed.routing === "object") {
     c.routing ??= {};
     if (parsed.routing.domainStrategy) c.routing.domainStrategy = String(parsed.routing.domainStrategy);
-    if (Array.isArray(parsed.routing.balancers)) {
-      const prev = c.balancers || [];
-      c.balancers = parsed.routing.balancers.map((b, idx) => ({
-        id: prev.find((x) => x.tag === b.tag)?.id || uid(),
-        tag: String(b.tag || `balancer-${idx + 1}`),
-        selector: listStr(b.selector),
-        strategy: b.strategy?.type || "random",
-        fallbackTag: b.fallbackTag ? String(b.fallbackTag) : "",
-      }));
-    } else {
-      c.balancers = [];
-    }
+    c.balancers = syncBalancers(parsed.routing.balancers, c.balancers || [], compiledBalancers);
   }
 }
 

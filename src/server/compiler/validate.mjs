@@ -14,6 +14,8 @@ import {
   SINGBOX_REMOVED_OUTBOUND_TYPES,
   compileNodeRegex,
   customRules,
+  groupIncludedSubscriptions,
+  groupSources,
   members,
   parseJsonc,
   ruleMap,
@@ -64,9 +66,12 @@ function validateXray(c, balancerTags, addError) {
     new Set(balancerTags).size !== balancerTags.length
   )
     addError("groups", "负载均衡器标签不能为空或重复");
-  for (const b of c.balancers || [])
-    if (!lines(b.selector).length)
-      addError("groups", "负载均衡器 " + (b.tag || "未命名") + " 缺少出站前缀");
+  for (const b of c.balancers || []) {
+    const label = "负载均衡器 " + (b.tag || "未命名");
+    if (!lines(b.selector).length && !groupIncludedSubscriptions(b).length)
+      addError("groups", label + " 缺少节点来源或出站前缀");
+    validateNodeFilters(b, label, addError);
+  }
 
   if (c.inbound?.socks && !isValidPort(c.inbound.socksPort))
     addError("inbounds", "SOCKS 端口必须是 1–65535");
@@ -109,7 +114,20 @@ function validateXray(c, balancerTags, addError) {
     addError("inbounds", "Xray 入站标签不能为空或重复");
 }
 
-function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet }, addError) {
+function validateNodeFilters(group, label, addError) {
+  let valid = true;
+  for (const pattern of [group.filter, group.excludeFilter]) {
+    try {
+      compileNodeRegex(pattern);
+    } catch (err) {
+      valid = false;
+      addError("groups", label + "：" + err.message);
+    }
+  }
+  return valid;
+}
+
+function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError) {
   const isGroupEntry = (g) =>
     client !== "singbox" || SINGBOX_GROUP_TYPES.has(g.type);
 
@@ -135,23 +153,16 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet }, addEr
       }
       continue;
     }
-    let hasInvalidFilter = false;
-    for (const pattern of [g.filter, g.excludeFilter]) {
-      try {
-        compileNodeRegex(pattern);
-      } catch (err) {
-        hasInvalidFilter = true;
-        addError("groups", "策略组 " + g.name + "：" + err.message);
-      }
-    }
+    const validFilters = validateNodeFilters(g, "策略组 " + g.name, addError);
     if (
       mode === "full" &&
       (client === "singbox" || client === "mihomo") &&
-      !hasInvalidFilter &&
+      validFilters &&
       (String(g.filter || "").trim() || String(g.excludeFilter || "").trim())
     ) {
       const selectedMembers = members(g, c);
-      const hasProvider = client === "mihomo" && lines(g.use).length > 0;
+      const hasProvider = client === "mihomo" &&
+        (lines(g.use).length > 0 || groupSources(g, remoteSubscriptions).length > 0);
       if (!selectedMembers.length && !hasProvider)
         addError("groups", "策略组 " + g.name + " 没有匹配的节点或额外成员");
       else if (
@@ -439,7 +450,7 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning) {
     addError("rules", "规则下载策略不存在");
 }
 
-export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {}) {
+export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
   const issueMap = new Map();
   const warningMap = new Map();
   const addError = (section, message) => {
@@ -453,7 +464,7 @@ export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {
 
   if (!c.templateId)
     addError("convert", "请先选择现成模板或创建自定义模板。");
-  if (mode === "full" && client !== "xray" && !c.nodes?.length && !hasRemoteSubscriptions)
+  if (mode === "full" && client !== "xray" && !c.nodes?.length && !remoteSubscriptions.length)
     addWarning("preview", "当前尚未导入或获取订阅节点，已生成不含节点的完整配置。");
 
   const groups = collectGroupTags(c, client, addError);
@@ -505,7 +516,7 @@ export function validate(c, client, mode, { hasRemoteSubscriptions = false } = {
   else if (!outboundNameSet.has(c.final))
     addError("rules", "兜底策略不存在：" + c.final);
 
-  validateGroups(c, client, mode, { outboundNameSet, nodeNameSet }, addError);
+  validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError);
   validateRules(c, client, { outboundNameSet, rulePolicySet }, addError);
 
   if (client === "mihomo") validateMihomoInbounds(c, addError);
