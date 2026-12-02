@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -8,7 +8,7 @@ import UiField from "@/components/ui/UiField.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 import MihomoListenersPanel from "./MihomoListenersPanel.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const i = computed(() => store.cfg.value.inbound);
 </script>
 
@@ -24,8 +24,8 @@ const i = computed(() => store.cfg.value.inbound);
         />
       </template>
 
-      <div class="studio-collapse" :data-open="i.mixed ? 'true' : 'false'">
-        <div class="studio-collapse-inner" :inert="!i.mixed">
+      <div class="subgraft-collapse" :data-open="i.mixed ? 'true' : 'false'">
+        <div class="subgraft-collapse-inner" :inert="!i.mixed">
           <div class="px-0.5 pb-1">
             <UiField
               label="Mixed 端口 · mixed-port"
@@ -58,8 +58,8 @@ const i = computed(() => store.cfg.value.inbound);
           <UiField label="Redir 端口 · redir-port" :model-value="i.redirPort" type="number" placeholder="Linux 可选" @update:model-value="i.redirPort = $event" @typing="store.saveTyping('mi.rp', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="TProxy 端口 · tproxy-port" :model-value="i.tproxyPort" type="number" placeholder="Linux 可选" @update:model-value="i.tproxyPort = $event" @typing="store.saveTyping('mi.tp', { markCustom: true })" @commit="store.endEditGroup()" />
         </div>
-        <div class="studio-collapse" :data-open="i.allowLan ? 'true' : 'false'">
-          <div class="studio-collapse-inner" :inert="!i.allowLan">
+        <div class="subgraft-collapse" :data-open="i.allowLan ? 'true' : 'false'">
+          <div class="subgraft-collapse-inner" :inert="!i.allowLan">
             <div class="grid grid-cols-1 gap-3 px-0.5 pb-1 sm:grid-cols-2">
               <UiField label="允许局域网网段 · lan-allowed-ips" :model-value="i.lanAllowedIps" area :rows="2" placeholder="0.0.0.0/0" @update:model-value="i.lanAllowedIps = $event" @typing="store.saveTyping('mi.lai', { markCustom: true })" @commit="store.endEditGroup()" />
               <UiField label="禁止局域网网段 · lan-disallowed-ips" :model-value="i.lanDisallowedIps" area :rows="2" placeholder="192.168.0.3/32" @update:model-value="i.lanDisallowedIps = $event" @typing="store.saveTyping('mi.ldi', { markCustom: true })" @commit="store.endEditGroup()" />

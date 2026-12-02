@@ -6,10 +6,6 @@ external-controller: 127.0.0.1:9090
 external-ui: ui
 external-ui-url: "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip"
 secret: ""
-external-controller-cors:
-  allow-origins:
-    - "*"
-  allow-private-network: true
 
 profile:
   store-selected: true
@@ -29,7 +25,6 @@ sniffer:
 
 tun:
   enable: true
-  device: sing-box
   stack: mixed
   mtu: 9000
   inet4-address:
@@ -58,9 +53,6 @@ dns:
   nameserver:
     - "https://8.8.8.8/dns-query#🟣 Default"
     - "https://1.1.1.1/dns-query#🟣 Default"
-  fallback:
-    - https://8.8.8.8/dns-query
-    - https://1.1.1.1/dns-query
   fake-ip-filter:
     - "rule-set:GeoSite-Private"
     - "rule-set:Anti-AD"
@@ -270,34 +262,34 @@ proxy-groups:
       - DIRECT
 
 rule-providers:
-  Anti-AD: { type: http, behavior: domain, format: yaml, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/privacy-protection-tools/anti-ad.github.io@master/docs/anti-ad-clash.yaml" }
-  FakeIP-Filter: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/DustinWin/ruleset_geodata@mihomo-ruleset/fakeip-filter.mrs" }
-  ACL4SSR-SteamRegionCheck: { type: http, behavior: classical, format: text, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/ACL4SSR/ACL4SSR@master/Clash/Ruleset/SteamRegionCheck.list" }
-  GeoSite-Bilibili: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/bilibili.mrs" }
-  GeoSite-TikTok: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/tiktok.mrs" }
-  GeoSite-Github: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/github.mrs" }
-  GeoSite-Telegram: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/telegram.mrs" }
-  GeoIP-Telegram: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/telegram.mrs" }
-  GeoSite-Netflix: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/netflix.mrs" }
-  GeoIP-Netflix: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/netflix.mrs" }
-  Category-AI-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ai-!cn.mrs" }
-  Category-Games-!CN@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-games-!cn@cn.mrs" }
-  Category-Games-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-games-!cn.mrs" }
-  Category-Social-Media-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-social-media-!cn.mrs" }
-  Category-Social-Media-!CN@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-social-media-!cn@cn.mrs" }
-  GeoSite-Spotify: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/spotify.mrs" }
-  Category-Game-Platforms-Download: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-game-platforms-download.mrs" }
-  GeoSite-Microsoft@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/microsoft@cn.mrs" }
-  GeoSite-Microsoft: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/microsoft.mrs" }
-  GeoSite-Apple@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple@cn.mrs" }
-  GeoSite-Apple: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple.mrs" }
-  GeoSite-Google@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google@cn.mrs" }
-  GeoSite-GoogleFCM: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/googlefcm.mrs" }
-  GeoSite-Private: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/private.mrs" }
-  GeoIP-Private: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.mrs" }
-  GeoIP-CN: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs" }
-  GeoSite-CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs" }
-  GeoLocation-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-!cn.mrs" }
+  Anti-AD: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/privacy-protection-tools/anti-ad.github.io/master/docs/mihomo.mrs" }
+  FakeIP-Filter: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs" }
+  ACL4SSR-SteamRegionCheck: { type: http, behavior: classical, format: text, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Ruleset/SteamRegionCheck.list" }
+  GeoSite-Bilibili: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/bilibili.mrs" }
+  GeoSite-TikTok: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/tiktok.mrs" }
+  GeoSite-Github: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/github.mrs" }
+  GeoSite-Telegram: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/telegram.mrs" }
+  GeoIP-Telegram: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/telegram.mrs" }
+  GeoSite-Netflix: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/netflix.mrs" }
+  GeoIP-Netflix: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/netflix.mrs" }
+  Category-AI-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs" }
+  Category-Games-!CN@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-games-!cn@cn.mrs" }
+  Category-Games-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-games-!cn.mrs" }
+  Category-Social-Media-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-social-media-!cn.mrs" }
+  Category-Social-Media-!CN@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-social-media-!cn@cn.mrs" }
+  GeoSite-Spotify: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/spotify.mrs" }
+  Category-Game-Platforms-Download: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-game-platforms-download.mrs" }
+  GeoSite-Microsoft@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/microsoft@cn.mrs" }
+  GeoSite-Microsoft: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/microsoft.mrs" }
+  GeoSite-Apple@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple@cn.mrs" }
+  GeoSite-Apple: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple.mrs" }
+  GeoSite-Google@cn: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/google@cn.mrs" }
+  GeoSite-GoogleFCM: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/googlefcm.mrs" }
+  GeoSite-Private: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.mrs" }
+  GeoIP-Private: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs" }
+  GeoIP-CN: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs" }
+  GeoSite-CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs" }
+  GeoLocation-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/geolocation-!cn.mrs" }
 
 rules:
   - RULE-SET,GeoSite-Private,🟢 DIRECT

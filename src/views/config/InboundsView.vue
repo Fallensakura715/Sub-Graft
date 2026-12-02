@@ -1,15 +1,15 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
-import SectionHeader from "@/components/studio/SectionHeader.vue";
+import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
-import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 import SingboxInbounds from "./inbounds/SingboxInbounds.vue";
 import MihomoInbounds from "./inbounds/MihomoInbounds.vue";
 import XrayInbounds from "./inbounds/XrayInbounds.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 </script>
 

@@ -1,20 +1,20 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useStudio } from "@/stores";
-import { subscriptionNodes } from "@/stores/studio/subscriptions.js";
+import { useSubGraft } from "@/stores";
+import { subscriptionNodes } from "@/stores/subgraft/subscriptions.js";
 import { CLIENTS } from "@/shared/model.js";
 import { readUpload } from "@/utils/backup.js";
 import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
-import CodeEditor from "@/components/studio/CodeEditor.vue";
+import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
 const props = defineProps({
   mode: { type: String, default: "import" }, // import | view
   index: { type: Number, default: undefined },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const modalRef = ref(null);
 const editorRef = ref(null);
 const baseline = ref("");

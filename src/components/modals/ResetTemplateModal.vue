@@ -1,11 +1,11 @@
 <script setup>
 import { computed, ref } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS, selectedTemplate } from "@/shared/model.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const busy = ref(false);
 const clientName = computed(() => CLIENTS[store.state.project.client].name);
 const template = computed(() => selectedTemplate(store.state.project));

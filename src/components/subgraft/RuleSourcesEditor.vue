@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS, compatible, configuredRuleSources, fileTag } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -9,7 +9,7 @@ import UiTagListEditor from "@/components/ui/UiTagListEditor.vue";
 const props = defineProps({
   rule: { type: Object, required: true },
 });
-const store = useStudio();
+const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const canRename = computed(() => CLIENTS[client.value].ruleSetNames);
 const files = computed(() => props.rule.sources);

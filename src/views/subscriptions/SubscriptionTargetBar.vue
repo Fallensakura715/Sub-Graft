@@ -1,17 +1,17 @@
 <script setup>
 import { computed, onActivated, ref } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import ClientLogo from "@/components/ui/ClientLogo.vue";
-import TemplateMenu from "@/components/studio/TemplateMenu.vue";
+import TemplateMenu from "@/components/subgraft/TemplateMenu.vue";
 
 const CLIENT_ENTRIES = Object.entries(CLIENTS);
 
-const store = useStudio();
+const store = useSubGraft();
 const clientGridRef = ref(null);
 const clientBtnRefs = new Map();
 
@@ -73,7 +73,7 @@ function newFromTemplate(close) {
           'pointer-events-none absolute top-0 left-0 z-10 rounded-lg border border-accent-border bg-accent-soft/90 shadow-xs dark:bg-accent-soft/85',
           clientIndicator.visible.value ? 'opacity-100' : 'opacity-0',
           clientIndicator.animate.value
-            ? 'transition-[transform,width,height,opacity] duration-220 ease-studio'
+            ? 'transition-[transform,width,height,opacity] duration-220 ease-subgraft'
             : '',
         ]"
       />
@@ -84,7 +84,7 @@ function newFromTemplate(close) {
         type="button"
         :aria-pressed="client === id"
         :class="[
-          'relative inline-flex h-13 min-w-0 items-center justify-start rounded-lg border px-3 py-2 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 ease-studio active:scale-[0.985] max-[420px]:h-12 max-[420px]:px-2.5',
+          'relative inline-flex h-13 min-w-0 items-center justify-start rounded-lg border px-3 py-2 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 ease-subgraft active:scale-[0.985] max-[420px]:h-12 max-[420px]:px-2.5',
           client === id
             ? 'border-transparent bg-transparent font-semibold text-accent dark:text-[#a6c8ff]'
             : 'border-line/70 bg-surface font-medium text-ink shadow-card hover:border-line-control hover:bg-hover/40 dark:border-white/[0.06]',
@@ -96,7 +96,7 @@ function newFromTemplate(close) {
             :client="id"
             size="lg"
             :class="[
-              'transition-transform duration-200 ease-studio',
+              'transition-transform duration-200 ease-subgraft',
               client === id ? 'scale-105' : '',
             ]"
           />
@@ -109,7 +109,7 @@ function newFromTemplate(close) {
   <!-- Conversion Toolbar -->
   <section aria-label="发布选项" class="min-w-0">
     <div
-      class="studio-panel flex min-w-0 items-center gap-1.5 p-1.5 max-md:grid max-md:grid-cols-2"
+      class="subgraft-panel flex min-w-0 items-center gap-1.5 p-1.5 max-md:grid max-md:grid-cols-2"
     >
       <!-- Backend selector -->
       <UiDropdown :min-width="210" class="min-w-0 flex-1">
@@ -119,7 +119,7 @@ function newFromTemplate(close) {
             :aria-expanded="open"
             :aria-label="`发布后端：${backendName}`"
             :data-open="open ? 'true' : 'false'"
-            class="studio-toolbar-btn flex h-9.5 w-full min-w-0 items-center gap-2 rounded-lg border-0 px-3 text-left transition-[background-color,box-shadow,color] duration-150 ease-studio"
+            class="subgraft-toolbar-btn flex h-9.5 w-full min-w-0 items-center gap-2 rounded-lg border-0 px-3 text-left transition-[background-color,box-shadow,color] duration-150 ease-subgraft"
             @click="toggle"
           >
             <UiIcon name="server" :size="15" class="flex-none text-muted" />
@@ -134,14 +134,14 @@ function newFromTemplate(close) {
               name="chevron"
               :size="13"
               :class="[
-                'flex-none text-muted transition-transform duration-200 ease-studio',
+                'flex-none text-muted transition-transform duration-200 ease-subgraft',
                 open ? 'rotate-180' : '',
               ]"
             />
           </button>
         </template>
         <template #menu="{ close }">
-          <div class="studio-menu-heading">发布后端</div>
+          <div class="subgraft-menu-heading">发布后端</div>
           <button
             v-for="b in backends"
             :key="b.url"
@@ -149,7 +149,7 @@ function newFromTemplate(close) {
             role="menuitemradio"
             :aria-checked="b.url === store.state.project.backend"
             :class="[
-              'studio-menu-item',
+              'subgraft-menu-item',
               b.url === store.state.project.backend
                 ? 'bg-hover font-semibold text-ink-strong'
                 : '',
@@ -172,7 +172,7 @@ function newFromTemplate(close) {
             <button
               type="button"
               role="menuitem"
-              class="studio-menu-item justify-start"
+              class="subgraft-menu-item justify-start"
               @click="close(); store.openModal('backend', '添加自定义后端', { index: -1 })"
             >
               添加后端
@@ -180,7 +180,7 @@ function newFromTemplate(close) {
             <button
               type="button"
               role="menuitem"
-              class="studio-menu-item justify-start"
+              class="subgraft-menu-item justify-start"
               @click="close(); store.navigate('settings')"
             >
               管理后端
@@ -202,13 +202,13 @@ function newFromTemplate(close) {
             :aria-expanded="open"
             :aria-label="`配置模板：${templateName}`"
             :data-open="open ? 'true' : 'false'"
-            class="studio-toolbar-btn flex h-9.5 w-full min-w-0 items-center gap-2 rounded-lg border-0 px-3 text-left transition-[background-color,box-shadow,color] duration-150 ease-studio"
+            class="subgraft-toolbar-btn flex h-9.5 w-full min-w-0 items-center gap-2 rounded-lg border-0 px-3 text-left transition-[background-color,box-shadow,color] duration-150 ease-subgraft"
             @click="toggle"
           >
             <UiIcon name="layers" :size="15" class="flex-none text-muted" />
             <span class="flex-none text-xs font-medium text-muted">模板</span>
             <span class="relative min-w-0 flex-1 overflow-hidden">
-              <Transition name="studio-subtle-fade" mode="out-in">
+              <Transition name="subgraft-subtle-fade" mode="out-in">
                 <strong
                   :key="templateName"
                   :title="templateName"
@@ -222,7 +222,7 @@ function newFromTemplate(close) {
               name="chevron"
               :size="13"
               :class="[
-                'flex-none text-muted transition-transform duration-200 ease-studio',
+                'flex-none text-muted transition-transform duration-200 ease-subgraft',
                 open ? 'rotate-180' : '',
               ]"
             />
@@ -235,7 +235,7 @@ function newFromTemplate(close) {
                 <button
                   type="button"
                   role="menuitem"
-                  class="studio-menu-item justify-start"
+                  class="subgraft-menu-item justify-start"
                   @click="close(); store.newBlankTemplate()"
                 >
                   新建空白模板
@@ -243,7 +243,7 @@ function newFromTemplate(close) {
                 <button
                   type="button"
                   role="menuitem"
-                  class="studio-menu-item justify-start"
+                  class="subgraft-menu-item justify-start"
                   @click="newFromTemplate(close)"
                 >
                   基于模板新建
@@ -251,7 +251,7 @@ function newFromTemplate(close) {
                 <button
                   type="button"
                   role="menuitem"
-                  class="studio-menu-item justify-start"
+                  class="subgraft-menu-item justify-start"
                   @click="close(); store.navigate('settings')"
                 >
                   管理模板

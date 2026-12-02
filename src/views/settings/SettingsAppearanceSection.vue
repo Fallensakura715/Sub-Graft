@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 
@@ -10,7 +10,7 @@ const THEMES = [
   ["system", "跟随系统"],
 ];
 
-const store = useStudio();
+const store = useSubGraft();
 const currentEditorTheme = computed(
   () => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME,
 );
@@ -28,7 +28,7 @@ function setEditorTheme(id) {
 </script>
 
 <template>
-  <section class="studio-panel p-5">
+  <section class="subgraft-panel p-5">
     <div class="mb-4 flex items-center gap-2">
       <UiIcon name="moon" :size="16" class="text-muted" />
       <h2 class="text-md font-semibold text-ink-strong">外观主题</h2>
@@ -44,10 +44,10 @@ function setEditorTheme(id) {
             type="button"
             :aria-pressed="store.prefs.value.theme === id"
             :class="[
-              'inline-flex min-w-33 items-center justify-start gap-3 rounded-lg border px-3 py-2 text-sm transition-[background-color,border-color,color] duration-150 ease-studio max-md:min-w-0 max-md:flex-1 max-md:flex-col max-md:gap-1.5 max-md:px-1.5 max-md:py-2.5 max-md:text-xs',
+              'inline-flex min-w-33 items-center justify-start gap-3 rounded-lg border px-3 py-2 text-sm transition-[background-color,border-color,color] duration-150 ease-subgraft max-md:min-w-0 max-md:flex-1 max-md:flex-col max-md:gap-1.5 max-md:px-1.5 max-md:py-2.5 max-md:text-xs',
               store.prefs.value.theme === id
                 ? 'border-accent/55 bg-accent-soft font-semibold text-accent shadow-card dark:text-[#a6c8ff]'
-                : 'studio-subcard font-normal text-ink hover:border-line-control hover:bg-hover/50',
+                : 'subgraft-subcard font-normal text-ink hover:border-line-control hover:bg-hover/50',
             ]"
             @click="setTheme(id)"
           >
@@ -99,16 +99,16 @@ function setEditorTheme(id) {
             type="button"
             :aria-pressed="currentEditorTheme === id"
             :class="[
-              'flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-[background-color,border-color,color] duration-150 ease-studio',
+              'flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-[background-color,border-color,color] duration-150 ease-subgraft',
               currentEditorTheme === id
                 ? 'border-accent/55 bg-accent-soft text-accent shadow-card dark:text-[#a6c8ff]'
-                : 'studio-subcard text-ink hover:border-line-control hover:bg-hover/50',
+                : 'subgraft-subcard text-ink hover:border-line-control hover:bg-hover/50',
             ]"
             @click="setEditorTheme(id)"
           >
             <span
               aria-hidden="true"
-              class="studio-editor-swatch flex h-7 w-9 flex-none flex-col justify-center gap-1 rounded-sm border p-1.5"
+              class="subgraft-editor-swatch flex h-7 w-9 flex-none flex-col justify-center gap-1 rounded-sm border p-1.5"
               :data-editor-theme="id"
             >
               <span class="flex items-center gap-1">

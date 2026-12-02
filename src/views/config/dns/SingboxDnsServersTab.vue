@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { isEntryEnabled } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
 import UiField from "@/components/ui/UiField.vue";
@@ -24,7 +24,7 @@ const SERVER_TYPE_OPTIONS = [
   ["fakeip", "FakeIP"],
 ];
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 const d = computed(() => c.value.dns);
 

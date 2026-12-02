@@ -284,8 +284,8 @@ test('all high-cost endpoints invoke rate-limit protection while health remains 
       ['POST','/api/source',{client:'mihomo',sources:[]}],
       ['POST','/api/storage/test',{storage:{mode:'default'}}],
       ['POST','/api/publish',{client:'mihomo',config}],
-      ['POST','/api/publish',{invalid:true},{'X-Studio-Management':'a'.repeat(32)}],
-      ['POST','/api/publish/status',{},{'X-Studio-Management':'a'.repeat(32)}],
+      ['POST','/api/publish',{invalid:true},{'X-SubGraft-Management':'a'.repeat(32)}],
+      ['POST','/api/publish/status',{},{'X-SubGraft-Management':'a'.repeat(32)}],
       ['GET','/s/'+'a'.repeat(32)],
     ];
     for(const [method,route,payload,extraHeaders={}] of endpoints){

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { SINGBOX_DNS_ACTIONS, isEntryEnabled } from "@/shared/model.js";
 import { ruleDisplayName, withAddRow } from "@/utils/format-label.js";
 import { readUpload } from "@/utils/backup.js";
@@ -13,7 +13,7 @@ import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
-import CustomFragmentCard from "@/components/studio/CustomFragmentCard.vue";
+import CustomFragmentCard from "@/components/subgraft/CustomFragmentCard.vue";
 
 const BASE_DNS_RULE_TYPES = [
   ["domain_suffix", "domain_suffix（域名后缀）"],
@@ -31,7 +31,7 @@ defineProps({
   serverTags: { type: Array, default: () => [] },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 const d = computed(() => c.value.dns);
 

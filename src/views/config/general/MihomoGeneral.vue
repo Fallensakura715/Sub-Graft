@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
@@ -8,7 +8,7 @@ import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 const g = computed(() => c.value.general || {});
 
@@ -34,7 +34,7 @@ const activeTab = computed({
       ]"
     />
 
-    <Transition name="studio-tab" mode="out-in">
+    <Transition name="subgraft-tab" mode="out-in">
       <!-- Sniffer tab -->
       <UiPanel
         v-if="activeTab === 'sniffer'"
@@ -149,8 +149,8 @@ const activeTab = computed({
             :model-value="Boolean(g.geoAutoUpdate)"
             @update:model-value="setGen('geoAutoUpdate', $event); store.save({ markCustom: true })"
           />
-          <div class="studio-collapse" :data-open="g.geoAutoUpdate ? 'true' : 'false'">
-            <div class="studio-collapse-inner" :inert="!g.geoAutoUpdate">
+          <div class="subgraft-collapse" :data-open="g.geoAutoUpdate ? 'true' : 'false'">
+            <div class="subgraft-collapse-inner" :inert="!g.geoAutoUpdate">
               <div class="px-0.5 pt-1 pb-1">
                 <UiField
                   label="更新间隔（小时）"

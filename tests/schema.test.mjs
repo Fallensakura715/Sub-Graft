@@ -256,6 +256,7 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
     clientSubnet: "1.0.1.0/24",
   });
   sb.inbounds.push(
+    { id: "m1", type: "mixed", enabled: true, tag: "mixed-extra", listen: "127.0.0.1", port: 7890 },
     { id: "s1", type: "socks", enabled: true, tag: "socks-extra", listen: "127.0.0.1", port: 1080, username: "u", password: "secret-sb-pass" },
     { id: "h1", type: "http", enabled: true, tag: "http-extra", listen: "127.0.0.1", port: 8080, setSystemProxy: true },
     { id: "dir1", type: "direct", enabled: true, tag: "dns-direct", listen: "127.0.0.1", port: 5353, network: "udp", overrideAddress: "1.1.1.1", overridePort: 53 },
@@ -379,6 +380,7 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
 
   // 6. sing-box uses inbounds array exclusively; validateProject normalizes entries and strips legacy fields
   const sbProject = newProject();
+  sbProject.clients.singbox.inbounds.push({ type: "mixed", tag: "mixed-extra", enabled: false });
   sbProject.clients.singbox.inbounds[0].port = 7899;
   sbProject.clients.singbox.inbounds[1].enabled = true;
   delete sbProject.clients.singbox.inbounds[0].id;

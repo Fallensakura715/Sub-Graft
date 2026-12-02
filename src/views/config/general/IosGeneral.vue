@@ -1,11 +1,11 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const g = computed(() => c.value.general || {});
@@ -38,8 +38,8 @@ function setGen(key, value) {
           :model-value="Boolean(g.allowWifiAccess)"
           @update:model-value="setGen('allowWifiAccess', $event); store.save({ markCustom: true })"
         />
-        <div class="studio-collapse" :data-open="g.allowWifiAccess ? 'true' : 'false'">
-          <div class="studio-collapse-inner" :inert="!g.allowWifiAccess">
+        <div class="subgraft-collapse" :data-open="g.allowWifiAccess ? 'true' : 'false'">
+          <div class="subgraft-collapse-inner" :inert="!g.allowWifiAccess">
             <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 px-0.5 pt-1 pb-1 sm:grid-cols-2">
               <UiField
                 label="HTTP 共享端口 · wifi-access-http-port"

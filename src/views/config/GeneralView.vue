@@ -1,13 +1,13 @@
 <script setup>
-import { useStudio } from "@/stores";
-import SectionHeader from "@/components/studio/SectionHeader.vue";
-import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import { useSubGraft } from "@/stores";
+import SectionHeader from "@/components/subgraft/SectionHeader.vue";
+import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 import MihomoGeneral from "./general/MihomoGeneral.vue";
 import SingboxGeneral from "./general/SingboxGeneral.vue";
 import XrayGeneral from "./general/XrayGeneral.vue";
 import IosGeneral from "./general/IosGeneral.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 </script>
 
 <template>

@@ -1,14 +1,14 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
 import { CLIENTS, selectedTemplate } from "@/shared/model.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
-import TemplateMenu from "@/components/studio/TemplateMenu.vue";
+import TemplateMenu from "@/components/subgraft/TemplateMenu.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const navRef = ref(null);
 const itemRefs = new Map();
 
@@ -94,7 +94,7 @@ onMounted(ensureActiveVisible);
             'pointer-events-none absolute top-0 left-0 -z-10 hidden rounded-md bg-accent-soft md:block',
             indicator.visible.value ? 'opacity-100' : 'opacity-0',
             indicator.animate.value
-              ? 'transition-[transform,width,height,opacity] duration-200 ease-studio'
+              ? 'transition-[transform,width,height,opacity] duration-200 ease-subgraft'
               : '',
           ]"
         />
@@ -106,7 +106,7 @@ onMounted(ensureActiveVisible);
           type="button"
           :aria-current="store.state.page === id ? 'page' : undefined"
           :class="[
-            'relative flex min-h-8 shrink-0 items-center justify-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-150 ease-studio max-md:px-2.5 max-md:text-center max-md:text-xs md:min-h-9 md:w-full md:justify-start',
+            'relative flex min-h-8 shrink-0 items-center justify-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-150 ease-subgraft max-md:px-2.5 max-md:text-center max-md:text-xs md:min-h-9 md:w-full md:justify-start',
             store.state.page === id
               ? 'font-semibold text-accent max-md:bg-accent-soft'
               : 'font-medium text-muted hover:bg-hover/70 hover:text-ink-strong max-md:text-ink',
@@ -138,7 +138,7 @@ onMounted(ensureActiveVisible);
             :aria-label="`当前模板：${activeTemplateLabel}`"
             :title="`切换或管理模板：${activeTemplateLabel}`"
             :class="[
-              'studio-desktop-control relative flex w-full items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 text-left text-sm transition-colors duration-150 ease-studio',
+              'subgraft-desktop-control relative flex w-full items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 text-left text-sm transition-colors duration-150 ease-subgraft',
               open
                 ? 'bg-accent-soft font-semibold text-accent'
                 : 'font-medium text-muted hover:bg-hover/70 hover:text-ink-strong',
@@ -146,7 +146,7 @@ onMounted(ensureActiveVisible);
             @click="toggle"
           >
             <span class="relative min-w-0 flex-1 overflow-hidden">
-              <Transition name="studio-subtle-fade" mode="out-in">
+              <Transition name="subgraft-subtle-fade" mode="out-in">
                 <span :key="activeTemplateLabel" class="block truncate">
                   {{ activeTemplateLabel }}
                 </span>
@@ -156,7 +156,7 @@ onMounted(ensureActiveVisible);
               name="chevronsUpDown"
               :size="15"
               :class="[
-                'flex-none transition-colors duration-150 ease-studio',
+                'flex-none transition-colors duration-150 ease-subgraft',
                 open ? 'text-accent' : 'text-muted',
               ]"
             />

@@ -1,0 +1,16 @@
+import { createHandler } from '../src/server/server.mjs';
+
+const handler = createHandler();
+
+export default function subgraft(req, res) {
+  const incoming = new URL(req.url, 'http://localhost');
+  const route = incoming.searchParams.get('__subgraft_path');
+  const read = incoming.searchParams.get('__subgraft_read');
+  if (incoming.pathname === '/api/subgraft' && route && /^[a-z][a-z0-9/-]*$/.test(route)) {
+    incoming.searchParams.delete('__subgraft_path');
+    req.url = '/api/' + route + incoming.search;
+  } else if (incoming.pathname === '/api/subgraft' && read !== null) {
+    req.url = '/s/' + (/^[A-Za-z0-9_-]{32}$/.test(read) ? read : 'invalid');
+  }
+  return handler(req, res);
+}

@@ -219,7 +219,7 @@ function yamlCompletion(
         : /^[\w./-]*["']?/,
     tailText,
   );
-  const marker = "__studio_completion_cursor__";
+  const marker = "__subgraft_completion_cursor__";
   let data, path;
   try {
     const replacement = marker + (keyMatch ? ": " : "");

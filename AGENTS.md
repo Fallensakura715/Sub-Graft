@@ -30,7 +30,7 @@ Dockerfile                    Multi-stage production image (copies only package.
 .dockerignore                 Excludes git/caches/tests/docs/deploy/serverless files from Docker build context
 workers.js                    Cloudflare Workers entrypoint (/api/*, /s/*, scheduled cleanup, static ASSETS + CSP)
 wrangler.toml                 Cloudflare Workers & D1 configuration (runs src/scripts/prepare-worker.mjs before bundling)
-vercel.mjs / api/studio.mjs   Vercel build config & Node.js Function entrypoint
+vercel.mjs / api/subgraft.mjs   Vercel build config & Node.js Function entrypoint
 deploy/                       SQL schemas (d1-objects.sql, user-supabase.sql) & optional private-protection module
 src/
   main.js                     Browser entry; mounts App.vue and imports @/styles/main.css
@@ -41,11 +41,11 @@ src/
     theme.css                 WCAG AA light (:root) & dark (:root[data-theme="dark"]) CSS variables and color-scheme
     editor-themes.css         Syntax-highlighting editor theme variables
     base.css                  @layer base document background, focus ring, auto-reveal scrollbars, reduced motion
-    components.css            @layer components control primitives (.studio-input, .studio-menu-*, .scrollbar-none)
-    motion.css                Dialog, collapse, popover (.studio-popover), drag-lifting, and transition animations
+    components.css            @layer components control primitives (.subgraft-input, .subgraft-menu-*, .scrollbar-none)
+    motion.css                Dialog, collapse, popover (.subgraft-popover), drag-lifting, and transition animations
   stores/                     Reactive application state (per-instance factory, no module-level workspace state)
-    index.js                  Barrel export (createStudioStore, provideStudio, useStudio, loadProject, setPath)
-    studio/                   Domain-split store controllers (index.js, state.js, persistence.js, navigation.js, publication.js, preview.js, templates.js, subscriptions.js, repository.js, config-mutations.js, backup.js)
+    index.js                  Barrel export (createSubGraftStore, provideSubGraft, useSubGraft, loadProject, setPath)
+    subgraft/                 Domain-split store controllers (index.js, state.js, persistence.js, navigation.js, publication.js, preview.js, templates.js, subscriptions.js, repository.js, config-mutations.js, backup.js)
   composables/                Vue-lifecycle composables (use-* kebab-case)
     use-drag-sort.js          Pointer drag-and-drop reordering composable for sortable cards/lists
     use-popover.js            Shared viewport-clamped popover positioning, Escape/outside-click handling
@@ -67,7 +67,7 @@ src/
     editor-completion.js      Lazy-loaded context-aware YAML/JSON/CONF field & value autocompletion
   components/                 Reusable Vue SFCs (no page-level views)
     ui/                       Generic Tailwind Vue primitives (UiButton, UiField, UiSelect, UiMultiSelect, UiSwitch, UiSegmented, UiPanel, UiDisclosure, UiEntryCard, UiEntryList, UiTabs, UiAddRow, UiModal, UiDropdown, UiIcon, UiToast, UiToggleRow, UiTagListEditor, FormattedLabel, ClientLogo)
-    studio/                   Domain-specific workspace components (CodeEditor, CustomFragmentCard, SectionHeader, ValidationBanner, NativeExtensionsPanel, DnsTextServerList, PolicyMembersEditor, GroupSubscriptionsEditor, RuleSourcesEditor, StorageFields, TemplateMenu)
+    subgraft/                 Domain-specific workspace components (CodeEditor, CustomFragmentCard, SectionHeader, ValidationBanner, NativeExtensionsPanel, DnsTextServerList, PolicyMembersEditor, GroupSubscriptionsEditor, RuleSourcesEditor, StorageFields, TemplateMenu)
     layout/                   Shell layout components (AppTopbar.vue, AppSidebar.vue)
     modals/                   Shared CodeEditorModal.vue, dedicated modal SFCs, turnstile-component.js, and lazy-loading ModalHost.vue
   views/                      Page-level views (decomposed into cohesive subviews)
@@ -121,7 +121,7 @@ tests/                        Node built-in test suites (*.test.mjs)
 - **Path aliases**: Vue SFCs and `src/main.js` use Vite's `@/` alias (`@/*` -> `src/*`, mirrored in `jsconfig.json`). Pure `.js`/`.mjs` modules imported directly by Node tests (`src/stores/*`, `src/utils/*`, `src/shared/*`, `src/server/*`) MUST keep standard relative ESM imports so `node --test` runs natively without a custom loader.
 - **Naming conventions**: PascalCase for Vue SFCs (`UiModal.vue`, `RulesView.vue`); kebab-case for JS/MJS/CSS modules (`use-drag-sort.js`, `use-popover.js`, `editor-completion.js`, `section-meta.js`). Vue composables in `src/composables/` always use the `use-` prefix.
 - **Shared UI primitives & view decomposition**: Reuse shared components (`CodeEditorModal.vue`, `CustomFragmentCard.vue`, `TemplateMenu.vue`, `usePopover`) and store helpers (`toggleItemEnabled`) rather than duplicating modal, popover, or fragment boilerplate across views.
-- **Reactive store isolation**: `createStudioStore()` in `src/stores/studio/index.js` (re-exported via `src/stores/index.js`) creates per-instance `reactive()` state provided via `provideStudio()` / `useStudio()`. Do not introduce module-level mutable workspace state (verified by `tests/studio.test.mjs`).
+- **Reactive store isolation**: `createSubGraftStore()` in `src/stores/subgraft/index.js` (re-exported via `src/stores/index.js`) creates per-instance `reactive()` state provided via `provideSubGraft()` / `useSubGraft()`. Do not introduce module-level mutable workspace state (verified by `tests/subgraft.test.mjs`).
 - **Debounced persistence, history & conversion link sync**:
   - Use `store.save({ markCustom })` for discrete changes (toggles, selects, add/delete, reorder).
   - Use `store.saveTyping(groupKey, { markCustom })` for continuous text input so edit history and `localStorage` persistence (600 ms) are debounced without serializing the full project on every keystroke; `flushPersist()` runs on `pagehide`/`beforeunload`.
@@ -145,7 +145,7 @@ tests/                        Node built-in test suites (*.test.mjs)
 
 ## Security & Privacy Requirements
 
-- **Unified secret stripping (`src/shared/model/secrets.js`)**: `SENSITIVE_TEXT_RE`, `hasSensitiveText()`, `stripSensitiveObject()`, and `stripSecrets()` / `publicTemplate()` form the single source of truth for credential detection and redaction (re-exported via `src/shared/model.js`). Do not add ad-hoc duplicate secret regexes or manual field lists elsewhere (for example, `src/stores/studio/publication.js` delegates `hasVolatileDraft()` directly to `publicTemplate()`). `localStorage` (`subscription-studio-v1`), ordinary project backups, and `publicTemplate()` MUST strip subscription URLs, fetched/imported nodes, `sectionOverrides`, secret-containing `nativeExtensionEntries`, `panel.secret`, inbound/outbound credentials, MITM `p12`/`passphrase`, and nested sensitive fields in `native`/`nativeObject`/`nativeBase`. Whenever you add a new credential or sensitive field to `model/`, update `secrets.js` and `validateProject()` and add test coverage.
+- **Unified secret stripping (`src/shared/model/secrets.js`)**: `SENSITIVE_TEXT_RE`, `hasSensitiveText()`, `stripSensitiveObject()`, and `stripSecrets()` / `publicTemplate()` form the single source of truth for credential detection and redaction (re-exported via `src/shared/model.js`). Do not add ad-hoc duplicate secret regexes or manual field lists elsewhere (for example, `src/stores/subgraft/publication.js` delegates `hasVolatileDraft()` directly to `publicTemplate()`). `localStorage` (`subgraft-v1`), ordinary project backups, and `publicTemplate()` MUST strip subscription URLs, fetched/imported nodes, `sectionOverrides`, secret-containing `nativeExtensionEntries`, `panel.secret`, inbound/outbound credentials, MITM `p12`/`passphrase`, and nested sensitive fields in `native`/`nativeObject`/`nativeBase`. Whenever you add a new credential or sensitive field to `model/`, update `secrets.js` and `validateProject()` and add test coverage.
 - **Server request safety (`src/server/handler.mjs`, `src/server/server.mjs`, `workers.js`, `vercel.mjs`)**:
   - Preserve same-origin / `Sec-Fetch-Site: cross-site` rejection and `application/json` checks on `/api/*`.
   - Preserve rate-limit hook (`chargeApi`) coverage across all high-cost endpoints (leaving `/api/health` exempt and `/api/cleanup` cron-secret gated), and authorize management tokens before payload validation in `publications.mjs`.
@@ -164,6 +164,6 @@ Run `pnpm test` (or `node --test tests/*.test.mjs`) after every change. Tests us
 - `tests/server.test.mjs` — HTTP API endpoints, ruleset allowlist & traversal rejection, prototype-key client rejection, rate-limit coverage across high-cost endpoints, static serving & CSP headers, editor validation, apply-section sync.
 - `tests/subscriptions.test.mjs` — client import URLs (including UTF-8/non-ASCII Base64), subscription stats/dates, preferences & `stripSecrets`.
 - `tests/publications.test.mjs` — dynamic pulling, refresh leases, statistics, management/read tokens, quotas, storage tests, and cleanup.
-- `tests/studio.test.mjs` — studio store isolation, encrypted backups, template install/reset, edit history Undo/Redo, debounced typing persistence, `hasVolatileDraft`/`toggleItemEnabled`, structured validation routing, prototype pollution guards.
+- `tests/subgraft.test.mjs` — SubGraft store isolation, encrypted backups, template install/reset, edit history Undo/Redo, debounced typing persistence, `hasVolatileDraft`/`toggleItemEnabled`, structured validation routing, prototype pollution guards.
 
 When changing frontend code, CSS, or Vite config, also run `pnpm build` to verify the production bundle compiles cleanly.

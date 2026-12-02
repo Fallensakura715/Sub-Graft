@@ -13,7 +13,7 @@ const props = defineProps({
 
 const emit = defineEmits(["close", "submit"]);
 
-const hostOpen = inject("studio-modal-open", null);
+const hostOpen = inject("subgraft-modal-open", null);
 const effectiveOpen = computed(() => {
   const hostVisible =
     hostOpen && typeof hostOpen === "object" && "value" in hostOpen
@@ -85,7 +85,7 @@ function onKeydown(event) {
     ref="dialogRef"
     tabindex="-1"
     :class="[
-      'studio-modal m-auto flex-col overflow-hidden border border-frame-border bg-modal p-0 text-ink shadow-modal focus:outline-none open:flex',
+      'subgraft-modal m-auto flex-col overflow-hidden border border-frame-border bg-modal p-0 text-ink shadow-modal focus:outline-none open:flex',
       editor
         ? 'h-[min(780px,calc(100dvh-24px))] max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[1080px] rounded-xl max-md:h-[calc(100dvh-16px)] max-md:max-h-[calc(100dvh-16px)] max-md:w-[calc(100%-16px)] max-md:max-w-[calc(100vw-16px)]'
         : wide

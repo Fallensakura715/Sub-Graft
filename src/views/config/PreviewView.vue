@@ -1,14 +1,14 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
-import SectionHeader from "@/components/studio/SectionHeader.vue";
+import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
-import CodeEditor from "@/components/studio/CodeEditor.vue";
+import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 
 const clientMeta = computed(() => CLIENTS[store.state.project.client]);
 const errors = computed(() => store.state.compileResult?.errors || []);
@@ -86,7 +86,7 @@ function onDownload() {
 
     <section
       aria-label="配置文件"
-      class="studio-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      class="subgraft-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <!-- File Bar with uniform borderless action buttons -->
       <div
@@ -100,7 +100,7 @@ function onDownload() {
           </span>
           <span
             v-if="store.state.previewEdited"
-            class="studio-badge ml-1 rounded-sm bg-badge-bg px-1.5 text-xs font-medium text-badge-ink"
+            class="subgraft-badge ml-1 rounded-sm bg-badge-bg px-1.5 text-xs font-medium text-badge-ink"
           >
             已手动修改
           </span>
@@ -139,7 +139,7 @@ function onDownload() {
       </div>
 
       <!-- Compile Errors & Warnings -->
-      <Transition name="studio-fade">
+      <Transition name="subgraft-fade">
         <ul
           v-if="errorIssues.length || warnings.length"
           aria-label="配置提示"
@@ -150,7 +150,7 @@ function onDownload() {
             :key="'e' + i"
             class="flex items-center gap-2 border-l-2 border-danger bg-danger-soft px-3 py-1.5 text-xs leading-snug break-words text-danger"
           >
-            <strong class="studio-badge flex-none rounded-sm bg-danger/15 px-1.5 text-xs font-semibold text-danger">
+            <strong class="subgraft-badge flex-none rounded-sm bg-danger/15 px-1.5 text-xs font-semibold text-danger">
               错误
             </strong>
             <span class="min-w-0 flex-1">{{ issue.message }}</span>
@@ -170,7 +170,7 @@ function onDownload() {
             :key="'w' + i"
             class="flex items-center gap-2 border-l-2 border-accent bg-accent-soft/65 px-3 py-1.5 text-xs leading-snug break-words text-ink"
           >
-            <strong class="studio-badge flex-none rounded-sm bg-accent-soft px-1.5 text-xs font-semibold text-accent">
+            <strong class="subgraft-badge flex-none rounded-sm bg-accent-soft px-1.5 text-xs font-semibold text-accent">
               提示
             </strong>
             <span class="min-w-0 flex-1">{{ msg }}</span>

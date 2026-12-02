@@ -1,12 +1,12 @@
 <script setup>
 import { computed, onDeactivated, ref, useId, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import { TurnstileModal } from "@/components/modals/turnstile-component.js";
 
-const store = useStudio();
+const store = useSubGraft();
 const previewBusy = ref(false);
 const publishBusy = ref(false);
 const challengeSiteKey = ref("");
@@ -120,7 +120,7 @@ async function doImport() {
 </script>
 
 <template>
-  <section class="studio-generated mt-2 flex-none px-5 pt-4 pb-5 max-md:mt-1 max-md:px-3.5 max-md:pt-3.5 max-md:pb-4">
+  <section class="subgraft-generated mt-2 flex-none px-5 pt-4 pb-5 max-md:mt-1 max-md:px-3.5 max-md:pt-3.5 max-md:pb-4">
     <div class="mb-3 flex items-center justify-between gap-2 max-md:mb-2.5">
       <h2 class="flex items-center gap-1.5 text-base font-semibold text-ink-strong">
         <UiIcon name="link" :size="15" class="text-accent" />
@@ -137,7 +137,7 @@ async function doImport() {
         aria-label="客户端拉取链接"
         :value="store.pullUrl.value"
         :placeholder="store.syncing.value ? '正在同步链接' : '生成后显示订阅链接'"
-        class="studio-input h-11 min-h-11 flex-1 truncate font-mono text-[13px]"
+        class="subgraft-input h-11 min-h-11 flex-1 truncate font-mono text-[13px]"
       />
       <div class="flex flex-none items-center gap-1.5 max-md:flex-wrap">
         <UiButton size="lg" icon-only title="复制链接" aria-label="复制链接" :disabled="!linkReady" @click="copyLink">
@@ -169,7 +169,7 @@ async function doImport() {
           class="max-md:ml-auto max-[420px]:flex-1"
           @click="doImport"
         >
-          <Transition name="studio-subtle-fade" mode="out-in">
+          <Transition name="subgraft-subtle-fade" mode="out-in">
             <span
               :key="client === 'xray' ? 'download' : 'import'"
               class="inline-flex items-center gap-1.5 whitespace-nowrap"

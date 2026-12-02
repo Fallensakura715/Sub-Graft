@@ -23,11 +23,11 @@ export async function openDatabase({ driver, databaseUrl, sqlitePath }) {
       await sql.begin(async (transaction) => {
         await transaction.unsafe('SELECT pg_advisory_xact_lock(718782341)');
         for (const statement of ddl.split(';').filter((part) => part.trim())) await transaction.unsafe(statement);
-        await transaction.unsafe('ALTER TABLE studio_publication ENABLE ROW LEVEL SECURITY');
-        await transaction.unsafe('ALTER TABLE studio_workspace ENABLE ROW LEVEL SECURITY');
-        await transaction.unsafe('ALTER TABLE studio_workspace_publication ENABLE ROW LEVEL SECURITY');
-        await transaction.unsafe('ALTER TABLE studio_cleanup ENABLE ROW LEVEL SECURITY');
-        await transaction.unsafe('ALTER TABLE studio_lock ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE subgraft_publication ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE subgraft_workspace ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE subgraft_workspace_publication ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE subgraft_cleanup ENABLE ROW LEVEL SECURITY');
+        await transaction.unsafe('ALTER TABLE subgraft_lock ENABLE ROW LEVEL SECURITY');
         await transaction.unsafe('ALTER TABLE subgraft_source_snapshot ENABLE ROW LEVEL SECURITY');
         await transaction.unsafe('ALTER TABLE subgraft_source_snapshot_part ENABLE ROW LEVEL SECURITY');
         await transaction.unsafe('ALTER TABLE subgraft_publication_source ENABLE ROW LEVEL SECURITY');
@@ -40,7 +40,7 @@ export async function openDatabase({ driver, databaseUrl, sqlitePath }) {
       ...db,
       transaction: (run) => sql.begin(async (transaction) => {
         const tx = postgresQuery(transaction);
-        await tx.all('SELECT id FROM studio_lock WHERE id = 1 FOR UPDATE');
+        await tx.all('SELECT id FROM subgraft_lock WHERE id = 1 FOR UPDATE');
         return run(tx);
       }),
       close: () => sql.end({ timeout: 1 }),

@@ -83,7 +83,12 @@ function validRaw(url) {
   if (decodedPath.split('/').some((part) => part === '..' || part === '.') || decodedPath.includes('\\')) {
     throw Error('规则集不属于已配置仓库');
   }
-  const ok = REPOS.some((r) => u.pathname.startsWith('/' + r.owner + '/' + r.repo + '/' + r.branch + '/' + r.prefix));
+  const ok = [
+    '/privacy-protection-tools/anti-ad.github.io/master/docs/mihomo.mrs',
+    '/privacy-protection-tools/anti-ad.github.io/master/docs/anti-ad-sing-box.srs',
+    '/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs',
+    '/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs',
+  ].includes(u.pathname) || REPOS.some((r) => u.pathname.startsWith('/' + r.owner + '/' + r.repo + '/' + r.branch + '/' + r.prefix));
   if (!ok) throw Error('规则集不属于已配置仓库');
   return u.toString();
 }
@@ -237,7 +242,7 @@ export function createHandler(options) {
         if (trustedOrigin) {
           res.setHeader('Access-Control-Allow-Origin', origin);
           res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Studio-Management, X-Studio-Browser');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-SubGraft-Management, X-SubGraft-Browser');
           res.setHeader('Vary', 'Origin');
           if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
         }
@@ -277,7 +282,7 @@ export function createHandler(options) {
           const data = await body(req);
 
           if (url.pathname === '/api/verify' && options.protection?.verifyChallenge) {
-            return json(res, 200, await publications.verifyBrowser(data, ip, req.headers['x-studio-browser']));
+            return json(res, 200, await publications.verifyBrowser(data, ip, req.headers['x-subgraft-browser']));
           }
 
           if (url.pathname === '/api/validate-editor') {
@@ -345,7 +350,7 @@ export function createHandler(options) {
             );
           }
           if (url.pathname === '/api/preview' || url.pathname === '/api/source') {
-            return json(res, 200, await publications.preview(data, ip, url.pathname === '/api/source', req.headers['x-studio-browser']));
+            return json(res, 200, await publications.preview(data, ip, url.pathname === '/api/source', req.headers['x-subgraft-browser']));
           }
           if (url.pathname === '/api/parse-nodes') {
             await publications.chargeApi(ip);
@@ -353,12 +358,12 @@ export function createHandler(options) {
             if (typeof data.text !== 'string' || Buffer.byteLength(data.text) > options.maxConfigBytes) throw Error('节点正文超过大小限制');
             return json(res, 200, await parseUpstream(data.text, data.client, options.loadUtilities));
           }
-          const management = req.headers['x-studio-management'];
+          const management = req.headers['x-subgraft-management'];
           if (url.pathname === '/api/storage/test') {
-            return json(res, 200, await publications.testStorage(data, ip, req.headers['x-studio-browser']));
+            return json(res, 200, await publications.testStorage(data, ip, req.headers['x-subgraft-browser']));
           }
           if (url.pathname === '/api/publish') {
-            const browser = req.headers['x-studio-browser'];
+            const browser = req.headers['x-subgraft-browser'];
             const owner = createHash('sha256').update(validToken(browser) ? browser : ip).digest('hex');
             const result = await publications.publish(data, { management, owner, ip, browser });
             return json(res, result.readToken && !result.reused ? 201 : 200, {

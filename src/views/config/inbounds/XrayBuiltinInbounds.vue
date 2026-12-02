@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
@@ -8,7 +8,7 @@ import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const i = computed(() => store.cfg.value.inbound);
 const order = computed(
   () => store.state.project.uiOrder.xray?.inboundEntries || ["socks", "http", "tun", "dns"],
@@ -40,8 +40,8 @@ const order = computed(
             <UiSwitch :model-value="Boolean(i.socks)" label="启用 SOCKS5 入站" @update:model-value="i.socks = $event; store.save({ markCustom: true })" />
           </template>
           <p class="text-xs text-muted">本机 SOCKS5 代理端口，支持 TCP 与 UDP 转发。</p>
-          <div class="studio-collapse" :data-open="i.socks ? 'true' : 'false'">
-            <div class="studio-collapse-inner" :inert="!i.socks">
+          <div class="subgraft-collapse" :data-open="i.socks ? 'true' : 'false'">
+            <div class="subgraft-collapse-inner" :inert="!i.socks">
               <div class="space-y-2.5 px-0.5 pb-1">
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <UiField label="标签 · tag" :model-value="i.socksTag || 'socks-in'" placeholder="socks-in" @update:model-value="i.socksTag = $event" @typing="store.saveTyping('xi.st', { markCustom: true })" @commit="store.endEditGroup()" />
@@ -49,8 +49,8 @@ const order = computed(
                   <UiField label="端口 · port" :model-value="i.socksPort" type="number" placeholder="10808" @update:model-value="i.socksPort = $event" @typing="store.saveTyping('xi.sp', { markCustom: true })" @commit="store.endEditGroup()" />
                   <UiField label="认证方式 · auth" :model-value="i.socksAuth || 'noauth'" :options="['noauth', 'password']" inline compact @update:model-value="i.socksAuth = $event" @commit="store.save({ markCustom: true })" />
                 </div>
-                <div class="studio-collapse" :data-open="i.socksAuth === 'password' ? 'true' : 'false'">
-                  <div class="studio-collapse-inner" :inert="i.socksAuth !== 'password'">
+                <div class="subgraft-collapse" :data-open="i.socksAuth === 'password' ? 'true' : 'false'">
+                  <div class="subgraft-collapse-inner" :inert="i.socksAuth !== 'password'">
                     <div class="grid grid-cols-1 gap-3 px-0.5 pb-1 sm:grid-cols-2">
                       <UiField label="用户名" :model-value="i.socksUsername" sensitive @update:model-value="i.socksUsername = $event" @typing="store.saveTyping('xi.su', { markCustom: true })" @commit="store.endEditGroup()" />
                       <UiField label="密码" :model-value="i.socksPassword" type="password" sensitive @update:model-value="i.socksPassword = $event" @typing="store.saveTyping('xi.spw', { markCustom: true })" @commit="store.endEditGroup()" />
@@ -80,8 +80,8 @@ const order = computed(
             <UiSwitch :model-value="Boolean(i.http)" label="启用 HTTP 入站" @update:model-value="i.http = $event; store.save({ markCustom: true })" />
           </template>
           <p class="text-xs text-muted">本机 HTTP / HTTPS 代理端口。</p>
-          <div class="studio-collapse" :data-open="i.http ? 'true' : 'false'">
-            <div class="studio-collapse-inner" :inert="!i.http">
+          <div class="subgraft-collapse" :data-open="i.http ? 'true' : 'false'">
+            <div class="subgraft-collapse-inner" :inert="!i.http">
               <div class="space-y-2.5 px-0.5 pb-1">
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <UiField label="标签 · tag" :model-value="i.httpTag || 'http-in'" placeholder="http-in" @update:model-value="i.httpTag = $event" @typing="store.saveTyping('xi.ht', { markCustom: true })" @commit="store.endEditGroup()" />
@@ -113,8 +113,8 @@ const order = computed(
             <UiSwitch :model-value="Boolean(i.tun)" label="启用 TUN 入站" @update:model-value="i.tun = $event; store.save({ markCustom: true })" />
           </template>
           <p class="text-xs text-muted">运行 Xray 客户端时需要管理员 / root 网络权限。</p>
-          <div class="studio-collapse" :data-open="i.tun ? 'true' : 'false'">
-            <div class="studio-collapse-inner" :inert="!i.tun">
+          <div class="subgraft-collapse" :data-open="i.tun ? 'true' : 'false'">
+            <div class="subgraft-collapse-inner" :inert="!i.tun">
               <div class="space-y-2.5 px-0.5 pb-1">
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <UiField label="标签 · tag" :model-value="i.tunTag || 'tun-in'" placeholder="tun-in" @update:model-value="i.tunTag = $event" @typing="store.saveTyping('xi.tt', { markCustom: true })" @commit="store.endEditGroup()" />
@@ -147,8 +147,8 @@ const order = computed(
             <UiSwitch :model-value="Boolean(i.dnsInbound)" label="启用本地 DNS 隧道入站" @update:model-value="i.dnsInbound = $event; store.save({ markCustom: true })" />
           </template>
           <p class="text-xs text-muted">将发往本机 DNS 端口的查询转发到 Xray 内置 dns-out（FakeDNS 常用）。</p>
-          <div class="studio-collapse" :data-open="i.dnsInbound ? 'true' : 'false'">
-            <div class="studio-collapse-inner" :inert="!i.dnsInbound">
+          <div class="subgraft-collapse" :data-open="i.dnsInbound ? 'true' : 'false'">
+            <div class="subgraft-collapse-inner" :inert="!i.dnsInbound">
               <div class="grid grid-cols-1 gap-3 px-0.5 pb-1 sm:grid-cols-2">
                 <UiField label="标签 · tag" :model-value="i.dnsTag || 'dns-in'" placeholder="dns-in" @update:model-value="i.dnsTag = $event" @typing="store.saveTyping('xi.dt', { markCustom: true })" @commit="store.endEditGroup()" />
                 <UiField label="监听地址 · listen" :model-value="i.dnsListen" placeholder="127.0.0.1" @update:model-value="i.dnsListen = $event" @typing="store.saveTyping('xi.dl', { markCustom: true })" @commit="store.endEditGroup()" />

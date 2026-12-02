@@ -1,11 +1,11 @@
 <script setup>
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiField from "@/components/ui/UiField.vue";
-import CodeEditor from "@/components/studio/CodeEditor.vue";
+import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
 defineProps({
   kind: { type: String, required: true },
@@ -26,7 +26,7 @@ defineProps({
 
 const emit = defineEmits(["toggle", "delete"]);
 
-const store = useStudio();
+const store = useSubGraft();
 </script>
 
 <template>

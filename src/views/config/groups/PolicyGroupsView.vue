@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import {
   SINGBOX_GROUP_TYPES,
   SINGBOX_OUTBOUND_TYPES,
@@ -10,7 +10,7 @@ import {
 } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
 import { isRemoteFragment } from "@/utils/remote.js";
-import SectionHeader from "@/components/studio/SectionHeader.vue";
+import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -19,11 +19,11 @@ import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiField from "@/components/ui/UiField.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
-import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 import SingboxOutboundFields from "./SingboxOutboundFields.vue";
 import PolicyGroupFields from "./PolicyGroupFields.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 
@@ -229,15 +229,15 @@ function onGroupTypeChange(g, nextType) {
       </template>
     </UiTabs>
 
-    <Transition name="studio-tab" mode="out-in">
+    <Transition name="subgraft-tab" mode="out-in">
       <div v-if="activeTab === 'remote'" key="remote">
         <NativeExtensionsPanel
           section-key="groups"
           title="远程代理"
           :filter-fn="isRemote"
         />
-        <Transition name="studio-fade">
-          <div v-if="!hasRemoteEntries" class="studio-empty">
+        <Transition name="subgraft-fade">
+          <div v-if="!hasRemoteEntries" class="subgraft-empty">
             没有远程代理配置。点击右上角的「添加」录入原生配置片段。
           </div>
         </Transition>

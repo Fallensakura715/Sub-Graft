@@ -21,7 +21,7 @@
   --radius-frame: 19px;
 
   /* Unified Motion Curves & Defaults */
-  --ease-studio: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-subgraft: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-collapse: cubic-bezier(0.4, 0, 0.2, 1);
   --default-transition-duration: 160ms;
   --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);

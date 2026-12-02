@@ -34,7 +34,7 @@ defineExpose({ open: visible, toggle, close });
       :data-open="visible ? 'true' : 'false'"
       :data-placement="placement"
       :style="menuStyle"
-      class="studio-popover max-w-[min(320px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1.5 text-ink shadow-popover"
+      class="subgraft-popover max-w-[min(320px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1.5 text-ink shadow-popover"
     >
       <slot name="menu" :close="close" />
     </div>

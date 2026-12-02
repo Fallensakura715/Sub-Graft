@@ -1,12 +1,12 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
-import DnsTextServerList from "@/components/studio/DnsTextServerList.vue";
+import DnsTextServerList from "@/components/subgraft/DnsTextServerList.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const d = computed(() => store.cfg.value.dns);
 </script>

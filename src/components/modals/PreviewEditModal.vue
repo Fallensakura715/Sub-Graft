@@ -1,17 +1,17 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
-import CodeEditor from "@/components/studio/CodeEditor.vue";
+import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
 const props = defineProps({
   initialPreview: { type: Object, default: null },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const modalRef = ref(null);
 const editorRef = ref(null);
 const modalTitle = ref(store.state.modal.title);

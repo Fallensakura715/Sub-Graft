@@ -4,7 +4,7 @@ import { buildImportUrl, sourceStats, sourceDates } from '../src/utils/subscript
 import { newBuiltinBackend, newProject, stripSecrets, validateProject } from '../src/shared/model.js';
 
 test('a published link can be imported by supported clients', () => {
-  const link = 'https://studio.example/s/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  const link = 'https://subgraft.example/s/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
   assert.ok(buildImportUrl(link, 'loon').startsWith('loon://'));
   assert.ok(buildImportUrl(link, 'shadowrocket').startsWith('sub://'));
   assert.equal(buildImportUrl(link, 'xray'), '');
@@ -72,7 +72,7 @@ test('subscription dates preserve distinct updated and expiry timestamps', () =>
 });
 
 test('buildImportUrl encodes UTF-8 and non-ASCII URLs safely without unescape()', () => {
-  const link = 'https://studio.example/s/令牌?name=中文配置&emoji=🚀';
+  const link = 'https://subgraft.example/s/令牌?name=中文配置&emoji=🚀';
   const sr = buildImportUrl(link, 'shadowrocket');
   assert.ok(sr.startsWith('sub://'));
   const decoded = new TextDecoder().decode(Uint8Array.from(atob(sr.slice(6)), (c) => c.charCodeAt(0)));

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, useId } from "vue";
-import { useStudio } from "@/stores";
-import { subscriptionNodes } from "@/stores/studio/subscriptions.js";
+import { useSubGraft } from "@/stores";
+import { subscriptionNodes } from "@/stores/subgraft/subscriptions.js";
 import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
@@ -17,7 +17,7 @@ const props = defineProps({
   groupIndex: { type: Number, required: true },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const search = ref("");
 const searchId = useId();
 
@@ -251,7 +251,7 @@ function editFilter(key, value) {
                 name="chevron"
                 :size="11"
                 :class="[
-                  'opacity-75 transition-transform duration-200 ease-studio',
+                  'opacity-75 transition-transform duration-200 ease-subgraft',
                   open ? 'rotate-180' : '',
                 ]"
               />
@@ -267,18 +267,18 @@ function editFilter(key, value) {
                 type="text"
                 placeholder="搜索订阅来源…"
                 aria-label="搜索订阅来源"
-                class="studio-input min-h-8 text-xs"
+                class="subgraft-input min-h-8 text-xs"
               />
             </div>
             <div class="space-y-0.5">
               <!-- All subscriptions shortcut -->
               <template v-if="showAllOption">
-                <div class="studio-menu-heading">快捷范围</div>
+                <div class="subgraft-menu-heading">快捷范围</div>
                 <button
                   type="button"
                   role="menuitemcheckbox"
                   :aria-checked="selectedSet.has(SUBSCRIPTION_ALL_ID)"
-                  class="studio-menu-item"
+                  class="subgraft-menu-item"
                   @click="toggleAll"
                 >
                   <span class="flex min-w-0 flex-1 items-center gap-2">
@@ -296,7 +296,7 @@ function editFilter(key, value) {
 
               <!-- Individual subscriptions -->
               <template v-if="filteredSubscriptions.length">
-                <div class="studio-menu-heading">
+                <div class="subgraft-menu-heading">
                   已配置订阅（{{ subscriptions.length }}）
                 </div>
                 <button
@@ -305,7 +305,7 @@ function editFilter(key, value) {
                   type="button"
                   role="menuitemcheckbox"
                   :aria-checked="selectedSet.has(s.id)"
-                  class="studio-menu-item"
+                  class="subgraft-menu-item"
                   @click="toggleSub(s.id)"
                 >
                   <span class="flex min-w-0 flex-1 items-center gap-2">
@@ -323,12 +323,12 @@ function editFilter(key, value) {
 
               <!-- Manual imported nodes -->
               <template v-if="filteredManual">
-                <div class="studio-menu-heading">本地导入</div>
+                <div class="subgraft-menu-heading">本地导入</div>
                 <button
                   type="button"
                   role="menuitemcheckbox"
                   :aria-checked="selectedSet.has(SUBSCRIPTION_MANUAL_ID)"
-                  class="studio-menu-item"
+                  class="subgraft-menu-item"
                   @click="toggleSub(SUBSCRIPTION_MANUAL_ID)"
                 >
                   <span class="flex min-w-0 flex-1 items-center gap-2">

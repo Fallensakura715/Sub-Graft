@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import {
   SINGBOX_ROUTE_ACTIONS,
   SINGBOX_SNIFF_PROTOCOLS,
@@ -16,7 +16,7 @@ import UiField from "@/components/ui/UiField.vue";
 import UiMultiSelect from "@/components/ui/UiMultiSelect.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import FormattedLabel from "@/components/ui/FormattedLabel.vue";
-import RuleSourcesEditor from "@/components/studio/RuleSourcesEditor.vue";
+import RuleSourcesEditor from "@/components/subgraft/RuleSourcesEditor.vue";
 
 const props = defineProps({
   entry: { type: Object, required: true },
@@ -24,7 +24,7 @@ const props = defineProps({
   singboxDnsServerOptions: { type: Array, default: () => [] },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const types = computed(() => ruleTypesFor(client.value));

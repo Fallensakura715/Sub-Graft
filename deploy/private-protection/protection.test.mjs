@@ -16,7 +16,7 @@ const listen = (app) => new Promise((resolve) => app.listen(0, '127.0.0.1', () =
 const close = (app) => new Promise((resolve) => { app.closeAllConnections(); app.close(resolve); });
 const post = (url, data, managementToken) => fetch(url, {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json', ...(managementToken && { 'X-Studio-Management': managementToken }) },
+  headers: { 'Content-Type': 'application/json', ...(managementToken && { 'X-SubGraft-Management': managementToken }) },
   body: JSON.stringify(data),
 });
 const good = () => ({ status: 200, text: 'ss://YWVzLTEyOC1nY206cGFzcw@proxy.example:443#One', headers: {} });
@@ -39,7 +39,7 @@ test('onboarding verifies without an upstream request and shares verification wi
   });
   const url = await listen(app);
   const send = (route, data, id = browser) => fetch(url + '/api/' + route, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Studio-Browser': id }, body: JSON.stringify(data),
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SubGraft-Browser': id }, body: JSON.stringify(data),
   });
   try {
     const input = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };

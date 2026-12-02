@@ -1,10 +1,10 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS, entryStateKey, isEntryEnabled } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
 import { isRemoteFragment } from "@/utils/remote.js";
-import SectionHeader from "@/components/studio/SectionHeader.vue";
+import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -15,9 +15,9 @@ import UiField from "@/components/ui/UiField.vue";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
-import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const draftHosts = ref({});
 const savedHostIds = ref([]);
 const pendingHostId = ref(null);
@@ -283,7 +283,7 @@ function deleteHost(row) {
         </template>
       </UiTabs>
 
-      <Transition name="studio-tab" mode="out-in">
+      <Transition name="subgraft-tab" mode="out-in">
         <!-- Local rewrites -->
         <div v-if="activeTab === 'rewrite'" key="rewrite">
           <NativeExtensionsPanel
@@ -291,10 +291,10 @@ function deleteHost(row) {
             title="本地重写"
             :filter-fn="isLocal"
           />
-          <Transition name="studio-fade">
+          <Transition name="subgraft-fade">
             <div
               v-if="!hasLocalEntries"
-              class="studio-empty"
+              class="subgraft-empty"
             >
               没有本地重写配置。
             </div>
@@ -308,10 +308,10 @@ function deleteHost(row) {
             title="远程模块"
             :filter-fn="isRemote"
           />
-          <Transition name="studio-fade">
+          <Transition name="subgraft-fade">
             <div
               v-if="!hasRemoteEntries"
-              class="studio-empty"
+              class="subgraft-empty"
             >
               没有远程模块。点击右上角的「添加」录入原生配置片段。
             </div>
@@ -373,7 +373,7 @@ function deleteHost(row) {
                     type="text"
                     :value="draftHosts[entry.item.rowId] ?? entry.item.value"
                     placeholder="例如 *.example.com"
-                    class="studio-input"
+                    class="subgraft-input"
                     @input="draftHosts[entry.item.rowId] = $event.target.value"
                     @change="commitHost(entry.item, $event.target.value)"
                   />

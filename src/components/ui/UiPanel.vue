@@ -16,13 +16,13 @@ defineProps({
 <template>
   <section
     :class="[
-      list ? 'studio-list-panel' : 'studio-panel overflow-hidden',
+      list ? 'subgraft-list-panel' : 'subgraft-panel overflow-hidden',
     ]"
   >
     <header
       :class="[
         'flex flex-wrap items-center justify-between gap-3',
-        list ? 'studio-list-panel-head' : 'px-4 py-3',
+        list ? 'subgraft-list-panel-head' : 'px-4 py-3',
       ]"
     >
       <h2 class="min-w-0 text-md leading-snug font-semibold text-ink-strong">
@@ -37,26 +37,26 @@ defineProps({
       v-if="note"
       :class="[
         'text-xs leading-relaxed text-muted',
-        list ? 'studio-list-panel-note' : '-mt-1.5 px-4 pt-0 pb-3',
+        list ? 'subgraft-list-panel-note' : '-mt-1.5 px-4 pt-0 pb-3',
       ]"
     >
       {{ note }}
     </p>
 
     <template v-if="collapsible">
-      <div class="studio-collapse" :data-open="open ? 'true' : 'false'">
-        <div class="studio-collapse-inner" :inert="!open">
-          <div :class="['space-y-2.5', list ? 'studio-list-panel-body' : 'px-4 pt-0.5 pb-4']">
+      <div class="subgraft-collapse" :data-open="open ? 'true' : 'false'">
+        <div class="subgraft-collapse-inner" :inert="!open">
+          <div :class="['space-y-2.5', list ? 'subgraft-list-panel-body' : 'px-4 pt-0.5 pb-4']">
             <slot />
           </div>
         </div>
       </div>
       <div
         v-if="closedNote"
-        class="studio-collapse"
+        class="subgraft-collapse"
         :data-open="!open ? 'true' : 'false'"
       >
-        <div class="studio-collapse-inner" :inert="open">
+        <div class="subgraft-collapse-inner" :inert="open">
           <p
             :class="[
               'text-xs leading-relaxed text-muted',
@@ -71,7 +71,7 @@ defineProps({
 
     <div
       v-else-if="!headerOnly"
-      :class="['space-y-2.5', list ? 'studio-list-panel-body' : 'px-4 pt-0.5 pb-4']"
+      :class="['space-y-2.5', list ? 'subgraft-list-panel-body' : 'px-4 pt-0.5 pb-4']"
     >
       <slot />
     </div>

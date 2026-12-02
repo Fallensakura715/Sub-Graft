@@ -32,7 +32,7 @@ TURNSTILE_SECRET_KEY=
 
 ## 部署
 
-**Node.js**。设置上述环境变量后运行 `pnpm build` 并启动服务。本地也可通过 `.env` 设置。SQLite 和 PostgreSQL 会自动创建或复用 `studio_quota` 表。
+**Node.js**。设置上述环境变量后运行 `pnpm build` 并启动服务。本地也可通过 `.env` 设置。SQLite 和 PostgreSQL 会自动创建或复用 `subgraft_quota` 表。
 
 **Docker**。先在宿主机设置防护变量并执行 `pnpm build`。用默认镜像启动时，在原有数据卷之外将这两个目录只读挂载。下面的命令从仓库根目录的 Bash 或兼容 shell 执行。
 

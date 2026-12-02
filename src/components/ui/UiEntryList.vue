@@ -75,7 +75,7 @@ function onLeave(el, done) {
   <TransitionGroup
     :tag="tag"
     :css="false"
-    move-class="studio-list-move"
+    move-class="subgraft-list-move"
     class="relative"
     @before-leave="onBeforeLeave"
     @enter="onEnter"

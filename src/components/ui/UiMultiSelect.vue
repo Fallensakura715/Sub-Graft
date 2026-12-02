@@ -139,7 +139,7 @@ function handleTriggerKeydown(event) {
       :title="selectedItems.length ? summaryLabel : undefined"
       :disabled="disabled"
       :class="[
-        'flex min-h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-line-control/75 bg-input py-1.5 text-left text-sm leading-snug text-ink-strong transition-colors duration-150 ease-studio hover:border-line-control hover:bg-hover/35 disabled:opacity-45',
+        'flex min-h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-line-control/75 bg-input py-1.5 text-left text-sm leading-snug text-ink-strong transition-colors duration-150 ease-subgraft hover:border-line-control hover:bg-hover/35 disabled:opacity-45',
         showClear ? 'pr-8 pl-2.5' : 'px-3',
         open && visible ? 'border-accent bg-input' : '',
       ]"
@@ -153,13 +153,13 @@ function handleTriggerKeydown(event) {
         <span
           v-for="item in visibleBadges"
           :key="item.val"
-          class="studio-badge max-w-full font-medium"
+          class="subgraft-badge max-w-full font-medium"
         >
           <span class="truncate">{{ item.label }}</span>
         </span>
         <span
           v-if="overflowCount > 0"
-          class="studio-badge bg-hover font-medium text-muted"
+          class="subgraft-badge bg-hover font-medium text-muted"
         >
           +{{ overflowCount }}
         </span>
@@ -173,7 +173,7 @@ function handleTriggerKeydown(event) {
         name="chevron"
         :size="14"
         :class="[
-          'flex-none text-muted transition-transform duration-200 ease-studio',
+          'flex-none text-muted transition-transform duration-200 ease-subgraft',
           open && visible ? 'rotate-180' : '',
         ]"
       />
@@ -185,7 +185,7 @@ function handleTriggerKeydown(event) {
       type="button"
       aria-label="清除全部选择"
       title="清除（不填写）"
-      class="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-studio hover:bg-hover hover:text-ink-strong"
+      class="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong"
       @click.stop="clearAll"
     >
       <UiIcon name="close" :size="13" />
@@ -200,7 +200,7 @@ function handleTriggerKeydown(event) {
       :data-open="visible ? 'true' : 'false'"
       :data-placement="placement"
       :style="menuStyle"
-      class="studio-popover overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1.5 text-ink shadow-popover"
+      class="subgraft-popover overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1.5 text-ink shadow-popover"
     >
       <button
         v-for="([val, label], idx) in normalized"
@@ -209,7 +209,7 @@ function handleTriggerKeydown(event) {
         role="option"
         :aria-selected="selectedSet.has(val)"
         :class="[
-          'studio-menu-item',
+          'subgraft-menu-item',
           idx === activeIndex ? 'bg-hover text-ink-strong' : '',
         ]"
         @click="toggleOption(val)"

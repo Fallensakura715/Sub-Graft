@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { isEntryEnabled } from "@/shared/model.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
@@ -27,7 +27,7 @@ const props = defineProps({
 
 const emit = defineEmits(["set-field", "toggle", "delete"]);
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 
 const enabled = computed(() =>

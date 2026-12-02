@@ -87,7 +87,7 @@ test('all client templates compile with the provided default configurations',()=
 
 test('sing-box 1.15 preserves native route and DNS rules and does not emit tun stack',async()=>{
   const config=createPreset('singbox','routing');
-  const original=JSON.parse(await readFile(new URL('../public/defaults/singbox-1.15.json',import.meta.url),'utf8'));
+  const original=JSON.parse(await readFile(new URL('../public/defaults/singbox-filter.json',import.meta.url),'utf8'));
   const result=compile(config,'singbox',{mode:'template'});
   assert.deepEqual(result.errors,[]);
   const output=JSON.parse(result.text);
@@ -103,10 +103,12 @@ test('sing-box 1.15 preserves native route and DNS rules and does not emit tun s
   assert.equal(config.inbound,undefined);
   assert.equal(config.dns.nativeObject,undefined);
   assert.equal(config.panel.secret,'');
-  assert.ok(!('clash_api' in output.experimental));
+  assert.ok(!('access_control_allow_origin' in output.experimental.clash_api));
+  assert.ok(!('access_control_allow_private_network' in output.experimental.clash_api));
 
-  const realip=compile(createPreset('singbox','simple'),'singbox',{mode:'template'}).config;
-  assert.ok(!realip.dns.servers.some(server=>server.type==='fakeip'));
+  const simple=compile(createPreset('singbox','simple'),'singbox',{mode:'template'}).config;
+  assert.ok(simple.dns.servers.some(server=>server.type==='fakeip'));
+  assert.ok(!simple.route.rule_set.some(set=>set.tag==='Anti-AD'));
 });
 
 test('sing-box panel fields use the panel editor and only emit the current token when enabled',()=>{
@@ -146,6 +148,38 @@ test('Mihomo conversion uses its own YAML fields and preserves default groups an
   assert.ok(result.config['proxy-groups'].length>=20);
   assert.ok(result.config.rules.some(rule=>rule.startsWith('RULE-SET,')));
   assert.ok(result.config.rules.some(rule=>rule==='MATCH,'+config.final));
+  assert.ok(result.config.rules.includes('RULE-SET,GeoIP-Private,🟢 DIRECT,no-resolve'));
+  assert.equal(result.config['rule-providers']['FakeIP-Filter'].format, 'mrs');
+  assert.equal(result.config['rule-providers']['Anti-AD'].format, 'mrs');
+  assert.equal(result.config['rule-providers']['Anti-AD'].proxy, config.final);
+  assert.ok(!('device' in result.config.tun));
+  assert.ok(!('fallback' in result.config.dns));
+  assert.ok(!('external-controller-cors' in result.config));
+});
+
+test('default projects and template installs use the native presets and sing-box filters regions at export', () => {
+  const project = newProject();
+  for (const client of ['mihomo', 'singbox']) {
+    const simple = compile(createPreset(client, 'simple'), client).config;
+    assert.deepEqual(compile(project.clients[client], client).config, simple);
+    if (client === 'mihomo') assert.ok(!('external-controller-cors' in simple));
+    else {
+      assert.ok(!('access_control_allow_origin' in simple.experimental.clash_api));
+      assert.ok(!('access_control_allow_private_network' in simple.experimental.clash_api));
+    }
+  }
+  const config = createPreset('singbox', 'routing');
+  config.nodes = [{ type: 'socks', tag: 'HK-01', server: '192.0.2.1', server_port: 1080 }];
+  const { config: output, errors } = compile(config, 'singbox', { mode: 'full' });
+  assert.deepEqual(errors, []);
+  const outbounds = new Map(output.outbounds.map((outbound) => [outbound.tag, outbound]));
+  assert.deepEqual(outbounds.get('🇭🇰 HK').outbounds, ['HK-01']);
+  assert.ok(!outbounds.has('🇯🇵 JP'));
+  assert.ok(!outbounds.has('🇺🇸 US'));
+  assert.ok(output.outbounds.every((outbound) => (outbound.outbounds || []).every((tag) => outbounds.has(tag))));
+  assert.equal(output.dns.servers.find(({ tag }) => tag === output.dns.final).server_port, 443);
+  assert.ok(!output.route.rules.some((rule) => [rule.protocol].flat().includes('bittorrent')));
+  assert.ok(!('interface_name' in output.inbounds[0]));
 });
 
 test('native JSON/YAML extension entries merge into the relevant client output',()=>{
@@ -431,7 +465,7 @@ test('sing-box 1.15 omits removed block/dns outbounds, compiles ad blocking via 
     const out=result.config;
     assert.ok(!out.outbounds.some(o=>o.type==='block'||o.type==='dns'),`no block/dns outbound in ${mode}`);
     assert.ok(!out.outbounds.some(o=>(o.outbounds||[]).includes('🔴 REJECT')),`no REJECT inside selector in ${mode}`);
-    const adsRule=out.route.rules.find(r=>r.rule_set==='Category-Ads-All'||(Array.isArray(r.rule_set)&&r.rule_set.includes('Category-Ads-All')));
+    const adsRule=out.route.rules.find(r=>[r.rule_set].flat().includes('Anti-AD'));
     if (mode === 'routing') {
       assert.equal(adsRule?.action, 'reject');
       assert.equal(adsRule.outbound, undefined);
@@ -633,7 +667,7 @@ test('policy groups filter nodes by selected subscriptions and regex while strip
 
 test('Mihomo and sing-box keep explicit members and subscription filters through section editing', () => {
   for (const client of ['mihomo', 'singbox']) {
-    const config = createPreset(client, 'simple');
+    const config = defaultClient(client);
     const group = config.groups[0];
     Object.assign(group, {
       includeSubscriptions: ['asia'],
@@ -709,7 +743,7 @@ test('full compile reports invalid regex, empty matches and a filtered-out sing-
 
 test('Mihomo uses HTTP providers for selected feeds and keeps only imported nodes inline', () => {
   const client = 'mihomo';
-  const config = createPreset(client, 'simple');
+  const config = defaultClient(client);
   const remoteSubscriptions = [
     { id: 'asia', name: 'Asia', url: 'https://example.com/asia' },
     { id: 'us', name: 'US', url: 'https://example.com/us' },
@@ -819,7 +853,7 @@ test('iOS configs use client-specific remote regex and compile matching local no
     assert.doesNotMatch('HK-Expire', regex);
     assert.doesNotMatch('JP 01', regex);
     if (client === 'loon') {
-      assert.match(line, /Studio-Filter-1/);
+      assert.match(line, /SubGraft-Filter-1/);
       assert.match(ini['Remote Filter'][0], /NameRegex,Asia \(A\+B\),/);
     } else {
       assert.match('Asia (A+B)', new RegExp(line.match(/resource-tag-regex=([^,]+)/)[1]));
@@ -899,7 +933,7 @@ test('Quantumult X DNS flags, server lines, general fields, and MITM toggle do n
   assert.equal('mitm' in offIni,false);
 });
 
-test('sing-box clears stale nativeBase fields on edit/type-switch and full mode compiles with 0 nodes across all 6 clients',()=>{
+test('sing-box clears stale nativeBase fields on edit/type-switch and requires nodes for built-in full exports',()=>{
   const sb=createPreset('singbox','routing');
   sb.panel.enabled=true;
   sb.panel.ui='';
@@ -929,10 +963,14 @@ test('sing-box clears stale nativeBase fields on edit/type-switch and full mode 
   assert.equal('mtu' in switchedInb,false);
   assert.equal('auto_route' in switchedInb,false);
 
-  // Full mode compiles cleanly with 0 nodes and surfaces a warning instead of an error for all 6 clients
   for(const client of Object.keys(CLIENTS)){
     const cfg=createPreset(client,'routing');
     const res=compile(cfg,client,{mode:'full',resolvedRules:resolveRules(cfg)});
+    if (client === 'singbox') {
+      assert.match(res.errors.join('\n'), /没有可用代理节点/);
+      assert.equal(res.text, '');
+      continue;
+    }
     assert.deepEqual(res.errors,[],client+' full mode with 0 nodes should not error');
     assert.ok(res.warnings.length>0,client+' full mode with 0 nodes should warn');
     assert.ok(res.text.length>100,client+' full mode with 0 nodes should emit config text');
@@ -953,6 +991,7 @@ test('sing-box remaps http_clients detour on group rename, respects ruleDownload
   }
   for (const r of sb.rules) if (r.policy==='🟣 Default') r.policy='MainProxy';
   for (const s of sb.dns.servers) if (s.detour==='🟣 Default') s.detour='MainProxy';
+  sb.panel.downloadDetour='MainProxy';
   sb.final='MainProxy';
   sb.ruleDownload='DIRECT';
   const httpsSrv=sb.dns.servers.find(s=>s.type==='https');
@@ -978,7 +1017,7 @@ test('sing-box remaps http_clients detour on group rename, respects ruleDownload
 });
 
 test('section-sync round-trips panel UI clearing, optional DNS ports, ip_cidr DNS rules, Mihomo listener rules, and Xray extra tunnels',()=>{
-  const sb=createPreset('singbox','simple');
+  const sb=defaultClient('singbox');
   const sbDnsRes=syncSectionToConfig('singbox','dns',JSON.stringify({
     dns:{
       servers:[{type:'https',tag:'doh',server:'1.1.1.1',path:'/dns-query'}],

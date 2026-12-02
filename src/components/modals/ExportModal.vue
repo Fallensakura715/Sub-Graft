@@ -1,10 +1,10 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { clone } from "@/shared/model.js";
 import { turnstileUnavailable } from "@/utils/api.js";
 import { STORAGE_OPTIONS } from "@/utils/storage.js";
-import StorageFields from "@/components/studio/StorageFields.vue";
+import StorageFields from "@/components/subgraft/StorageFields.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
@@ -12,7 +12,7 @@ import UiIcon from "@/components/ui/UiIcon.vue";
 import { TurnstileModal } from "./turnstile-component.js";
 
 const props = defineProps({ manage: Boolean });
-const store = useStudio();
+const store = useSubGraft();
 const pullUrl = store.pullUrl;
 const busy = ref(false);
 const info = ref(null);
@@ -147,7 +147,7 @@ async function exportKind(mode) {
     <template v-if="manage && hasActivePublication">
       <label v-if="pullUrl" class="flex flex-col gap-1.5">
         <span class="text-sm font-medium text-ink">客户端拉取链接</span>
-        <input :value="pullUrl" readonly class="studio-input bg-canvas font-mono text-xs" />
+        <input :value="pullUrl" readonly class="subgraft-input bg-canvas font-mono text-xs" />
       </label>
       <div class="flex flex-wrap gap-2">
         <UiButton v-if="pullUrl" size="sm" @click="perform(store.copyPullLink)">复制链接</UiButton>
@@ -162,7 +162,7 @@ async function exportKind(mode) {
           <span class="text-sm font-medium text-ink">配置管理令牌</span>
           <div class="relative">
             <input :value="managementToken" :type="tokenVisible ? 'text' : 'password'" aria-label="管理令牌" readonly
-              class="studio-input w-full bg-canvas pr-10 font-mono text-xs" autocomplete="off" />
+              class="subgraft-input w-full bg-canvas pr-10 font-mono text-xs" autocomplete="off" />
             <button type="button" class="absolute inset-y-1 right-1 grid w-8 place-items-center rounded-sm text-muted hover:bg-hover hover:text-ink"
               :aria-label="tokenVisible ? '隐藏令牌' : '显示令牌'" :aria-pressed="tokenVisible"
               @click="tokenVisible = !tokenVisible">

@@ -1,12 +1,12 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { configuredRuleSources } from "@/shared/model.js";
 import { isRemoteFragment } from "@/utils/remote.js";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
-import NativeExtensionsPanel from "@/components/studio/NativeExtensionsPanel.vue";
+import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 
 const isRemote = (item) => isRemoteFragment(item, "rules");
@@ -32,12 +32,12 @@ const hasRemoteFragments = computed(() =>
           v-for="(file, idx) in onlineSources"
           :key="file.url"
           :class="[
-            'flex min-h-10 items-center gap-2.5 px-3 py-1.5 transition-colors duration-150 ease-studio hover:bg-hover/45',
+            'flex min-h-10 items-center gap-2.5 px-3 py-1.5 transition-colors duration-150 ease-subgraft hover:bg-hover/45',
             idx > 0 ? 'border-t border-line-subtle' : 'rounded-t-lg',
             idx === onlineSources.length - 1 ? 'rounded-b-lg' : '',
           ]"
         >
-          <span class="studio-ext-tag">
+          <span class="subgraft-ext-tag">
             <span>{{ file.ext }}</span>
           </span>
           <strong
@@ -67,7 +67,7 @@ const hasRemoteFragments = computed(() =>
         <li
           v-if="!onlineSources.length && !hasRemoteFragments"
           key="empty"
-          class="studio-empty"
+          class="subgraft-empty"
         >
           还没有在线规则集。点击右上角的「添加」，从仓库选择文件。
         </li>

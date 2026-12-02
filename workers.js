@@ -9,9 +9,9 @@ const challengeSources = challengeOrigin ? ' ' + challengeOrigin : '';
 const frameSources = challengeOrigin || "'none'";
 const workerCsp = `default-src 'self'; script-src 'self'${challengeSources}; frame-src ${frameSources}; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`;
 
-const readRevision = 'SELECT flag FROM studio_lock WHERE id = 1';
-const advanceRevision = 'UPDATE studio_lock SET flag = flag + 1 WHERE id = 1';
-const guardRevision = 'UPDATE studio_lock SET flag = CASE WHEN flag = ? THEN flag + 1 ELSE NULL END WHERE id = 1';
+const readRevision = 'SELECT flag FROM subgraft_lock WHERE id = 1';
+const advanceRevision = 'UPDATE subgraft_lock SET flag = flag + 1 WHERE id = 1';
+const guardRevision = 'UPDATE subgraft_lock SET flag = CASE WHEN flag = ? THEN flag + 1 ELSE NULL END WHERE id = 1';
 const isRead = (sql) => /^SELECT\s/i.test(sql);
 let utilities;
 
@@ -62,20 +62,20 @@ function createObjects(database, remote) {
       const chunkSize = 256 * 1024;
       const queries = [];
       for (let offset = 0; offset < payload.length; offset += chunkSize) {
-        queries.push(database.prepare('INSERT INTO studio_d1_object (object_key, part, payload) VALUES (?, ?, ?)')
+        queries.push(database.prepare('INSERT INTO subgraft_d1_object (object_key, part, payload) VALUES (?, ?, ?)')
           .bind(key, queries.length, payload.slice(offset, offset + chunkSize)));
       }
       await database.batch(queries);
     },
     async get(binding, key) {
       if (binding.type !== 'd1') return remote.get(binding, key);
-      const { results } = await database.prepare('SELECT payload FROM studio_d1_object WHERE object_key = ? ORDER BY part').bind(key).all();
+      const { results } = await database.prepare('SELECT payload FROM subgraft_d1_object WHERE object_key = ? ORDER BY part').bind(key).all();
       if (!results.length) throw Error('D1 发布对象不存在');
       return results.map(({ payload }) => payload).join('');
     },
     async remove(binding, key) {
       if (binding.type !== 'd1') return remote.remove(binding, key);
-      await database.prepare('DELETE FROM studio_d1_object WHERE object_key = ?').bind(key).run();
+      await database.prepare('DELETE FROM subgraft_d1_object WHERE object_key = ?').bind(key).run();
     },
   };
 }
@@ -125,7 +125,7 @@ function createWorkerHandler(env) {
   options.embeddedStorageType = 'd1';
   options.objectKeySuffix = (binding, bytes) => binding.type === 'd1' ? ':' + bytes : '';
   options.objectBytes = (value) => {
-    const match = value.match(/^subscription-studio\/[\w-]+\/(?:config|artifact)-[\w-]+:(\d+)$/);
+    const match = value.match(/^subgraft\/[\w-]+\/(?:config|artifact)-[\w-]+:(\d+)$/);
     if (match) return Number(match[1]);
   };
   if (options.defaultStorage.type === 'default') options.defaultStorage = { type: 'd1', defaultStorage: true };

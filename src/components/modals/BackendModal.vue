@@ -1,10 +1,10 @@
 <script setup>
 import { ref, useId, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { uid } from "@/shared/model.js";
 import { builtinBackendAddress, parseBackendAddress } from "@/utils/api.js";
 import { STORAGE_OPTIONS } from "@/utils/storage.js";
-import StorageFields from "@/components/studio/StorageFields.vue";
+import StorageFields from "@/components/subgraft/StorageFields.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -15,7 +15,7 @@ const props = defineProps({
   index: { type: Number, default: -1 },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const existing = props.index >= 0 ? store.prefs.value.backends[props.index] : null;
 const builtin = existing?.url === "";
 const name = ref(existing?.name || "");
@@ -114,7 +114,7 @@ async function testBackend(shouldSave = false) {
         placeholder="例如：我的后端"
         :readonly="builtin"
         :disabled="testing"
-        class="studio-input read-only:bg-segment-track read-only:text-muted read-only:focus:bg-segment-track"
+        class="subgraft-input read-only:bg-segment-track read-only:text-muted read-only:focus:bg-segment-track"
       />
     </label>
     <label :for="urlId" class="flex flex-col gap-1.5">
@@ -124,10 +124,10 @@ async function testBackend(shouldSave = false) {
         :name="urlId"
         :value="builtin ? builtinBackendAddress : url"
         type="url"
-        placeholder="https://studio.example.com"
+        placeholder="https://subgraft.example.com"
         :readonly="builtin"
         :disabled="testing"
-        class="studio-input read-only:bg-segment-track read-only:text-muted read-only:focus:bg-segment-track"
+        class="subgraft-input read-only:bg-segment-track read-only:text-muted read-only:focus:bg-segment-track"
         @input="url = $event.target.value"
       />
     </label>

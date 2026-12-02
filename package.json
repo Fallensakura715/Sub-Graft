@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "presets": "node src/scripts/generate-presets.mjs",
     "dev": "node --env-file-if-exists=.env src/scripts/dev.mjs",
     "build": "vite build",
     "start": "node --env-file-if-exists=.env src/server/server.mjs",

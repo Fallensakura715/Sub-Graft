@@ -1,11 +1,11 @@
 <script setup>
 import { ref, useId } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const nameId = useId();
 const initial =
   store.cfg.value.templateName === "尚未选择模板"
@@ -37,7 +37,7 @@ function submit() {
         :name="nameId"
         v-model="name"
         type="text"
-        class="studio-input"
+        class="subgraft-input"
       />
     </label>
     <p class="text-xs leading-relaxed text-muted">

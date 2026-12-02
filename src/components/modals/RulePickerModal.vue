@@ -1,12 +1,12 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { REPOS, compatible, configuredRuleSources } from "@/shared/model.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const pickingRule = Boolean(store.state.activeRuleId);
 const selectedUrls = ref(new Set(store.state.selectedFiles));
 watch(() => new Set(store.state.selectedFiles), (urls) => {
@@ -126,7 +126,7 @@ function confirm() {
     <section v-if="pickingRule" class="rounded-lg border border-line bg-surface">
       <div class="flex min-h-10 items-center justify-between border-b border-line-subtle px-3 py-2">
         <h3 class="text-xs font-semibold text-ink-strong">已添加的规则集</h3>
-        <span class="studio-badge">
+        <span class="subgraft-badge">
           {{ configuredFiles.length }} 个
         </span>
       </div>
@@ -152,7 +152,7 @@ function confirm() {
               <span class="font-medium text-ink-strong">{{ file.name || file.path }}</span>
               <span class="ml-1.5 text-muted">{{ file.path }}</span>
             </span>
-            <span class="studio-ext-tag">{{ file.ext }}</span>
+            <span class="subgraft-ext-tag">{{ file.ext }}</span>
             <span v-if="!isCompatible && !selectedUrls.has(file.url)" class="shrink-0 text-muted">不兼容</span>
           </label>
           <a
@@ -209,7 +209,7 @@ function confirm() {
           type="text"
           placeholder="搜索文件名或目录…"
           aria-label="搜索规则集"
-          class="studio-input min-h-8 flex-1 text-xs"
+          class="subgraft-input min-h-8 flex-1 text-xs"
         />
         <div class="w-40">
           <UiSelect
@@ -305,7 +305,7 @@ function confirm() {
               <span class="font-medium text-ink-strong">{{ f.name }}</span>
               <span class="ml-1.5 text-muted">{{ f.path }}</span>
             </span>
-            <span class="studio-ext-tag">{{ f.ext }}</span>
+            <span class="subgraft-ext-tag">{{ f.ext }}</span>
             <span v-if="!isCompatible" class="shrink-0 text-muted">不兼容</span>
           </label>
           <a

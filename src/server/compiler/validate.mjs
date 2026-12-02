@@ -154,6 +154,8 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
       continue;
     }
     const validFilters = validateNodeFilters(g, "策略组 " + g.name, addError);
+    if (mode === "full" && g.requireMembers && validFilters && !members(g, c).length)
+      addError("groups", "策略组 " + g.name + " 没有可用代理节点");
     if (
       mode === "full" &&
       (client === "singbox" || client === "mihomo") &&

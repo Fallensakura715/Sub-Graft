@@ -40,7 +40,7 @@ export function publicationOptions(env = process.env, { openDatabase, createProt
   }
   const options = {
     publicMode, driver, publicUrl, openDatabase,
-    sqlitePath: path.resolve(env.SUBGRAFT_SQLITE_PATH || '.runtime/studio.sqlite'),
+    sqlitePath: path.resolve(env.SUBGRAFT_SQLITE_PATH || '.runtime/subgraft.sqlite'),
     databaseUrl, key: env.SUBGRAFT_STORAGE_KEY,
     allowedOrigins: (env.SUBGRAFT_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean),
     policy: { publicMode, allowHosts: (env.SUBGRAFT_TRUSTED_UPSTREAM_HOSTS || '').split(',').map((value) => value.trim()).filter(Boolean) },
@@ -132,7 +132,7 @@ export function createPublications(options, compileRequest) {
   }
 
   async function assertCapacity(tx, { change = 0, added = false, owner = '' }) {
-    const [usage] = await tx.all('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM studio_publication');
+    const [usage] = await tx.all('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM subgraft_publication');
     if (added && Number(usage.count) >= options.maxPublications) {
       throw serviceError(503, '发布存储容量已达上限');
     }
@@ -143,7 +143,7 @@ export function createPublications(options, compileRequest) {
       }
     }
     if (added) {
-      const [current] = await tx.all('SELECT COUNT(*) AS count FROM studio_publication WHERE owner = ?', owner);
+      const [current] = await tx.all('SELECT COUNT(*) AS count FROM subgraft_publication WHERE owner = ?', owner);
       if (Number(current.count) >= options.maxPerOwner) throw serviceError(429, '当前浏览器的发布数量已达上限');
     }
   }
@@ -184,9 +184,9 @@ export function createPublications(options, compileRequest) {
     const stored = vault.seal(value, id + ':' + kind);
     if (binding.type === 'default') return { value: stored, bytes: Buffer.byteLength(stored) };
     const suffix = options.objectKeySuffix?.(binding, stored.length) || '';
-    const key = 'subscription-studio/' + id + '/' + kind + '-' + token() + suffix;
+    const key = 'subgraft/' + id + '/' + kind + '-' + token() + suffix;
     await db.transaction(async (tx) => {
-      const [cleanup] = await tx.all('SELECT COUNT(*) AS count FROM studio_cleanup');
+      const [cleanup] = await tx.all('SELECT COUNT(*) AS count FROM subgraft_cleanup');
       if (Number(cleanup.count) >= options.maxPublications * 8) throw serviceError(503, '存储清理队列已达上限');
       await enqueue(tx, bindingBlob, key, Date.now() + 3600000);
     });
@@ -198,7 +198,7 @@ export function createPublications(options, compileRequest) {
   async function verifyRemoval(binding, bindingBlob, id, db, vault) {
     const probe = await stage(binding, bindingBlob, id, 'config', { probe: true }, db, vault);
     await objects.remove(binding, probe.value);
-    await db.all('DELETE FROM studio_cleanup WHERE id = ?', probe.value);
+    await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', probe.value);
   }
 
   async function testStorage(data, ip, browser) {
@@ -207,7 +207,7 @@ export function createPublications(options, compileRequest) {
     const binding = normalizeBinding(data.storage, options);
     const { db, vault } = await open();
     if (binding.type === 'default') {
-      const [row] = await db.all('SELECT id FROM studio_lock WHERE id = 1');
+      const [row] = await db.all('SELECT id FROM subgraft_lock WHERE id = 1');
       if (!row) throw serviceError(503, '发布数据库尚未初始化');
     } else {
       const id = token();
@@ -217,8 +217,8 @@ export function createPublications(options, compileRequest) {
   }
 
   async function enqueue(tx, binding, key, due = Date.now()) {
-    if (key.startsWith('subscription-studio/')) {
-      await tx.all('INSERT INTO studio_cleanup (id, binding, object_key, due, attempts) VALUES (?, ?, ?, ?, 0) ON CONFLICT (id) DO UPDATE SET due = EXCLUDED.due',
+    if (key.startsWith('subgraft/')) {
+      await tx.all('INSERT INTO subgraft_cleanup (id, binding, object_key, due, attempts) VALUES (?, ?, ?, ?, 0) ON CONFLICT (id) DO UPDATE SET due = EXCLUDED.due',
         key, binding, key, due);
     }
   }
@@ -226,23 +226,23 @@ export function createPublications(options, compileRequest) {
   async function removeRow(tx, row) {
     await enqueue(tx, row.binding, row.config);
     await enqueue(tx, row.binding, row.artifact);
-    await tx.all('DELETE FROM studio_publication WHERE id = ?', row.id);
+    await tx.all('DELETE FROM subgraft_publication WHERE id = ?', row.id);
   }
 
   async function findWorkspace(db, managementDigest) {
-    return (await db.all('SELECT * FROM studio_workspace WHERE manage_digest = ?', managementDigest))[0];
+    return (await db.all('SELECT * FROM subgraft_workspace WHERE manage_digest = ?', managementDigest))[0];
   }
 
   async function workspacePublications(db, workspace) {
-    return db.all('SELECT p.* FROM studio_workspace_publication AS w JOIN studio_publication AS p ON p.id = w.publication_id WHERE w.workspace_id = ? ORDER BY p.created, p.client', workspace.id);
+    return db.all('SELECT p.* FROM subgraft_workspace_publication AS w JOIN subgraft_publication AS p ON p.id = w.publication_id WHERE w.workspace_id = ? ORDER BY p.created, p.client', workspace.id);
   }
 
   async function legacyPublication(db, managementDigest) {
-    return (await db.all('SELECT p.* FROM studio_publication AS p WHERE p.manage_digest = ? AND NOT EXISTS (SELECT 1 FROM studio_workspace_publication AS w WHERE w.publication_id = p.id)', managementDigest))[0];
+    return (await db.all('SELECT p.* FROM subgraft_publication AS p WHERE p.manage_digest = ? AND NOT EXISTS (SELECT 1 FROM subgraft_workspace_publication AS w WHERE w.publication_id = p.id)', managementDigest))[0];
   }
 
   async function attachPublication(tx, workspaceId, client, publicationId) {
-    await tx.all('INSERT INTO studio_workspace_publication (workspace_id, client, publication_id) VALUES (?, ?, ?)', workspaceId, client, publicationId);
+    await tx.all('INSERT INTO subgraft_workspace_publication (workspace_id, client, publication_id) VALUES (?, ?, ?)', workspaceId, client, publicationId);
   }
 
   function missingPublication() {
@@ -351,11 +351,11 @@ export function createPublications(options, compileRequest) {
           await removeRow(tx, checkedRow);
         }
       }
-      const latest = current && (await tx.all('SELECT * FROM studio_publication WHERE id = ?', id))[0];
+      const latest = current && (await tx.all('SELECT * FROM subgraft_publication WHERE id = ?', id))[0];
       if (current && (!latest || latest.version !== current.version || latest.manage_digest !== current.manage_digest || latest.read_digest !== current.read_digest || latest.binding !== current.binding ||
         changeStorage && latest.artifact !== current.artifact)) throw serviceError(409, '发布已变化，请重试');
       if (!latest && !workspace && validToken(browser)) {
-        const existing = await tx.all('SELECT * FROM studio_publication WHERE owner = ? AND client = ?', owner, input.client);
+        const existing = await tx.all('SELECT * FROM subgraft_publication WHERE owner = ? AND client = ?', owner, input.client);
         if (existing.some((row) => !expired(row, options, Date.now()))) {
           throw serviceError(409, '当前浏览器已有该客户端的发布，请使用已保存的管理令牌或同步令牌');
         }
@@ -367,16 +367,16 @@ export function createPublications(options, compileRequest) {
       if (latest) {
         await enqueue(tx, latest.binding, latest.config);
         if (changeStorage) await enqueue(tx, latest.binding, latest.artifact);
-        await tx.all('UPDATE studio_publication SET version = version + 1, source_count = ?, binding = ?, config = ?, artifact = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?',
+        await tx.all('UPDATE subgraft_publication SET version = version + 1, source_count = ?, binding = ?, config = ?, artifact = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?',
           input.sources.length, bindingBlob, config.value, artifactValue, bytes, '', id);
       } else {
-        await tx.all('INSERT INTO studio_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?)',
+        await tx.all('INSERT INTO subgraft_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?)',
           id, digest(readToken), rowManagementDigest, publicationOwner, input.client, now, '', bindingBlob, config.value, '', bytes, input.sources.length);
-        if (proposedDigest) await tx.all('INSERT INTO studio_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, proposedDigest, publicationOwner, now);
+        if (proposedDigest) await tx.all('INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, proposedDigest, publicationOwner, now);
         if (workspaceId) await attachPublication(tx, workspaceId, input.client, id);
       }
-      if (config.staged) await tx.all('DELETE FROM studio_cleanup WHERE id = ?', config.value);
-      if (artifact?.staged) await tx.all('DELETE FROM studio_cleanup WHERE id = ?', artifact.value);
+      if (config.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', config.value);
+      if (artifact?.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', artifact.value);
     });
     return reused || { readToken, managementToken, storage: storageMode(binding), version: Number(current?.version || 0) + 1, verification, workspace: Boolean(workspaceId) };
   }
@@ -403,7 +403,7 @@ export function createPublications(options, compileRequest) {
       const occupied = new Set(rows.map(({ client }) => client));
       if (!workspace) {
         const [first] = activeRows;
-        await tx.all('INSERT INTO studio_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, digest(management), first.owner, now);
+        await tx.all('INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, digest(management), first.owner, now);
         await attachPublication(tx, workspaceId, first.client, first.id);
       }
       const imported = [];
@@ -491,8 +491,8 @@ export function createPublications(options, compileRequest) {
         const managementToken = token();
         const nextReadToken = current ? token() : undefined;
         if (current) await saveReadToken(tx, current, publicationBinding(current, vault).storage, nextReadToken, vault);
-        if (access.workspace) await tx.all('UPDATE studio_workspace SET manage_digest = ?, touched = ? WHERE id = ?', digest(managementToken), now, id);
-        else await tx.all('UPDATE studio_publication SET manage_digest = ? WHERE id = ?', digest(managementToken), id);
+        if (access.workspace) await tx.all('UPDATE subgraft_workspace SET manage_digest = ?, touched = ? WHERE id = ?', digest(managementToken), now, id);
+        else await tx.all('UPDATE subgraft_publication SET manage_digest = ? WHERE id = ?', digest(managementToken), id);
         return { managementToken, ...(nextReadToken && { readToken: nextReadToken }) };
       }
       const current = selectPublication(access, client, now);
@@ -502,7 +502,7 @@ export function createPublications(options, compileRequest) {
         return { readToken: nextReadToken };
       }
       await removeRow(tx, current);
-      if (access.workspace) await tx.all('UPDATE studio_workspace SET touched = ? WHERE id = ?', now, access.workspace.id);
+      if (access.workspace) await tx.all('UPDATE subgraft_workspace SET touched = ? WHERE id = ?', now, access.workspace.id);
       return { revoked: true };
     });
   }
@@ -511,7 +511,7 @@ export function createPublications(options, compileRequest) {
     const binding = vault.seal({ storage, readToken }, row.id);
     const change = Buffer.byteLength(binding) - Buffer.byteLength(row.binding);
     await assertCapacity(tx, { change });
-    await tx.all('UPDATE studio_publication SET read_digest = ?, binding = ?, bytes = bytes + ? WHERE id = ?',
+    await tx.all('UPDATE subgraft_publication SET read_digest = ?, binding = ?, bytes = bytes + ? WHERE id = ?',
       digest(readToken), binding, change, row.id);
   }
 
@@ -525,19 +525,19 @@ export function createPublications(options, compileRequest) {
     const { storage: binding } = publicationBinding(row, vault);
     const artifact = await stage(binding, row.binding, row.id, 'artifact', value, db, vault);
     return db.transaction(async (tx) => {
-      const [latest] = await tx.all('SELECT * FROM studio_publication WHERE id = ?', row.id);
+      const [latest] = await tx.all('SELECT * FROM subgraft_publication WHERE id = ?', row.id);
       if (!latest || latest.version !== row.version || latest.lease !== lease) return null;
       const bytes = storedBytes(latest.config) + Buffer.byteLength(latest.binding) + artifact.bytes;
       await assertCapacity(tx, { change: bytes - Number(latest.bytes) });
       await enqueue(tx, latest.binding, latest.artifact);
-      await tx.all('UPDATE studio_publication SET artifact = ?, bytes = ?, built = ?, built_version = version, lease = ?, lease_until = 0 WHERE id = ?',
+      await tx.all('UPDATE subgraft_publication SET artifact = ?, bytes = ?, built = ?, built_version = version, lease = ?, lease_until = 0 WHERE id = ?',
         artifact.value, bytes, Date.now(), '', row.id);
       await tx.all('DELETE FROM subgraft_publication_source WHERE publication_id = ?', row.id);
       for (const [url, version] of result.sourceVersions) {
         await tx.all('INSERT INTO subgraft_publication_source (publication_id, source_id, version) VALUES (?, ?, ?)',
           row.id, vault.sourceKey(url), version);
       }
-      if (artifact.staged) await tx.all('DELETE FROM studio_cleanup WHERE id = ?', artifact.value);
+      if (artifact.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', artifact.value);
       return value;
     });
   }
@@ -546,7 +546,7 @@ export function createPublications(options, compileRequest) {
     const { db, vault } = await open();
     const key = digest(readToken);
     await chargeApi(ip);
-    const lookup = async (tx) => (await tx.all('SELECT * FROM studio_publication WHERE read_digest = ?', key))[0];
+    const lookup = async (tx) => (await tx.all('SELECT * FROM subgraft_publication WHERE read_digest = ?', key))[0];
     return refreshArtifact(db, vault, lookup, { pull: true });
   }
 
@@ -567,7 +567,7 @@ export function createPublications(options, compileRequest) {
       }
       if (Number(row.lease_until) > now) return { row, waiting: true };
       const lease = token();
-      await tx.all('UPDATE studio_publication SET lease = ?, lease_until = ? WHERE id = ?', lease, now + Math.max(45000, options.upstreamTimeout + 33000), row.id);
+      await tx.all('UPDATE subgraft_publication SET lease = ?, lease_until = ? WHERE id = ?', lease, now + Math.max(45000, options.upstreamTimeout + 33000), row.id);
       return { row, lease };
     });
     const { row, lease } = slot;
@@ -575,7 +575,7 @@ export function createPublications(options, compileRequest) {
     if (lease) {
       const job = finish(row, lease, db, vault).catch(() => null).finally(async () => {
         active.delete(lease);
-        await db.transaction((tx) => tx.all('UPDATE studio_publication SET lease = ?, lease_until = 0 WHERE id = ? AND lease = ?', '', row.id, lease)).catch(() => {});
+        await db.transaction((tx) => tx.all('UPDATE subgraft_publication SET lease = ?, lease_until = 0 WHERE id = ? AND lease = ?', '', row.id, lease)).catch(() => {});
       });
       active.set(lease, job);
       result = await job;
@@ -600,7 +600,7 @@ export function createPublications(options, compileRequest) {
     if (!result) throw serviceError(503, '订阅暂不可用，请稍后重试');
     const lastUsed = Number(latest.last_used);
     if (pull && (lastUsed === 0 || now - lastUsed >= Math.min(3600000, options.unusedMs / 4))) {
-      await db.all('UPDATE studio_publication SET last_used = ? WHERE id = ? AND last_used < ?', now, latest.id, now);
+      await db.all('UPDATE subgraft_publication SET last_used = ? WHERE id = ? AND last_used < ?', now, latest.id, now);
     }
     return result;
   }
@@ -643,14 +643,14 @@ export function createPublications(options, compileRequest) {
     await db.transaction(async (tx) => {
       await protection?.cleanup?.(tx, now);
       await snapshots.cleanup(tx, now);
-      const rows = await tx.all('SELECT * FROM studio_publication WHERE (last_used = 0 AND created <= ?) OR (last_used > 0 AND last_used <= ?) LIMIT 50',
+      const rows = await tx.all('SELECT * FROM subgraft_publication WHERE (last_used = 0 AND created <= ?) OR (last_used > 0 AND last_used <= ?) LIMIT 50',
         now - options.unbuiltMs, now - options.unusedMs);
       for (const row of rows) await removeRow(tx, row);
-      await tx.all('DELETE FROM studio_workspace WHERE touched <= ? AND NOT EXISTS (SELECT 1 FROM studio_workspace_publication AS w WHERE w.workspace_id = studio_workspace.id)', now - options.unusedMs);
+      await tx.all('DELETE FROM subgraft_workspace WHERE touched <= ? AND NOT EXISTS (SELECT 1 FROM subgraft_workspace_publication AS w WHERE w.workspace_id = subgraft_workspace.id)', now - options.unusedMs);
     });
     const jobs = await db.transaction(async (tx) => {
-      const jobs = await tx.all('SELECT * FROM studio_cleanup WHERE due <= ? LIMIT 12', now);
-      for (const job of jobs) await tx.all('UPDATE studio_cleanup SET due = ? WHERE id = ?', now + 3600000, job.id);
+      const jobs = await tx.all('SELECT * FROM subgraft_cleanup WHERE due <= ? LIMIT 12', now);
+      for (const job of jobs) await tx.all('UPDATE subgraft_cleanup SET due = ? WHERE id = ?', now + 3600000, job.id);
       return jobs;
     });
     let failed = 0;
@@ -658,11 +658,11 @@ export function createPublications(options, compileRequest) {
       try {
         const id = job.object_key.split('/')[1];
         await objects.remove(publicationBinding({ binding: job.binding, id }, vault).storage, job.object_key);
-        await db.all('DELETE FROM studio_cleanup WHERE id = ?', job.id);
+        await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', job.id);
       } catch {
         failed++;
         const attempts = job.attempts + 1;
-        await db.all('UPDATE studio_cleanup SET due = ?, attempts = ? WHERE id = ?',
+        await db.all('UPDATE subgraft_cleanup SET due = ?, attempts = ? WHERE id = ?',
           now + Math.min(day * 7, 3600000 * 2 ** Math.min(attempts, 8)), attempts, job.id);
       }
     }

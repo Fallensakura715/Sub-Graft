@@ -236,6 +236,8 @@ export function syncSingbox(section, parsed, c) {
             name: String(o.tag || ""),
             type: o.type === "selector" ? "select" : "url-test",
             ...syncGroupMembers(membersRaw, existing, c, nodeTags, "PROXY"),
+            ...(existing?.omitWhenEmpty ? { omitWhenEmpty: true } : {}),
+            ...(existing?.requireMembers ? { requireMembers: true } : {}),
             filter: existing?.filter || "",
             excludeFilter: existing?.excludeFilter || "",
             url: o.url ? String(o.url) : existing?.url || "https://www.gstatic.com/generate_204",

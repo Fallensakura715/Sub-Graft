@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
@@ -8,7 +8,7 @@ const props = defineProps({
   url: { type: String, required: true },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const count = ref(0);
 const qrPath = ref("");
 const errorMsg = ref("");

@@ -60,7 +60,7 @@ function onTextBlur() {
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="inline-flex items-center gap-1.5 text-sm font-medium text-ink">
         <span>{{ label }}</span>
-        <span v-if="items.length" class="studio-badge">
+        <span v-if="items.length" class="subgraft-badge">
           {{ countLabel || items.length }}
         </span>
         <span
@@ -88,7 +88,7 @@ function onTextBlur() {
         :aria-label="label"
         :aria-describedby="`${textId}-hint`"
         :aria-invalid="Boolean(error)"
-        class="studio-input resize-y font-mono"
+        class="subgraft-input resize-y font-mono"
         @focus="focused = true"
         @input="onTextInput"
         @compositionend="onTextInput"
@@ -107,7 +107,7 @@ function onTextBlur() {
         :data-drag-grid="sortable ? 'true' : undefined"
         :title="item.title || (sortable ? '拖动可调整顺序' : item.label)"
         :class="[
-          'studio-chip max-w-full',
+          'subgraft-chip max-w-full',
           sortable ? 'cursor-grab select-none active:cursor-grabbing' : '',
           item.invalid ? 'border-danger/30 bg-danger-soft text-danger dark:bg-danger-soft' : '',
         ]"
@@ -115,7 +115,7 @@ function onTextBlur() {
         <span class="min-w-0 truncate">{{ item.label }}</span>
         <span
           v-if="item.detail"
-          class="studio-badge flex-none bg-surface/80 px-1.5 font-mono text-[11px] text-muted tabular-nums"
+          class="subgraft-badge flex-none bg-surface/80 px-1.5 font-mono text-[11px] text-muted tabular-nums"
         >
           {{ item.detail }}
         </span>
@@ -123,7 +123,7 @@ function onTextBlur() {
           type="button"
           data-no-drag
           :aria-label="`移除${item.label}`"
-          class="inline-flex size-5 flex-none items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-studio hover:bg-danger-soft hover:text-danger"
+          class="inline-flex size-5 flex-none items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-subgraft hover:bg-danger-soft hover:text-danger"
           @click="emit('remove', index)"
         >
           <UiIcon name="close" :size="12" />

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { XRAY_SNIFF_PROTOCOLS } from "@/shared/model.js";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
@@ -11,7 +11,7 @@ import FormattedLabel from "@/components/ui/FormattedLabel.vue";
 import XrayBuiltinInbounds from "./XrayBuiltinInbounds.vue";
 import XrayExtraInbounds from "./XrayExtraInbounds.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const i = computed(() => store.cfg.value.inbound);
 
 const sniffDestList = computed({

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { isEntryEnabled } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
 import UiTabs from "@/components/ui/UiTabs.vue";
@@ -15,7 +15,7 @@ import UiAddRow from "@/components/ui/UiAddRow.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 const d = computed(() => c.value.dns);
 
@@ -44,7 +44,7 @@ const serverEntries = computed(() =>
       ]"
     />
 
-    <Transition name="studio-tab" mode="out-in">
+    <Transition name="subgraft-tab" mode="out-in">
       <!-- Servers tab -->
       <div v-if="activeTab === 'servers'" key="servers" class="flex flex-col gap-2">
         <UiEntryList class="flex flex-col gap-2">
@@ -146,8 +146,8 @@ const serverEntries = computed(() =>
             <UiToggleRow label="匹配域名时禁用回退 · disableFallbackIfMatch" :model-value="Boolean(d.disableFallbackIfMatch)" @update:model-value="d.disableFallbackIfMatch = $event; store.save({ markCustom: true })" />
             <UiToggleRow label="并发查询 · enableParallelQuery" :model-value="Boolean(d.enableParallelQuery)" @update:model-value="d.enableParallelQuery = $event; store.save({ markCustom: true })" />
             <UiToggleRow label="允许过期缓存兜底 · serveStale" :model-value="Boolean(d.serveStale)" @update:model-value="d.serveStale = $event; store.save({ markCustom: true })" />
-            <div class="studio-collapse" :data-open="d.serveStale ? 'true' : 'false'">
-              <div class="studio-collapse-inner" :inert="!d.serveStale">
+            <div class="subgraft-collapse" :data-open="d.serveStale ? 'true' : 'false'">
+              <div class="subgraft-collapse-inner" :inert="!d.serveStale">
                 <div class="px-0.5 pt-1 pb-1">
                   <UiField label="过期保留时长（秒）· serveExpiredTTL" :model-value="d.serveExpiredTTL" type="number" inline wide narrow placeholder="86400" @update:model-value="d.serveExpiredTTL = $event" @typing="store.saveTyping('xd.sttl', { markCustom: true })" @commit="store.endEditGroup()" />
                 </div>

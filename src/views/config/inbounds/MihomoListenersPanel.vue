@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName, withAddRow } from "@/utils/format-label.js";
 import { readUpload } from "@/utils/backup.js";
@@ -13,7 +13,7 @@ import UiField from "@/components/ui/UiField.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
-import CustomFragmentCard from "@/components/studio/CustomFragmentCard.vue";
+import CustomFragmentCard from "@/components/subgraft/CustomFragmentCard.vue";
 
 const LISTENER_LABELS = {
   mixed: "Mixed 监听",
@@ -24,7 +24,7 @@ const LISTENER_LABELS = {
   tunnel: "Tunnel 转发",
 };
 
-const store = useStudio();
+const store = useSubGraft();
 const c = computed(() => store.cfg.value);
 const proxyOptions = computed(() => store.policies());
 

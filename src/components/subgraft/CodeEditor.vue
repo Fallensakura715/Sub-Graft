@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { DEFAULT_EDITOR_THEME } from "@/shared/editor-themes.js";
 import {
   EDITOR_PAIRS,
@@ -40,7 +40,7 @@ const props = defineProps({
 
 const emit = defineEmits(["update:modelValue", "typing", "verified", "save"]);
 
-const store = useStudio();
+const store = useSubGraft();
 const editorId = useId();
 const textareaRef = ref(null);
 const gutterInnerRef = ref(null);
@@ -494,25 +494,25 @@ defineExpose({
   <div
     :data-editor-theme="activeTheme"
     :class="[
-      'studio-editor overflow-hidden rounded-lg border border-line',
+      'subgraft-editor overflow-hidden rounded-lg border border-line',
       tall ? 'flex min-h-0 flex-1 flex-col' : '',
     ]"
   >
     <div
-      :class="['studio-editor-surface relative flex min-w-0', tall ? 'min-h-0 flex-1' : '']"
+      :class="['subgraft-editor-surface relative flex min-w-0', tall ? 'min-h-0 flex-1' : '']"
       :style="{ paddingLeft: `${gutterWidth}px` }"
     >
       <div
         aria-hidden="true"
-        class="studio-editor-gutter"
+        class="subgraft-editor-gutter"
         :style="{ width: `${gutterWidth}px` }"
       >
-        <div ref="gutterInnerRef" class="studio-editor-gutter-inner">
+        <div ref="gutterInnerRef" class="subgraft-editor-gutter-inner">
           <div
             v-for="n in lastRenderedLine - firstRenderedLine"
             :key="firstRenderedLine + n"
             :class="[
-              'studio-editor-gutter-line',
+              'subgraft-editor-gutter-line',
               errorLines.has(firstRenderedLine + n) ? 'is-error-line' : '',
             ]"
           >
@@ -521,17 +521,17 @@ defineExpose({
         </div>
       </div>
 
-      <div :class="['studio-editor-body', tall ? 'flex min-h-0 flex-col' : '']">
-        <div class="studio-editor-highlight-clip">
+      <div :class="['subgraft-editor-body', tall ? 'flex min-h-0 flex-col' : '']">
+        <div class="subgraft-editor-highlight-clip">
           <pre
             ref="highlightRef"
             aria-hidden="true"
-            class="studio-editor-layer studio-editor-highlight"
+            class="subgraft-editor-layer subgraft-editor-highlight"
           ><span
               v-for="(tokens, lineIdx) in renderedHighlights"
               :key="firstRenderedLine + lineIdx"
               :class="[
-                'studio-editor-line',
+                'subgraft-editor-line',
                 errorLines.has(firstRenderedLine + lineIdx + 1) ? 'is-error-line' : '',
               ]"
             ><span
@@ -554,7 +554,7 @@ defineExpose({
           wrap="off"
           spellcheck="false"
           :class="[
-            'studio-editor-layer studio-editor-textarea studio-code-scroll is-highlighted',
+            'subgraft-editor-layer subgraft-editor-textarea subgraft-code-scroll is-highlighted',
             tall ? 'h-full min-h-0 flex-1 resize-none' : 'min-h-36 resize-y',
             readonly ? 'cursor-text' : '',
           ]"
@@ -570,7 +570,7 @@ defineExpose({
         v-if="completionOpen && completionItems.length"
         role="listbox"
         :style="{ top: `${completionPos.top}px`, left: `${completionPos.left}px` }"
-        class="animate-studio-completion absolute z-30 flex max-h-56 w-[min(280px,calc(100%-12px))] flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1 shadow-popover"
+        class="animate-subgraft-completion absolute z-30 flex max-h-56 w-[min(280px,calc(100%-12px))] flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1 shadow-popover"
         @mousedown.prevent
       >
         <button
@@ -579,14 +579,14 @@ defineExpose({
           type="button"
           role="option"
           :aria-selected="idx === completionIndex"
-          class="studio-menu-item font-mono text-xs"
+          class="subgraft-menu-item font-mono text-xs"
           @click="insertCompletion(field)"
           @mouseenter="completionIndex = idx"
         >
           <span class="min-w-0 truncate">{{ field }}</span>
           <span
             v-if="completionKinds[field]"
-            class="studio-badge font-sans font-medium"
+            class="subgraft-badge font-sans font-medium"
           >
             {{ completionKinds[field] }}
           </span>
@@ -628,7 +628,7 @@ defineExpose({
       <button
         v-if="hasJumpableDiagnostic"
         type="button"
-        class="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-xs font-medium text-danger transition-colors duration-150 ease-studio hover:bg-danger-soft"
+        class="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-xs font-medium text-danger transition-colors duration-150 ease-subgraft hover:bg-danger-soft"
         @click="jumpToDiagnostic(true)"
       >
         <UiIcon name="arrow" :size="12" />

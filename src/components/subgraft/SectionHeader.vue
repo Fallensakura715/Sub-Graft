@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { sectionName } from "@/utils/nav.js";
 import { CLIENTS } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -10,7 +10,7 @@ const props = defineProps({
   title: { type: String, default: "" },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 
 const PREVIEW_SECTIONS = new Set([
   "rules",

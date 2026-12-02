@@ -1,20 +1,20 @@
 /* Interactive motion primitives (Dialog, Collapse, Popover, Drag, List & View transitions) */
-dialog.studio-modal {
+dialog.subgraft-modal {
   opacity: 0;
   transform: translateY(8px) scale(0.98);
   transition:
-    opacity var(--dur-normal) var(--ease-studio),
-    transform var(--dur-normal) var(--ease-studio),
+    opacity var(--dur-normal) var(--ease-subgraft),
+    transform var(--dur-normal) var(--ease-subgraft),
     display var(--dur-normal) allow-discrete,
     overlay var(--dur-normal) allow-discrete;
 }
 
-dialog.studio-modal[open] {
+dialog.subgraft-modal[open] {
   opacity: 1;
   transform: none;
 }
 
-dialog.studio-modal::backdrop {
+dialog.subgraft-modal::backdrop {
   opacity: 0;
   background: var(--backdrop);
   backdrop-filter: blur(5px);
@@ -24,22 +24,22 @@ dialog.studio-modal::backdrop {
     overlay var(--dur-normal) allow-discrete;
 }
 
-dialog.studio-modal[open]::backdrop {
+dialog.subgraft-modal[open]::backdrop {
   opacity: 1;
 }
 
 @starting-style {
-  dialog.studio-modal[open] {
+  dialog.subgraft-modal[open] {
     opacity: 0;
     transform: translateY(8px) scale(0.98);
   }
 
-  dialog.studio-modal[open]::backdrop {
+  dialog.subgraft-modal[open]::backdrop {
     opacity: 0;
   }
 }
 
-.studio-collapse {
+.subgraft-collapse {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
@@ -50,22 +50,22 @@ dialog.studio-modal[open]::backdrop {
     margin-bottom var(--dur-slow) var(--ease-collapse);
 }
 
-.studio-collapse[data-open="false"] {
+.subgraft-collapse[data-open="false"] {
   margin-top: 0 !important;
   margin-bottom: 0 !important;
 }
 
-.studio-collapse[data-open="true"] {
+.subgraft-collapse[data-open="true"] {
   grid-template-rows: 1fr;
   opacity: 1;
 }
 
-.studio-collapse > .studio-collapse-inner {
+.subgraft-collapse > .subgraft-collapse-inner {
   overflow: hidden;
   min-height: 0;
 }
 
-.studio-popover {
+.subgraft-popover {
   position: fixed;
   inset: auto;
   margin: 0;
@@ -73,21 +73,21 @@ dialog.studio-modal[open]::backdrop {
   opacity: 0;
   transform: translateY(-6px) scale(0.97);
   transition:
-    opacity var(--dur-fast) var(--ease-studio),
-    transform var(--dur-normal) var(--ease-studio);
+    opacity var(--dur-fast) var(--ease-subgraft),
+    transform var(--dur-normal) var(--ease-subgraft);
   will-change: opacity, transform;
 }
 
-.studio-popover[data-placement="top"] {
+.subgraft-popover[data-placement="top"] {
   transform: translateY(6px) scale(0.97);
 }
 
-.studio-popover[data-open="true"] {
+.subgraft-popover[data-open="true"] {
   opacity: 1;
   transform: translateY(0) scale(1);
 }
 
-@keyframes studio-fade-in {
+@keyframes subgraft-fade-in {
   from {
     opacity: 0;
     transform: translateY(6px);
@@ -98,7 +98,7 @@ dialog.studio-modal[open]::backdrop {
   }
 }
 
-@keyframes studio-completion-reveal {
+@keyframes subgraft-completion-reveal {
   from {
     opacity: 0;
     transform: translateY(-4px) scale(0.98);
@@ -109,64 +109,64 @@ dialog.studio-modal[open]::backdrop {
   }
 }
 
-.animate-studio-view {
-  animation: studio-fade-in var(--dur-fast) var(--ease-studio) both;
+.animate-subgraft-view {
+  animation: subgraft-fade-in var(--dur-fast) var(--ease-subgraft) both;
 }
 
-.animate-studio-completion {
-  animation: studio-completion-reveal var(--dur-fast) var(--ease-studio) both;
+.animate-subgraft-completion {
+  animation: subgraft-completion-reveal var(--dur-fast) var(--ease-subgraft) both;
 }
 
 /* Vue <TransitionGroup> sibling FLIP glide (suppressed during drag-drop commit) */
-.studio-list-move {
-  transition: transform 220ms var(--ease-studio);
+.subgraft-list-move {
+  transition: transform 220ms var(--ease-subgraft);
 }
 
-body.is-drag-committing .studio-list-move {
+body.is-drag-committing .subgraft-list-move {
   transition: none !important;
 }
 
 /* Sub-tab transition (fast 110ms leave / 170ms enter) */
-.studio-tab-enter-active {
+.subgraft-tab-enter-active {
   transition:
-    opacity 170ms var(--ease-studio),
-    transform 170ms var(--ease-studio);
+    opacity 170ms var(--ease-subgraft),
+    transform 170ms var(--ease-subgraft);
 }
 
-.studio-tab-leave-active {
+.subgraft-tab-leave-active {
   transition:
-    opacity 110ms var(--ease-studio),
-    transform 110ms var(--ease-studio);
+    opacity 110ms var(--ease-subgraft),
+    transform 110ms var(--ease-subgraft);
 }
 
-.studio-tab-enter-from {
+.subgraft-tab-enter-from {
   opacity: 0;
   transform: translateY(4px);
 }
 
-.studio-tab-leave-to {
+.subgraft-tab-leave-to {
   opacity: 0;
   transform: translateY(-3px);
 }
 
-.studio-fade-enter-active,
-.studio-fade-leave-active {
-  transition: opacity 150ms var(--ease-studio);
+.subgraft-fade-enter-active,
+.subgraft-fade-leave-active {
+  transition: opacity 150ms var(--ease-subgraft);
 }
 
-.studio-fade-enter-from,
-.studio-fade-leave-to {
+.subgraft-fade-enter-from,
+.subgraft-fade-leave-to {
   opacity: 0;
 }
 
 /* Subtle opacity-only crossfade with zero vertical jump */
-.studio-subtle-fade-enter-active,
-.studio-subtle-fade-leave-active {
-  transition: opacity 100ms var(--ease-studio);
+.subgraft-subtle-fade-enter-active,
+.subgraft-subtle-fade-leave-active {
+  transition: opacity 100ms var(--ease-subgraft);
 }
 
-.studio-subtle-fade-enter-from,
-.studio-subtle-fade-leave-to {
+.subgraft-subtle-fade-enter-from,
+.subgraft-subtle-fade-leave-to {
   opacity: 0;
 }
 
@@ -208,14 +208,14 @@ body.is-drag-grabbing * {
 }
 
 @media (width < 48rem) {
-  dialog.studio-modal {
+  dialog.subgraft-modal {
     inset: env(safe-area-inset-top) env(safe-area-inset-right)
       env(safe-area-inset-bottom) env(safe-area-inset-left);
     max-width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 16px);
     max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
   }
 
-  .studio-client-pill button[role="combobox"] {
+  .subgraft-client-pill button[role="combobox"] {
     height: 40px;
     padding-inline: 14px;
     border-radius: 9999px;

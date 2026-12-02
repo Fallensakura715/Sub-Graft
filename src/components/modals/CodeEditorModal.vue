@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -23,7 +23,7 @@ const props = defineProps({
 
 const emit = defineEmits(["save", "discard"]);
 
-const store = useStudio();
+const store = useSubGraft();
 const confirmExit = ref(false);
 
 const currentEditorTheme = computed(
@@ -116,7 +116,7 @@ defineExpose({ dismissConfirm });
           </UiButton>
         </template>
         <template #menu="{ close }">
-          <div class="studio-menu-heading">编辑器主题</div>
+          <div class="subgraft-menu-heading">编辑器主题</div>
           <button
             v-for="[id, label, desc] in EDITOR_THEMES"
             :key="id"
@@ -124,7 +124,7 @@ defineExpose({ dismissConfirm });
             role="menuitemradio"
             :aria-checked="currentEditorTheme === id"
             :class="[
-              'studio-menu-item',
+              'subgraft-menu-item',
               currentEditorTheme === id ? 'bg-hover font-semibold text-ink-strong' : '',
             ]"
             @click="selectTheme(id, close)"
@@ -132,7 +132,7 @@ defineExpose({ dismissConfirm });
             <span class="flex min-w-0 flex-1 items-center gap-2">
               <span
                 aria-hidden="true"
-                class="studio-editor-swatch size-3.5 shrink-0 rounded-full border border-line-control/80"
+                class="subgraft-editor-swatch size-3.5 shrink-0 rounded-full border border-line-control/80"
                 :data-editor-theme="id"
               />
               <span class="min-w-0 flex-1 truncate">

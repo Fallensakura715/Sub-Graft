@@ -1,4 +1,5 @@
 import { BUILTIN_TEMPLATE_NAMES, CLIENTS, SUBSCRIPTION_ALL_ID, templatesFor } from "./clients.js";
+import builtinPresets from "./builtin-presets.json" with { type: "json" };
 
 export const uid = () =>
   globalThis.crypto?.randomUUID?.() ||
@@ -689,6 +690,18 @@ export function defaultClient(id) {
   };
 }
 
+export function builtinClientConfig(client, mode = "simple") {
+  const config = structuredClone(builtinPresets[mode]?.[client]);
+  if (!config) return defaultClient(client);
+  for (const entries of [config.rules, config.groups, config.inbounds, config.listeners,
+    config.dns.servers, config.dns.rules, config.dns.policies]) {
+    for (const entry of entries || []) entry.id = uid();
+  }
+  config.templateId = mode;
+  config.templateName = BUILTIN_TEMPLATE_NAMES[mode];
+  return config;
+}
+
 export function newProject() {
   return {
     schemaVersion: 1,
@@ -700,7 +713,7 @@ export function newProject() {
       },
     },
     clients: Object.fromEntries(
-      Object.keys(CLIENTS).map((id) => [id, defaultClient(id)]),
+      Object.keys(CLIENTS).map((id) => [id, builtinClientConfig(id)]),
     ),
     subscriptions: [],
     backend: "",
@@ -718,7 +731,7 @@ export function applyTemplate(project, id) {
   );
   const t = templatesFor(key).find((t) => t.id === id);
   if (!custom && !t && id !== "custom") throw Error("找不到模板");
-  const c = custom ? clone(custom.config) : defaultClient(key);
+  const c = custom ? clone(custom.config) : t ? builtinClientConfig(key, id) : defaultClient(key);
   c.nodes = old.nodes;
   c.nodeWarnings = old.nodeWarnings;
   c.templateId = id;

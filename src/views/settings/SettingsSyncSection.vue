@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -10,7 +10,7 @@ defineProps({
   backendOptions: { type: Array, required: true },
 });
 
-const store = useStudio();
+const store = useSubGraft();
 const syncToken = ref("");
 const tokenVisible = ref(false);
 const syncingToken = ref(false);
@@ -44,7 +44,7 @@ async function syncByToken() {
 </script>
 
 <template>
-  <section class="studio-panel p-5">
+  <section class="subgraft-panel p-5">
     <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
       <h2 class="flex items-center gap-2 text-md font-semibold text-ink-strong">
         <UiIcon name="refresh" :size="16" class="text-muted" />
@@ -73,7 +73,7 @@ async function syncByToken() {
           :type="tokenVisible ? 'text' : 'password'"
           aria-label="管理令牌"
           placeholder="输入管理令牌"
-          class="studio-input w-full pr-10 font-mono text-sm"
+          class="subgraft-input w-full pr-10 font-mono text-sm"
           autocomplete="off"
           :disabled="syncingToken"
         />

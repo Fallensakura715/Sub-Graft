@@ -41,6 +41,9 @@ export function syncMihomo(section, parsed, c, subscriptions = []) {
       g.snifferForceDnsMapping = sn["force-dns-mapping"] !== false;
       g.snifferOverrideDestination = boolVal(sn["override-destination"], false);
       g.snifferHttpPorts = csvStr(sn.sniff?.HTTP?.ports);
+      g.snifferHttpOverrideDestination = typeof sn.sniff?.HTTP?.["override-destination"] === "boolean"
+        ? sn.sniff.HTTP["override-destination"]
+        : undefined;
       g.snifferTlsPorts = csvStr(sn.sniff?.TLS?.ports);
       g.snifferQuicPorts = csvStr(sn.sniff?.QUIC?.ports);
       g.snifferForceDomain = listStr(sn["force-domain"]);
@@ -272,6 +275,7 @@ export function syncMihomo(section, parsed, c, subscriptions = []) {
         name: String(grp.name || ""),
         type: String(grp.type || "select"),
         ...synced,
+        ...(existing?.omitWhenEmpty ? { omitWhenEmpty: true } : {}),
         url: grp.url ? String(grp.url) : existing?.url || "https://www.gstatic.com/generate_204",
         interval: parseDurationSeconds(grp.interval) ?? (existing?.interval || 300),
         tolerance: intVal(grp.tolerance, ""),

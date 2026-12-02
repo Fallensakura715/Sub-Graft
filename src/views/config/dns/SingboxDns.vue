@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -8,7 +8,7 @@ import UiField from "@/components/ui/UiField.vue";
 import SingboxDnsServersTab from "./SingboxDnsServersTab.vue";
 import SingboxDnsRulesTab from "./SingboxDnsRulesTab.vue";
 
-const store = useStudio();
+const store = useSubGraft();
 const d = computed(() => store.cfg.value.dns);
 
 const activeTab = computed({
@@ -31,7 +31,7 @@ const serverTags = computed(() => d.value.servers.map((s) => s.tag));
       ]"
     />
 
-    <Transition name="studio-tab" mode="out-in">
+    <Transition name="subgraft-tab" mode="out-in">
       <!-- Defaults tab -->
       <UiPanel v-if="activeTab === 'general'" key="general" title="默认解析设置">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">

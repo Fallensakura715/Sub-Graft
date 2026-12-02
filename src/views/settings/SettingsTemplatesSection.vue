@@ -1,6 +1,6 @@
 <script setup>
 import { useId } from "vue";
-import { useStudio } from "@/stores";
+import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -9,7 +9,7 @@ import ClientLogo from "@/components/ui/ClientLogo.vue";
 
 const CLIENT_ENTRIES = Object.entries(CLIENTS);
 
-const store = useStudio();
+const store = useSubGraft();
 const projectNameId = useId();
 
 function openClientConfig(clientId) {
@@ -36,7 +36,7 @@ function deleteSavedTemplate(id) {
 </script>
 
 <template>
-  <section id="template-settings" class="studio-panel scroll-mt-4 p-5">
+  <section id="template-settings" class="subgraft-panel scroll-mt-4 p-5">
     <div class="mb-4 flex items-center gap-2">
       <UiIcon name="layers" :size="16" class="text-muted" />
       <h2 class="text-md font-semibold text-ink-strong">配置列表</h2>
@@ -58,7 +58,7 @@ function deleteSavedTemplate(id) {
         :name="projectNameId"
         :value="store.state.project.name"
         type="text"
-        class="studio-input"
+        class="subgraft-input"
         @input="
           store.state.project.name = $event.target.value;
           store.saveTyping('project-name');
@@ -123,7 +123,7 @@ function deleteSavedTemplate(id) {
         </UiButton>
       </div>
     </UiEntryList>
-    <Transition name="studio-fade">
+    <Transition name="subgraft-fade">
       <p
         v-if="!store.state.project.customTemplates.length"
         class="text-xs leading-relaxed text-muted"
