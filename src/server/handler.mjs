@@ -181,9 +181,16 @@ async function compileRequest(data, options) {
 
 async function compileSectionRequest(data, options) {
   if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
-  const sources = data.sources ? normalizeSources(data.sources, options) : [];
-  const result = await compileRequest({ ...data, sources, mode: data.config?.nodes?.length ? 'full' : 'template' }, options);
+  const sources = sectionSources(data, options);
+  const mode = data.config?.nodes?.length || sources.length ? 'full' : 'template';
+  const result = await compileRequest({ ...data, sources, mode }, options);
   return extractConfigSection(result, data.client, String(data.section || ''));
+}
+
+function sectionSources(data, options) {
+  return data.sources && data.section === 'groups' && CLIENTS[data.client].remoteSubscriptions
+    ? normalizeSources(data.sources, options)
+    : [];
 }
 
 function subscriptionSources(data) {
@@ -334,7 +341,7 @@ export function createHandler(options) {
             return json(
               res,
               200,
-              syncSectionToConfig(data.client, String(data.section || ''), String(data.text || ''), data.config),
+              syncSectionToConfig(data.client, String(data.section || ''), String(data.text || ''), data.config, sectionSources(data, options)),
             );
           }
           if (url.pathname === '/api/preview' || url.pathname === '/api/source') {

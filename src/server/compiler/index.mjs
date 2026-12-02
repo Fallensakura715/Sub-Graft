@@ -3,6 +3,7 @@ import {
   CLIENTS,
   activeClientConfig,
   isEntryEnabled,
+  withoutRemoteNodes,
 } from "../../shared/model.js";
 import {
   configSectionHasKey,
@@ -171,22 +172,25 @@ export function compile(
   if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
   const rawConfig = rawInput;
   const c = activeClientConfig(rawConfig);
+  remoteSubscriptions = CLIENTS[client].remoteSubscriptions && mode === "full" ? remoteSubscriptions : [];
   if (mode === "template") {
     c.nodes = [];
     c.nodeWarnings = [];
+  } else {
+    c.nodes = withoutRemoteNodes(c.nodes, remoteSubscriptions);
   }
   const report = validate(c, client, mode, {
-    hasRemoteSubscriptions: remoteSubscriptions.length > 0,
+    remoteSubscriptions,
   });
   if (report.errors.length)
     return { ...report, text: "", extension: CLIENTS[client].ext };
   try {
     const comments = createDisabledComments();
     let config, text;
-    if (client === "mihomo") config = mihomoConfig(c, rawConfig, comments);
+    if (client === "mihomo") config = mihomoConfig(c, rawConfig, comments, remoteSubscriptions);
     else if (client === "singbox") config = singboxConfig(c, rawConfig, comments);
     else if (client === "xray")
-      config = xrayConfig(c, { customRules, rawConfig, comments });
+      config = xrayConfig(c, { customRules, rawConfig, comments, mode });
     else text = iniConfig(c, client, resolvedRules, rawConfig, remoteSubscriptions, mode);
 
     if (config) {

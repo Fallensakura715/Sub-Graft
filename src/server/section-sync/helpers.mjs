@@ -1,5 +1,5 @@
 import { SUBSCRIPTION_ALL_ID } from "../../shared/model.js";
-import { groupIncludedSubscriptions, members } from "../compiler/shared.mjs";
+import { groupIncludedSubscriptions, matchGroupNodes } from "../compiler/shared.mjs";
 
 export const listStr = (v, sep = "\n") =>
   Array.isArray(v) ? v.map((x) => String(x)).join(sep) : v == null ? "" : String(v);
@@ -7,7 +7,12 @@ export const listStr = (v, sep = "\n") =>
 export function syncGroupMembers(names, existing, config, nodeNames, placeholder) {
   const existingSubs = groupIncludedSubscriptions(existing);
   if (existing?.filter || existing?.excludeFilter) {
-    const automatic = new Set(members({ ...existing, members: [] }, config));
+    let automatic = new Set();
+    try {
+      automatic = new Set(matchGroupNodes(existing, config.nodes));
+    } catch {
+      // An invalid draft filter has no generated members to recover.
+    }
     const explicit = new Set(existing.members || []);
     return {
       includeSubscriptions: existingSubs,

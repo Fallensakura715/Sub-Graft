@@ -1,5 +1,5 @@
 export const CLIENTS = {
-  mihomo: { name: "Mihomo", ext: "yaml", mitm: false, ruleSetNames: true },
+  mihomo: { name: "Mihomo", ext: "yaml", mitm: false, ruleSetNames: true, remoteSubscriptions: true },
   singbox: { name: "sing-box", ext: "json", mitm: false, ruleSetNames: true },
   xray: { name: "Xray", ext: "json", mitm: false },
   loon: { name: "Loon", ext: "conf", mitm: true, remoteSubscriptions: true },
@@ -10,7 +10,7 @@ export const CLIENTS = {
     ruleSetNames: true,
     remoteSubscriptions: true,
   },
-  shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true, remoteSubscriptions: true },
+  shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true },
 };
 
 export const REPOS = [

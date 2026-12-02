@@ -232,6 +232,9 @@ export function createConfigMutations({
       id: uid(),
       tag: "balancer-" + (cfg.value.balancers.length + 1),
       selector: "",
+      includeSubscriptions: [],
+      filter: "",
+      excludeFilter: "",
       strategy: "random",
       fallbackTag: "",
     };

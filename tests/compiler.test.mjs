@@ -656,7 +656,9 @@ test('Mihomo and sing-box keep explicit members and subscription filters through
       group.use = 'provider-a';
       const withProvider = compile(config, client, { mode: 'full' });
       assert.equal(withProvider.config['proxy-groups'][0].filter, group.filter);
-      assert.equal(withProvider.config['proxy-groups'][0]['exclude-filter'], group.excludeFilter);
+      const nativeExclusion = new RegExp(withProvider.config['proxy-groups'][0]['exclude-filter']);
+      assert.match('Remote-HK-Expire', nativeExclusion);
+      assert.doesNotMatch('HK-Expire', nativeExclusion);
       group.use = '';
     } else {
       const outbound = result.config.outbounds.find(({ tag }) => tag === group.name);
@@ -705,6 +707,81 @@ test('full compile reports invalid regex, empty matches and a filtered-out sing-
   assert.match(result.errors[0], /默认成员不在筛选结果中/);
 });
 
+test('Mihomo uses HTTP providers for selected feeds and keeps only imported nodes inline', () => {
+  const client = 'mihomo';
+  const config = createPreset(client, 'simple');
+  const remoteSubscriptions = [
+    { id: 'asia', name: 'Asia', url: 'https://example.com/asia' },
+    { id: 'us', name: 'US', url: 'https://example.com/us' },
+  ];
+  Object.assign(config.groups[0], {
+    includeSubscriptions: ['asia', SUBSCRIPTION_MANUAL_ID],
+    filter: '(?i)hk',
+    excludeFilter: 'Expire',
+    members: [],
+  });
+  config.nodes = [
+    { name: 'HK-Remote', type: 'socks5', _subIds: ['asia'] },
+    { name: 'HK-Imported', type: 'socks5', _subIds: [SUBSCRIPTION_MANUAL_ID, 'asia'] },
+    { name: 'HK-Expire', type: 'socks5' },
+  ];
+
+  const options = { mode: 'full', remoteSubscriptions };
+  const result = compile(config, client, options);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(Object.keys(result.config['proxy-providers']), ['Asia', 'US']);
+  assert.equal(result.config['proxy-providers'].Asia.type, 'http');
+  assert.equal(result.config['proxy-providers'].Asia.url, remoteSubscriptions[0].url);
+  assert.deepEqual(result.config.proxies.map(({ name }) => name), ['HK-Imported', 'HK-Expire']);
+  assert.deepEqual(result.config['proxy-groups'][0], {
+    name: 'PROXY', type: 'select', proxies: ['HK-Imported'],
+    use: ['Asia'], filter: '(?i)hk', 'exclude-filter': 'Expire',
+  });
+  const section = extractConfigSection(result, client, 'groups').text;
+  const synced = syncSectionToConfig(client, 'groups', section, config, remoteSubscriptions);
+  assert.equal(synced.exactMatch, true);
+  assert.deepEqual(synced.config.groups[0].includeSubscriptions, ['asia', SUBSCRIPTION_MANUAL_ID]);
+  assert.equal(synced.config.groups[0].use, '');
+  assert.doesNotMatch(compile(config, client, { remoteSubscriptions }).text, /example\.com\/asia/);
+  config.nativeExtensionEntries = { groups: [{ values: section }] };
+  const redacted = stripSecrets({ clients: { mihomo: config }, subscriptions: remoteSubscriptions });
+  assert.equal(redacted.clients.mihomo.nativeExtensionEntries.groups[0].values, '');
+});
+
+test('Xray regex balancers select exact outbounds despite overlapping tag prefixes', () => {
+  const config = createPreset('xray', 'simple');
+  config.nodes = [
+    { tag: 'HK', protocol: 'socks', _subIds: ['asia'] },
+    { tag: 'HK-Expire', protocol: 'socks', _subIds: ['asia'] },
+    { tag: 'HK-Other', protocol: 'socks', _subIds: ['other'] },
+    { tag: 'HK-Manual', protocol: 'socks' },
+  ];
+  config.final = 'regional';
+  config.balancers = [{
+    id: 'b1', tag: 'regional', strategy: 'random',
+    includeSubscriptions: ['asia', SUBSCRIPTION_MANUAL_ID],
+    filter: '(?i)hk', excludeFilter: 'Expire',
+  }];
+  const result = compile(config, 'xray', { mode: 'full' });
+  assert.deepEqual(result.errors, []);
+  const balancer = result.config.routing.balancers[0];
+  const [alias] = balancer.selector;
+  assert.notEqual(alias, 'HK');
+  assert.deepEqual(result.config.outbounds
+    .filter(({ tag }) => balancer.selector.some((prefix) => tag.startsWith(prefix)))
+    .map(({ tag }) => tag), ['HK-Manual', alias]);
+  assert.deepEqual(result.config.outbounds.find(({ tag }) => tag === alias), {
+    ...result.config.outbounds[0], tag: alias,
+  });
+  assert.equal(result.config.routing.rules.at(-1).balancerTag, 'regional');
+  const section = extractConfigSection(result, 'xray', 'rules').text;
+  const synced = syncSectionToConfig('xray', 'rules', section, config);
+  assert.equal(synced.exactMatch, true);
+  assert.equal(synced.config.balancers[0].excludeFilter, 'Expire');
+  config.balancers[0].filter = '[';
+  assert.equal(compile(config, 'xray', { mode: 'full' }).errorDetails[0].section, 'groups');
+});
+
 test('iOS configs use client-specific remote regex and compile matching local nodes', () => {
   const remoteSubscriptions = [
     { id: 'asia', name: 'Asia (A+B)', url: 'https://example.com/asia' },
@@ -727,9 +804,15 @@ test('iOS configs use client-specific remote regex and compile matching local no
     const line = (ini.policy || ini['Proxy Group'])[0];
     assert.match(line, /(?:^|, )Local-HK(?:,|$)/, client);
     assert.doesNotMatch(line, /Local-HK-Expire|Other/, client);
+    if (client === 'shadowrocket') {
+      assert.equal(ini['Remote Proxy'], undefined);
+      assert.equal(ini['Remote Filter'], undefined);
+      assert.match(line, /select, Local-HK, DIRECT$/);
+      continue;
+    }
     const pattern = client === 'loon'
       ? ini['Remote Filter'][0].match(/FilterKey="([^"]+)"/)[1]
-      : line.match(/(?:server-tag-regex|policy-regex-filter)=([^,]+)/)[1];
+      : line.match(/server-tag-regex=([^,]+)/)[1];
     const regex = new RegExp(pattern);
     assert.match('香港 01', regex);
     assert.match('HK 02', regex);
@@ -738,11 +821,8 @@ test('iOS configs use client-specific remote regex and compile matching local no
     if (client === 'loon') {
       assert.match(line, /Studio-Filter-1/);
       assert.match(ini['Remote Filter'][0], /NameRegex,Asia \(A\+B\),/);
-    } else if (client === 'quantumultx') {
-      assert.match('Asia (A+B)', new RegExp(line.match(/resource-tag-regex=([^,]+)/)[1]));
     } else {
-      assert.match(line, /Asia \(A\+B\), Local-HK, DIRECT, use=true, policy-regex-filter=/);
-      assert.equal(ini['Remote Filter'], undefined);
+      assert.match('Asia (A+B)', new RegExp(line.match(/resource-tag-regex=([^,]+)/)[1]));
     }
   }
 });

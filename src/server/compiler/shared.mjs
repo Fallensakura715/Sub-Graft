@@ -5,6 +5,7 @@ import {
   SUBSCRIPTION_MANUAL_ID,
   fileTag,
   lines,
+  nodeSubscriptionIds,
 } from "../../shared/model.js";
 import { parseJsonc } from "./jsonc.mjs";
 
@@ -162,43 +163,29 @@ export function groupIncludedSubscriptions(g) {
   return g?.includeNodes ? [SUBSCRIPTION_ALL_ID] : [];
 }
 
-export function members(g, c) {
+export function groupSources(g, subscriptions) {
   const subIds = groupIncludedSubscriptions(g);
-  let matchedNodes = [];
-  if (subIds.length > 0) {
-    const allNodes = Array.isArray(c.nodes) ? c.nodes : [];
-    const selected = subIds.includes(SUBSCRIPTION_ALL_ID)
-      ? allNodes
-      : allNodes.filter((n) => {
-          const ids = Array.isArray(n?._subIds)
-            ? n._subIds
-            : n?._subId
-              ? [n._subId]
-              : [SUBSCRIPTION_MANUAL_ID];
-          return ids.some((id) => subIds.includes(id));
-        });
-    let incRe = null;
-    let excRe = null;
-    try {
-      incRe = compileNodeRegex(g.filter);
-    } catch {
-      incRe = null;
-    }
-    try {
-      excRe = compileNodeRegex(g.excludeFilter);
-    } catch {
-      excRe = null;
-    }
-    matchedNodes = selected
-      .map((n) => n?.name || n?.tag)
-      .filter((name) => {
-        if (!name) return false;
-        if (incRe && !incRe.test(name)) return false;
-        if (excRe && excRe.test(name)) return false;
-        return true;
-      });
-  }
-  return unique([...matchedNodes, ...(g.members || [])]);
+  return subIds.includes(SUBSCRIPTION_ALL_ID)
+    ? subscriptions
+    : subIds.flatMap((id) => subscriptions.filter((source) => source.id === id));
+}
+
+export function matchGroupNodes(group, nodes, nameOf = (node) => node?.name || node?.tag) {
+  const subIds = groupIncludedSubscriptions(group);
+  if (!subIds.length || !nodes?.length) return [];
+  const include = compileNodeRegex(group.filter);
+  const exclude = compileNodeRegex(group.excludeFilter);
+  const all = subIds.includes(SUBSCRIPTION_ALL_ID);
+  return nodes.flatMap((node) => {
+    const ids = nodeSubscriptionIds(node);
+    if (!all && !(ids.length ? ids : [SUBSCRIPTION_MANUAL_ID]).some((id) => subIds.includes(id))) return [];
+    const name = nameOf(node);
+    return name && (!include || include.test(name)) && !exclude?.test(name) ? [name] : [];
+  });
+}
+
+export function members(g, c) {
+  return unique([...matchGroupNodes(g, c.nodes), ...(g.members || [])]);
 }
 
 export const DIALER_JSON_KEYS = [

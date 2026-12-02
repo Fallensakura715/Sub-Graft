@@ -11,8 +11,9 @@ export const SENSITIVE_TEXT_RE = new RegExp(
 const SENSITIVE_PEM_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
 const SENSITIVE_INI_SECTION_RE =
   /^\s*\[(?:server_local|server_remote|proxy|remote\s+proxy)\]\s*$/im;
+const SENSITIVE_PROXY_PROVIDERS_RE = /(?:^|[\s{,])["']?proxy-providers["']?\s*:/i;
 const SENSITIVE_OBJECT_KEY_RE = new RegExp(
-  `^(?:${SENSITIVE_KEY_PATTERN}|username|user)$`,
+  `^(?:${SENSITIVE_KEY_PATTERN}|username|user|proxy-providers)$`,
   "i",
 );
 
@@ -21,7 +22,8 @@ export function hasSensitiveText(value) {
     typeof value === "string" &&
     (SENSITIVE_TEXT_RE.test(value) ||
       SENSITIVE_PEM_RE.test(value) ||
-      SENSITIVE_INI_SECTION_RE.test(value))
+      SENSITIVE_INI_SECTION_RE.test(value) ||
+      SENSITIVE_PROXY_PROVIDERS_RE.test(value))
   );
 }
 

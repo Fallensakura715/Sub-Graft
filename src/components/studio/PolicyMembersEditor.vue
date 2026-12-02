@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, useId } from "vue";
 import { useStudio } from "@/stores";
-import { lines } from "@/shared/model.js";
+import { CLIENTS, lines, withoutRemoteNodes } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -67,7 +67,10 @@ const otherGroups = computed(() =>
 const nodeNames = computed(() => {
   const seen = new Set();
   const out = [];
-  for (const n of store.cfg.value.nodes || []) {
+  const remoteSources = CLIENTS[client.value].remoteSubscriptions
+    ? store.state.project.subscriptions.filter(({ url }) => url)
+    : [];
+  for (const n of withoutRemoteNodes(store.cfg.value.nodes || [], remoteSources)) {
     const name = String(n?.name || n?.tag || "").trim();
     if (name && !seen.has(name)) {
       seen.add(name);

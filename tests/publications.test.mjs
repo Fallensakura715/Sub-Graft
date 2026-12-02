@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import dns from 'node:dns/promises';
+import YAML from 'yaml';
 import { createServer } from '../src/server/server.mjs';
 import { publicationOptions } from '../src/server/publications.mjs';
 import { createPreset } from '../src/server/presets.mjs';
@@ -181,7 +182,7 @@ test('PostgreSQL timestamp strings allow updating and pulling the original publi
     assert.equal(result.managementToken, undefined);
     const pulled = await fetch(url);
     assert.equal(pulled.status, 200);
-    assert.match(await pulled.text(), /One/);
+    assert.equal(YAML.parse(await pulled.text())['proxy-providers'].First.url, addr);
     const [row] = await db.all('SELECT last_used FROM studio_publication');
     assert.ok(row.last_used > 0);
   } finally { await close(app); }
@@ -311,14 +312,14 @@ test('fixed links update, preserve source stats on failure, rotate and revoke wi
   const app = createServer({ sqlitePath: ':memory:', request: async () => broken ? { status: 500 } : good() });
   const url = await listen(app);
   try {
-    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const body = { client: 'singbox', config: createPreset('singbox', 'simple'), sources: [source('one', 'First')] };
     const created = await post(url + '/api/publish', body);
     assert.equal(created.status, 201);
     const pub = await created.json();
     assert.notEqual(pub.readToken, pub.managementToken);
     assert.equal(new URL(pub.url).pathname, '/s/' + pub.readToken);
     const first = await fetch(pub.url);
-    assert.match(first.headers.get('content-type'), /yaml/);
+    assert.match(first.headers.get('content-type'), /json/);
     assert.equal(first.headers.get('cache-control'), 'no-store');
     assert.equal(first.headers.get('subscription-userinfo'), 'upload=4; download=5; total=100; expire=1700000000');
     const previous = await first.text();
@@ -415,8 +416,11 @@ test('different client publications share one encrypted upstream snapshot across
       return response.json();
     };
     const [mihomo, singbox] = await Promise.all([publish(urlA, 'mihomo'), publish(urlB, 'singbox')]);
-    const first = await Promise.all([fetch(mihomo.url), fetch(singbox.url)]);
-    for (const response of first) assert.match(await response.text(), /Original/);
+    const [firstMihomo, firstSingBox] = await Promise.all([fetch(mihomo.url), fetch(singbox.url)]);
+    const firstYaml = await firstMihomo.text();
+    assert.equal(YAML.parse(firstYaml)['proxy-providers'].First.url, addr);
+    assert.doesNotMatch(firstYaml, /Original/);
+    assert.match(await firstSingBox.text(), /Original/);
     assert.equal(requests, 1);
 
     nodeName = 'Refreshed';
@@ -427,10 +431,9 @@ test('different client publications share one encrypted upstream snapshot across
     assert.deepEqual(Object.keys(conversions), Object.keys(CLIENTS));
     for (const { nodes: [node] } of Object.values(conversions)) assert.equal(node.tag || node.name, nodeName);
     const updated = await Promise.all([fetch(mihomo.url), fetch(singbox.url)]);
-    for (const response of updated) {
-      assert.equal(response.headers.get('subscription-userinfo'), usage);
-      assert.match(await response.text(), /Refreshed/);
-    }
+    for (const response of updated) assert.equal(response.headers.get('subscription-userinfo'), usage);
+    assert.equal(await updated[0].text(), firstYaml);
+    assert.match(await updated[1].text(), /Refreshed/);
     assert.equal(requests, 2);
 
     const snapshots = await db.all('SELECT id, bytes FROM subgraft_source_snapshot');
@@ -460,7 +463,7 @@ test('native remote subscriptions preserve direct URLs when upstream usage is un
   } });
   const url = await listen(app);
   try {
-    for (const client of ['loon', 'quantumultx', 'shadowrocket']) {
+    for (const client of ['mihomo', 'loon', 'quantumultx']) {
       const body = {
         client, config: createPreset(client, 'simple'),
         sources: [{ ...source('one', name), remote: false }],
@@ -471,7 +474,12 @@ test('native remote subscriptions preserve direct URLs when upstream usage is un
       assert.equal(pull.status, 200, client);
       assert.equal(pull.headers.get('subscription-userinfo'), null);
       const text = await pull.text();
-      if (client === 'quantumultx') {
+      if (client === 'mihomo') {
+        const config = YAML.parse(text);
+        assert.equal(config['proxy-providers'][name].url, addr);
+        assert.deepEqual(config['proxy-groups'][0].use, [name]);
+        assert.deepEqual(config.proxies, []);
+      } else if (client === 'quantumultx') {
         assert.ok(text.includes(`[server_remote]\n${addr}, tag=${name}, enabled=true`));
         const pattern = text.match(/resource-tag-regex=([^,\n]+)/)?.[1];
         assert.ok(pattern);
@@ -483,6 +491,36 @@ test('native remote subscriptions preserve direct URLs when upstream usage is un
       }
     }
     assert.deepEqual(methods, ['GET', 'GET', 'GET']);
+  } finally { await close(app); }
+});
+
+test('Shadowrocket preview and publish resolve source-scoped regex to local group members', async () => {
+  const app = createServer({
+    sqlitePath: ':memory:',
+    request: async (url) => good(url.endsWith('/first')
+      ? [sample('HK-01'), sample('HK-Expire', 'expired.example')].join('\n')
+      : sample('HK-Other', 'other.example')),
+  });
+  const origin = await listen(app);
+  try {
+    const client = 'shadowrocket';
+    const config = createPreset(client, 'simple');
+    Object.assign(config.groups[0], {
+      includeSubscriptions: ['asia'], filter: '^HK', excludeFilter: 'Expire',
+    });
+    const data = {
+      client, config,
+      sources: [source('asia', 'Asia'), source('other', 'Other', 'https://nodes.example/other')],
+    };
+    const preview = await (await post(origin + '/api/preview', data)).json();
+    assert.deepEqual(preview.errors, []);
+    assert.match(preview.text, /^PROXY = select, HK-01, DIRECT$/m);
+    assert.doesNotMatch(preview.text, /https:\/\/nodes\.example/);
+    const publication = await post(origin + '/api/publish', data);
+    assert.equal(publication.status, 201);
+    const pull = await fetch((await publication.json()).url);
+    assert.equal(pull.status, 200);
+    assert.equal(await pull.text(), preview.text);
   } finally { await close(app); }
 });
 
@@ -681,7 +719,7 @@ test('moving a publication to user storage preserves its link and removes obsole
   });
   const url = await listen(app);
   try {
-    const data = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const data = { client: 'singbox', config: createPreset('singbox', 'simple'), sources: [source('one', 'First')] };
     const initial = await (await post(url + '/api/publish', data)).json();
     const first = await (await fetch(initial.url)).text();
     offline = true;

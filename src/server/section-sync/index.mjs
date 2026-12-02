@@ -11,7 +11,7 @@ import { syncSingbox } from "./singbox.mjs";
 import { syncXray } from "./xray.mjs";
 import { syncIni } from "./ini.mjs";
 
-export function syncSectionToConfig(client, section, text, currentConfig) {
+export function syncSectionToConfig(client, section, text, currentConfig, remoteSubscriptions = []) {
   let parsed;
   try {
     parsed = parseConfigSection(client, section, text);
@@ -22,17 +22,25 @@ export function syncSectionToConfig(client, section, text, currentConfig) {
   const next = structuredClone(currentConfig);
   if (next.sectionOverrides) delete next.sectionOverrides[section];
 
-  if (client === "mihomo") syncMihomo(section, parsed, next);
+  if (client === "mihomo") syncMihomo(section, parsed, next, remoteSubscriptions);
   else if (client === "singbox") syncSingbox(section, parsed, next);
-  else if (client === "xray") syncXray(section, parsed, next);
+  else if (client === "xray") {
+    const hasSourceBalancers = next.balancers?.some((balancer) => balancer.includeSubscriptions?.length || balancer.includeNodes);
+    const baseline = parsed.routing?.balancers && hasSourceBalancers
+      ? compile({ ...next, templateId: next.templateId || "custom" }, client, {
+          mode: next.nodes?.length ? "full" : "template",
+        }).config
+      : undefined;
+    syncXray(section, parsed, next, baseline?.routing?.balancers);
+  }
   else syncIni(client, section, parsed, next);
 
   let exactMatch = false;
   try {
     const probe = structuredClone(next);
     if (!probe.templateId) probe.templateId = "custom";
-    const mode = probe.nodes?.length ? "full" : "template";
-    const compiled = compile(probe, client, { mode });
+    const mode = probe.nodes?.length || remoteSubscriptions.length ? "full" : "template";
+    const compiled = compile(probe, client, { mode, remoteSubscriptions });
     if (!compiled.errors.length) {
       const extracted = extractConfigSection(compiled, client, section);
       if (isObjectConfig(client)) {

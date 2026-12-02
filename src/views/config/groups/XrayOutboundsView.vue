@@ -1,4 +1,5 @@
 <script setup>
+import GroupSubscriptionsEditor from "@/components/studio/GroupSubscriptionsEditor.vue";
 import { computed } from "vue";
 import { useStudio } from "@/stores";
 import { isEntryEnabled } from "@/shared/model.js";
@@ -169,12 +170,13 @@ function deleteXrayNode(index) {
                   area
                   :rows="2"
                   wide
-                  placeholder="填写出站 tag 前缀，留空不生效"
+                  placeholder="可直接添加指定前缀的出站"
                   @update:model-value="entry.item.selector = $event"
                   @typing="store.saveTyping(`bal-sel:${entry.item.id}`, { markCustom: true })"
                   @commit="store.endEditGroup()"
                 />
               </div>
+              <GroupSubscriptionsEditor :group="entry.item" :group-index="entry.idx" />
             </UiEntryCard>
           </template>
         </UiEntryList>
