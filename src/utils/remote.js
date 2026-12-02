@@ -1,7 +1,7 @@
 // Split native fragments by their section headers; a URL in a local rewrite
 // or script is not by itself a remote configuration.
 const remoteSections = {
-  mitm: /^(?:rewrite[_ -]remote|remote[_ -]rewrite|modules?|plugins?|remote[_ -](?:modules?|plugins?)|(?:module|plugin)[_ -]remote)$/i,
+  mitm: /^(?:rewrite[_ -]remote|remote[_ -]rewrite|remote[_ -]script|script[_ -]remote|modules?|plugins?|remote[_ -](?:modules?|plugins?)|(?:module|plugin)[_ -]remote)$/i,
   groups:
     /^(?:server[_ -]remote|proxy[_ -]remote|remote[_ -](?:server|proxy|filter)|proxy[_ -]providers?)$/i,
   rules: /^(?:filter[_ -]remote|remote[_ -]rule|rule[_ -]remote)$/i,

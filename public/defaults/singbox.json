@@ -117,17 +117,6 @@
       "interrupt_exist_connections": true
     },
     {
-      "type": "selector",
-      "tag": "🐙 GitHub",
-      "outbounds": [
-        "🟣 Default",
-        "🔵 SELECT",
-        "🟡 AUTO",
-        "🟢 DIRECT"
-      ],
-      "interrupt_exist_connections": true
-    },
-    {
       "type": "direct",
       "tag": "🟢 DIRECT"
     }
@@ -173,10 +162,6 @@
         "outbound": "🪩 AI"
       },
       {
-        "rule_set": "GeoSite-Github",
-        "outbound": "🐙 GitHub"
-      },
-      {
         "rule_set": "GeoLocation-!CN",
         "outbound": "🟣 Default"
       },
@@ -197,12 +182,6 @@
         "type": "remote",
         "tag": "FakeIP-Filter",
         "url": "https://raw.githubusercontent.com/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs",
-        "update_interval": "24h0m0s"
-      },
-      {
-        "type": "remote",
-        "tag": "GeoSite-Github",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/github.srs",
         "update_interval": "24h0m0s"
       },
       {

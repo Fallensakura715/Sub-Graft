@@ -6,6 +6,7 @@ export function createBackupController({
   state,
   save,
   toast,
+  markAllHydrated,
 }) {
   function exportOrdinaryBackup() {
     download(
@@ -19,6 +20,7 @@ export function createBackupController({
   function importParsedBackup(imported) {
     const validated = validateProject(imported);
     validated.preferences ??= defaultPreferences();
+    markAllHydrated?.();
     state.project = validated;
     state.appView = "convert";
     state.page = "general";

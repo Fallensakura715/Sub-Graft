@@ -1,3 +1,4 @@
+import { isObjectConfig } from "../../shared/section-meta.js";
 import {
   SINGBOX_GROUP_TYPES,
   SUBSCRIPTION_ALL_ID,
@@ -93,6 +94,7 @@ export function createConfigMutations({
       list = [
         ...new Set([
           ...c.groups.map((g) => g.name).filter(Boolean),
+          ...(!isObjectConfig(state.project.client) ? ["PROXY"] : []),
           "DIRECT",
           "REJECT",
         ]),

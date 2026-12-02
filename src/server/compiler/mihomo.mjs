@@ -93,6 +93,7 @@ function buildMihomoGroup(grp, c, remoteSubscriptions) {
           ...(excludeFilter ? { "exclude-filter": excludeFilter } : {}),
         }
       : {}),
+    ...(grp.icon ? { icon: grp.icon } : {}),
     ...(grp.hidden ? { hidden: true } : {}),
     ...(grp.disableUdp ? { "disable-udp": true } : {}),
   };

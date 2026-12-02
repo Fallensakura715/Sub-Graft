@@ -22,6 +22,7 @@ export function createSubGraftStore() {
     prefs,
     navList,
     validationIssues,
+    unhydratedClients,
   } = createSubGraftState();
 
   let toastTimer = null;
@@ -45,6 +46,7 @@ export function createSubGraftStore() {
   let preview;
   let repository;
   let persistence;
+  let templates;
 
   const navigation = createNavigationController({
     state,
@@ -53,6 +55,7 @@ export function createSubGraftStore() {
       generatePreview: (mode, notify) => preview.generatePreview(mode, notify),
       resetCompileTimer: () => preview.resetCompileTimer(),
       save: (opts) => persistence.save(opts),
+      hydrateInitialPreset: (id) => templates.hydrateInitialPreset(id),
     }),
   });
 
@@ -62,6 +65,8 @@ export function createSubGraftStore() {
     prefs,
     toast,
     scheduleCompile: () => preview.scheduleCompile(),
+    unhydratedClients,
+    onClientEdited: (client) => templates?.markClientHydrated(client),
   });
 
   preview = createPreviewController({
@@ -75,17 +80,28 @@ export function createSubGraftStore() {
     closeModal: navigation.closeModal,
   });
 
-  const templates = createTemplateController({
+  templates = createTemplateController({
     state,
     cfg,
-    api: apiRequest,
     save: persistence.save,
     toast,
     navigate: navigation.navigate,
     closeModal: navigation.closeModal,
+    unhydratedClients,
+    replaceBaseline: persistence.replaceBaseline,
+    scheduleCompile: () => preview.scheduleCompile(),
   });
 
-  const publication = createPublicationController({ state, cfg, prefs, toast, api: apiRequest, save: persistence.save, ...navigation });
+  const publication = createPublicationController({
+    state,
+    cfg,
+    prefs,
+    toast,
+    api: apiRequest,
+    save: persistence.save,
+    markClientHydrated: templates.markClientHydrated,
+    ...navigation,
+  });
 
   const subscriptions = createSubscriptionController({
     state,
@@ -121,6 +137,7 @@ export function createSubGraftStore() {
     state,
     save: persistence.save,
     toast,
+    markAllHydrated: templates.markAllHydrated,
   });
 
   function dispose() {

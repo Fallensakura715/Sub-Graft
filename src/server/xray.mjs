@@ -83,22 +83,28 @@ function buildXrayDnsServer(s) {
   const address = String(s.address || "").trim();
   if (!address) return null;
   const port = optInt(s.port);
+  const timeoutMs = optInt(s.timeoutMs);
   const domains = lines(s.domains);
   const expectIPs = lines(s.expectIPs);
+  const unexpectedIPs = lines(s.unexpectedIPs);
   const simple =
     port === undefined &&
+    timeoutMs === undefined &&
     !s.queryStrategy &&
     !domains.length &&
     !expectIPs.length &&
+    !unexpectedIPs.length &&
     !s.skipFallback &&
     !s.finalQuery;
   if (simple) return address;
   return {
     address,
     ...(port !== undefined ? { port } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(s.queryStrategy ? { queryStrategy: s.queryStrategy } : {}),
     ...(domains.length ? { domains } : {}),
     ...(expectIPs.length ? { expectIPs } : {}),
+    ...(unexpectedIPs.length ? { unexpectedIPs } : {}),
     ...(s.skipFallback ? { skipFallback: true } : {}),
     ...(s.finalQuery ? { finalQuery: true } : {}),
   };

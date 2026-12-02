@@ -13,56 +13,28 @@ import {
 } from './compiler.mjs';
 import { listRepository } from './repositories.mjs';
 import { REPOS, CLIENTS, activeClientConfig } from '../shared/model.js';
-import { createPreset } from './presets.mjs';
 import { isObjectConfig } from '../shared/section-meta.js';
-import { upstreamRequest } from './upstream.mjs';
 import { normalizeSources, parseUpstream, userinfoHeader } from './subscriptions.mjs';
 import { createPublications, secretsEqual, serviceError, validToken } from './publications.mjs';
 import { syncSectionToConfig } from './section-sync.mjs';
 
 const MAX = 12 * 1024 * 1024;
-const CACHE_TTL_MS = 300000;
-const MAX_CACHE_ENTRIES = 200;
-const cache = new Map();
-
-function getCached(key) {
-  const entry = cache.get(key);
-  if (!entry) return null;
-  if (Date.now() - entry.at >= CACHE_TTL_MS) {
-    cache.delete(key);
-    return null;
-  }
-  cache.delete(key);
-  cache.set(key, entry);
-  return entry.value;
-}
-
-function setCached(key, value) {
-  const now = Date.now();
-  for (const [k, v] of cache) {
-    if (now - v.at >= CACHE_TTL_MS) cache.delete(k);
-  }
-  cache.delete(key);
-  cache.set(key, { at: now, value });
-  while (cache.size > MAX_CACHE_ENTRIES) {
-    cache.delete(cache.keys().next().value);
-  }
-}
-
-async function fetchText(url, options = {}) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'error', ...options });
-  if (!response.ok) throw Error('远端返回 HTTP ' + response.status);
-  if (+(response.headers.get('content-length') || 0) > MAX) throw Error('远端文件超过 12 MB');
-  if (!response.body) return '';
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.byteLength;
-    if (size > MAX) throw Error('远端文件超过 12 MB');
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
+const ALLOWED_RAW_GITHUB_PATHS = [
+  '/privacy-protection-tools/anti-ad.github.io/master/docs/mihomo.mrs',
+  '/privacy-protection-tools/anti-ad.github.io/master/docs/anti-ad-sing-box.srs',
+  '/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs',
+  '/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs',
+];
+const ALLOWED_RAW_GITHUB_PREFIXES = [
+  '/Repcz/Tool/X/',
+  '/ddgksf2013/Filter/master/',
+  '/ddgksf2013/Filter/refs/heads/master/',
+  '/fmz200/wool_scripts/main/',
+];
+const ALLOWED_JSDELIVR_PREFIXES = [
+  '/gh/Repcz/Tool@X/',
+  '/gh/fmz200/wool_scripts@main/',
+];
 
 function validRaw(url) {
   let u;
@@ -73,7 +45,6 @@ function validRaw(url) {
   }
   if (u.protocol !== 'https:' || u.username || u.password || u.port) throw Error('规则集地址须为 HTTPS');
   if (u.search || u.hash) throw Error('规则集地址不支持查询参数或片段');
-  if (u.hostname !== 'raw.githubusercontent.com') throw Error('仅允许已配置 GitHub 仓库中的原始规则地址');
   let decodedPath;
   try {
     decodedPath = decodeURIComponent(u.pathname);
@@ -83,12 +54,17 @@ function validRaw(url) {
   if (decodedPath.split('/').some((part) => part === '..' || part === '.') || decodedPath.includes('\\')) {
     throw Error('规则集不属于已配置仓库');
   }
-  const ok = [
-    '/privacy-protection-tools/anti-ad.github.io/master/docs/mihomo.mrs',
-    '/privacy-protection-tools/anti-ad.github.io/master/docs/anti-ad-sing-box.srs',
-    '/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs',
-    '/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs',
-  ].includes(u.pathname) || REPOS.some((r) => u.pathname.startsWith('/' + r.owner + '/' + r.repo + '/' + r.branch + '/' + r.prefix));
+  if (u.hostname === 'testingcf.jsdelivr.net') {
+    if (!ALLOWED_JSDELIVR_PREFIXES.some((prefix) => u.pathname.startsWith(prefix))) {
+      throw Error('规则集不属于已配置仓库');
+    }
+    return u.toString();
+  }
+  if (u.hostname !== 'raw.githubusercontent.com') throw Error('仅允许已配置 GitHub 仓库中的原始规则地址');
+  const ok =
+    ALLOWED_RAW_GITHUB_PATHS.includes(u.pathname) ||
+    ALLOWED_RAW_GITHUB_PREFIXES.some((prefix) => u.pathname.startsWith(prefix)) ||
+    REPOS.some((r) => u.pathname.startsWith('/' + r.owner + '/' + r.repo + '/' + r.branch + '/' + r.prefix));
   if (!ok) throw Error('规则集不属于已配置仓库');
   return u.toString();
 }
@@ -132,46 +108,18 @@ function json(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
-async function compileRequest(data, options) {
+async function compileRequest(data) {
   if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
   if (!data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少客户端配置');
+  for (const file of sources(activeClientConfig(data.config))) validRaw(file.url);
   if (data.structuralOnly) {
-    for (const file of sources(activeClientConfig(data.config))) validRaw(file.url);
     return validate(data.config, data.client, 'template');
-  }
-  const resolvedRules = {};
-  if (!isObjectConfig(data.client)) {
-    const pending = sources(activeClientConfig(data.config));
-    if (options?.publicMode && pending.length > 24) throw Error('远程规则集数量超过上限');
-    const signal = AbortSignal.timeout(8000);
-    const concurrency = options?.concurrency || 3;
-    for (let i = 0; i < pending.length; i += concurrency) {
-      await Promise.all(pending.slice(i, i + concurrency).map(async (f) => {
-        const safe = validRaw(f.url);
-        const key = 'raw:' + safe;
-        const cached = getCached(key);
-        if (cached !== null) {
-          resolvedRules[f.url] = cached;
-          return;
-        }
-        let value;
-        if (options?.publicMode) {
-          const response = await (options.request || upstreamRequest)(safe, {
-            policy: options.policy, signal, redirectLimit: 0, maxBytes: options.upstreamBytes,
-          });
-          if (response.status !== 200) throw Error('远程规则集加载失败');
-          value = response.text;
-        } else value = await fetchText(safe, { signal });
-        setCached(key, value);
-        resolvedRules[f.url] = value;
-      }));
-    }
   }
   const mode = data.mode === 'full' ? 'full' : 'template';
   const remoteSubscriptions = mode === 'full' && CLIENTS[data.client].remoteSubscriptions === true
     ? subscriptionSources(data)
     : [];
-  const result = compile(data.config, data.client, { mode, resolvedRules, remoteSubscriptions });
+  const result = compile(data.config, data.client, { mode, remoteSubscriptions });
   if (data.configText !== undefined) {
     const checked = validateConfigText(data.client, String(data.configText));
     result.errors = [...result.errors, ...checked.errors];
@@ -269,13 +217,6 @@ export function createHandler(options) {
               url.searchParams.has('folder') ? url.searchParams.get('folder') : undefined,
             ),
           );
-        }
-        if (req.method === 'GET' && url.pathname === '/api/default-template') {
-          await publications.chargeApi(ip);
-          const client = url.searchParams.get('client');
-          const mode = url.searchParams.get('mode') || 'simple';
-          if (!Object.hasOwn(CLIENTS, client)) throw Error('未知客户端');
-          return json(res, 200, { config: createPreset(client, mode) });
         }
         if (req.method === 'POST') {
           if (String(req.headers['content-type']).split(';')[0].trim().toLowerCase() !== 'application/json') throw Error('仅接受 JSON 请求');

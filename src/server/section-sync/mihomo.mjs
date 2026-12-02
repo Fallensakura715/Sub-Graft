@@ -284,6 +284,7 @@ export function syncMihomo(section, parsed, c, subscriptions = []) {
         filter: String(grp.filter ?? (preserveLocalFilters ? existing?.filter || "" : "")),
         excludeFilter,
         use,
+        icon: grp.icon ? String(grp.icon) : "",
         lazy: grp.lazy !== false,
         hidden: boolVal(grp.hidden, false),
         disableUdp: boolVal(grp["disable-udp"], false),

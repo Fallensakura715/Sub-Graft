@@ -88,6 +88,7 @@ const confirmBeforeUnload = (event) => {
 
 onMounted(() => {
   store.applyTheme();
+  void store.hydrateInitialPreset(store.state.project.client);
   if (shouldShowBackendPrompt()) store.openModal("backend-welcome", "选择后端");
   watch(
     () => [store.state.project.publicationScope, store.state.project.backend, store.state.project.client],

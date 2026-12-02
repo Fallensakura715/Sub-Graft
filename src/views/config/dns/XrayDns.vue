@@ -100,6 +100,8 @@ const serverEntries = computed(() =>
           />
           <UiField label="优先匹配域名 · domains（每行一个）" :model-value="entry.item.domains" area :rows="2" placeholder="geosite:cn" @update:model-value="entry.item.domains = $event" @typing="store.saveTyping(`xds-d:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="期望返回 IP · expectIPs（每行一个）" :model-value="entry.item.expectIPs" area :rows="2" placeholder="geoip:cn" @update:model-value="entry.item.expectIPs = $event" @typing="store.saveTyping(`xds-e:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField label="排除返回 IP · unexpectedIPs（每行一个）" :model-value="entry.item.unexpectedIPs" area :rows="2" placeholder="geoip:private" @update:model-value="entry.item.unexpectedIPs = $event" @typing="store.saveTyping(`xds-u:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField label="查询超时（毫秒）· timeoutMs" :model-value="entry.item.timeoutMs" type="number" placeholder="4000" @update:model-value="entry.item.timeoutMs = $event" @typing="store.saveTyping(`xds-t:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         </div>
         <UiToggleRow label="跳过回退 · skipFallback" :model-value="Boolean(entry.item.skipFallback)" @update:model-value="entry.item.skipFallback = $event; store.save({ markCustom: true })" />
         <UiToggleRow label="最终查询 · finalQuery" :model-value="Boolean(entry.item.finalQuery)" @update:model-value="entry.item.finalQuery = $event; store.save({ markCustom: true })" />

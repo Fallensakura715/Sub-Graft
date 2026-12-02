@@ -20,13 +20,73 @@ function setGen(key, value) {
     <!-- Loon -->
     <template v-if="client === 'loon'">
       <UiPanel title="网络与共享 · [General]">
-        <UiField
-          label="IP 模式 · ip-mode"
-          :model-value="c.dns?.ipMode || 'v4-only'"
-          :options="['v4-only', 'dual', 'prefer-v4', 'prefer-v6', 'v6-only']"
-          inline
-          @update:model-value="(c.dns ??= {}).ipMode = $event"
-          @commit="store.save({ markCustom: true })"
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <UiField
+            label="IP 模式 · ip-mode"
+            :model-value="c.dns?.ipMode || 'v4-only'"
+            :options="['v4-only', 'dual', 'prefer-v4', 'prefer-v6', 'v6-only']"
+            inline
+            @update:model-value="(c.dns ??= {}).ipMode = $event"
+            @commit="store.save({ markCustom: true })"
+          />
+          <UiField
+            label="网卡模式 · interface-mode"
+            :model-value="g.interfaceMode || ''"
+            :options="[['auto', 'auto'], ['wifi', 'wifi'], ['cellular', 'cellular']]"
+            inline
+            clearable
+            placeholder="默认"
+            @update:model-value="setGen('interfaceMode', $event)"
+            @commit="store.save({ markCustom: true })"
+          />
+          <UiField
+            label="域名拒绝方式 · domain-reject-mode"
+            :model-value="g.domainRejectMode || ''"
+            :options="[['DNS', 'DNS'], ['HTTP', 'HTTP'], ['CLOSE', 'CLOSE']]"
+            inline
+            clearable
+            placeholder="默认"
+            @update:model-value="setGen('domainRejectMode', $event)"
+            @commit="store.save({ markCustom: true })"
+          />
+          <UiField
+            label="DNS 拒绝应答 · dns-reject-mode"
+            :model-value="g.dnsRejectMode || ''"
+            :options="[['LoopbackIP', 'LoopbackIP'], ['NXDOMAIN', 'NXDOMAIN']]"
+            inline
+            clearable
+            placeholder="默认"
+            @update:model-value="setGen('dnsRejectMode', $event)"
+            @commit="store.save({ markCustom: true })"
+          />
+          <UiField
+            label="UDP 回退策略 · udp-fallback-mode"
+            :model-value="g.udpFallbackMode || ''"
+            :options="[['REJECT', 'REJECT'], ['DIRECT', 'DIRECT']]"
+            inline
+            clearable
+            placeholder="默认"
+            @update:model-value="setGen('udpFallbackMode', $event)"
+            @commit="store.save({ markCustom: true })"
+          />
+          <UiField
+            label="DNS 劫持地址 · hijack-dns"
+            :model-value="g.hijackDns"
+            placeholder="*:53"
+            @update:model-value="setGen('hijackDns', $event)"
+            @typing="store.saveTyping('lg.hdns', { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+        </div>
+        <UiToggleRow
+          label="SNI 嗅探 · sni-sniffing"
+          :model-value="Boolean(g.sniSniffing)"
+          @update:model-value="setGen('sniSniffing', $event); store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          label="切换策略断开旧连接 · disconnect-on-policy-change"
+          :model-value="Boolean(g.disconnectOnPolicyChange)"
+          @update:model-value="setGen('disconnectOnPolicyChange', $event); store.save({ markCustom: true })"
         />
         <UiToggleRow
           label="允许 UDP 转发 · allow-udp-proxy"
@@ -110,6 +170,24 @@ function setGen(key, value) {
             placeholder='"HomeWiFi":DIRECT'
             @update:model-value="setGen('ssidTrigger', $event)"
             @typing="store.saveTyping('lg.ssid', { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            label="GeoIP 数据库 · geoip-url"
+            :model-value="g.geoipUrl"
+            wide
+            placeholder="https://raw.githubusercontent.com/..."
+            @update:model-value="setGen('geoipUrl', $event)"
+            @typing="store.saveTyping('lg.geoip', { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            label="IP ASN 数据库 · ipasn-url"
+            :model-value="g.ipasnUrl"
+            wide
+            placeholder="https://raw.githubusercontent.com/..."
+            @update:model-value="setGen('ipasnUrl', $event)"
+            @typing="store.saveTyping('lg.ipasn', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
         </div>
@@ -219,6 +297,28 @@ function setGen(key, value) {
         <UiToggleRow label="ICMP 自动回复 · icmp-auto-reply" :model-value="g.icmpAutoReply !== false" @update:model-value="setGen('icmpAutoReply', $event); store.save({ markCustom: true })" />
         <UiToggleRow label="始终拒绝 URL 重写 · always-reject-url-rewrite" :model-value="Boolean(g.alwaysRejectUrlRewrite)" @update:model-value="setGen('alwaysRejectUrlRewrite', $event); store.save({ markCustom: true })" />
         <UiToggleRow label="代理使用本地 Host · use-local-host-item-for-proxy" :model-value="Boolean(g.useLocalHostItemForProxy)" @update:model-value="setGen('useLocalHostItemForProxy', $event); store.save({ markCustom: true })" />
+        <div class="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+          <UiField
+            label="屏蔽 QUIC · block-quic"
+            :model-value="g.blockQuic || ''"
+            :options="[['all', 'all'], ['on', 'on'], ['off', 'off']]"
+            inline
+            clearable
+            placeholder="默认"
+            @update:model-value="setGen('blockQuic', $event)"
+            @commit="store.save({ markCustom: true })"
+          />
+          <UiField
+            label="UDP 不支持行为 · udp-policy-not-supported-behaviour"
+            :model-value="g.udpPolicyNotSupportedBehaviour || ''"
+            :options="[['REJECT', 'REJECT'], ['DIRECT', 'DIRECT']]"
+            inline
+            clearable
+            placeholder="默认"
+            @update:model-value="setGen('udpPolicyNotSupportedBehaviour', $event)"
+            @commit="store.save({ markCustom: true })"
+          />
+        </div>
       </UiPanel>
 
       <UiPanel title="测速与更新">
@@ -239,6 +339,7 @@ function setGen(key, value) {
           <UiField label="TUN 排除路由 · tun-excluded-routes" :model-value="g.tunExcludedRoutes" area :rows="2" @update:model-value="setGen('tunExcludedRoutes', $event)" @typing="store.saveTyping('sg.ter', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="TUN 包含路由 · tun-included-routes" :model-value="g.tunIncludedRoutes" area :rows="2" @update:model-value="setGen('tunIncludedRoutes', $event)" @typing="store.saveTyping('sg.tir', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="强制真实 IP · always-real-ip" :model-value="g.alwaysRealIp" area :rows="2" wide @update:model-value="setGen('alwaysRealIp', $event)" @typing="store.saveTyping('sg.ari', { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField label="劫持 DNS · hijack-dns" :model-value="g.hijackDns" placeholder="*:53" @update:model-value="setGen('hijackDns', $event)" @typing="store.saveTyping('sg.hd', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="DNS 劫持 · dns-hijack" :model-value="g.dnsHijack" placeholder="8.8.8.8:53, 8.8.4.4:53" @update:model-value="setGen('dnsHijack', $event)" @typing="store.saveTyping('sg.dh', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="私有 IP 应答 · private-ip-answer" :model-value="g.privateIpAnswer" @update:model-value="setGen('privateIpAnswer', $event)" @typing="store.saveTyping('sg.pia', { markCustom: true })" @commit="store.endEditGroup()" />
         </div>

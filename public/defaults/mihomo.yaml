@@ -86,14 +86,6 @@ proxy-groups:
       - 🟣 Default
       - 🔵 SELECT
 
-  - name: 🐙 GitHub
-    type: select
-    proxies:
-      - 🟣 Default
-      - 🔵 SELECT
-      - 🟡 AUTO
-      - 🟢 DIRECT
-
   - name: 🟢 DIRECT
     type: select
     hidden: true
@@ -102,7 +94,6 @@ proxy-groups:
 
 rule-providers:
   FakeIP-Filter: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs" }
-  GeoSite-Github: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/github.mrs" }
   Category-AI-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs" }
   GeoSite-Private: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.mrs" }
   GeoIP-Private: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs" }
@@ -116,7 +107,6 @@ rules:
   - RULE-SET,GeoSite-CN,🟢 DIRECT
   - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT
   - RULE-SET,Category-AI-!CN,🪩 AI
-  - RULE-SET,GeoSite-Github,🐙 GitHub
   - RULE-SET,GeoLocation-!CN,🟣 Default
   - RULE-SET,GeoIP-Private,🟢 DIRECT
   - RULE-SET,GeoIP-CN,🟢 DIRECT

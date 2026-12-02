@@ -447,7 +447,7 @@ test("template installation updates the requested client when client changes whi
     store.state.project.client = "loon";
     resolveResponse(
       new Response(
-        JSON.stringify({ config: { templateId: "routing", templateName: "分流" } }),
+        JSON.stringify({ templateId: "routing", templateName: "分流", groups: [], rules: [] }),
         { status: 200 },
       ),
     );
@@ -477,8 +477,8 @@ test("restoring the selected template preserves project sources and nodes, and i
     previewDraft: "old output",
   });
   t.mock.method(globalThis, "fetch", async (path) => {
-    assert.equal(path, "/api/default-template?client=mihomo&mode=routing");
-    return Response.json({ config: createPreset("mihomo", "routing") });
+    assert.equal(path, "/presets/mihomo-routing.json");
+    return Response.json(createPreset("mihomo", "routing"));
   });
   try {
     await store.resetTemplate(selectedTemplate(store.state.project).id);
@@ -1064,5 +1064,52 @@ test("hasVolatileDraft delegates secret checks to stripSecrets and toggleItemEna
     assert.equal(rule.enabled, false);
   } finally {
     store.dispose();
+  }
+});
+
+test("fresh sessions lazily hydrate built-in presets from static JSON without polluting undo or clobbering edits", async (t) => {
+  const prevStorage = globalThis.localStorage;
+  const data = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (data.has(k) ? data.get(k) : null),
+    setItem: (k, v) => data.set(k, String(v)),
+    removeItem: (k) => data.delete(k),
+  };
+  const fetched = [];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    fetched.push(path);
+    const match = /^\/presets\/([a-z]+)-(simple|routing)\.json$/.exec(path);
+    assert.ok(match, "unexpected preset URL: " + path);
+    return Response.json(createPreset(match[1], match[2]));
+  });
+  const store = createSubGraftStore();
+  try {
+    // Starts with lightweight fallback before async hydration
+    assert.equal(store.state.project.clients.mihomo.rules.length, 0);
+    const hydrated = await store.hydrateInitialPreset("mihomo");
+    assert.equal(hydrated, true);
+    assert.deepEqual(fetched, ["/presets/mihomo-simple.json"]);
+    assert.ok(store.state.project.clients.mihomo.rules.length > 0);
+    assert.equal(store.state.canUndo, false);
+
+    // Second call is a no-op once hydrated
+    assert.equal(await store.hydrateInitialPreset("mihomo"), false);
+    assert.equal(fetched.length, 1);
+
+    // Switching client triggers lazy on-demand hydration for that client only
+    store.switchClient("loon");
+    await store.hydrateInitialPreset("loon");
+    assert.deepEqual(fetched, ["/presets/mihomo-simple.json", "/presets/loon-simple.json"]);
+    assert.ok(store.state.project.clients.loon.rules.length > 0);
+
+    // Editing a client before hydration completes cancels hydration for that client
+    store.switchClient("shadowrocket");
+    store.state.project.clients.shadowrocket.rules = [{ id: "u1", name: "User rule", enabled: true, type: "domain", values: "keep.example", sources: [], policy: "DIRECT" }];
+    store.save({ markCustom: true });
+    assert.equal(await store.hydrateInitialPreset("shadowrocket"), false);
+    assert.equal(store.state.project.clients.shadowrocket.rules[0].values, "keep.example");
+  } finally {
+    store.dispose();
+    globalThis.localStorage = prevStorage;
   }
 });

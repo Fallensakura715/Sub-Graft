@@ -485,7 +485,9 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
         ])
       : client === "singbox"
         ? unique([...groups.filter(Boolean), "DIRECT"])
-        : [...groups, "DIRECT", "REJECT"];
+        : !isObjectConfig(client)
+          ? unique([...groups, "PROXY", "DIRECT", "REJECT"])
+          : [...groups, "DIRECT", "REJECT"];
   const outboundNameSet = new Set(outboundNames);
   const rulePolicies =
     client === "singbox" ? [...outboundNames, "REJECT"] : outboundNames;
@@ -531,19 +533,17 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
     addWarning("panel", "面板 token 为空，请限制为本机访问或填写 token。");
 
   if (c.mitm?.enabled) {
-    if (!lines(c.mitm.hostname).length) addError("mitm", "MITM 主机名不能为空");
+    const hasMitmExtensions = (c.nativeExtensionEntries?.mitm || []).some((entry) =>
+      String(entry?.values || "").trim(),
+    );
+    if (!lines(c.mitm.hostname).length && !hasMitmExtensions)
+      addError("mitm", "MITM 主机名不能为空");
     if (!c.mitm.p12 || !c.mitm.passphrase)
       addWarning(
         "mitm",
         "MITM 证书未完整填写，请在客户端生成、配置并信任证书。",
       );
   }
-
-  if (!isObjectConfig(client) && sources(c).length)
-    addWarning(
-      "rules",
-      "在线规则集已按当前顺序展开到本地规则；更新仓库后请重新生成配置。",
-    );
   if (mode === "template")
     addWarning("preview", "无订阅节点的基础模板：生成完整配置前需填充节点。");
   for (const w of c.nodeWarnings || []) addWarning("convert", w);

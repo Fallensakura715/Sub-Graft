@@ -2,7 +2,7 @@ export const CLIENTS = {
   mihomo: { name: "Mihomo", ext: "yaml", mitm: false, ruleSetNames: true, remoteSubscriptions: true },
   singbox: { name: "sing-box", ext: "json", mitm: false, ruleSetNames: true },
   xray: { name: "Xray", ext: "json", mitm: false },
-  loon: { name: "Loon", ext: "conf", mitm: true, remoteSubscriptions: true },
+  loon: { name: "Loon", ext: "conf", mitm: true, ruleSetNames: true, remoteSubscriptions: true },
   quantumultx: {
     name: "Quantumult X",
     ext: "conf",
@@ -280,13 +280,14 @@ export const BUILTIN_TEMPLATE_NAMES = Object.freeze({
 });
 
 export function templatesFor(client) {
-  const routingDescription = client === "mihomo" || client === "singbox"
+  const hasNativePreset = client !== "xray";
+  const routingDescription = hasNativePreset
     ? "按本地网络、域名和地理规则选择出口，并拦截广告。"
     : "按本地网络、域名和地理规则选择出口。";
   return [
     { id: "routing", name: BUILTIN_TEMPLATE_NAMES.routing, description: routingDescription, icon: "route", tags: ["策略组", "分流规则"] },
-    { id: "simple", name: BUILTIN_TEMPLATE_NAMES.simple, description: client === "mihomo" || client === "singbox"
-      ? "按本地网络、域名和地理规则分流，提供手动选择和自动测速。"
+    { id: "simple", name: BUILTIN_TEMPLATE_NAMES.simple, description: hasNativePreset
+      ? "按本地网络、域名和地理规则精简分流，开箱即用。"
       : "保留基础连接和一个代理入口。", icon: "globe", tags: ["基础配置"] },
   ];
 }

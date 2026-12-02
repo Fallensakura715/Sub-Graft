@@ -33,7 +33,7 @@ export function syncSectionToConfig(client, section, text, currentConfig, remote
       : undefined;
     syncXray(section, parsed, next, baseline?.routing?.balancers);
   }
-  else syncIni(client, section, parsed, next);
+  else syncIni(client, section, parsed, next, remoteSubscriptions);
 
   let exactMatch = false;
   try {

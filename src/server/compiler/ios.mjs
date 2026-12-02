@@ -1,6 +1,6 @@
-import { normalizeList, inlineNormalizedList } from "../rule-adapter.mjs";
 import {
   CLIENTS,
+  fileTag,
   isEntryEnabled,
   lines,
 } from "../../shared/model.js";
@@ -10,6 +10,7 @@ import {
   groupIncludedSubscriptions,
   groupSources,
   line,
+  matchGroupNodes,
   members,
   optInt,
   parseDurationSeconds,
@@ -17,43 +18,53 @@ import {
   sectionError,
 } from "./shared.mjs";
 
-function convertListToQX(text, policy) {
-  const map = {
-    DOMAIN: "host",
-    "DOMAIN-SUFFIX": "host-suffix",
-    "DOMAIN-KEYWORD": "host-keyword",
-    "IP-CIDR": "ip-cidr",
-    "IP-CIDR6": "ip6-cidr",
-    "DST-PORT": "dest-port",
-    GEOIP: "geoip",
-    "USER-AGENT": "user-agent",
-    HOST: "host",
-    "HOST-SUFFIX": "host-suffix",
-    "HOST-KEYWORD": "host-keyword",
-    "IP6-CIDR": "ip6-cidr",
-  };
-  return text
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter((s) => s && !/^(#|;|\/\/)/.test(s))
-    .map((s) => {
-      const [t, v] = s.split(",").map((x) => x.trim());
-      if (!map[t?.toUpperCase()] || !v)
-        throw sectionError("rules", "暂不支持的 Quantumult X 规则：" + t);
-      return map[t.toUpperCase()] + "," + v + "," + policy;
-    });
-}
-
-function remoteNodeFilter(g) {
-  const nativeFilter = (g.sourceMeta || [])
-    .find((value) => /^server-tag-regex\s*=/i.test(value))
-    ?.replace(/^server-tag-regex\s*=/i, "");
-  const include = String(g.filter || nativeFilter || "").trim();
-  const exclude = String(g.excludeFilter || "").trim();
+export function remoteNodeFilter(g) {
+  const nativeFilter = (g?.sourceMeta || [])
+    .find((value) => /^(?:server-tag-regex|policy-regex-filter)\s*=/i.test(value))
+    ?.replace(/^(?:server-tag-regex|policy-regex-filter)\s*=/i, "")
+    .replaceAll("\\x2C", ",");
+  const include = String(g?.filter || nativeFilter || "").trim();
+  const exclude = String(g?.excludeFilter || "").trim();
   if (!exclude) return include;
   const scoped = (pattern) => pattern.replace(/^\(\?([ims]+)\)(.*)$/s, "(?$1:$2)");
   return "^" + (include ? "(?=.*(?:" + scoped(include) + "))" : "") +
     "(?!.*(?:" + scoped(exclude) + ")).*$";
+}
+
+export function iniRemoteSubscriptions(remoteSubscriptions = [], client, groups = [], localNodes = []) {
+  const q = client === "quantumultx";
+  const usedNames = new Set([
+    ...(groups || []).map((group) => group?.name),
+    ...(localNodes || []).map((node) => node?.name || node?.tag),
+    ...(q ? ["proxy", "direct", "reject"] : ["PROXY", "DIRECT", "REJECT"]),
+  ]);
+  function availableTag(base) {
+    let tag = base;
+    for (let suffix = 2; usedNames.has(tag); suffix++) tag = base + "-" + suffix;
+    usedNames.add(tag);
+    return tag;
+  }
+  return {
+    availableTag,
+    remoteProxies: (remoteSubscriptions || []).map((source, index) => {
+      const name = line(source.name || source.id, "订阅名称").trim() || "订阅 " + (index + 1);
+      const label = name.replaceAll(",", "，").replaceAll("=", "＝");
+      const tag = !q && /^(?:[#;\[]|\/\/)/.test(label) ? "订阅 " + label : label;
+      return { ...source, tag: availableTag(tag) };
+    }),
+  };
+}
+
+function setMetaOption(metaList, key, val) {
+  const re = new RegExp("^" + key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*=", "i");
+  const idx = metaList.findIndex((item) => re.test(item));
+  if (val === undefined || val === null || val === "") {
+    if (idx >= 0) metaList.splice(idx, 1);
+    return;
+  }
+  const entry = key + "=" + val;
+  if (idx >= 0) metaList[idx] = entry;
+  else metaList.push(entry);
 }
 
 function buildIniGroupLine(
@@ -63,50 +74,55 @@ function buildIniGroupLine(
   const q = client === "quantumultx";
   const subIds = groupIncludedSubscriptions(g);
   const selected = groupSources(g, remote);
-  const metaList = [...(g.sourceMeta || [])];
+  const metaList = [...(g.sourceMeta || [])].filter((item) => String(item || "").trim());
   const filter = remoteNodeFilter(g);
+  const localMatched = matchGroupNodes(g, c.nodes);
   const mem = members(g, c).map(policy);
-  const hasRegex = q && metaList.some((x) => /^(resource|server)-tag-regex=/i.test(x));
   const hasSubs = subIds.length > 0;
   const hasRemoteMembers = selected.length > 0;
-  if (selected.length && !q) {
-    const labels = selected.map((source) => source.tag);
-    if (filter && client === "loon") {
-      addLoonFilter(filterTag + " = NameRegex," + labels.join(",") +
-        ',FilterKey="' + line(filter, "节点过滤表达式").replaceAll('"', '\\"') + '"');
-      mem.unshift(filterTag);
-    } else {
-      mem.unshift(...labels);
+
+  if (client === "loon") {
+    if (selected.length) {
+      const labels = selected.map((source) => source.tag);
+      if (filter) {
+        addLoonFilter(
+          filterTag + " = NameRegex," + labels.join(",") +
+          ",FilterKey=\"" + line(filter, "节点过滤表达式").replaceAll("\"", "\\\"") + "\"",
+        );
+        mem.unshift(filterTag);
+      } else {
+        mem.unshift(...labels);
+      }
+    } else if (mode === "template" && hasSubs && filter && !localMatched.length) {
+      addLoonFilter(
+        filterTag + " = NameRegex, FilterKey = \"" +
+        line(filter, "节点过滤表达式").replaceAll("\"", "\\\"") + "\"",
+      );
+      mem.push(filterTag);
     }
   }
-  if (!mem.length && hasSubs && !hasRegex && !hasRemoteMembers && (mode !== "full" || !filter))
-    mem.push(q ? "proxy" : "PROXY");
-  if (!mem.length && !hasRegex && !hasRemoteMembers && !allowEmpty)
-    throw sectionError("groups", "策略组 " + g.name + " 没有成员");
+
   const intervalSec = parseDurationSeconds(g.interval);
   if (q) {
-    const setMeta = (key, val) => {
-      const idx = metaList.findIndex((item) =>
-        new RegExp("^" + key + "\\s*=", "i").test(item),
-      );
-      if (val === undefined || val === null || val === "") {
-        if (idx >= 0) metaList.splice(idx, 1);
-        return;
-      }
-      const entry = key + "=" + val;
-      if (idx >= 0) metaList[idx] = entry;
-      else metaList.push(entry);
-    };
+    setMetaOption(metaList, "resource-tag-regex", "");
+    setMetaOption(metaList, "server-tag-regex", "");
     if (selected.length) {
       const tags = selected.map(({ tag }) => tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-      setMeta("resource-tag-regex", "^(?:" + tags.join("|") + ")$");
-      if (filter) setMeta("server-tag-regex", line(filter, "节点过滤表达式").replaceAll(",", "\\x2C"));
+      setMetaOption(metaList, "resource-tag-regex", "^(?:" + tags.join("|") + ")$");
+      if (filter) setMetaOption(metaList, "server-tag-regex", line(filter, "节点过滤表达式").replaceAll(",", "\\x2C"));
+    } else if (mode === "template" && hasSubs && filter && !localMatched.length) {
+      setMetaOption(metaList, "server-tag-regex", line(filter, "节点过滤表达式").replaceAll(",", "\\x2C"));
     }
     if (g.type !== "select") {
-      if (intervalSec !== undefined) setMeta("check-interval", intervalSec);
+      if (intervalSec !== undefined) setMetaOption(metaList, "check-interval", intervalSec);
       if (g.type === "url-test" && optInt(g.tolerance) !== undefined)
-        setMeta("tolerance", optInt(g.tolerance));
+        setMetaOption(metaList, "tolerance", optInt(g.tolerance));
     }
+    const hasRegex = metaList.some((x) => /^(?:resource|server)-tag-regex\s*=/i.test(x));
+    if (!mem.length && hasSubs && !hasRegex && !hasRemoteMembers && (mode !== "full" || !filter))
+      mem.push("proxy");
+    if (!mem.length && !hasRegex && !hasRemoteMembers && !allowEmpty)
+      throw sectionError("groups", "策略组 " + g.name + " 没有成员");
     const meta = metaList.join(", ");
     return (
       (g.type === "select"
@@ -122,24 +138,40 @@ function buildIniGroupLine(
       (meta ? ", " + meta : "")
     );
   }
+
+  // Loon & Shadowrocket
+  setMetaOption(metaList, "policy-regex-filter", "");
+  if (client === "shadowrocket" && mode === "template" && hasSubs && filter && !localMatched.length) {
+    setMetaOption(metaList, "policy-regex-filter", line(filter, "节点过滤表达式"));
+  }
+  const hasFilterMeta = metaList.some((x) => /^policy-regex-filter\s*=/i.test(x));
+  if (!mem.length && hasSubs && !hasFilterMeta && !hasRemoteMembers && (mode !== "full" || !filter))
+    mem.push("PROXY");
+  if (!mem.length && !hasFilterMeta && !hasRemoteMembers && !allowEmpty)
+    throw sectionError("groups", "策略组 " + g.name + " 没有成员");
+
+  const opts = [];
+  if (g.type !== "select") {
+    setMetaOption(metaList, "url", "");
+    setMetaOption(metaList, "interval", "");
+    if (g.type === "url-test") setMetaOption(metaList, "tolerance", "");
+    opts.push("url=" + line(g.url || "https://www.gstatic.com/generate_204"));
+    opts.push("interval=" + (intervalSec ?? 300));
+    if (g.type === "url-test" && optInt(g.tolerance) !== undefined)
+      opts.push("tolerance=" + optInt(g.tolerance));
+  }
+  for (const item of metaList) opts.push(line(item, "策略组参数"));
+
   return (
     atom(g.name, "组名") +
     " = " +
     g.type +
     (mem.length ? ", " + mem.join(", ") : "") +
-    (g.type === "select"
-      ? ""
-      : ", url=" +
-        line(g.url) +
-        ", interval=" +
-        (intervalSec ?? 300) +
-        (g.type === "url-test" && optInt(g.tolerance) !== undefined
-          ? ", tolerance=" + optInt(g.tolerance)
-          : ""))
+    (opts.length ? ", " + opts.join(", ") : "")
   );
 }
 
-function buildIniRuleLines(r, client, q, policy, resolved, { disabled = false } = {}) {
+function buildIniRuleLines(r, client, q, policy, { disabled = false } = {}) {
   const inline = [],
     remote = [];
   if (r.type === "custom") {
@@ -159,30 +191,28 @@ function buildIniRuleLines(r, client, q, policy, resolved, { disabled = false } 
   const target = policy(r.policy || "DIRECT");
   if (r.type === "ruleset") {
     for (const f of r.sources || []) {
-      if (resolved[f.url] === undefined) {
-        if (disabled) {
-          if (q) {
-            remote.push(
-              f.url +
-                ", tag=" +
-                (f.tag || r.name || "ruleset") +
-                ", force-policy=" +
-                target,
-            );
-          } else {
-            inline.push(
-              "RULE-SET," + (f.tag || f.name || f.url) + "," + target,
-            );
-          }
-          continue;
-        }
-        throw sectionError("rules", "输出前需要加载规则集内容");
+      const url = line(f.url, "规则集地址");
+      const tag = line(f.tag || f.name || r.name || fileTag(f), "规则集标签").replaceAll(",", "，");
+      if (q) {
+        const parts = [url, "tag=" + tag, "force-policy=" + atom(target, "策略")];
+        if (f.imgUrl) parts.push("img-url=" + line(f.imgUrl, "图标地址"));
+        if (optInt(f.updateInterval) !== undefined) parts.push("update-interval=" + optInt(f.updateInterval));
+        if (typeof f.optParser === "boolean") parts.push("opt-parser=" + f.optParser);
+        for (const extra of f.sourceMeta || []) if (extra) parts.push(line(extra, "规则集参数"));
+        parts.push("enabled=" + (f.enabled === false ? "false" : "true"));
+        remote.push(parts.join(", "));
+      } else if (client === "loon") {
+        const parts = [url, "policy=" + atom(target, "策略"), "tag=" + tag];
+        if (f.imgUrl) parts.push("img-url=" + line(f.imgUrl, "图标地址"));
+        if (optInt(f.updateInterval) !== undefined) parts.push("update-interval=" + optInt(f.updateInterval));
+        for (const extra of f.sourceMeta || []) if (extra) parts.push(line(extra, "规则集参数"));
+        parts.push("enabled=" + (f.enabled === false ? "false" : "true"));
+        remote.push(parts.join(", "));
+      } else {
+        inline.push(
+          "RULE-SET," + url + "," + atom(target, "策略") + (r.noResolve ? ",no-resolve" : ""),
+        );
       }
-      const normalized = normalizeList(resolved[f.url]);
-      const entries = q
-        ? convertListToQX(normalized, target)
-        : inlineNormalizedList(normalized, target);
-      for (const entry of entries) inline.push(entry);
     }
     return { inline, remote };
   }
@@ -241,7 +271,7 @@ function buildIniRuleLines(r, client, q, policy, resolved, { disabled = false } 
   return { inline, remote };
 }
 
-export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscriptions = [], mode = "template") {
+export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [], mode = "template") {
   const q = client === "quantumultx",
     s = {},
     d = c.dns,
@@ -250,42 +280,45 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
     put = (k, v) =>
       (s[k] = v.filter((x) => x !== null && x !== undefined && x !== "")),
     policy = (x) =>
-      q ? (x === "DIRECT" ? "direct" : x === "REJECT" ? "reject" : x) : x;
+      q
+        ? x === "DIRECT"
+          ? "direct"
+          : x === "REJECT"
+            ? "reject"
+            : x === "PROXY"
+              ? "proxy"
+              : x
+        : x;
   const localNodes = c.nodes;
   const native = localNodes.map((n) => n._native || "").filter(Boolean);
   if (native.length !== localNodes.length)
     throw sectionError("convert", "节点格式不匹配，请为当前客户端重新获取");
 
-  const usedNames = new Set([
-    ...c.groups.map((group) => group.name),
-    ...localNodes.map((node) => node?.name || node?.tag),
-    ...(!q ? ["DIRECT", "REJECT"] : []),
-  ]);
-  function availableTag(base) {
-    let tag = base;
-    for (let suffix = 2; usedNames.has(tag); suffix++) tag = base + "-" + suffix;
-    usedNames.add(tag);
-    return tag;
-  }
-  const remoteProxies = remoteSubscriptions.map((source, index) => {
-    const name = line(source.name || source.id, "订阅名称").trim() || "订阅 " + (index + 1);
-    const label = name.replaceAll(",", "，").replaceAll("=", "＝");
-    const tag = !q && /^(?:[#;\[]|\/\/)/.test(label) ? "订阅 " + label : label;
-    return { ...source, tag: availableTag(tag) };
-  });
+  const { availableTag, remoteProxies } = iniRemoteSubscriptions(
+    remoteSubscriptions,
+    client,
+    c.groups,
+    localNodes,
+  );
   const remoteFilters = [];
   const groups = [];
-  for (const [idx, g] of (rawConfig ? rawConfig.groups || [] : c.groups).entries()) {
-    const active = rawConfig ? isEntryEnabled(rawConfig, "groups", g, idx) : true;
+  const activeGroupNames = new Set(c.groups.map((group) => group.name));
+  const rawGroups = rawConfig ? rawConfig.groups || [] : c.groups;
+  for (const [idx, g] of rawGroups.entries()) {
+    const active = rawConfig
+      ? isEntryEnabled(rawConfig, "groups", g, idx) && activeGroupNames.has(g.name)
+      : g.enabled !== false;
+    const compiledGroup = active ? c.groups.find((item) => item.name === g.name) || g : g;
+    const baseFilterTag = String(compiledGroup.filterTag || "").trim() || ("SubGraft-Filter-" + (idx + 1));
     const groupOptions = {
       mode,
       remote: remoteProxies,
       addLoonFilter: (value) => remoteFilters.push(active ? value : "# " + value),
-      filterTag: availableTag("SubGraft-Filter-" + (idx + 1)),
+      filterTag: availableTag(baseFilterTag),
     };
     if (active) {
-      groups.push(buildIniGroupLine(g, c, client, policy, groupOptions));
-    } else {
+      groups.push(buildIniGroupLine(compiledGroup, c, client, policy, groupOptions));
+    } else if (!rawConfig || isEntryEnabled(rawConfig, "groups", g, idx) === false) {
       try {
         groups.push("# " + buildIniGroupLine(g, c, client, policy, { ...groupOptions, allowEmpty: true }));
       } catch {
@@ -301,14 +334,12 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
       ? isEntryEnabled(rawConfig, "rules", r, idx)
       : r.enabled !== false;
     if (active) {
-      const built = buildIniRuleLines(r, client, q, policy, resolved);
+      const built = buildIniRuleLines(r, client, q, policy);
       for (const item of built.inline) inline.push(item);
       for (const item of built.remote) remote.push(item);
     } else {
       try {
-        const built = buildIniRuleLines(r, client, q, policy, resolved, {
-          disabled: true,
-        });
+        const built = buildIniRuleLines(r, client, q, policy, { disabled: true });
         for (const item of built.inline) inline.push("# " + item);
         for (const item of built.remote) remote.push("# " + item);
       } catch {
@@ -411,16 +442,18 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
     put("server_local", native);
     if (remoteProxies.length)
       put("server_remote", remoteProxies.map(({ url, tag }) => url + ", tag=" + tag + ", enabled=true"));
-    put("filter_local", inline);
     put("filter_remote", remote);
-    if (m.enabled)
+    put("filter_local", inline);
+    if (m.enabled) {
+      const hosts = lines(m.hostname).join(", ");
       put("mitm", [
-        "hostname = " + (lines(m.hostname).join(", ") || "*.example.com"),
+        hosts ? "hostname = " + hosts : "hostname =",
         ...disabledMitmHosts.map((h) => "# hostname = " + line(h)),
-        m.skipCertVerify ? "skip-server-cert-verify = true" : null,
+        m.skipCertVerify ? "skip_validating_cert = true" : null,
         m.passphrase ? "passphrase = " + line(m.passphrase) : null,
         m.p12 ? "p12 = " + line(m.p12) : null,
       ]);
+    }
   } else {
     const disabledDnsServers = rawConfig
       ? lines(rawConfig.dns?.servers).filter(
@@ -444,6 +477,16 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
     if (client === "loon") {
       if (d.doh) general.push("doh-server = " + line(d.doh));
       if (d.doq) general.push("doq-server = " + line(d.doq));
+      if (gen.interfaceMode) general.push("interface-mode = " + line(gen.interfaceMode));
+      if (gen.sniSniffing) general.push("sni-sniffing = true");
+      if (gen.disconnectOnPolicyChange)
+        general.push("disconnect-on-policy-change = true");
+      if (gen.domainRejectMode)
+        general.push("domain-reject-mode = " + line(gen.domainRejectMode));
+      if (gen.dnsRejectMode)
+        general.push("dns-reject-mode = " + line(gen.dnsRejectMode));
+      if (gen.udpFallbackMode)
+        general.push("udp-fallback-mode = " + line(gen.udpFallbackMode));
       if (gen.allowUdpProxy === false) general.push("allow-udp-proxy = false");
       if (gen.allowWifiAccess) {
         general.push("allow-wifi-access = true");
@@ -456,6 +499,7 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
       }
       if (gen.disableStun) general.push("disable-stun = true");
       if (gen.enableDnsHijack) general.push("enable-dns-hijack = true");
+      if (csv(gen.hijackDns)) general.push("hijack-dns = " + csv(gen.hijackDns));
       if (gen.proxyTestUrl)
         general.push("proxy-test-url = " + line(gen.proxyTestUrl));
       if (gen.internetTestUrl)
@@ -466,6 +510,8 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
         general.push("resource-parser = " + line(gen.resourceParser));
       if (gen.ssidTrigger)
         general.push("ssid-trigger = " + line(gen.ssidTrigger));
+      if (gen.geoipUrl) general.push("geoip-url = " + line(gen.geoipUrl));
+      if (gen.ipasnUrl) general.push("ipasn-url = " + line(gen.ipasnUrl));
       if (csv(gen.skipProxy)) general.push("skip-proxy = " + csv(gen.skipProxy));
       if (csv(gen.bypassTun)) general.push("bypass-tun = " + csv(gen.bypassTun));
       if (csv(gen.realIp)) general.push("real-ip = " + csv(gen.realIp));
@@ -479,9 +525,13 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
         }
       }
       if (d.dnsFallbackSystem) general.push("dns-fallback-system = true");
+      else if (d.dnsFallbackSystem === false) general.push("dns-fallback-system = false");
       if (d.dnsDirectSystem) general.push("dns-direct-system = true");
+      else if (d.dnsDirectSystem === false) general.push("dns-direct-system = false");
       if (d.dnsDirectFallbackProxy)
         general.push("dns-direct-fallback-proxy = true");
+      else if (d.dnsDirectFallbackProxy === false)
+        general.push("dns-direct-fallback-proxy = false");
       if (gen.preferIpv6) general.push("prefer-ipv6 = true");
       if (gen.bypassSystem === false) general.push("bypass-system = false");
       if (gen.icmpAutoReply === false) general.push("icmp-auto-reply = false");
@@ -507,29 +557,38 @@ export function iniConfig(c, client, resolved, rawConfig = null, remoteSubscript
         general.push("tun-included-routes = " + csv(gen.tunIncludedRoutes));
       if (csv(gen.alwaysRealIp))
         general.push("always-real-ip = " + csv(gen.alwaysRealIp));
+      if (csv(gen.hijackDns)) general.push("hijack-dns = " + csv(gen.hijackDns));
       if (csv(gen.dnsHijack)) general.push("dns-hijack = " + csv(gen.dnsHijack));
       if (csv(gen.privateIpAnswer))
         general.push("private-ip-answer = " + csv(gen.privateIpAnswer));
+      if (gen.blockQuic) general.push("block-quic = " + line(gen.blockQuic));
+      if (gen.udpPolicyNotSupportedBehaviour)
+        general.push(
+          "udp-policy-not-supported-behaviour = " +
+            line(gen.udpPolicyNotSupportedBehaviour),
+        );
     }
     put("General", general);
     put("Proxy", native);
     if (client === "loon" && remoteProxies.length)
       put("Remote Proxy", remoteProxies.map(({ url, tag }) => tag + " = " + url + ", enabled=true"));
+    if (remoteFilters.length) put("Remote Filter", remoteFilters);
     put("Proxy Group", groups);
     put("Rule", inline);
-    if (remoteFilters.length) put("Remote Filter", remoteFilters);
     if (remote.length) put("Remote Rule", remote);
     if (d.hosts) put("Host", d.hosts.split("\n"));
-    if (m.enabled)
+    if (m.enabled) {
+      const hosts = lines(m.hostname).join(", ");
       put(client === "loon" ? "MitM" : "MITM", [
         "enable = true",
         m.h2 ? "h2 = true" : null,
         m.skipCertVerify ? "skip-server-cert-verify = true" : null,
         m.p12 ? "ca-p12 = " + line(m.p12) : null,
         m.passphrase ? "ca-passphrase = " + line(m.passphrase) : null,
-        "hostname = " + lines(m.hostname).join(", "),
+        hosts ? "hostname = " + hosts : "hostname =",
         ...disabledMitmHosts.map((h) => "# hostname = " + line(h)),
       ]);
+    }
   }
   return (
     Object.entries(s)

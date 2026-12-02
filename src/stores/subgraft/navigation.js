@@ -63,7 +63,8 @@ export function createNavigationController({ state, getHandlers }) {
     state.selectedFiles.clear();
     state.activeRuleId = null;
     saveNavState(state);
-    if (!deferSave) handlers.save();
+    if (!deferSave) handlers.save({ switchingClient: true });
+    void handlers.hydrateInitialPreset?.(id);
   }
 
   function jumpToValidationSection(target) {

@@ -1,7 +1,7 @@
 import { stripSecrets } from "../../shared/model.js";
 import { createEditHistory } from "../../utils/history.js";
 import { availableNavItems } from "../../utils/nav.js";
-import { STORAGE_KEY, defaultPreferences, saveNavState } from "./state.js";
+import { STORAGE_KEY, defaultPreferences, saveNavState, saveUnhydratedClients } from "./state.js";
 
 const PERSIST_DEBOUNCE_MS = 600;
 const HISTORY_TYPING_DEBOUNCE_MS = 350;
@@ -12,6 +12,8 @@ export function createPersistenceController({
   prefs,
   toast,
   scheduleCompile,
+  unhydratedClients,
+  onClientEdited,
 }) {
   const history = createEditHistory(50);
   let persistTimer = null;
@@ -56,6 +58,14 @@ export function createPersistenceController({
     syncHistoryFlags();
   }
 
+  function replaceBaseline() {
+    clearTimeout(historyTimer);
+    historyTimer = null;
+    pendingHistoryGroup = undefined;
+    history.replaceCurrent(snapshotNow());
+    syncHistoryFlags();
+  }
+
   function flushHistory() {
     if (historyTimer) {
       clearTimeout(historyTimer);
@@ -80,6 +90,7 @@ export function createPersistenceController({
         STORAGE_KEY,
         JSON.stringify(stripSecrets(state.project)),
       );
+      if (unhydratedClients) saveUnhydratedClients(unhydratedClients);
       persistDirty = false;
     } catch {
       toast("浏览器存储不可用，请导出项目文件。");
@@ -121,11 +132,13 @@ export function createPersistenceController({
     markCustom = false,
     immediatePersist = false,
     prefsOnly = false,
+    switchingClient = false,
   } = {}) {
     if (prefsOnly) {
       savePrefs();
       return;
     }
+    if (!switchingClient) onClientEdited?.(state.project.client);
     if (markCustom) markConfigCustom();
     checkpoint();
     schedulePersist(immediatePersist);
@@ -134,6 +147,7 @@ export function createPersistenceController({
 
   /** Continuous text typing: coalesced history + debounced storage */
   function saveTyping(groupKey, { markCustom = false } = {}) {
+    onClientEdited?.(state.project.client);
     if (markCustom) markConfigCustom();
     pendingHistoryGroup = groupKey || "typing";
     clearTimeout(historyTimer);
@@ -230,6 +244,7 @@ export function createPersistenceController({
   return {
     applyTheme,
     checkpoint,
+    replaceBaseline,
     endEditGroup,
     save,
     savePrefs,

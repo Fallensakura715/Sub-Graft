@@ -1,14 +1,35 @@
-import { BUILTIN_TEMPLATE_NAMES, applyTemplate, publicTemplate, uid } from "../../shared/model.js";
+import { BUILTIN_TEMPLATE_NAMES, CLIENTS, applyTemplate, publicTemplate, uid } from "../../shared/model.js";
+import { fetchBuiltinPreset } from "../../utils/presets.js";
+import { saveUnhydratedClients } from "./state.js";
 
 export function createTemplateController({
   state,
   cfg,
-  api,
   save,
   toast,
   navigate,
   closeModal,
+  unhydratedClients,
+  replaceBaseline,
+  scheduleCompile,
 }) {
+  const presetCache = new Map();
+  const pendingHydrations = new Map();
+
+  function markClientHydrated(client) {
+    if (!client) return;
+    if (unhydratedClients.delete(client)) {
+      saveUnhydratedClients(unhydratedClients);
+    }
+  }
+
+  function markAllHydrated() {
+    if (unhydratedClients.size) {
+      unhydratedClients.clear();
+      saveUnhydratedClients(unhydratedClients);
+    }
+  }
+
   function clearPreviewState(client) {
     if (state.pendingDnsServer?.client === client) state.pendingDnsServer = null;
     if (state.project.client !== client) return;
@@ -27,6 +48,7 @@ export function createTemplateController({
 
   async function installTemplate(id) {
     const client = state.project.client;
+    markClientHydrated(client);
     const custom = state.project.customTemplates.some(
       (t) => t.id === id && t.client === client,
     );
@@ -34,19 +56,43 @@ export function createTemplateController({
       return applyTemplate(state.project, id);
     }
     const previous = cfg.value;
-    const result = await api(
-      "/api/default-template?client=" +
-        encodeURIComponent(client) +
-        "&mode=" +
-        encodeURIComponent(id),
-    );
-    result.config.nodes = previous.nodes;
-    result.config.nodeWarnings = previous.nodeWarnings;
+    const config = await fetchBuiltinPreset(client, id, { cache: presetCache });
+    config.nodes = previous.nodes;
+    config.nodeWarnings = previous.nodeWarnings;
     if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, id)) {
-      result.config.templateName = BUILTIN_TEMPLATE_NAMES[id];
+      config.templateName = BUILTIN_TEMPLATE_NAMES[id];
     }
-    state.project.clients[client] = result.config;
-    return result.config;
+    state.project.clients[client] = config;
+    return config;
+  }
+
+  async function hydrateInitialPreset(client = state.project.client) {
+    if (!Object.hasOwn(CLIENTS, client) || !unhydratedClients.has(client)) return false;
+    if (pendingHydrations.has(client)) return pendingHydrations.get(client);
+    const task = (async () => {
+      try {
+        const config = await fetchBuiltinPreset(client, "simple", { cache: presetCache });
+        if (!unhydratedClients.has(client)) return false;
+        const previous = state.project.clients[client];
+        config.nodes = previous?.nodes || [];
+        config.nodeWarnings = previous?.nodeWarnings || [];
+        state.project.clients[client] = config;
+        markClientHydrated(client);
+        if (!state.canUndo && !state.canRedo) {
+          replaceBaseline?.();
+        }
+        if (state.project.client === client && !state.previewEdited) {
+          scheduleCompile?.();
+        }
+        return true;
+      } catch {
+        return false;
+      } finally {
+        pendingHydrations.delete(client);
+      }
+    })();
+    pendingHydrations.set(client, task);
+    return task;
   }
 
   async function chooseTemplate(id) {
@@ -83,6 +129,7 @@ export function createTemplateController({
   }
 
   function newBlankTemplate() {
+    markClientHydrated(state.project.client);
     applyTemplate(state.project, "custom");
     save({ immediatePersist: true });
     navigate("config", "general");
@@ -103,6 +150,9 @@ export function createTemplateController({
 
   return {
     installTemplate,
+    hydrateInitialPreset,
+    markClientHydrated,
+    markAllHydrated,
     chooseTemplate,
     resetTemplate,
     saveCustomTemplate,

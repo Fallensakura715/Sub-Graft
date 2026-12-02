@@ -403,7 +403,7 @@ function deleteHost(row) {
             </template>
 
             <UiToggleRow
-              label="跳过服务端证书校验 · skip-server-cert-verify"
+              :label="client === 'quantumultx' ? '跳过服务端证书校验 · skip_validating_cert' : '跳过服务端证书校验 · skip-server-cert-verify'"
               :model-value="Boolean(m.skipCertVerify)"
               @update:model-value="
                 setMitm('skipCertVerify', $event);

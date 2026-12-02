@@ -387,7 +387,7 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
   sbProject.clients.singbox.inbound = { tun: true, port: 9999 };
   sbProject.clients.singbox.advanced = '{"secret":"stale"}';
   const normalized = validateProject(sbProject);
-  assert.equal(normalized.clients.singbox.inbounds.length, 2);
+  assert.equal(normalized.clients.singbox.inbounds.length, 3);
   assert.equal(normalized.clients.singbox.inbounds[0].port, 7899);
   assert.ok(normalized.clients.singbox.inbounds[0].id);
   assert.equal(normalized.clients.singbox.inbounds[1].enabled, true);
@@ -400,6 +400,34 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
   assert.equal(fallbackInbounds.clients.singbox.inbounds.length, 2);
   assert.equal(fallbackInbounds.clients.singbox.inbounds[0].type, "mixed");
   assert.equal(fallbackInbounds.clients.singbox.inbounds[1].type, "tun");
+});
+
+test("INI schemas and newly added client fields complete and compile cleanly", () => {
+  const loonGeneral = completion("loon", "conf", "[General]\n");
+  for (const key of ["interface-mode", "sni-sniffing", "disconnect-on-policy-change", "domain-reject-mode", "dns-reject-mode", "udp-fallback-mode", "hijack-dns", "geoip-url", "ipasn-url"]) {
+    assert.ok(loonGeneral.fields.includes(key), "loon missing " + key);
+  }
+  const qxMitm = completion("quantumultx", "conf", "[mitm]\nskip");
+  assert.ok(qxMitm.fields.includes("skip_validating_cert"));
+  const srGeneral = completion("shadowrocket", "conf", "[General]\n");
+  for (const key of ["block-quic", "udp-policy-not-supported-behaviour", "hijack-dns"]) {
+    assert.ok(srGeneral.fields.includes(key), "shadowrocket missing " + key);
+  }
+
+  // Mihomo group icon & Xray DNS unexpectedIPs/timeoutMs
+  const mh = createPreset("mihomo", "simple");
+  mh.groups[0].icon = "https://example.com/icon.png";
+  const mhOut = compile(mh, "mihomo", { mode: "template" });
+  assert.deepEqual(mhOut.errors, []);
+  assert.equal(mhOut.config["proxy-groups"][0].icon, "https://example.com/icon.png");
+
+  const xr = createPreset("xray", "simple");
+  xr.dns.servers[0].unexpectedIPs = "geoip:private";
+  xr.dns.servers[0].timeoutMs = 4000;
+  const xrOut = compile(xr, "xray", { mode: "template" });
+  assert.deepEqual(xrOut.errors, []);
+  assert.deepEqual(xrOut.config.dns.servers[0].unexpectedIPs, ["geoip:private"]);
+  assert.equal(xrOut.config.dns.servers[0].timeoutMs, 4000);
 });
 
 test("section-meta stays schema-free so server and worker runtimes never bundle heavy JSON schemas", async () => {

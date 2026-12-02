@@ -66,6 +66,11 @@ const activeTab = computed({
           :model-value="Boolean(g.snifferOverrideDestination)"
           @update:model-value="setGen('snifferOverrideDestination', $event); store.save({ markCustom: true })"
         />
+        <UiToggleRow
+          label="HTTP 覆盖目标地址 · sniff.HTTP.override-destination"
+          :model-value="Boolean(g.snifferHttpOverrideDestination)"
+          @update:model-value="setGen('snifferHttpOverrideDestination', $event); store.save({ markCustom: true })"
+        />
 
         <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 pt-1 sm:grid-cols-2">
           <UiField

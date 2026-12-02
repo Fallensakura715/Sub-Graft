@@ -170,7 +170,7 @@ function clearOverriddenComments(comments, client, section) {
 export function compile(
   rawInput,
   client,
-  { mode = "template", resolvedRules = {}, remoteSubscriptions = [] } = {},
+  { mode = "template", remoteSubscriptions = [] } = {},
 ) {
   if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
   const rawConfig = rawInput;
@@ -183,7 +183,7 @@ export function compile(
     c.nodes = withoutRemoteNodes(c.nodes, remoteSubscriptions);
   }
   const omittedGroups = new Set();
-  if (mode === "full" && ["mihomo", "singbox"].includes(client)) {
+  if (mode === "full" && client !== "xray") {
     for (const group of c.groups) {
       if (!group.omitWhenEmpty || groupSources(group, remoteSubscriptions).length || lines(group.use).length) continue;
       try {
@@ -211,7 +211,7 @@ export function compile(
     else if (client === "singbox") config = singboxConfig(c, rawConfig, comments, omittedGroups);
     else if (client === "xray")
       config = xrayConfig(c, { customRules, rawConfig, comments, mode });
-    else text = iniConfig(c, client, resolvedRules, rawConfig, remoteSubscriptions, mode);
+    else text = iniConfig(c, client, rawConfig, remoteSubscriptions, mode);
 
     if (config) {
       config = mergeFragments(config, c, client);
