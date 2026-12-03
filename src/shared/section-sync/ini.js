@@ -4,22 +4,23 @@ import {
   newRule,
   uid,
   withoutRemoteNodes,
-} from "../../shared/model.js";
-import { configSectionKeys } from "../../shared/section-meta.js";
+} from "../model.js";
+import { configSectionKeys } from "../section-meta.js";
 import { isRemoteFragment } from "../../utils/remote.js";
 import {
   groupIncludedSubscriptions,
   groupSources,
   parseDurationSeconds,
-} from "../compiler/shared.mjs";
-import { iniRemoteSubscriptions, remoteNodeFilter } from "../compiler/ios.mjs";
+} from "../compiler/shared.js";
+import { iniRemoteSubscriptions, remoteNodeFilter } from "../compiler/ios.js";
 import {
   boolVal,
   iniKV,
   iniSectionLookup,
   intVal,
+  preserveOmittedGroups,
   syncGroupMembers,
-} from "./helpers.mjs";
+} from "./helpers.js";
 
 function splitIniCsv(text) {
   const parts = [];
@@ -156,7 +157,7 @@ const INI_RULE_KIND_MAP = {
   "USER-AGENT": "user_agent",
 };
 
-export function syncIni(client, section, parsed, c, subscriptions = []) {
+export function syncIni(client, section, parsed, c, subscriptions = [], options = {}) {
   const g = (c.general ??= {});
   const d = (c.dns ??= {});
   const m = (c.mitm ??= {});
@@ -370,7 +371,11 @@ export function syncIni(client, section, parsed, c, subscriptions = []) {
     const byRemoteTag = new Map(remoteProxies.map(({ tag, id }) => [tag, id]));
     const remoteIds = new Set(byRemoteTag.values());
     const localConfig = { ...c, nodes: withoutRemoteNodes(c.nodes || [], remoteProxies) };
-    const nodeSet = new Set(localConfig.nodes.map((n) => n.name || n.tag));
+    const extraNodeNames = options.extraNodeNames || new Set();
+    const nodeSet = new Set([
+      ...(options.mode === "template" ? [] : localConfig.nodes.map((n) => n.name || n.tag)),
+      ...extraNodeNames,
+    ]);
     const loonFilters = client === "loon" ? parseLoonRemoteFilters(parsed) : new Map();
 
     const nextGroups = [];
@@ -478,7 +483,7 @@ export function syncIni(client, section, parsed, c, subscriptions = []) {
         rawMembers.push(normalizeIniPolicy(client, part));
       }
 
-      const synced = syncGroupMembers(rawMembers, existing, localConfig, nodeSet, "");
+      const synced = syncGroupMembers(rawMembers, existing, localConfig, nodeSet, "", extraNodeNames);
       const previousRemote = groupSources(existing, remoteProxies).map(({ id }) => id);
       if (selectedRemote.length || previousRemote.length) {
         if (
@@ -527,7 +532,7 @@ export function syncIni(client, section, parsed, c, subscriptions = []) {
         ...(existing?.omitWhenEmpty ? { omitWhenEmpty: true } : {}),
       });
     }
-    if (nextGroups.length) c.groups = nextGroups;
+    if (nextGroups.length) c.groups = preserveOmittedGroups(prev, nextGroups, options.baselineGroupNames);
     return;
   }
 

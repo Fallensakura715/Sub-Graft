@@ -4,13 +4,14 @@ import {
   fileTag,
   inferBehavior,
   isEntryEnabled,
-} from "../../shared/model.js";
+} from "../model.js";
 import {
   addArrayComment,
   addExtensionComment,
   addMapComment,
   compileNodeRegex,
   customRules,
+  groupIncludedSubscriptions,
   groupSources,
   members,
   optInt,
@@ -19,7 +20,7 @@ import {
   ruleMap,
   sectionError,
   sources,
-} from "./shared.mjs";
+} from "./shared.js";
 
 export function mihomoSubscriptions(remoteSubscriptions, groups = []) {
   const used = new Set([
@@ -61,15 +62,18 @@ export function mihomoExcludeFilter(group) {
   return "^(?!(?:" + alternatives.join("|") + ")$).*(?:" + pattern + ")";
 }
 
-function buildMihomoGroup(grp, c, remoteSubscriptions) {
+function buildMihomoGroup(grp, c, remoteSubscriptions, mode = "template") {
   const providerNames = groupSources(grp, remoteSubscriptions).map(({ tag }) => tag);
   const use = [...new Set([...providerNames, ...lines(grp.use)])];
   const proxies = members(grp, c);
-  const excludeFilter = use.length ? mihomoExcludeFilter(grp) : "";
+  const includeAll =
+    mode === "template" && !use.length && groupIncludedSubscriptions(grp).length > 0;
+  const nativeFilters = use.length > 0 || includeAll;
+  const excludeFilter = nativeFilters ? mihomoExcludeFilter(grp) : "";
   return {
     name: grp.name,
     type: grp.type,
-    ...(proxies.length || !use.length ? { proxies } : {}),
+    ...(proxies.length || (!use.length && !includeAll) ? { proxies } : {}),
     ...(grp.type !== "select"
       ? {
           url: grp.url,
@@ -86,9 +90,10 @@ function buildMihomoGroup(grp, c, remoteSubscriptions) {
           ...(grp.lazy === false ? { lazy: false } : {}),
         }
       : {}),
-    ...(use.length
+    ...(includeAll ? { "include-all": true } : {}),
+    ...(use.length ? { use } : {}),
+    ...(nativeFilters
       ? {
-          use,
           ...(grp.filter ? { filter: grp.filter } : {}),
           ...(excludeFilter ? { "exclude-filter": excludeFilter } : {}),
         }
@@ -202,7 +207,7 @@ function buildMihomoRuleItems(r) {
   return out;
 }
 
-function buildMihomoBase(c, remoteSubscriptions) {
+function buildMihomoBase(c, remoteSubscriptions, mode = "template") {
   const d = c.dns,
     i = c.inbound,
     p = c.panel,
@@ -308,7 +313,7 @@ function buildMihomoBase(c, remoteSubscriptions) {
     ...(remoteSubscriptions.length ? {
       "proxy-providers": Object.fromEntries(remoteSubscriptions.map(({ tag, provider }) => [tag, provider])),
     } : {}),
-    "proxy-groups": c.groups.map((grp) => buildMihomoGroup(grp, c, remoteSubscriptions)),
+    "proxy-groups": c.groups.map((grp) => buildMihomoGroup(grp, c, remoteSubscriptions, mode)),
     "rule-providers": providers,
     rules: [],
   };
@@ -469,7 +474,7 @@ function buildMihomoBase(c, remoteSubscriptions) {
   return out;
 }
 
-function collectMihomoDisabledComments(raw, c, out, comments, remoteSubscriptions) {
+function collectMihomoDisabledComments(raw, c, out, comments, remoteSubscriptions, mode = "template") {
   if (!raw || !comments) return;
 
   // Disabled proxy-groups
@@ -479,7 +484,7 @@ function collectMihomoDisabledComments(raw, c, out, comments, remoteSubscription
       activeGroupIdx++;
     } else {
       try {
-        const block = YAML.stringify([buildMihomoGroup(grp, c, remoteSubscriptions)], {
+        const block = YAML.stringify([buildMihomoGroup(grp, c, remoteSubscriptions, mode)], {
           lineWidth: 0,
         }).trimEnd();
         addArrayComment(comments, "proxy-groups", activeGroupIdx, block);
@@ -594,9 +599,9 @@ function collectMihomoDisabledComments(raw, c, out, comments, remoteSubscription
   }
 }
 
-export function mihomoConfig(c, rawConfig = null, comments = null, remote = []) {
+export function mihomoConfig(c, rawConfig = null, comments = null, remote = [], mode = "template") {
   const remoteSubscriptions = mihomoSubscriptions(remote, rawConfig?.groups || c.groups);
-  const out = buildMihomoBase(c, remoteSubscriptions),
+  const out = buildMihomoBase(c, remoteSubscriptions, mode),
     rules = [];
   if (rawConfig && comments) {
     for (const [idx, r] of (rawConfig.rules || []).entries()) {
@@ -623,7 +628,7 @@ export function mihomoConfig(c, rawConfig = null, comments = null, remote = []) 
         }
       }
     }
-    collectMihomoDisabledComments(rawConfig, c, out, comments, remoteSubscriptions);
+    collectMihomoDisabledComments(rawConfig, c, out, comments, remoteSubscriptions, mode);
   } else {
     for (const r of c.rules.filter((r) => r.enabled)) {
       rules.push(...buildMihomoRuleItems(r));

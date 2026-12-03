@@ -4,13 +4,14 @@ import {
   activeClientConfig,
   isEntryEnabled,
   lines,
+  usesRemoteSubscriptions,
   withoutRemoteNodes,
-} from "../../shared/model.js";
+} from "../model.js";
 import {
   configSectionHasKey,
   sharedSectionSubkeys,
-} from "../../shared/section-meta.js";
-import { isXrayNode, xrayConfig } from "../xray.mjs";
+} from "../section-meta.js";
+import { isXrayNode, xrayConfig } from "../xray.js";
 import {
   addExtensionComment,
   compileNodeRegex,
@@ -38,25 +39,30 @@ import {
   validateConf,
   validateConfigSection,
   validateConfigText,
-} from "./shared.mjs";
-import { validate } from "./validate.mjs";
-import { mihomoConfig } from "./mihomo.mjs";
-import { singboxConfig } from "./singbox.mjs";
-import { iniConfig } from "./ios.mjs";
-import { parseNodes } from "./nodes.mjs";
+  validateRuleSourceUrl,
+} from "./shared.js";
+import { validate, validateEditor } from "./validate.js";
+import { mihomoConfig } from "./mihomo.js";
+import { singboxConfig } from "./singbox.js";
+import { iniConfig } from "./ios.js";
+import { mergeNodes, parseNodes } from "./nodes.js";
 
 export {
   validateConfigText,
   parseConfigSection,
   validateConfigSection,
   extractConfigSection,
+  fullConfigSections,
   deepMerge,
   customRules,
   validateConf,
   validate,
+  validateEditor,
+  validateRuleSourceUrl,
   sources,
   parseIni,
   mergeIni,
+  mergeNodes,
   parseNodes,
   stripJsonComments,
   parseJsonc,
@@ -175,7 +181,7 @@ export function compile(
   if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
   const rawConfig = rawInput;
   const c = activeClientConfig(rawConfig);
-  remoteSubscriptions = CLIENTS[client].remoteSubscriptions && mode === "full" ? remoteSubscriptions : [];
+  remoteSubscriptions = usesRemoteSubscriptions(client, rawConfig) && mode === "full" ? remoteSubscriptions : [];
   if (mode === "template") {
     c.nodes = [];
     c.nodeWarnings = [];
@@ -207,7 +213,7 @@ export function compile(
   try {
     const comments = createDisabledComments();
     let config, text;
-    if (client === "mihomo") config = mihomoConfig(c, rawConfig, comments, remoteSubscriptions);
+    if (client === "mihomo") config = mihomoConfig(c, rawConfig, comments, remoteSubscriptions, mode);
     else if (client === "singbox") config = singboxConfig(c, rawConfig, comments, omittedGroups);
     else if (client === "xray")
       config = xrayConfig(c, { customRules, rawConfig, comments, mode });
@@ -354,4 +360,20 @@ export function compile(
       extension: CLIENTS[client].ext,
     };
   }
+}
+
+export function compileSection(
+  rawInput,
+  client,
+  section,
+  { remoteSubscriptions = [] } = {},
+) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  const effectiveRemote =
+    ["groups", "preview"].includes(section) && usesRemoteSubscriptions(client, rawInput)
+      ? remoteSubscriptions
+      : [];
+  const mode = rawInput?.nodes?.length || effectiveRemote.length ? "full" : "template";
+  const result = compile(rawInput, client, { mode, remoteSubscriptions: effectiveRemote });
+  return extractConfigSection(result, client, String(section || ""));
 }

@@ -10,6 +10,7 @@ import {
   newSingboxInbound,
   newXrayExtraInbound,
   reorder,
+  supportsRemoteSubscriptions,
   uid,
 } from "../../shared/model.js";
 import { newConfigFragment } from "../../utils/format-label.js";
@@ -513,6 +514,17 @@ export function createConfigMutations({
     }
   }
 
+  function setInlineNodes(enabled) {
+    if (!supportsRemoteSubscriptions(state.project.client)) return;
+    const next = Boolean(enabled);
+    if (Boolean(cfg.value.inlineNodes) === next) return;
+    if (next) cfg.value.inlineNodes = true;
+    else delete cfg.value.inlineNodes;
+    state.previewEdited = false;
+    state.committedPreview = undefined;
+    save({ immediatePersist: true });
+  }
+
   function dispose() {
     for (const timer of collapseCleanupTimers) clearTimeout(timer);
     collapseCleanupTimers.clear();
@@ -549,6 +561,7 @@ export function createConfigMutations({
     deleteInboundItem,
     generatePanelToken,
     mitmHostValues,
+    setInlineNodes,
     reorderZone,
     dispose,
   };

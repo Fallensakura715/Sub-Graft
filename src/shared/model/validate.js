@@ -1,4 +1,4 @@
-import { BUILTIN_TEMPLATE_NAMES, CLIENTS } from "./clients.js";
+import { BUILTIN_TEMPLATE_NAMES, CLIENTS, supportsRemoteSubscriptions } from "./clients.js";
 import {
   defaultClient,
   newBuiltinBackend,
@@ -129,6 +129,11 @@ export function validateProject(p) {
     delete saved.nativeIni;
     delete saved.dnsTab;
     if (id === "singbox") delete saved.inbound;
+    if (supportsRemoteSubscriptions(id) && saved.inlineNodes === true) {
+      saved.inlineNodes = true;
+    } else {
+      delete saved.inlineNodes;
+    }
     if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, saved.templateId)) {
       saved.templateName = BUILTIN_TEMPLATE_NAMES[saved.templateId];
     }

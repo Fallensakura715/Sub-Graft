@@ -34,7 +34,7 @@ export function createNavigationController({ state, getHandlers }) {
       state.page = "general";
     }
     if (view === "config" && state.page === "preview" && !state.previewEdited) {
-      void getHandlers().generatePreview("template", false);
+      void getHandlers().generatePreview(undefined, false);
     }
     saveNavState(state);
     return true;

@@ -800,14 +800,9 @@ test("preview modal editing validates before saving, undo/redo shortcuts surface
     store.state.previewDraft = "old: 1\n";
     store.openModal("preview-edit", "Mihomo.yaml · 编辑配置");
 
-    // Invalid draft stays in modal without mutating previewDraft
-    let calls = 0;
-    t.mock.method(globalThis, "fetch", async () => {
-      calls++;
-      if (calls === 1) {
-        return Response.json({ text: "", errors: ["YAML 语法错误"], warnings: [] });
-      }
-      return Response.json({ text: "saved: true\n", errors: [], warnings: [] });
+    // Invalid draft stays in modal without mutating previewDraft or config (all local, zero network calls)
+    t.mock.method(globalThis, "fetch", async (path) => {
+      throw Error("Unexpected network request: " + path);
     });
 
     const bad = await store.savePreviewEdit("bad: [");
@@ -816,12 +811,13 @@ test("preview modal editing validates before saving, undo/redo shortcuts surface
     assert.equal(store.state.previewDraft, "old: 1\n");
     assert.equal(store.state.previewEdited, false);
 
-    // Valid draft commits, closes modal, and checkpoints history
-    const ok = await store.savePreviewEdit("saved: true\n");
+    // Valid draft syncs back into form config, closes modal, and checkpoints history
+    const ok = await store.savePreviewEdit("log-level: debug\n");
     assert.deepEqual(ok.errors, []);
     assert.equal(store.state.modal.open, false);
-    assert.equal(store.state.previewDraft, "saved: true\n");
-    assert.equal(store.state.previewEdited, true);
+    assert.equal(store.state.previewDraft, "log-level: debug\n");
+    assert.equal(store.state.previewEdited, false);
+    assert.equal(store.cfg.value.logLevel, "debug");
 
     // The history toast offers Undo and keyboard shortcuts still support Redo.
     store.state.project.name = "First";
@@ -853,17 +849,20 @@ test("preview modal editing validates before saving, undo/redo shortcuts surface
   }
 });
 
-test("home preview edits validate the generated text and save as full config", async (t) => {
+test("home preview edits sync modified fields locally with zero network calls", async (t) => {
   const store = createSubGraftStore();
   t.after(() => store.dispose());
-  const initialPreview = { client: "mihomo", mode: "full", extension: "yaml", text: "port: 7890\n" };
+  const initialPreview = {
+    client: "mihomo",
+    mode: "full",
+    extension: "yaml",
+    text: "log-level: info\nmixed-port: 7890\n",
+  };
   store.openModal("preview-edit", "Mihomo.yaml · 配置预览", { initialPreview });
-  t.mock.method(globalThis, "fetch", async (path, request) => {
-    assert.equal(path, "/api/validate-editor");
-    const { client, scope, text } = JSON.parse(request.body);
-    assert.equal(client, initialPreview.client);
-    assert.equal(scope, "preview");
-    return Response.json({ errors: text === "port: [" ? ["YAML 语法错误"] : [] });
+  const networkCalls = [];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    networkCalls.push(path);
+    throw Error("Unexpected network request: " + path);
   });
 
   const invalid = await store.savePreviewEdit("port: [", { initialPreview });
@@ -871,13 +870,25 @@ test("home preview edits validate the generated text and save as full config", a
   assert.equal(store.state.compileResult, null);
   assert.equal(store.state.modal.open, true);
 
-  await store.savePreviewEdit("port: 7891  \n", { initialPreview, closeModal: false });
+  await store.savePreviewEdit("log-level: debug\nmixed-port: 7891  \n", {
+    initialPreview,
+    baselineText: initialPreview.text,
+    closeModal: false,
+  });
+  assert.deepEqual(networkCalls, []);
   assert.equal(store.state.appView, "convert");
   assert.equal(store.state.modal.open, true);
-  assert.equal(store.state.previewDraft, "port: 7891\n");
-  assert.equal(store.state.previewEdited, true);
-  assert.equal(store.state.committedPreview.mode, "full");
-  assert.equal(store.state.committedPreview.extension, "yaml");
+  assert.equal(store.state.previewDraft, "log-level: debug\nmixed-port: 7891\n");
+  assert.equal(store.state.previewEdited, false);
+  assert.equal(store.state.compileResult.mode, "full");
+  assert.equal(store.state.compileResult.extension, "yaml");
+  assert.equal(store.cfg.value.logLevel, "debug");
+  assert.equal(store.cfg.value.inbound.port, 7891);
+
+  // Navigating to the config page reflects synced fields immediately
+  store.navigate("config", "general");
+  assert.equal(store.cfg.value.logLevel, "debug");
+  assert.equal(store.cfg.value.inbound.port, 7891);
 });
 
 test("navigation location persists across reloads via sessionStorage and falls back safely for incompatible pages", (t) => {
@@ -994,24 +1005,18 @@ test("savePrefs preserves compileResult without undo steps, full preview stays o
     assert.equal(store.state.canUndo, prevUndo);
 
     // Full preview returning an error stays on preview instead of forcing navigation back to convert
+    store.cfg.value.final = "MISSING_POLICY";
     t.mock.method(globalThis, "fetch", async (url) => {
-      if (url === "/api/compile") {
-        return Response.json({
-          text: "",
-          errors: ["规则策略不存在"],
-          errorDetails: [{ message: "规则策略不存在", section: "convert" }],
-          warnings: [],
-        });
-      }
       if (url === "/api/parse-nodes") {
         return Response.json({
           nodes: [{ name: "Manual-1", type: "ss", server: "1.1.1.1", port: 443 }],
           warnings: [],
         });
       }
-      return Response.json({});
+      throw Error("Unexpected network request: " + url);
     });
-    await store.generatePreview("full", false);
+    const failed = await store.generatePreview("full", false);
+    assert.ok(failed.errors.length > 0);
     assert.equal(store.state.appView, "config");
     assert.equal(store.state.page, "preview");
 
@@ -1112,4 +1117,87 @@ test("fresh sessions lazily hydrate built-in presets from static JSON without po
     store.dispose();
     globalThis.localStorage = prevStorage;
   }
+});
+
+test("local editing compiles full configs with zero network calls, supports setInlineNodes with undo, and auto-hydrates uncached nodes", async (t) => {
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+  store.state.project.clients.mihomo = createPreset("mihomo", "simple");
+  store.state.project.clients.singbox = createPreset("singbox", "simple");
+  store.state.project.subscriptions = [
+    { id: "sub1", name: "Alpha", url: "https://nodes.example/alpha" },
+  ];
+
+  let sourceCalls = 0;
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (String(url).endsWith("/api/health")) return Response.json({ ok: true, version: 2 });
+    if (String(url).endsWith("/api/source")) {
+      sourceCalls++;
+      const body = JSON.parse(request.body);
+      assert.equal(body.allClients, true);
+      assert.equal(body.force, false);
+      return Response.json({
+        entries: [{
+          id: "sub1",
+          updatedAt: "2026-12-03T00:00:00.000Z",
+          info: { upload: 1, download: 2, total: 100, expire: 1900000000 },
+          conversions: {
+            mihomo: { nodes: [{ name: "HK-01", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
+            singbox: { nodes: [{ tag: "HK-01", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
+            loon: { nodes: [{ name: "HK-01", _native: "HK-01 = shadowsocks,198.51.100.1,443,aes-128-gcm,\"pw\"" }], warnings: [] },
+            quantumultx: { nodes: [{ name: "HK-01", _native: "shadowsocks=198.51.100.1:443, method=aes-128-gcm, password=pw, tag=HK-01" }], warnings: [] },
+            shadowrocket: { nodes: [{ name: "HK-01", _native: "HK-01 = shadowsocks,198.51.100.1,443,aes-128-gcm,\"pw\"" }], warnings: [] },
+            xray: { nodes: [{ tag: "HK-01", protocol: "shadowsocks", settings: { servers: [{ address: "198.51.100.1", port: 443, method: "aes-128-gcm", password: "pw" }] } }], warnings: [] },
+          },
+        }],
+      });
+    }
+    throw Error("Unexpected network call: " + url);
+  });
+
+  // 1. Mihomo with inlineNodes OFF defaults to full preview with proxy-providers and ZERO network calls
+  const remoteRes = await store.generatePreview(undefined, false);
+  assert.deepEqual(remoteRes.errors, []);
+  assert.equal(store.state.compileResult.mode, "full");
+  assert.match(remoteRes.text, /proxy-providers:/);
+  assert.match(remoteRes.text, /https:\/\/nodes\.example\/alpha/);
+  assert.equal(sourceCalls, 0);
+
+  // 2. Section preview & reverse sync run 100% locally with zero network calls
+  const secRes = await store.generateSectionPreview("general");
+  assert.deepEqual(secRes.errors, []);
+  store.state.sectionEditMode = true;
+  store.state.sectionDraft = secRes.text.replace("log-level: info", "log-level: warning");
+  const applied = await store.applySectionEdit();
+  assert.deepEqual(applied.errors, []);
+  assert.equal(store.cfg.value.logLevel, "warning");
+  assert.equal(sourceCalls, 0);
+
+  // 3. Toggle inlineNodes ON -> auto-fetches uncached nodes ONCE across all 6 clients and embeds proxies
+  store.setInlineNodes(true);
+  assert.equal(store.cfg.value.inlineNodes, true);
+  const inlineRes = await store.generatePreview("full", false);
+  assert.deepEqual(inlineRes.errors, []);
+  assert.doesNotMatch(inlineRes.text, /proxy-providers:/);
+  assert.match(inlineRes.text, /name: HK-01/);
+  assert.equal(sourceCalls, 1);
+
+  // 4. Switching to sing-box uses already-cached nodes from the single /api/source call -> ZERO extra network calls
+  store.switchClient("singbox");
+  const sbRes = await store.generatePreview(undefined, false);
+  assert.deepEqual(sbRes.errors, []);
+  assert.equal(store.state.compileResult.mode, "full");
+  assert.match(sbRes.text, /"tag": "HK-01"/);
+  assert.equal(sourceCalls, 1);
+
+  // 5. Switching back to Mihomo and toggling inlineNodes OFF/ON again makes ZERO network calls and supports Undo
+  store.switchClient("mihomo");
+  store.setInlineNodes(false);
+  assert.equal(store.cfg.value.inlineNodes, undefined);
+  assert.equal(store.undo(), true);
+  assert.equal(store.cfg.value.inlineNodes, true);
+  const previewAgain = await store.previewRemote();
+  assert.deepEqual(previewAgain.errors, []);
+  assert.match(previewAgain.text, /name: HK-01/);
+  assert.equal(sourceCalls, 1);
 });

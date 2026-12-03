@@ -3,10 +3,10 @@ import {
   configSectionHasKey,
   isObjectConfig,
   sharedSectionSubkeys,
-} from "../../shared/section-meta.js";
-import { parseIni, parseIniWithComments, validateConf } from "./ini.mjs";
-import { parseJsonc, stringifyJsonWithComments } from "./jsonc.mjs";
-import { commentOutLines, stringifyYamlWithComments } from "./comments.mjs";
+} from "../section-meta.js";
+import { parseIni, parseIniWithComments, validateConf } from "./ini.js";
+import { parseJsonc, stringifyJsonWithComments } from "./jsonc.js";
+import { commentOutLines, stringifyYamlWithComments } from "./comments.js";
 
 export const fullConfigSections = new Set(["subscriptions", "settings", "preview"]);
 

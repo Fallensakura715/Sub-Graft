@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onDeactivated, ref, useId, watch } from "vue";
 import { useSubGraft } from "@/stores";
-import { CLIENTS } from "@/shared/model.js";
+import { CLIENTS, supportsRemoteSubscriptions } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
+import UiSwitch from "@/components/ui/UiSwitch.vue";
 import { TurnstileModal } from "@/components/modals/turnstile-component.js";
 
 const store = useSubGraft();
@@ -13,6 +14,8 @@ const challengeSiteKey = ref("");
 const linkInputId = useId();
 
 const client = computed(() => store.state.project.client);
+const supportsRemote = computed(() => supportsRemoteSubscriptions(client.value));
+const inlineNodes = computed(() => Boolean(store.cfg.value?.inlineNodes));
 const linkReady = computed(() => Boolean(store.pullUrl.value));
 const linkAction = computed(() => (linkReady.value ? "更新配置" : "生成链接"));
 const publishTarget = computed(() =>
@@ -121,11 +124,23 @@ async function doImport() {
 
 <template>
   <section class="subgraft-generated mt-2 flex-none px-5 pt-4 pb-5 max-md:mt-1 max-md:px-3.5 max-md:pt-3.5 max-md:pb-4">
-    <div class="mb-3 flex items-center justify-between gap-2 max-md:mb-2.5">
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-2 max-md:mb-2.5">
       <h2 class="flex items-center gap-1.5 text-base font-semibold text-ink-strong">
         <UiIcon name="link" :size="15" class="text-accent" />
         <span>客户端拉取链接</span>
       </h2>
+      <div
+        v-if="supportsRemote"
+        class="flex items-center gap-2 text-xs text-muted"
+        title="关闭时写入远程订阅链接并静态分发；开启时将全部节点内嵌进配置并在拉取时更新订阅"
+      >
+        <span class="select-none">{{ inlineNodes ? "内嵌节点" : "远程订阅链接" }}</span>
+        <UiSwitch
+          :model-value="inlineNodes"
+          label="内嵌节点"
+          @update:model-value="store.setInlineNodes($event)"
+        />
+      </div>
     </div>
 
     <div class="flex min-w-0 items-center gap-2 max-md:flex-col max-md:items-stretch">

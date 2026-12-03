@@ -103,6 +103,7 @@ proxy-groups:
   - name: 🟡 AUTO
     type: url-test
     include-all: true
+    exclude-filter: "官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅"
     url: https://www.gstatic.com/generate_204
     interval: 300
     tolerance: 80

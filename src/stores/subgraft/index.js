@@ -47,6 +47,7 @@ export function createSubGraftStore() {
   let repository;
   let persistence;
   let templates;
+  let subscriptions;
 
   const navigation = createNavigationController({
     state,
@@ -72,10 +73,9 @@ export function createSubGraftStore() {
   preview = createPreviewController({
     state,
     cfg,
-    api: apiRequest,
-    previewRemote: () => publication.previewRemote(),
+    ensureSubscriptionNodes: (opts) => subscriptions.ensureSubscriptionNodes(opts),
+    hasUncachedSubscriptionSources: (client) => subscriptions.hasUncachedSubscriptionSources(client),
     toast,
-    checkpoint: persistence.checkpoint,
     save: persistence.save,
     closeModal: navigation.closeModal,
   });
@@ -103,7 +103,7 @@ export function createSubGraftStore() {
     ...navigation,
   });
 
-  const subscriptions = createSubscriptionController({
+  subscriptions = createSubscriptionController({
     state,
     cfg,
     api: apiRequest,
@@ -111,6 +111,8 @@ export function createSubGraftStore() {
     toast,
     closeModal: navigation.closeModal,
     backendApi: publication.backendApi,
+    backendInfo: publication.backendInfo,
+    requiredSiteKey: publication.requiredSiteKey,
     getChallenge: publication.getChallenge,
   });
 
@@ -164,12 +166,16 @@ export function createSubGraftStore() {
     ...navigation,
     ...mutations,
     generatePreview: preview.generatePreview,
+    previewRemote: preview.previewFull,
+    validatePreviewExport: preview.validatePreviewExport,
     savePreviewEdit: preview.savePreviewEdit,
     generateSectionPreview: preview.generateSectionPreview,
     applySectionEdit: preview.applySectionEdit,
     downloadConfig: preview.downloadConfig,
     copyConfig: preview.copyConfig,
     ...templates,
+    ensureSubscriptionNodes: subscriptions.ensureSubscriptionNodes,
+    hasUncachedSubscriptionSources: subscriptions.hasUncachedSubscriptionSources,
     nodesText: subscriptions.nodesText,
     refreshSources: subscriptions.refreshSources,
     saveSource: subscriptions.saveSource,

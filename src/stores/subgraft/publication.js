@@ -47,7 +47,7 @@ function publicationVersion({ client, config, sources }) {
   };
   return signature({
     client,
-    config: { ...config, nodes: config.nodes?.map(cleanNode) },
+    config: { ...config, inlineNodes: Boolean(config.inlineNodes), nodes: config.nodes?.map(cleanNode) },
     sources: sources.map((source) => ({ ...source, nodes: source.nodes?.map(cleanNode) })),
   });
 }
@@ -119,7 +119,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
   }
 
   async function backendApi(path, data, requestHeaders, base = state.project.backend) {
-    if (!["/api/source", "/api/preview", "/api/publish", "/api/storage/test", "/api/verify"].includes(path) || requestHeaders?.["X-SubGraft-Management"]) {
+    if (!["/api/source", "/api/publish", "/api/storage/test", "/api/verify"].includes(path) || requestHeaders?.["X-SubGraft-Management"]) {
       return api(path, data, { base, headers: requestHeaders });
     }
     const verification = !data.challenge && hasVerification(base) ? verifications.value.get(base).token : undefined;
@@ -341,15 +341,6 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     const payload = configPayload();
     const hasSecrets = payload.sources.length > 0 || hasClientSecrets(payload.config);
     return Boolean(hasSecrets && versions.value.get(key.value) !== publicationVersion(payload));
-  }
-
-  async function previewRemote() {
-    const base = state.project.backend;
-    const data = configPayload({ includeSourceNodes: false });
-    const challenge = data.sources.length ? await getChallenge(base) : undefined;
-    return data.sources.length
-      ? backendApi("/api/preview", { ...data, challenge }, undefined, base)
-      : api("/api/compile", { ...data, mode: "full" });
   }
 
   async function copyPullLink() {
@@ -616,7 +607,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     toast("已载入发布配置、订阅来源和节点");
   }
 
-  return { backendApi, backendInfo, getChallenge, requiredSiteKey, hasVerification, storedBackend, getBackendStorageDraft, setBackendStorageDraft, record, publishedClients, pullUrl, publishConfig, publicationStorage, manage, previewRemote,
+  return { backendApi, backendInfo, getChallenge, requiredSiteKey, hasVerification, storedBackend, getBackendStorageDraft, setBackendStorageDraft, record, publishedClients, pullUrl, publishConfig, publicationStorage, manage,
     hasVolatileDraft, hasUnpublishedChanges, syncing, syncPublication, copyPullLink, importPullLink, claimPublication,
     savedSyncPublication, reloadPublicationRecords, workspaceToken };
 }

@@ -58,6 +58,7 @@ async function save({ closeAfter = false } = {}) {
     const result = await store.savePreviewEdit(draft.value, {
       closeModal: closeAfter,
       initialPreview: props.initialPreview,
+      baselineText: baseline.value,
     });
     if (result?.errors?.length) {
       errors.value = result.errors;

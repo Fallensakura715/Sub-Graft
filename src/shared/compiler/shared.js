@@ -1,25 +1,26 @@
 import YAML from "yaml";
 import {
   CLIENTS,
+  REPOS,
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
   fileTag,
   lines,
   nodeSubscriptionIds,
-} from "../../shared/model.js";
-import { parseJsonc } from "./jsonc.mjs";
+} from "../model.js";
+import { parseJsonc } from "./jsonc.js";
 
 export {
   stripJsonComments,
   parseJsonc,
   stringifyJsonWithComments,
-} from "./jsonc.mjs";
+} from "./jsonc.js";
 export {
   parseIni,
   parseIniWithComments,
   validateConf,
   mergeIni,
-} from "./ini.mjs";
+} from "./ini.js";
 export {
   createDisabledComments,
   addArrayComment,
@@ -27,7 +28,7 @@ export {
   addMapComment,
   addExtensionComment,
   stringifyYamlWithComments,
-} from "./comments.mjs";
+} from "./comments.js";
 export {
   fullConfigSections,
   sectionError,
@@ -36,7 +37,7 @@ export {
   parseConfigSection,
   validateConfigSection,
   extractConfigSection,
-} from "./sections.mjs";
+} from "./sections.js";
 
 export const ruleMap = {
   domain: "DOMAIN",
@@ -409,4 +410,63 @@ export function customRules(rule, client) {
         : error.message,
     );
   }
+}
+
+const ALLOWED_RAW_GITHUB_PATHS = [
+  "/privacy-protection-tools/anti-ad.github.io/master/docs/mihomo.mrs",
+  "/privacy-protection-tools/anti-ad.github.io/master/docs/anti-ad-sing-box.srs",
+  "/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs",
+  "/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs",
+];
+const ALLOWED_RAW_GITHUB_PREFIXES = [
+  "/Repcz/Tool/X/",
+  "/ddgksf2013/Filter/master/",
+  "/ddgksf2013/Filter/refs/heads/master/",
+  "/fmz200/wool_scripts/main/",
+];
+const ALLOWED_JSDELIVR_PREFIXES = [
+  "/gh/Repcz/Tool@X/",
+  "/gh/fmz200/wool_scripts@main/",
+];
+
+export function validateRuleSourceUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw Error("规则集地址无效");
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port) {
+    throw Error("规则集地址须为 HTTPS");
+  }
+  if (u.search || u.hash) {
+    throw Error("规则集地址不支持查询参数或片段");
+  }
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(u.pathname);
+  } catch {
+    throw Error("规则集地址无效");
+  }
+  if (
+    decodedPath.split("/").some((part) => part === ".." || part === ".") ||
+    decodedPath.includes("\\")
+  ) {
+    throw Error("规则集不属于已配置仓库");
+  }
+  if (u.hostname === "testingcf.jsdelivr.net") {
+    if (!ALLOWED_JSDELIVR_PREFIXES.some((prefix) => u.pathname.startsWith(prefix))) {
+      throw Error("规则集不属于已配置仓库");
+    }
+    return u.toString();
+  }
+  if (u.hostname !== "raw.githubusercontent.com") {
+    throw Error("仅允许已配置 GitHub 仓库中的原始规则地址");
+  }
+  const ok =
+    ALLOWED_RAW_GITHUB_PATHS.includes(u.pathname) ||
+    ALLOWED_RAW_GITHUB_PREFIXES.some((prefix) => u.pathname.startsWith(prefix)) ||
+    REPOS.some((r) => u.pathname.startsWith("/" + r.owner + "/" + r.repo + "/" + r.branch + "/" + r.prefix));
+  if (!ok) throw Error("规则集不属于已配置仓库");
+  return u.toString();
 }

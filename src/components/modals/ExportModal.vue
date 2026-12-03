@@ -1,7 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
-import { clone } from "@/shared/model.js";
 import { turnstileUnavailable } from "@/utils/api.js";
 import { STORAGE_OPTIONS } from "@/utils/storage.js";
 import StorageFields from "@/components/subgraft/StorageFields.vue";
@@ -108,12 +107,7 @@ async function exportKind(mode) {
       (store.state.previewVerified ||
         store.state.previewDraft !== store.state.compileResult?.text);
     if (edited) {
-      const result = await store.api("/api/compile", {
-        client: store.state.project.client,
-        config: clone(store.cfg.value),
-        mode: "full",
-        configText: store.state.previewDraft,
-      });
+      const result = store.validatePreviewExport(store.state.previewDraft);
       store.state.compileResult = {
         ...result,
         mode: "full",

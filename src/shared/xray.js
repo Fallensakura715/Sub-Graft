@@ -1,4 +1,4 @@
-import { isEntryEnabled, lines } from "../shared/model.js";
+import { isEntryEnabled, lines } from "./model.js";
 import {
   addArrayComment,
   addMapComment,
@@ -9,7 +9,7 @@ import {
   parseJsonc,
   sectionError,
   shiftArrayComments,
-} from "./compiler/shared.mjs";
+} from "./compiler/shared.js";
 
 export const XRAY_NON_PROXY_PROTOCOLS = new Set([
   "freedom",

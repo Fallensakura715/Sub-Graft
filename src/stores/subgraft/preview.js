@@ -1,13 +1,29 @@
-import { CLIENTS, clone, nodeSubscriptionIds } from "../../shared/model.js";
+import {
+  CLIENTS,
+  SUBSCRIPTION_MANUAL_ID,
+  clone,
+  nodeSubscriptionIds,
+  usesRemoteSubscriptions,
+  withoutRemoteNodes,
+} from "../../shared/model.js";
+import {
+  compile,
+  compileSection,
+  mergeNodes,
+  validateConfigText,
+} from "../../shared/compiler.js";
+import { syncSectionToConfig } from "../../shared/section-sync.js";
 import { download } from "../../utils/backup.js";
+import { subscriptionNodes } from "./subscriptions.js";
+
+const COMPILE_DEBOUNCE_MS = 120;
 
 export function createPreviewController({
   state,
   cfg,
-  api,
-  previewRemote,
+  ensureSubscriptionNodes,
+  hasUncachedSubscriptionSources,
   toast,
-  checkpoint,
   save,
   closeModal,
 }) {
@@ -15,13 +31,80 @@ export function createPreviewController({
   let compileSeq = 0;
   let sectionPreviewSeq = 0;
 
-  function fullPreviewSources(client, mode) {
-    if (mode !== "full" || !CLIENTS[client].remoteSubscriptions) return {};
-    return {
-      sources: state.project.subscriptions
-        .filter((source) => source.url)
-        .map(({ id, name, url }) => ({ id, name, url })),
-    };
+  function activeSubscriptionSources() {
+    return state.project.subscriptions
+      .filter((source) => source?.url)
+      .map(({ id, name, url }) => ({
+        id,
+        name,
+        url: String(url).replaceAll(",", "%2C"),
+      }));
+  }
+
+  function hasPreviewSources(client = state.project.client) {
+    return (
+      (state.project.clients[client]?.nodes?.length || 0) > 0 ||
+      state.project.subscriptions.some((source) => Boolean(source?.url))
+    );
+  }
+
+  function defaultPreviewMode(client = state.project.client) {
+    return hasPreviewSources(client) ? "full" : "template";
+  }
+
+  function prepareCompileInput(client, rawConfig, mode) {
+    const config = clone(rawConfig);
+    if (!config.templateId) config.templateId = "custom";
+    if (mode !== "full") {
+      return { config, remoteSubscriptions: [] };
+    }
+    const activeSubs = activeSubscriptionSources();
+    const remoteSubscriptions = usesRemoteSubscriptions(client, config) ? activeSubs : [];
+    const reserved = ["DIRECT", "REJECT", ...(config.groups || []).map(({ name }) => name)];
+    if (remoteSubscriptions.length) {
+      const manual = withoutRemoteNodes(config.nodes || [], remoteSubscriptions);
+      config.nodes = mergeNodes(
+        client,
+        [{ id: SUBSCRIPTION_MANUAL_ID, name: "手工节点", nodes: manual }],
+        reserved,
+      );
+    } else {
+      const subs = state.project.subscriptions || [];
+      const subIds = new Set(subs.map((sub) => sub.id));
+      const manual = (config.nodes || []).filter((node) => {
+        const ids = nodeSubscriptionIds(node);
+        return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !subIds.has(id));
+      });
+      const entries = [
+        { id: SUBSCRIPTION_MANUAL_ID, name: "手工节点", nodes: manual },
+        ...subs.map((sub) => ({
+          id: sub.id,
+          name: sub.name,
+          nodes:
+            subscriptionNodes(sub, client) ??
+            (config.nodes || []).filter((node) => nodeSubscriptionIds(node).includes(sub.id)),
+        })),
+      ];
+      config.nodes = mergeNodes(client, entries, reserved);
+    }
+    return { config, remoteSubscriptions };
+  }
+
+  function compileLocal(client, rawConfig, { mode = "template", configText } = {}) {
+    const { config, remoteSubscriptions } = prepareCompileInput(client, rawConfig, mode);
+    const result = compile(config, client, { mode, remoteSubscriptions });
+    if (configText !== undefined) {
+      const checked = validateConfigText(client, String(configText));
+      result.errors = [...result.errors, ...checked.errors];
+      result.errorDetails = [
+        ...(result.errorDetails || []),
+        ...checked.errors.map((message) => ({ message, section: "preview" })),
+      ];
+      if (!result.errors.length) {
+        result.text = String(configText).trimEnd() + "\n";
+      }
+    }
+    return result;
   }
 
   function resetCompileTimer() {
@@ -29,8 +112,14 @@ export function createPreviewController({
     clearTimeout(compileTimer);
   }
 
-  function scheduleCompile() {
+  function scheduleCompile(explicitMode) {
     clearTimeout(compileTimer);
+    const key = state.project.client;
+    const nextMode =
+      explicitMode ??
+      (state.compileResult?.client === key
+        ? state.compileResult.mode
+        : defaultPreviewMode(key));
     state.compileResult = null;
     compileSeq++;
     if (
@@ -38,12 +127,13 @@ export function createPreviewController({
       state.page === "preview" &&
       !state.previewEdited
     ) {
-      compileTimer = setTimeout(() => generatePreview("template", false), 600);
+      compileTimer = setTimeout(() => generatePreview(nextMode, false), COMPILE_DEBOUNCE_MS);
     }
   }
 
-  async function generatePreview(mode = "template", notify = true) {
+  async function generatePreview(mode, notify = true) {
     const key = state.project.client;
+    const resolvedMode = mode ?? defaultPreviewMode(key);
     const seq = ++compileSeq;
     state.compileBusy = true;
     if (state.appView !== "config" || state.page !== "preview") {
@@ -51,21 +141,26 @@ export function createPreviewController({
       state.page = "preview";
     }
     try {
-      const configPayload = clone(state.project.clients[key]);
-      if (!configPayload.templateId) configPayload.templateId = "custom";
-      const cachedIds = new Set((configPayload.nodes || []).flatMap(nodeSubscriptionIds));
-      const remote = mode === "full" && !CLIENTS[key].remoteSubscriptions &&
-        state.project.subscriptions.some(({ id, url }) => url && !cachedIds.has(id));
-      const result = remote
-        ? await previewRemote()
-        : await api("/api/compile", {
-            client: key,
-            config: configPayload,
-            mode,
-            ...fullPreviewSources(key, mode),
-          });
+      const needsNodes =
+        resolvedMode === "full" &&
+        !usesRemoteSubscriptions(key, state.project.clients[key]) &&
+        hasUncachedSubscriptionSources(key);
+      let sourceErrors = [];
+      if (needsNodes) {
+        const fetched = await ensureSubscriptionNodes({ force: false });
+        if (seq !== compileSeq || key !== state.project.client) return null;
+        sourceErrors = fetched.errors || [];
+      }
+      const result = compileLocal(key, state.project.clients[key], { mode: resolvedMode });
+      if (sourceErrors.length && !result.errors.length) {
+        result.warnings = [...(result.warnings || []), ...sourceErrors];
+        result.warningDetails = [
+          ...(result.warningDetails || []),
+          ...sourceErrors.map((message) => ({ message, section: "convert" })),
+        ];
+      }
       if (seq !== compileSeq || key !== state.project.client) return null;
-      state.compileResult = { ...result, mode, client: key, remote };
+      state.compileResult = { ...result, mode: resolvedMode, client: key, remote: needsNodes };
       state.previewDraft = result.text || "";
       state.previewEdited = false;
       state.committedPreview = undefined;
@@ -79,7 +174,7 @@ export function createPreviewController({
         errorDetails: [{ message: error.message, section: "" }],
         warnings: [],
         text: "",
-        mode,
+        mode: resolvedMode,
         client: key,
       };
       state.previewDraft = "";
@@ -91,43 +186,92 @@ export function createPreviewController({
     }
   }
 
-  async function savePreviewEdit(nextText, { closeModal: shouldClose = true, initialPreview } = {}) {
+  async function previewFull() {
+    const key = state.project.client;
+    const currentConfig = state.project.clients[key];
+    const needsNodes =
+      !usesRemoteSubscriptions(key, currentConfig) &&
+      hasUncachedSubscriptionSources(key);
+    let sourceErrors = [];
+    if (needsNodes) {
+      const fetched = await ensureSubscriptionNodes({ force: false });
+      if (key !== state.project.client) return null;
+      sourceErrors = fetched.errors || [];
+      if (sourceErrors.length && !(state.project.clients[key]?.nodes?.length)) {
+        throw Error(sourceErrors.join("；"));
+      }
+    }
+    const result = compileLocal(key, state.project.clients[key], { mode: "full" });
+    if (sourceErrors.length && !result.errors.length) {
+      result.warnings = [...(result.warnings || []), ...sourceErrors];
+      result.warningDetails = [
+        ...(result.warningDetails || []),
+        ...sourceErrors.map((message) => ({ message, section: "convert" })),
+      ];
+    }
+    return result;
+  }
+
+  function validatePreviewExport(text) {
+    return compileLocal(state.project.client, cfg.value, {
+      mode: "full",
+      configText: text,
+    });
+  }
+
+  async function savePreviewEdit(
+    nextText,
+    { closeModal: shouldClose = true, initialPreview, baselineText } = {},
+  ) {
     const key = state.project.client;
     const preview = initialPreview ?? state.compileResult;
-    if (!preview?.text || (preview.client && preview.client !== key)) throw Error("请先生成配置预览");
+    if (!preview?.text || (preview.client && preview.client !== key)) {
+      throw Error("请先生成配置预览");
+    }
     const mode = preview.mode || "template";
     const text = nextText !== undefined ? String(nextText) : state.previewDraft;
-    let result;
-    if (initialPreview || preview.remote) {
-      // Home previews can contain nodes and rules resolved by the publishing backend.
-      const { errors } = await api("/api/validate-editor", { client: key, scope: "preview", text });
-      result = {
+    const { config: prepared, remoteSubscriptions } = prepareCompileInput(key, cfg.value, mode);
+    const result = syncSectionToConfig(key, "preview", text, prepared, remoteSubscriptions, {
+      baselineText: baselineText ?? preview.text,
+      mode,
+    });
+    if (key !== state.project.client) return result;
+    if (result.errors?.length) {
+      return {
         ...preview,
-        text: errors.length ? "" : text.trimEnd() + "\n",
-        errors,
-        errorDetails: errors.map((message) => ({ message, section: "preview" })),
+        text: "",
+        errors: result.errors,
+        errorDetails: result.errors.map((message) => ({ message, section: "preview" })),
       };
-    } else {
-      result = await api("/api/compile", {
-        client: key,
-        config: clone(cfg.value),
-        mode,
-        ...fullPreviewSources(key, mode),
-        configText: text,
-      });
     }
-    if (key !== state.project.client || result.errors?.length) return result;
-    resetCompileTimer();
+    const normalizedText = text.trimEnd() + "\n";
+    if (result.config && typeof result.config === "object") {
+      const preservedNodes = cfg.value.nodes;
+      Object.assign(cfg.value, result.config, { nodes: preservedNodes });
+    }
     state.compileBusy = false;
-    state.compileResult = { ...result, mode, client: key };
-    state.previewDraft = result.text || text;
-    state.previewVerified = state.previewDraft;
-    state.previewEdited = true;
-    state.committedPreview = state.compileResult;
-    checkpoint();
+    state.previewEdited = false;
+    state.committedPreview = undefined;
+    save({ markCustom: true, immediatePersist: true });
+    resetCompileTimer();
+    const savedPreview = {
+      ...preview,
+      text: normalizedText,
+      errors: [],
+      errorDetails: [],
+      mode,
+      client: key,
+    };
+    state.compileResult = savedPreview;
+    state.previewDraft = normalizedText;
+    state.previewVerified = normalizedText;
     if (shouldClose) closeModal();
-    toast("配置修改已保存。");
-    return result;
+    toast(
+      result.exactMatch === false
+        ? "配置修改已同步保存（已保留额外自定义字段）。"
+        : "配置修改已同步到表单并保存。",
+    );
+    return savedPreview;
   }
 
   async function generateSectionPreview(section) {
@@ -138,20 +282,30 @@ export function createPreviewController({
     state.sectionPreviewResult = { errors: [], warnings: [], text: "" };
     state.sectionDraft = "";
     try {
-      const configPayload = clone(cfg.value);
-      if (!configPayload.templateId) configPayload.templateId = "custom";
-      const result = await api("/api/compile-section", {
-        client,
-        config: configPayload,
-        section,
-        ...(section === "groups" && fullPreviewSources(client, "full")),
-      });
+      if (
+        ["groups", "preview"].includes(section) &&
+        !usesRemoteSubscriptions(client, cfg.value) &&
+        hasUncachedSubscriptionSources(client)
+      ) {
+        await ensureSubscriptionNodes({ force: false });
+        if (
+          seq !== sectionPreviewSeq ||
+          client !== state.project.client ||
+          state.previewSection !== section
+        ) {
+          return null;
+        }
+      }
+      const mode = hasPreviewSources(client) ? "full" : "template";
+      const { config: prepared, remoteSubscriptions } = prepareCompileInput(client, cfg.value, mode);
+      const result = compileSection(prepared, client, section, { remoteSubscriptions });
       if (
         seq !== sectionPreviewSeq ||
         client !== state.project.client ||
         state.previewSection !== section
-      )
+      ) {
         return null;
+      }
       state.sectionPreviewResult = result;
       state.sectionDraft = result.text ?? "";
       state.sectionBaseline = state.sectionDraft;
@@ -169,25 +323,26 @@ export function createPreviewController({
   }
 
   async function applySectionEdit({ closeModal: shouldClose = true } = {}) {
+    const client = state.project.client;
+    const section = state.previewSection;
     const nextText = state.sectionDraft;
-    const result = await api("/api/apply-section", {
-      client: state.project.client,
-      section: state.previewSection,
-      text: nextText,
-      config: clone(cfg.value),
-      ...(state.previewSection === "groups" && fullPreviewSources(state.project.client, "full")),
-    });
+    const mode = hasPreviewSources(client) ? "full" : "template";
+    const { config: prepared, remoteSubscriptions } = prepareCompileInput(client, cfg.value, mode);
+    const sectionRemote = ["groups", "preview"].includes(section) ? remoteSubscriptions : [];
+    const result = syncSectionToConfig(client, section, nextText, prepared, sectionRemote);
     if (result.errors?.length) return result;
     state.sectionBaseline = nextText;
     const current = cfg.value;
     if (result.config && typeof result.config === "object") {
-      Object.assign(current, result.config);
+      const preservedNodes = current.nodes;
+      Object.assign(current, result.config, { nodes: preservedNodes });
     }
     if (result.exactMatch) {
-      if (current.sectionOverrides)
-        delete current.sectionOverrides[state.previewSection];
+      if (current.sectionOverrides) {
+        delete current.sectionOverrides[section];
+      }
     } else {
-      (current.sectionOverrides ??= {})[state.previewSection] = nextText;
+      (current.sectionOverrides ??= {})[section] = nextText;
     }
     if (shouldClose) {
       state.sectionEditMode = false;
@@ -210,8 +365,9 @@ export function createPreviewController({
       state.compileResult.errors?.length ||
       (state.previewDraft !== state.compileResult.text &&
         state.previewVerified !== state.previewDraft)
-    )
+    ) {
       throw Error("请先生成有效配置");
+    }
     download(
       state.project.client +
         "-" +
@@ -231,8 +387,9 @@ export function createPreviewController({
       state.compileResult.errors?.length ||
       (state.previewDraft !== state.compileResult.text &&
         state.previewVerified !== state.previewDraft)
-    )
+    ) {
       throw Error("请先生成有效配置");
+    }
     await navigator.clipboard.writeText(
       state.previewDraft || state.compileResult.text,
     );
@@ -249,6 +406,8 @@ export function createPreviewController({
     resetCompileTimer,
     scheduleCompile,
     generatePreview,
+    previewFull,
+    validatePreviewExport,
     savePreviewEdit,
     generateSectionPreview,
     applySectionEdit,

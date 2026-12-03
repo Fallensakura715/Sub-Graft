@@ -1,5 +1,5 @@
 import YAML from "yaml";
-import { configSectionKeys } from "../../shared/section-meta.js";
+import { configSectionKeys } from "../section-meta.js";
 
 export function createDisabledComments() {
   return {

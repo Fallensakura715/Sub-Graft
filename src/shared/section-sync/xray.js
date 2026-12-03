@@ -1,6 +1,6 @@
-import { XRAY_EXTRA_INBOUND_TYPES, uid, newXrayExtraInbound } from "../../shared/model.js";
-import { XRAY_NON_PROXY_PROTOCOLS } from "../xray.mjs";
-import { boolVal, hostsStr, intVal, listStr } from "./helpers.mjs";
+import { XRAY_EXTRA_INBOUND_TYPES, uid, newXrayExtraInbound } from "../model.js";
+import { XRAY_NON_PROXY_PROTOCOLS } from "../xray.js";
+import { boolVal, hostsStr, intVal, listStr } from "./helpers.js";
 
 const XRAY_EXTRA_INBOUND_TYPE_SET = new Set(
   XRAY_EXTRA_INBOUND_TYPES.map(([t]) => t),

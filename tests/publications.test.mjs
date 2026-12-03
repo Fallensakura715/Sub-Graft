@@ -9,6 +9,7 @@ import { createServer } from '../src/server/server.mjs';
 import { publicationOptions } from '../src/server/publications.mjs';
 import { createPreset } from '../src/server/presets.mjs';
 import { CLIENTS, newRule } from '../src/shared/model.js';
+import { compile, mergeNodes } from '../src/shared/compiler.js';
 import { parseUpstream } from '../src/server/subscriptions.mjs';
 import { openDatabase } from '../src/server/storage/database.mjs';
 import { openVault } from '../src/server/storage/objects.mjs';
@@ -80,10 +81,13 @@ test('mixed Base64 VLESS subscriptions retain compatible nodes through import, r
       const { entries: [entry] } = await refresh.json();
       assert.deepEqual(entry.nodes, nodes, client);
       assert.deepEqual(entry.warnings, warnings, client);
-      const preview = await post(url + '/api/preview', { client, config, sources });
-      assert.equal(preview.status, 200, client);
-      const previewResult = await preview.json();
-      if (client !== 'quantumultx') assert.ok(previewResult.warnings.includes('Mixed：' + warnings[0]), client);
+      const localCompiled = compile(
+        { ...config, nodes: client === 'quantumultx' ? [] : entry.nodes, nodeWarnings: entry.warnings.map((w) => 'Mixed：' + w) },
+        client,
+        { mode: 'full', remoteSubscriptions: client === 'quantumultx' ? sources : [] },
+      );
+      assert.deepEqual(localCompiled.errors, [], client);
+      if (client !== 'quantumultx') assert.ok(localCompiled.warnings.includes('Mixed：' + warnings[0]), client);
       const published = await post(url + '/api/publish', { client, config, sources });
       assert.equal(published.status, 201, client);
       const pull = await fetch((await published.json()).url);
@@ -411,16 +415,26 @@ test('different client publications share one encrypted upstream snapshot across
   const [urlA, urlB] = await Promise.all([listen(a), listen(b)]);
   try {
     const sources = [source('one', 'First')];
-    const publish = async (url, client) => {
-      const response = await post(url + '/api/publish', { client, config: createPreset(client, 'simple'), sources });
+    const publish = async (url, client, extra = {}) => {
+      const response = await post(url + '/api/publish', { client, config: { ...createPreset(client, 'simple'), ...extra }, sources });
       assert.equal(response.status, 201);
       return response.json();
     };
-    const [mihomo, singbox] = await Promise.all([publish(urlA, 'mihomo'), publish(urlB, 'singbox')]);
-    const [firstMihomo, firstSingBox] = await Promise.all([fetch(mihomo.url), fetch(singbox.url)]);
-    const firstYaml = await firstMihomo.text();
+    const [mihomoStatic, mihomoInline, singbox] = await Promise.all([
+      publish(urlA, 'mihomo'),
+      publish(urlA, 'mihomo', { inlineNodes: true }),
+      publish(urlB, 'singbox'),
+    ]);
+    const [firstStatic, firstInline, firstSingBox] = await Promise.all([
+      fetch(mihomoStatic.url),
+      fetch(mihomoInline.url),
+      fetch(singbox.url),
+    ]);
+    const firstYaml = await firstStatic.text();
     assert.equal(YAML.parse(firstYaml)['proxy-providers'].First.url, addr);
     assert.doesNotMatch(firstYaml, /Original/);
+    assert.equal(firstStatic.headers.get('subscription-userinfo'), null);
+    assert.match(await firstInline.text(), /Original/);
     assert.match(await firstSingBox.text(), /Original/);
     assert.equal(requests, 1);
 
@@ -431,10 +445,13 @@ test('different client publications share one encrypted upstream snapshot across
     assert.deepEqual(info, { upload: 4, download: 5, total: 100, expire: 1700000000 });
     assert.deepEqual(Object.keys(conversions), Object.keys(CLIENTS));
     for (const { nodes: [node] } of Object.values(conversions)) assert.equal(node.tag || node.name, nodeName);
-    const updated = await Promise.all([fetch(mihomo.url), fetch(singbox.url)]);
-    for (const response of updated) assert.equal(response.headers.get('subscription-userinfo'), usage);
+    const updated = await Promise.all([fetch(mihomoStatic.url), fetch(mihomoInline.url), fetch(singbox.url)]);
+    assert.equal(updated[0].headers.get('subscription-userinfo'), null);
     assert.equal(await updated[0].text(), firstYaml);
+    assert.equal(updated[1].headers.get('subscription-userinfo'), usage);
+    assert.equal(updated[2].headers.get('subscription-userinfo'), usage);
     assert.match(await updated[1].text(), /Refreshed/);
+    assert.match(await updated[2].text(), /Refreshed/);
     assert.equal(requests, 2);
 
     const snapshots = await db.all('SELECT id, bytes FROM subgraft_source_snapshot');
@@ -491,7 +508,7 @@ test('native remote subscriptions preserve direct URLs when upstream usage is un
         assert.ok(text.includes(`🟣 Default = select, ${name}, PROXY`), client);
       }
     }
-    assert.deepEqual(methods, ['GET', 'GET', 'GET']);
+    assert.deepEqual(methods, []);
   } finally { await close(app); }
 });
 
@@ -513,7 +530,16 @@ test('Shadowrocket preview and publish resolve source-scoped regex to local grou
       client, config,
       sources: [source('asia', 'Asia'), source('other', 'Other', 'https://nodes.example/other')],
     };
-    const preview = await (await post(origin + '/api/preview', data)).json();
+    const fetched = await (await post(origin + '/api/source', { client, sources: data.sources })).json();
+    const mergedNodes = mergeNodes(
+      client,
+      data.sources.map((src) => ({
+        ...src,
+        nodes: fetched.entries.find((e) => e.id === src.id).nodes,
+      })),
+      ['DIRECT', 'REJECT', ...config.groups.map(({ name }) => name)],
+    );
+    const preview = compile({ ...config, nodes: mergedNodes }, client, { mode: 'full' });
     assert.deepEqual(preview.errors, []);
     assert.match(preview.text, /^🟣 Default = select, HK-01, PROXY, /m);
     assert.doesNotMatch(preview.text, /https:\/\/nodes\.example/);
@@ -814,7 +840,7 @@ test('the default publication database uses its own URL and exposes only the sto
     assert.equal(result.status, 201);
     const publication = await result.json();
     assert.equal(publication.storage, 'default');
-    assert.equal(stored.size, 1);
+    assert.equal(stored.size, 2);
     assert.equal((await fetch(publication.url)).status, 200);
     assert.equal(stored.size, 2);
     assert.equal((await post(url + '/api/publish/revoke', {}, publication.managementToken)).status, 200);
@@ -862,4 +888,127 @@ test('publish with management header authorizes and charges before validating pa
     assert.equal(res.status, 404);
     assert.equal(managedAttempts, 1);
   } finally { await close(app); }
+});
+
+test('inline-node publications refresh upstream on every pull when refreshMs is 0 while static remote publications make zero upstream hits', async () => {
+  let version = 0;
+  let hits = 0;
+  const app = createServer({
+    sqlitePath: ':memory:',
+    refreshMs: 0,
+    request: async () => {
+      hits++;
+      version++;
+      return good(sample('Node-v' + version));
+    },
+  });
+  const url = await listen(app);
+  try {
+    const src = [source('one', 'First')];
+
+    // 1. Static remote-link Mihomo: 0 upstream fetches across publish & repeated pulls
+    const mhConfig = createPreset('mihomo', 'simple');
+    const mhRes = await post(url + '/api/publish', { client: 'mihomo', config: mhConfig, sources: src });
+    assert.equal(mhRes.status, 201);
+    const mhPub = await mhRes.json();
+    assert.equal(hits, 0);
+    const mhPull1 = await (await fetch(mhPub.url)).text();
+    const mhPull2 = await (await fetch(mhPub.url)).text();
+    assert.equal(mhPull1, mhPull2);
+    assert.equal(YAML.parse(mhPull1)['proxy-providers'].First.url, addr);
+    assert.equal(hits, 0);
+
+    // 2. Flip same Mihomo publication to inlineNodes: true -> dynamically fetches & refreshes on every pull
+    const mhInlineRes = await post(
+      url + '/api/publish',
+      { client: 'mihomo', config: { ...mhConfig, inlineNodes: true }, sources: src },
+      mhPub.managementToken,
+    );
+    assert.equal(mhInlineRes.status, 200);
+    assert.equal(hits, 0);
+    const inlinePull1 = await fetch(mhPub.url);
+    assert.equal(inlinePull1.status, 200);
+    assert.equal(inlinePull1.headers.get('subscription-userinfo'), 'upload=4; download=5; total=100; expire=1700000000');
+    const inlineText1 = await inlinePull1.text();
+    assert.match(inlineText1, /Node-v1/);
+    assert.equal(YAML.parse(inlineText1)['proxy-providers'], undefined);
+    const inlineText2 = await (await fetch(mhPub.url)).text();
+    assert.match(inlineText2, /Node-v2/);
+    assert.equal(hits, 2);
+
+    // 3. Flip back to remote links (inlineNodes: false) -> immediately back to pure static distribution
+    const mhBackRes = await post(
+      url + '/api/publish',
+      { client: 'mihomo', config: mhConfig, sources: src },
+      mhPub.managementToken,
+    );
+    assert.equal(mhBackRes.status, 200);
+    const backText = await (await fetch(mhPub.url)).text();
+    assert.equal(YAML.parse(backText)['proxy-providers'].First.url, addr);
+    assert.equal(hits, 2);
+
+    // 4. sing-box (always inline): every pull fetches the newest upstream subscription
+    const sbRes = await post(url + '/api/publish', { client: 'singbox', config: createPreset('singbox', 'simple'), sources: src });
+    assert.equal(sbRes.status, 201);
+    const sbPub = await sbRes.json();
+    assert.match(await (await fetch(sbPub.url)).text(), /Node-v3/);
+    assert.match(await (await fetch(sbPub.url)).text(), /Node-v4/);
+    assert.equal(hits, 4);
+  } finally {
+    await close(app);
+  }
+});
+
+test('public mode anti-abuse enforces minimum refresh floor, source force-refresh cooldown, and ignores client-supplied raw artifacts', async () => {
+  const envBase = {
+    SUBGRAFT_PUBLIC: '1',
+    SUBGRAFT_PUBLIC_URL: 'https://subgraft.example',
+    SUBGRAFT_STORAGE_KEY: Buffer.alloc(32, 3).toString('base64'),
+  };
+  assert.throws(() => publicationOptions({ ...envBase, SUBGRAFT_REFRESH_SECONDS: '0' }), /SUBGRAFT_REFRESH_SECONDS/);
+  assert.throws(() => publicationOptions({ ...envBase, SUBGRAFT_REFRESH_SECONDS: '14' }), /SUBGRAFT_REFRESH_SECONDS/);
+  assert.equal(publicationOptions({ ...envBase, SUBGRAFT_REFRESH_SECONDS: '15' }).refreshMs, 15000);
+  assert.equal(publicationOptions(envBase).refreshMs, 60000);
+
+  let upstreamHits = 0;
+  const app = createServer({
+    sqlitePath: ':memory:',
+    publicMode: true,
+    publicUrl: 'https://subgraft.example',
+    key: Buffer.alloc(32, 4).toString('base64'),
+    refreshMs: 60000,
+    policy: { publicMode: true },
+    request: async () => {
+      upstreamHits++;
+      return good(sample('PublicNode-' + upstreamHits));
+    },
+  });
+  const url = await listen(app);
+  try {
+    // Rapid forced /api/source calls in public mode are throttled by the per-source cooldown
+    const feed = [source('pub', 'PubFeed')];
+    const first = await (await post(url + '/api/source', { client: 'singbox', sources: feed, force: true })).json();
+    const second = await (await post(url + '/api/source', { client: 'singbox', sources: feed, force: true })).json();
+    assert.equal(upstreamHits, 1);
+    assert.equal(first.entries[0].nodes[0].tag, 'PublicNode-1');
+    assert.equal(second.entries[0].nodes[0].tag, 'PublicNode-1');
+
+    // Client-supplied raw artifact text is ignored; server compiles strictly from validated config
+    const res = await post(url + '/api/publish', {
+      client: 'mihomo',
+      config: createPreset('mihomo', 'simple'),
+      sources: feed,
+      artifact: { text: '<html>phishing</html>', extension: 'html' },
+    });
+    assert.equal(res.status, 201);
+    const pub = await res.json();
+    const pulled = await fetch(url + '/s/' + pub.readToken);
+    assert.equal(pulled.status, 200);
+    assert.match(pulled.headers.get('content-type'), /yaml/);
+    const text = await pulled.text();
+    assert.doesNotMatch(text, /phishing/);
+    assert.equal(YAML.parse(text)['proxy-providers'].PubFeed.url, addr);
+  } finally {
+    await close(app);
+  }
 });

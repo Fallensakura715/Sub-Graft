@@ -8,8 +8,8 @@ import {
   compatible,
   inferBehavior,
   singboxRuleAction,
-} from "../../shared/model.js";
-import { isObjectConfig } from "../../shared/section-meta.js";
+} from "../model.js";
+import { isObjectConfig } from "../section-meta.js";
 import {
   SINGBOX_REMOVED_OUTBOUND_TYPES,
   compileNodeRegex,
@@ -21,7 +21,11 @@ import {
   ruleMap,
   sources,
   unique,
-} from "./shared.mjs";
+  validateConf,
+  validateConfigSection,
+  validateConfigText,
+  validateRuleSourceUrl,
+} from "./shared.js";
 
 const SINGBOX_VALID_ACTIONS = new Set(SINGBOX_ROUTE_ACTIONS.map(([a]) => a));
 const SINGBOX_VALID_DNS_ACTIONS = new Set(SINGBOX_DNS_ACTIONS.map(([a]) => a));
@@ -521,6 +525,13 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
     addError("rules", "兜底策略不存在：" + c.final);
 
   validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError);
+  for (const file of sources(c)) {
+    try {
+      validateRuleSourceUrl(file.url);
+    } catch (err) {
+      addError("rules", err.message);
+    }
+  }
   validateRules(c, client, { outboundNameSet, rulePolicySet }, addError);
 
   if (client === "mihomo") validateMihomoInbounds(c, addError);
@@ -556,4 +567,49 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
     warnings: warningDetails.map((item) => item.message),
     warningDetails,
   };
+}
+
+export function validateEditor({ client, scope, text, section = "" } = {}) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  let errors = [];
+  if (scope === "section-preview") {
+    errors = validateConfigSection(client, String(section || ""), String(text || "")).errors;
+  } else if (scope === "rule") {
+    try {
+      customRules({ name: "自定义配置", values: String(text || "") }, client);
+    } catch (error) {
+      errors = [error.message];
+    }
+  } else if (scope === "dns-rule") {
+    try {
+      const value = parseJsonc(String(text || ""));
+      if (
+        !(Array.isArray(value)
+          ? value.every((item) => item && typeof item === "object" && !Array.isArray(item))
+          : value && typeof value === "object" && !Array.isArray(value))
+      ) {
+        throw Error("JSON DNS 规则须为对象或对象数组");
+      }
+    } catch (error) {
+      errors = [error.message];
+    }
+  } else if (scope === "fragment") {
+    const trimmed = String(text || "").trim();
+    try {
+      if (!trimmed) throw Error("配置片段不能为空");
+      if (isObjectConfig(client)) {
+        const value = client === "mihomo" ? YAML.parse(trimmed) : parseJsonc(trimmed);
+        if (!value || typeof value !== "object" || Array.isArray(value)) {
+          throw Error("配置片段必须是对象");
+        }
+      } else {
+        validateConf(trimmed);
+      }
+    } catch (error) {
+      errors = [error.message];
+    }
+  } else {
+    errors = validateConfigText(client, String(text || "")).errors;
+  }
+  return { errors };
 }

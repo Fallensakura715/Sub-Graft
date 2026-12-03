@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createPreset} from '../src/server/presets.mjs';
-import {compile,deepMerge,sources,validateConfigText,validateConf,parseIni,parseJsonc,extractConfigSection} from '../src/server/compiler.mjs';
+import {compile,compileSection,deepMerge,sources,validateConfigText,validateConf,validateEditor,validateRuleSourceUrl,parseIni,parseJsonc,extractConfigSection} from '../src/shared/compiler.js';
 import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,defaultClient,hasSensitiveText,newProject,newRule,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
-import {syncSectionToConfig} from '../src/server/section-sync.mjs';
+import {syncSectionToConfig} from '../src/shared/section-sync.js';
 
 const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
 
@@ -1090,4 +1090,191 @@ test('section-sync round-trips panel UI clearing, optional DNS ports, ip_cidr DN
   assert.equal(xrInbRes.exactMatch,true);
   assert.equal(xrInbRes.config.inbound.dnsInbound,false);
   assert.equal(xrInbRes.config.extraInbounds.length,1);
+});
+
+test('Mihomo and sing-box presets populate AUTO excludeFilter and Mihomo template mode round-trips native filters', () => {
+  const autoExclude = '官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅';
+  for (const client of ['mihomo', 'singbox']) {
+    for (const mode of ['simple', 'routing']) {
+      const preset = createPreset(client, mode);
+      const auto = preset.groups.find((g) => g.name === '🟡 AUTO');
+      assert.equal(auto.excludeFilter, autoExclude, client + ' ' + mode + ' AUTO excludeFilter');
+    }
+  }
+  const mh = createPreset('mihomo', 'routing');
+  const compiled = compile(mh, 'mihomo', { mode: 'template' });
+  assert.deepEqual(compiled.errors, []);
+  const autoGroup = compiled.config['proxy-groups'].find((g) => g.name === '🟡 AUTO');
+  assert.equal(autoGroup['include-all'], true);
+  assert.equal(autoGroup['exclude-filter'], autoExclude);
+  const hkGroup = compiled.config['proxy-groups'].find((g) => g.name === '🇭🇰 HK');
+  assert.equal(hkGroup['include-all'], true);
+  assert.match(hkGroup.filter, /香港/);
+  assert.equal('proxies' in hkGroup, false);
+
+  const edited = compiled.text.replace(hkGroup.filter, 'HK|香港');
+  const synced = syncSectionToConfig('mihomo', 'preview', edited, mh, [], {
+    baselineText: compiled.text,
+    mode: 'template',
+  });
+  assert.deepEqual(synced.errors, []);
+  assert.equal(synced.exactMatch, true);
+  assert.equal(synced.config.groups.find((g) => g.name === '🇭🇰 HK').filter, 'HK|香港');
+});
+
+test('full preview syncSectionToConfig updates form fields across clients while protecting remote nodes and omitted groups', () => {
+  // Mihomo full preview with remote subscription: general + inbounds + groups + rules
+  const mh = createPreset('mihomo', 'routing');
+  const subs = [{ id: 's1', name: '机场A', url: 'https://example.com/sub' }];
+  const mhBase = compile(mh, 'mihomo', { mode: 'full', remoteSubscriptions: subs });
+  assert.deepEqual(mhBase.errors, []);
+  const mhEdited = mhBase.text
+    .replace('log-level: info', 'log-level: debug')
+    .replace('mtu: 9000', 'mtu: 1400')
+    .replace('tolerance: 80', 'tolerance: 120')
+    .replace('RULE-SET,GeoSite-Bilibili,📺 Bilibili', 'RULE-SET,GeoSite-Bilibili,🟢 DIRECT')
+    .replace('MATCH,🟣 Default', 'MATCH,DIRECT');
+  const mhSynced = syncSectionToConfig('mihomo', 'preview', mhEdited, mh, subs, {
+    baselineText: mhBase.text,
+    mode: 'full',
+  });
+  assert.deepEqual(mhSynced.errors, []);
+  assert.equal(mhSynced.exactMatch, true);
+  assert.equal(mhSynced.config.logLevel, 'debug');
+  assert.equal(mhSynced.config.inbound.mtu, 1400);
+  assert.equal(mhSynced.config.groups.find((g) => g.name === '🟡 AUTO').tolerance, 120);
+  assert.equal(mhSynced.config.rules.find((r) => r.name === 'GeoSite-Bilibili').policy, '🟢 DIRECT');
+  assert.equal(mhSynced.config.final, 'DIRECT');
+  assert.deepEqual(mhSynced.config.sectionOverrides, {});
+
+  // sing-box Home Preview with uncached backend-fetched nodes and omitted regional groups
+  const sb = createPreset('singbox', 'routing');
+  const sbWithRemote = structuredClone(sb);
+  sbWithRemote.nodes = [
+    { type: 'vless', tag: 'Remote-HK-01', server: '203.0.113.1', server_port: 443, uuid: '00000000-0000-0000-0000-000000000001' },
+  ];
+  const sbBase = compile(sbWithRemote, 'singbox', { mode: 'full' });
+  assert.deepEqual(sbBase.errors, []);
+  const sbEdited = JSON.parse(sbBase.text);
+  sbEdited.log.level = 'debug';
+  sbEdited.outbounds.find((o) => o.tag === '🟡 AUTO').interval = '600s';
+  const sbSynced = syncSectionToConfig('singbox', 'preview', JSON.stringify(sbEdited, null, 2), sb, [], {
+    baselineText: sbBase.text,
+    mode: 'full',
+  });
+  assert.deepEqual(sbSynced.errors, []);
+  assert.equal(sbSynced.exactMatch, true);
+  assert.equal(sbSynced.config.logLevel, 'debug');
+  assert.equal(sbSynced.config.groups.find((g) => g.name === '🟡 AUTO').interval, 600);
+  assert.equal(sbSynced.config.groups.some((g) => g.name === 'Remote-HK-01'), false);
+  assert.equal(sbSynced.config.groups.some((g) => g.name === '🇯🇵 JP'), true);
+  assert.deepEqual(sbSynced.config.sectionOverrides, {});
+
+  // Loon shared [General] with custom unmapped key writes only general override, not duplicate dns override
+  const loon = createPreset('loon', 'simple');
+  const loonBase = compile(loon, 'loon', { mode: 'template' });
+  const loonEdited = loonBase.text.replace('test-timeout = 3', 'test-timeout = 7\ncustom-flag = yes');
+  const loonSynced = syncSectionToConfig('loon', 'preview', loonEdited, loon, [], {
+    baselineText: loonBase.text,
+    mode: 'template',
+  });
+  assert.deepEqual(loonSynced.errors, []);
+  assert.equal(loonSynced.exactMatch, false);
+  assert.equal(loonSynced.config.general.testTimeout, 7);
+  assert.ok(loonSynced.config.sectionOverrides.general);
+  assert.equal(loonSynced.config.sectionOverrides.dns, undefined);
+
+  // Xray full preview edit syncs general and inbound fields
+  const xr = createPreset('xray', 'routing');
+  const xrBase = compile(xr, 'xray', { mode: 'full' });
+  const xrEdited = JSON.parse(xrBase.text);
+  xrEdited.log.loglevel = 'debug';
+  xrEdited.inbounds.find((i) => i.tag === 'socks-in').port = 10888;
+  const xrSynced = syncSectionToConfig('xray', 'preview', JSON.stringify(xrEdited, null, 2), xr, [], {
+    baselineText: xrBase.text,
+    mode: 'full',
+  });
+  assert.deepEqual(xrSynced.errors, []);
+  assert.equal(xrSynced.exactMatch, true);
+  assert.equal(xrSynced.config.logLevel, 'debug');
+  assert.equal(xrSynced.config.inbound.socksPort, 10888);
+});
+
+test('inlineNodes toggle switches Mihomo, Loon, and Quantumult X between remote links and inline nodes', () => {
+  const subs = [{ id: 'asia', name: 'Asia', url: 'https://example.com/asia' }];
+
+  const mh = createPreset('mihomo', 'simple');
+  mh.nodes = [{ name: 'HK-01', type: 'ss', server: '198.51.100.1', port: 443, cipher: 'aes-128-gcm', password: 'pw', _subIds: ['asia'] }];
+  const mhRemote = compile(mh, 'mihomo', { mode: 'full', remoteSubscriptions: subs });
+  assert.deepEqual(mhRemote.errors, []);
+  assert.equal(mhRemote.config['proxy-providers'].Asia.url, subs[0].url);
+  assert.deepEqual(mhRemote.config.proxies, []);
+
+  mh.inlineNodes = true;
+  const mhInline = compile(mh, 'mihomo', { mode: 'full', remoteSubscriptions: subs });
+  assert.deepEqual(mhInline.errors, []);
+  assert.equal(mhInline.config['proxy-providers'], undefined);
+  assert.deepEqual(mhInline.config.proxies.map((p) => p.name), ['HK-01']);
+  assert.ok(mhInline.config['proxy-groups'].find((g) => g.name === '🔵 SELECT').proxies.includes('HK-01'));
+  const mhSynced = syncSectionToConfig('mihomo', 'preview', mhInline.text.replace('log-level: info', 'log-level: debug'), mh, subs, { baselineText: mhInline.text, mode: 'full' });
+  assert.deepEqual(mhSynced.errors, []);
+  assert.equal(mhSynced.exactMatch, true);
+  assert.equal(mhSynced.config.logLevel, 'debug');
+  assert.equal(mhSynced.config.inlineNodes, true);
+
+  const loon = createPreset('loon', 'simple');
+  loon.nodes = [{ name: 'HK-01', _native: 'HK-01 = shadowsocks,198.51.100.1,443,aes-128-gcm,"pw"', _subIds: ['asia'] }];
+  loon.inlineNodes = true;
+  const loonInline = compile(loon, 'loon', { mode: 'full', remoteSubscriptions: subs });
+  assert.deepEqual(loonInline.errors, []);
+  assert.doesNotMatch(loonInline.text, /\[Remote Proxy\]/);
+  assert.match(loonInline.text, /\[Proxy\]\nHK-01 =/);
+  assert.match(loonInline.text, /^🟣 Default = select, HK-01, PROXY/m);
+
+  const qx = createPreset('quantumultx', 'simple');
+  qx.nodes = [{ name: 'HK-01', _native: 'shadowsocks=198.51.100.1:443, method=aes-128-gcm, password=pw, tag=HK-01', _subIds: ['asia'] }];
+  qx.inlineNodes = true;
+  const qxInline = compile(qx, 'quantumultx', { mode: 'full', remoteSubscriptions: subs });
+  assert.deepEqual(qxInline.errors, []);
+  assert.doesNotMatch(qxInline.text, /\[server_remote\]/);
+  assert.match(qxInline.text, /\[server_local\]\nshadowsocks=198\.51\.100\.1:443/);
+  assert.doesNotMatch(qxInline.text, /resource-tag-regex/);
+  assert.match(qxInline.text, /^static=🟣 Default, HK-01, proxy/m);
+});
+
+test('validateEditor, compileSection, and validateRuleSourceUrl run locally with allowlist and prototype guards', () => {
+  const cases = [
+    ['mihomo', 'fragment', 'dns:\n  enable: true', true],
+    ['mihomo', 'fragment', 'dns: [', false],
+    ['singbox', 'fragment', '{"dns":{"independent_cache":true}}', true],
+    ['singbox', 'dns-rule', '[{"domain":["example.com"],"action":"reject"}]', true],
+    ['singbox', 'preview', '{"dns": {}}', true],
+    ['singbox', 'preview', '{"dns": [}', false],
+    ['singbox', 'section-preview', '{"dns":{"servers":[]}}', true, 'dns'],
+    ['singbox', 'section-preview', '{"route":{}}', false, 'dns'],
+    ['quantumultx', 'fragment', '[Rewrite]\n^https://example.com/old 302', true],
+    ['quantumultx', 'fragment', 'rewrite_local = invalid', false],
+  ];
+  for (const [client, scope, text, valid, section = ''] of cases) {
+    const result = validateEditor({ client, scope, text, section });
+    assert.equal(result.errors.length === 0, valid, client + ' ' + scope);
+  }
+  assert.throws(() => validateEditor({ client: '__proto__', scope: 'preview', text: '{}' }), /未知客户端/);
+  assert.throws(() => compileSection({}, 'constructor', 'dns'), /未知客户端/);
+
+  const badUrls = [
+    ['https://example.com/outside.list', /仅允许已配置 GitHub 仓库/],
+    ['https://ddgksf2013.top/rule.list', /仅允许已配置 GitHub 仓库/],
+    ['https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/%2e%2e/%2e%2e/attacker/repo/main/evil.list', /不属于已配置仓库/],
+    ['https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/google.list?bust=1', /不支持查询参数/],
+    ['not-a-valid-url', /地址无效/],
+  ];
+  for (const [badUrl, pattern] of badUrls) {
+    assert.throws(() => validateRuleSourceUrl(badUrl), pattern);
+    const cfg = createPreset('quantumultx', 'simple');
+    cfg.rules.push({ ...newRule(), type: 'ruleset', name: 'bad', policy: cfg.final, sources: [{ tag: 'bad', name: 'bad', path: 'bad.list', ext: 'list', url: badUrl }] });
+    const compiled = compile(cfg, 'quantumultx', { mode: 'template' });
+    assert.ok(compiled.errors.some((msg) => pattern.test(msg)), badUrl);
+    assert.ok(compiled.errorDetails.every((detail) => detail.section === 'rules'), badUrl);
+  }
 });

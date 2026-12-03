@@ -21,7 +21,7 @@ const post = (url, data, managementToken) => fetch(url, {
 });
 const good = () => ({ status: 200, text: 'ss://YWVzLTEyOC1nY206cGFzcw@proxy.example:443#One', headers: {} });
 
-test('onboarding verifies without an upstream request and shares verification with refresh, preview and first publish', async (t) => {
+test('onboarding verifies without an upstream request and shares verification with refresh and first publish', async (t) => {
   const browser = 'a'.repeat(32);
   const checks = [];
   let upstreamRequests = 0;
@@ -52,7 +52,6 @@ test('onboarding verifies without an upstream request and shares verification wi
     assert.ok(verification.expires > Date.now());
     const verified = { ...input, verification: verification.token };
     assert.equal((await send('source', verified)).status, 200);
-    assert.equal((await send('preview', verified)).status, 200);
     assert.equal((await send('publish', verified, 'b'.repeat(32))).status, 403);
     assert.equal((await send('publish', { ...verified, verification: verification.token.slice(0, -1) })).status, 403);
     const result = await send('publish', verified);
@@ -126,9 +125,9 @@ test('the module enforces upstream, per-link and API budgets', async (t) => {
     const { url: pullUrl } = await published.json();
     assert.equal((await fetch(pullUrl)).status, 200);
     assert.equal((await fetch(pullUrl)).status, 429);
-    const compile = await post(url + '/api/compile', body);
-    assert.equal(compile.status, 429);
-    assert.match((await compile.json()).error, /请求过于频繁/);
+    const parsed = await post(url + '/api/parse-nodes', { client: 'mihomo', text: good().text });
+    assert.equal(parsed.status, 429);
+    assert.match((await parsed.json()).error, /请求过于频繁/);
   } finally { await close(app); }
 });
 

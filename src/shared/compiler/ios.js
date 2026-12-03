@@ -3,7 +3,7 @@ import {
   fileTag,
   isEntryEnabled,
   lines,
-} from "../../shared/model.js";
+} from "../model.js";
 import {
   atom,
   customRules,
@@ -16,7 +16,7 @@ import {
   parseDurationSeconds,
   ruleMap,
   sectionError,
-} from "./shared.mjs";
+} from "./shared.js";
 
 export function remoteNodeFilter(g) {
   const nativeFilter = (g?.sourceMeta || [])

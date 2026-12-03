@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { fetchSource } from '../subscriptions.mjs';
 
-const reuseMs = 60000;
 const partSize = 256 * 1024;
+const publicForceCooldownMs = 15000;
 
 export function createSourceSnapshots(options, charge, checkCapacity) {
   const active = new Map();
-  const freshFor = Math.max(options.refreshMs, reuseMs);
+  const freshFor = Math.max(0, Number(options.refreshMs) || 0);
   const retention = Math.max(86400000, freshFor * 2);
 
   async function read(tx, row, vault) {
@@ -16,16 +16,24 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
     return { ...vault.read(sealed, 'source:' + row.id), key: row.id, version: row.version };
   }
 
-  async function get(source, { db, vault, force = false, cachedOnly = false }) {
+  async function get(source, { db, vault, force = false, cachedOnly = false, minAge = 0 }) {
     const key = vault.sourceKey(source.url);
     const now = Date.now();
     const lookup = async (tx) => (await tx.all('SELECT * FROM subgraft_source_snapshot WHERE id = ?', key))[0];
+    const effectiveFreshFor = Math.max(freshFor, minAge);
+    const forceCooldown = options.publicMode ? Math.min(freshFor || publicForceCooldownMs, publicForceCooldownMs) : 0;
     const slot = await db.transaction(async (tx) => {
       const row = await lookup(tx);
       if (cachedOnly) return { snapshot: await read(tx, row, vault) };
       if (Number(row?.lease_until) > now) return { pending: row.lease, version: row.version };
-      if (!force && row?.version && now - Number(row.updated) < freshFor) {
-        return { snapshot: await read(tx, row, vault) };
+      if (row?.version) {
+        const age = now - Number(row.updated);
+        if (!force && age < effectiveFreshFor) {
+          return { snapshot: await read(tx, row, vault) };
+        }
+        if (force && forceCooldown > 0 && age < forceCooldown) {
+          return { snapshot: await read(tx, row, vault) };
+        }
       }
       await charge?.(tx, now);
       const lease = randomBytes(24).toString('base64url');

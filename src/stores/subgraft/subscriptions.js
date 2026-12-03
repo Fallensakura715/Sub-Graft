@@ -80,8 +80,58 @@ export function createSubscriptionController({
   toast,
   closeModal,
   backendApi,
+  backendInfo,
+  requiredSiteKey,
   getChallenge,
 }) {
+  const pendingHydrations = new Map();
+
+  function hasUncachedSubscriptionSources(client = state.project.client) {
+    return state.project.subscriptions.some(
+      (source) => source.url && !Array.isArray(subscriptionNodes(source, client)),
+    );
+  }
+
+  function applySourceEntries(project, key, list, response) {
+    const notices = [];
+    const touchedClients = new Set();
+    const byId = new Map((response.entries || []).map((entry) => [entry.id, entry]));
+    for (const request of list) {
+      const source = project.subscriptions.find(({ id, url }) => id === request.id && url === request.url);
+      if (!source) continue;
+      const result = byId.get(source.id);
+      if (!result || (!result.conversions && result.error)) {
+        notices.push(source.name + "：" + (result?.error || "请先填写订阅链接"));
+        continue;
+      }
+      if (result.updatedAt && Date.parse(source.updatedAt) > Date.parse(result.updatedAt)) continue;
+      const warnings = [];
+      for (const [client, converted] of Object.entries(result.conversions ?? { [key]: result })) {
+        if (!Object.hasOwn(CLIENTS, client)) continue;
+        if (Array.isArray(converted.nodes) && !converted.error) {
+          (source.liveNodesByClient ??= {})[client] = tagNodesWithSub(converted.nodes, source.id);
+          (source.nodeCounts ??= {})[client] = converted.nodes.length;
+          touchedClients.add(client);
+          for (const warning of converted.warnings || []) {
+            if (client === key) warnings.push(warning);
+          }
+        } else if (client === key && converted.error) {
+          warnings.push(converted.error);
+        }
+      }
+      source.updatedAt = result.updatedAt || new Date().toISOString();
+      source.info = result.info;
+      source.warnings = warnings;
+      for (const warning of warnings) notices.push(source.name + "：" + warning);
+    }
+    for (const client of touchedClients) {
+      const config = project.clients[client];
+      config.nodes = mergeSubscriptionNodes(project.subscriptions, client, config.nodes, { keepUncached: true });
+    }
+    project.clients[key].nodeWarnings = notices;
+    return { notices, touchedClients };
+  }
+
   async function nodesText(nodes) {
     const cleanNodes = (nodes || []).map(stripNodeMeta);
     if (state.project.client === "mihomo") {
@@ -96,56 +146,71 @@ export function createSubscriptionController({
       .join("\n");
   }
 
+  async function ensureSubscriptionNodes({ force = false, silent = false } = {}) {
+    const project = state.project;
+    const key = project.client;
+    const base = project.backend;
+    const list = project.subscriptions.filter(
+      (source) => source.url && (force || !Array.isArray(subscriptionNodes(source, key))),
+    );
+    if (!list.length) return { fetched: 0, errors: [] };
+    const sources = list.map(({ id, name, url }) => ({ id, name, url }));
+    const dedupeKey = JSON.stringify([base, force, sources.map(({ id, url }) => [id, url])]);
+    if (pendingHydrations.has(dedupeKey)) {
+      return pendingHydrations.get(dedupeKey);
+    }
+    const task = (async () => {
+      for (const s of list) state.refreshingSourceIds.add(s.id);
+      try {
+        let challenge;
+        if (silent) {
+          const info = backendInfo ? await backendInfo(base).catch(() => null) : null;
+          if (requiredSiteKey && info && requiredSiteKey(info, base)) {
+            return { fetched: 0, errors: [], skipped: true };
+          }
+        } else {
+          challenge = await getChallenge(base);
+        }
+        const response = await backendApi(
+          "/api/source",
+          { client: key, allClients: true, sources, force, challenge },
+          undefined,
+          base,
+        );
+        if (state.project !== project || project.backend !== base) {
+          return { fetched: 0, errors: [] };
+        }
+        const { notices } = applySourceEntries(project, key, list, response);
+        save({ prefsOnly: true });
+        return { fetched: list.length, errors: notices };
+      } catch (error) {
+        if (silent) return { fetched: 0, errors: [error.message] };
+        throw error;
+      } finally {
+        for (const s of list) state.refreshingSourceIds.delete(s.id);
+        pendingHydrations.delete(dedupeKey);
+      }
+    })();
+    pendingHydrations.set(dedupeKey, task);
+    return task;
+  }
+
   async function refreshSources(index) {
     const list = index === undefined ? [...state.project.subscriptions] : [state.project.subscriptions[index]].filter(Boolean);
     if (!list.length) throw Error("请先添加订阅链接。");
     const key = state.project.client;
     const project = state.project;
     const base = project.backend;
-    const notices = [];
-    const touchedClients = new Set();
     if (index === undefined) state.refreshingAll = true;
     else state.refreshingSourceIds.add(list[0].id);
     try {
       const sources = list.map(({ id, name, url }) => ({ id, name, url })).filter((source) => source.url);
       const challenge = sources.length ? await getChallenge(base) : undefined;
       const response = sources.length
-        ? await backendApi("/api/source", { client: key, allClients: true, sources, challenge }, undefined, base)
+        ? await backendApi("/api/source", { client: key, allClients: true, sources, force: true, challenge }, undefined, base)
         : { entries: [] };
       if (state.project !== project || project.backend !== base) return;
-      const byId = new Map(response.entries.map((entry) => [entry.id, entry]));
-      for (const request of list) {
-        const source = project.subscriptions.find(({ id, url }) => id === request.id && url === request.url);
-        if (!source) continue;
-        const result = byId.get(source.id);
-        if (!result || (!result.conversions && result.error)) {
-          notices.push(source.name + "：" + (result?.error || "请先填写订阅链接"));
-          continue;
-        }
-        if (result.updatedAt && Date.parse(source.updatedAt) > Date.parse(result.updatedAt)) continue;
-        const warnings = [];
-        for (const [client, converted] of Object.entries(result.conversions ?? { [key]: result })) {
-          if (!Object.hasOwn(CLIENTS, client)) continue;
-          if (Array.isArray(converted.nodes) && !converted.error) {
-            (source.liveNodesByClient ??= {})[client] = tagNodesWithSub(converted.nodes, source.id);
-            (source.nodeCounts ??= {})[client] = converted.nodes.length;
-            touchedClients.add(client);
-          }
-          if (client === key) {
-            warnings.push(...(converted.warnings || []));
-            if (converted.error) warnings.push(converted.error);
-          }
-        }
-        source.updatedAt = result.updatedAt || new Date().toISOString();
-        source.info = result.info;
-        source.warnings = warnings;
-        for (const warning of warnings) notices.push(source.name + "：" + warning);
-      }
-      for (const client of touchedClients) {
-        const config = project.clients[client];
-        config.nodes = mergeSubscriptionNodes(project.subscriptions, client, config.nodes, { keepUncached: true });
-      }
-      project.clients[key].nodeWarnings = notices;
+      const { notices } = applySourceEntries(project, key, list, response);
       save({ immediatePersist: true });
       toast(notices.join("；") || `已更新 ${list.length} 个订阅，共 ${project.clients[key].nodes.length} 个节点。`);
     } finally {
@@ -179,7 +244,7 @@ export function createSubscriptionController({
         ...prev,
         ...entry,
         id: prev.id,
-          ...(prev.url === trimmedUrl
+        ...(prev.url === trimmedUrl
           ? {}
           : { nodesByClient: {}, liveNodesByClient: {}, nodeCounts: {}, info: null, updatedAt: null }),
       };
@@ -263,6 +328,8 @@ export function createSubscriptionController({
   }
 
   return {
+    hasUncachedSubscriptionSources,
+    ensureSubscriptionNodes,
     nodesText,
     refreshSources,
     saveSource,

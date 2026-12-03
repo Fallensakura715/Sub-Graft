@@ -13,6 +13,14 @@ export const CLIENTS = {
   shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true },
 };
 
+export function supportsRemoteSubscriptions(client) {
+  return Object.hasOwn(CLIENTS, client) && CLIENTS[client].remoteSubscriptions === true;
+}
+
+export function usesRemoteSubscriptions(client, config) {
+  return supportsRemoteSubscriptions(client) && config?.inlineNodes !== true;
+}
+
 export const REPOS = [
   {
     id: "meta",

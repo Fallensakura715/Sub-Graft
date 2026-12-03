@@ -1,12 +1,50 @@
 import {
   MIHOMO_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
-  uid, newMihomoListener, lines, withoutRemoteNodes,
-} from "../../shared/model.js";
-import { groupIncludedSubscriptions, groupSources, parseDurationSeconds } from "../compiler/shared.mjs";
-import { mihomoExcludeFilter, mihomoSubscriptions } from "../compiler/mihomo.mjs";
-import { boolVal, csvStr, hostsStr, intVal, listStr, syncGroupMembers } from "./helpers.mjs";
+  fileTag, uid, newMihomoListener, newRule, lines, withoutRemoteNodes,
+} from "../model.js";
+import { groupIncludedSubscriptions, groupSources, parseDurationSeconds, ruleMap } from "../compiler/shared.js";
+import { mihomoExcludeFilter, mihomoSubscriptions } from "../compiler/mihomo.js";
+import { boolVal, csvStr, hostsStr, intVal, listStr, preserveOmittedGroups, syncGroupMembers } from "./helpers.js";
 
-export function syncMihomo(section, parsed, c, subscriptions = []) {
+const REVERSE_MIHOMO_RULE_MAP = Object.fromEntries(
+  Object.entries(ruleMap)
+    .filter(([k]) => k !== "ip_cidr")
+    .map(([k, v]) => [v.toUpperCase(), k]),
+);
+
+function buildMihomoProviderSource(tag, raw, existing) {
+  const url = String(raw?.url || existing?.url || "").trim();
+  let path = existing?.path || tag;
+  let ext = existing?.ext || (raw?.format === "yaml" ? "yaml" : raw?.format === "text" ? "list" : "mrs");
+  if (url && url !== existing?.url) {
+    try {
+      const pathname = new URL(url).pathname.slice(1);
+      if (pathname) {
+        path = pathname;
+        const parsedExt = pathname.split(".").at(-1);
+        if (parsedExt) ext = parsedExt;
+      }
+    } catch {
+      // Keep fallback path/ext for draft URLs.
+    }
+  }
+  return {
+    tag,
+    name: existing?.name || tag,
+    path,
+    ext,
+    url,
+    ...(raw?.behavior ? { behavior: String(raw.behavior) } : existing?.behavior ? { behavior: existing.behavior } : {}),
+    ...(raw?.proxy ? { proxy: String(raw.proxy) } : {}),
+    ...(raw?.interval !== undefined
+      ? { interval: intVal(raw.interval, 86400) }
+      : existing?.interval !== undefined
+        ? { interval: existing.interval }
+        : {}),
+  };
+}
+
+export function syncMihomo(section, parsed, c, subscriptions = [], options = {}) {
   const g = (c.general ??= {});
   const d = (c.dns ??= {});
   const i = (c.inbound ??= {});
@@ -241,17 +279,24 @@ export function syncMihomo(section, parsed, c, subscriptions = []) {
     const byTag = new Map(remote.map(({ tag, id }) => [tag, id]));
     const remoteIds = new Set(byTag.values());
     const localConfig = { ...c, nodes: withoutRemoteNodes(c.nodes || [], remote) };
-    const nodeSet = new Set(localConfig.nodes.map((n) => n.name || n.tag));
-    c.groups = parsed["proxy-groups"].map((grp) => {
+    const extraNodeNames = options.extraNodeNames || new Set();
+    const nodeSet = new Set([
+      ...(options.mode === "template" ? [] : localConfig.nodes.map((n) => n.name || n.tag)),
+      ...extraNodeNames,
+    ]);
+    const mapped = parsed["proxy-groups"].map((grp) => {
       const existing = prev.find((x) => x.name === grp.name);
       const proxies = Array.isArray(grp.proxies) ? grp.proxies.map(String) : [];
       const providerNames = lines(listStr(grp.use));
       const use = providerNames.filter((tag) => !byTag.has(tag)).join("\n");
-      const synced = syncGroupMembers(proxies, existing, localConfig, nodeSet, "PROXY_NODE");
+      const hasIncludeAll = Boolean(
+        grp["include-all"] || grp["include-all-proxies"] || grp["include-all-providers"],
+      );
+      const synced = syncGroupMembers(proxies, existing, localConfig, nodeSet, "PROXY_NODE", extraNodeNames);
       const selectedRemote = providerNames.flatMap((tag) => byTag.has(tag) ? [byTag.get(tag)] : []);
       const previousRemote = groupSources(existing, remote).map(({ id }) => id);
+      const previous = groupIncludedSubscriptions(existing);
       if (selectedRemote.length || previousRemote.length) {
-        const previous = groupIncludedSubscriptions(existing);
         if (selectedRemote.length === previousRemote.length && selectedRemote.every((id, i) => id === previousRemote[i])) {
           synced.includeSubscriptions = previous;
         } else {
@@ -260,8 +305,13 @@ export function syncMihomo(section, parsed, c, subscriptions = []) {
             : previous.filter((id) => !remoteIds.has(id));
           synced.includeSubscriptions = [...new Set([...selectedRemote, ...local])];
         }
+      } else if (hasIncludeAll) {
+        synced.includeSubscriptions = previous.length ? previous : [SUBSCRIPTION_ALL_ID];
+      } else if (!nodeSet.size && !remote.length && !proxies.includes("PROXY_NODE")) {
+        synced.includeSubscriptions = [];
       }
-      const preserveLocalFilters = !providerNames.length && !previousRemote.length && !lines(existing?.use).length;
+      const preserveLocalFilters =
+        !hasIncludeAll && !providerNames.length && !previousRemote.length && !lines(existing?.use).length;
       let excludeFilter = String(grp["exclude-filter"] ?? (preserveLocalFilters ? existing?.excludeFilter || "" : ""));
       if (existing?.excludeFilter && excludeFilter !== existing.excludeFilter) {
         try {
@@ -290,14 +340,141 @@ export function syncMihomo(section, parsed, c, subscriptions = []) {
         disableUdp: boolVal(grp["disable-udp"], false),
       };
     });
+    c.groups = preserveOmittedGroups(prev, mapped, options.baselineGroupNames);
     return;
   }
 
   if (section === "rules" && Array.isArray(parsed.rules)) {
-    const matchLine = parsed.rules.find((r) => typeof r === "string" && /^MATCH,/i.test(r.trim()));
-    if (matchLine) {
-      const target = matchLine.split(",")[1]?.trim();
-      if (target) c.final = target;
+    const existingProviders = new Map();
+    for (const source of c.nativeBase?.ruleProviders || []) {
+      const tag = source.tag || fileTag(source);
+      if (tag) existingProviders.set(tag, source);
+    }
+    for (const rule of c.rules || []) {
+      for (const source of rule.sources || []) {
+        const tag = source.tag || fileTag(source);
+        if (tag) existingProviders.set(tag, source);
+      }
+    }
+    const providersByTag = new Map(existingProviders);
+    const parsedProviders = parsed["rule-providers"];
+    if (parsedProviders && typeof parsedProviders === "object" && !Array.isArray(parsedProviders)) {
+      for (const [tag, raw] of Object.entries(parsedProviders)) {
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          providersByTag.set(tag, buildMihomoProviderSource(tag, raw, existingProviders.get(tag)));
+        }
+      }
+    }
+
+    const unusedExisting = [...(c.rules || [])];
+    const takeExisting = (predicate) => {
+      const idx = unusedExisting.findIndex(predicate);
+      return idx >= 0 ? unusedExisting.splice(idx, 1)[0] : null;
+    };
+
+    const nextRules = [];
+    for (const rawRule of parsed.rules) {
+      if (typeof rawRule !== "string") continue;
+      const trimmed = rawRule.trim();
+      if (!trimmed || /^[#;]/.test(trimmed)) continue;
+      const matchTarget = /^MATCH,([^,]+)$/i.exec(trimmed);
+      if (matchTarget) {
+        const target = matchTarget[1].trim();
+        if (target) c.final = target;
+        continue;
+      }
+      const ruleSetMatch = /^RULE-SET,([^,]+),([^,]+)(,no-resolve)?$/i.exec(trimmed);
+      if (ruleSetMatch && providersByTag.has(ruleSetMatch[1].trim())) {
+        const tag = ruleSetMatch[1].trim();
+        const policy = ruleSetMatch[2].trim();
+        const noResolve = Boolean(ruleSetMatch[3]);
+        const matched = takeExisting(
+          (r) =>
+            r.type === "ruleset" &&
+            (r.sources || []).length === 1 &&
+            fileTag(r.sources[0]) === tag,
+        );
+        nextRules.push({
+          ...newRule(),
+          id: matched?.id || uid(),
+          type: "ruleset",
+          name: matched?.name || tag,
+          policy,
+          sources: [providersByTag.get(tag)],
+          ...(noResolve ? { noResolve: true } : {}),
+        });
+        continue;
+      }
+      const parts = trimmed.split(",").map((part) => part.trim());
+      const kind = (parts[0] || "").toUpperCase();
+      if (parts.length === 3 && Object.hasOwn(REVERSE_MIHOMO_RULE_MAP, kind)) {
+        const type = REVERSE_MIHOMO_RULE_MAP[kind];
+        const values = parts[1];
+        const policy = parts[2];
+        const matched = takeExisting((r) => r.type === type && r.values === values);
+        nextRules.push({
+          ...newRule(),
+          id: matched?.id || uid(),
+          type,
+          name: matched?.name || "",
+          values,
+          policy,
+        });
+        continue;
+      }
+      if (
+        (kind === "IP-CIDR" || kind === "IP-CIDR6") &&
+        parts.length === 4 &&
+        parts[3].toLowerCase() === "no-resolve"
+      ) {
+        const values = parts[1];
+        const policy = parts[2];
+        const matched = takeExisting((r) => r.type === "ip_cidr" && r.values === values);
+        nextRules.push({
+          ...newRule(),
+          id: matched?.id || uid(),
+          type: "ip_cidr",
+          name: matched?.name || "",
+          values,
+          policy,
+        });
+        continue;
+      }
+      const matched = takeExisting((r) => r.type === "custom" && String(r.values || "").trim() === trimmed);
+      nextRules.push({
+        ...newRule(),
+        id: matched?.id || uid(),
+        type: "custom",
+        name: matched?.name || parts[0] || "自定义规则",
+        values: trimmed,
+        policy: matched?.policy || "PROXY",
+      });
+    }
+    c.rules = nextRules;
+
+    if (parsedProviders && typeof parsedProviders === "object" && !Array.isArray(parsedProviders)) {
+      const dnsProviderTags = new Set(
+        [
+          ...lines(c.dns?.fakeFilter),
+          ...(c.dns?.policies || []).flatMap((pol) => lines(pol.domains)),
+        ]
+          .filter((item) => item.startsWith("rule-set:"))
+          .flatMap((item) =>
+            item
+              .slice("rule-set:".length)
+              .split(",")
+              .map((tag) => tag.trim())
+              .filter(Boolean),
+          ),
+      );
+      const dnsRuleProviders = [...dnsProviderTags]
+        .filter((tag) => providersByTag.has(tag))
+        .map((tag) => providersByTag.get(tag));
+      if (dnsRuleProviders.length) {
+        c.nativeBase = { ...(c.nativeBase || {}), ruleProviders: dnsRuleProviders };
+      } else if (c.nativeBase?.ruleProviders) {
+        delete c.nativeBase.ruleProviders;
+      }
     }
   }
 }

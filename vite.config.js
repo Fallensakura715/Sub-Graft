@@ -35,5 +35,19 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     outDir: "dist",
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("/node_modules/yaml/")) return "yaml";
+          if (
+            id.includes("/src/shared/compiler") ||
+            id.includes("/src/shared/section-sync") ||
+            id.includes("/src/shared/xray.js")
+          ) {
+            return "compiler";
+          }
+        },
+      },
+    },
   },
 }));
