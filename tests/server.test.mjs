@@ -268,3 +268,27 @@ test('local shared section-sync and compileSection round-trip full preview and i
   assert.equal(sbSynced.config.dns.cache, false);
   assert.equal(sbSynced.config.dns.optimistic, true);
 });
+
+test("vercel.mjs defines static string literal header values for Vercel CI/CD validation", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const [{ config }, source] = await Promise.all([
+    import("../vercel.mjs"),
+    readFile(new URL("../vercel.mjs", import.meta.url), "utf8"),
+  ]);
+  assert.ok(Array.isArray(config.headers) && config.headers.length > 0);
+  for (const rule of config.headers) {
+    assert.equal(typeof rule.source, "string");
+    for (const h of rule.headers) {
+      assert.equal(typeof h.key, "string");
+      assert.equal(typeof h.value, "string");
+      assert.ok(h.value.length > 0);
+    }
+  }
+  const cspHeader = config.headers[0].headers.find((h) => h.key === "Content-Security-Policy");
+  assert.ok(cspHeader);
+  assert.match(cspHeader.value, /style-src 'self'/);
+  assert.match(cspHeader.value, /style-src-attr 'unsafe-inline'/);
+  assert.match(cspHeader.value, /object-src 'none'/);
+  // Ensure header values in vercel.mjs are literal strings, not variable references
+  assert.match(source, /"key":\s*"Content-Security-Policy",[\s\S]*?"value":\s*"default-src /);
+});

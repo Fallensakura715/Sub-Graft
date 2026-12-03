@@ -1,9 +1,6 @@
 import { protectionRequested } from './src/server/protection-options.mjs';
 
 const protectionIncluded = protectionRequested(process.env);
-const challengeSources = protectionIncluded ? ' https://challenges.cloudflare.com' : '';
-const frameSources = protectionIncluded ? 'https://challenges.cloudflare.com' : "'none'";
-const contentSecurityPolicy = `default-src 'self'; script-src 'self'${challengeSources}; frame-src ${frameSources}; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`;
 const coreFiles = [
   'src/server/storage/schema.sql',
   'src/server/vendor/proxy-utils.esm.mjs',
@@ -31,7 +28,10 @@ export const config = {
     "headers": [
       { "key": "Referrer-Policy", "value": "no-referrer" },
       { "key": "X-Content-Type-Options", "value": "nosniff" },
-      { "key": "Content-Security-Policy", "value": contentSecurityPolicy }
+      {
+        "key": "Content-Security-Policy",
+        "value": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+      }
     ]
   }]
 };
