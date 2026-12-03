@@ -85,6 +85,7 @@ onBeforeUnmount(() => {
       :key="renderSeq"
       :mode="renderedProps.mode || 'view'"
       :index="renderedProps.index"
+      :initial-client="renderedProps.initialClient"
     />
     <RulePickerModal
       v-else-if="renderedKind === 'rule-picker'"

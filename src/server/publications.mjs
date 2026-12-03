@@ -1,9 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { CLIENTS, usesRemoteSubscriptions } from '../shared/model.js';
+import { validatePublishedArtifact } from '../shared/compiler.js';
 import { protectionRequested } from './protection-options.mjs';
 import { createObjectStorage, normalizeBinding, openVault, storageMode } from './storage/objects.mjs';
-import { compilePublished, compileStatic, mapSources, normalizeSources, parseUpstream } from './subscriptions.mjs';
+import { compilePublished, mapSources, normalizeSources, parseUpstream, parseUserinfo, userinfoHeader } from './subscriptions.mjs';
 import { createSourceSnapshots } from './storage/source-snapshots.mjs';
 
 const day = 86400000;
@@ -121,6 +122,58 @@ export function createPublications(options, compileRequest) {
   async function verifyBrowser(data, ip, browser) {
     await chargeApi(ip);
     return { ok: true, verification: await verifyChallenge(data, browser) };
+  }
+
+  function normalizePublishedArtifact(client, rawArtifact, sourcesList) {
+    if (rawArtifact === undefined || rawArtifact === null) return null;
+    if (typeof rawArtifact !== "object" || Array.isArray(rawArtifact) || typeof rawArtifact.text !== "string") {
+      throw serviceError(400, "发布的配置产物格式无效");
+    }
+    if (Buffer.byteLength(rawArtifact.text) > options.maxArtifactBytes) {
+      throw serviceError(413, "配置产物超过大小限制");
+    }
+    let validated;
+    try {
+      validated = validatePublishedArtifact(client, rawArtifact.text);
+    } catch (error) {
+      throw serviceError(400, error.message);
+    }
+    if (Buffer.byteLength(validated.text) > options.maxArtifactBytes) {
+      throw serviceError(413, "配置产物超过大小限制");
+    }
+    const info = rawArtifact.info && typeof rawArtifact.info === "object"
+      ? parseUserinfo(userinfoHeader(rawArtifact.info))
+      : null;
+    const validIds = new Set((sourcesList || []).map(({ id }) => id));
+    const sourceStats = [];
+    if (Array.isArray(rawArtifact.sourceStats)) {
+      const seen = new Set();
+      for (const entry of rawArtifact.sourceStats) {
+        if (!entry || typeof entry !== "object" || !validIds.has(entry.id) || seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        const statInfo = entry.info && typeof entry.info === "object"
+          ? parseUserinfo(userinfoHeader(entry.info))
+          : null;
+        const updatedAt = Number.isFinite(Date.parse(entry.updatedAt))
+          ? new Date(entry.updatedAt).toISOString()
+          : undefined;
+        const nodeCount = Number.isSafeInteger(entry.nodeCount) && entry.nodeCount >= 0
+          ? entry.nodeCount
+          : undefined;
+        sourceStats.push({
+          id: entry.id,
+          info: statInfo,
+          ...(updatedAt && { updatedAt }),
+          ...(nodeCount !== undefined && { nodeCount }),
+        });
+      }
+    }
+    return {
+      text: validated.text,
+      extension: validated.extension,
+      info,
+      sourceStats,
+    };
   }
 
   function validate(data, sourceOptions) {
@@ -325,34 +378,22 @@ export function createPublications(options, compileRequest) {
       if (!input.config.nodes?.length && savedConfig.config.nodes?.length && !retained) input.config = { ...input.config, nodes: savedConfig.config.nodes };
       if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
     }
-    const isStatic = usesRemoteSubscriptions(input.client, input.config);
-    let staticArtifactValue = null;
-    if (isStatic) {
-      const compiled = await compileStatic(input, compileRequest);
-      if (compiled.errors?.length || !compiled.text) {
-        throw Error(compiled.errors?.join('；') || '配置生成失败');
-      }
-      const text = compiled.extension === 'json' ? JSON.stringify(compiled.config, null, 2) + '\n' : compiled.text;
-      if (Buffer.byteLength(text) > options.maxArtifactBytes) {
-        throw serviceError(413, '配置产物超过大小限制');
-      }
-      staticArtifactValue = { text, extension: compiled.extension, info: null, sourceStats: [] };
-    } else {
-      const checked = await compileRequest({ ...input, mode: 'template', structuralOnly: true });
-      if (checked.errors?.length) throw Error(checked.errors.join('；'));
-    }
+    const checked = await compileRequest({ ...input, mode: "template", structuralOnly: true });
+    if (checked.errors?.length) throw Error(checked.errors.join("；"));
+    const isStatic = usesRemoteSubscriptions(input.client, input.config) || input.sources.length === 0;
+    const submittedArtifact = normalizePublishedArtifact(input.client, data.artifact, input.sources);
     const binding = data.storage || !current ? normalizeBinding(data.storage, options) : previousBinding;
     const changeStorage = current && JSON.stringify(binding) !== JSON.stringify(previousBinding);
     const readToken = current ? undefined : token();
     const bindingBlob = current && !changeStorage ? current.binding : vault.seal({ storage: binding, readToken: readToken || previous?.readToken }, id);
-    if (binding.type !== 'default' && binding.type !== options.embeddedStorageType && (!current || changeStorage)) {
+    if (binding.type !== "default" && binding.type !== options.embeddedStorageType && (!current || changeStorage)) {
       await verifyRemoval(binding, bindingBlob, id, db, vault);
     }
-    const config = await stage(binding, bindingBlob, id, 'config', input, db, vault);
-    const oldArtifact = !isStatic && changeStorage && current.artifact ? await payload(current, 'artifact', vault) : null;
-    const artifact = staticArtifactValue
-      ? await stage(binding, bindingBlob, id, 'artifact', staticArtifactValue, db, vault)
-      : oldArtifact && await stage(binding, bindingBlob, id, 'artifact', oldArtifact, db, vault);
+    const config = await stage(binding, bindingBlob, id, "config", input, db, vault);
+    const oldArtifact = !submittedArtifact && changeStorage && current.artifact ? await payload(current, "artifact", vault) : null;
+    const artifact = submittedArtifact
+      ? await stage(binding, bindingBlob, id, "artifact", submittedArtifact, db, vault)
+      : oldArtifact && await stage(binding, bindingBlob, id, "artifact", oldArtifact, db, vault);
     const managementToken = !current && !workspaceId ? token() : undefined;
     const rowManagementDigest = !current && digest(managementToken || token());
     const reused = await db.transaction(async (tx) => {
@@ -381,22 +422,36 @@ export function createPublications(options, compileRequest) {
       const bytes = Buffer.byteLength(bindingBlob) + storedBytes(artifactValue) + config.bytes;
       await assertCapacity(tx, { change: bytes - Number(latest?.bytes || 0), added: !latest, owner: publicationOwner });
       const nextSourceCount = isStatic ? 0 : input.sources.length;
+      const hasSubmittedArtifact = Boolean(submittedArtifact);
       if (latest) {
         await enqueue(tx, latest.binding, latest.config);
-        if (changeStorage || isStatic) await enqueue(tx, latest.binding, latest.artifact);
-        if (isStatic) {
-          await tx.all('UPDATE subgraft_publication SET version = version + 1, source_count = 0, binding = ?, config = ?, artifact = ?, built = ?, built_version = version + 1, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?',
-            bindingBlob, config.value, artifactValue, now, bytes, '', id);
-          await tx.all('DELETE FROM subgraft_publication_source WHERE publication_id = ?', id);
+        if (changeStorage || hasSubmittedArtifact) await enqueue(tx, latest.binding, latest.artifact);
+        if (hasSubmittedArtifact) {
+          await tx.all("UPDATE subgraft_publication SET version = version + 1, source_count = ?, binding = ?, config = ?, artifact = ?, built = ?, built_version = version + 1, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?",
+            nextSourceCount, bindingBlob, config.value, artifactValue, now, bytes, "", id);
         } else {
-          await tx.all('UPDATE subgraft_publication SET version = version + 1, source_count = ?, binding = ?, config = ?, artifact = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?',
-            nextSourceCount, bindingBlob, config.value, artifactValue, bytes, '', id);
+          await tx.all("UPDATE subgraft_publication SET version = version + 1, source_count = ?, binding = ?, config = ?, artifact = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?",
+            nextSourceCount, bindingBlob, config.value, artifactValue, bytes, "", id);
         }
       } else {
-        await tx.all('INSERT INTO subgraft_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?)',
-          id, digest(readToken), rowManagementDigest, publicationOwner, input.client, now, isStatic ? now : 0, isStatic ? 1 : 0, '', bindingBlob, config.value, isStatic ? artifactValue : '', bytes, nextSourceCount);
-        if (proposedDigest) await tx.all('INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, proposedDigest, publicationOwner, now);
+        await tx.all("INSERT INTO subgraft_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+          id, digest(readToken), rowManagementDigest, publicationOwner, input.client, now, hasSubmittedArtifact ? now : 0, hasSubmittedArtifact ? 1 : 0, "", bindingBlob, config.value, hasSubmittedArtifact ? artifactValue : "", bytes, nextSourceCount);
+        if (proposedDigest) await tx.all("INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)", workspaceId, proposedDigest, publicationOwner, now);
         if (workspaceId) await attachPublication(tx, workspaceId, input.client, id);
+      }
+      if (hasSubmittedArtifact || isStatic) {
+        await tx.all("DELETE FROM subgraft_publication_source WHERE publication_id = ?", id);
+        if (hasSubmittedArtifact && !isStatic) {
+          const seenKeys = new Set();
+          for (const source of input.sources) {
+            const sourceKey = vault.sourceKey(source.url);
+            if (seenKeys.has(sourceKey)) continue;
+            seenKeys.add(sourceKey);
+            const [snap] = await tx.all("SELECT version FROM subgraft_source_snapshot WHERE id = ?", sourceKey);
+            await tx.all("INSERT INTO subgraft_publication_source (publication_id, source_id, version) VALUES (?, ?, ?)",
+              id, sourceKey, String(snap?.version || ""));
+          }
+        }
       }
       if (config.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', config.value);
       if (artifact?.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', artifact.value);
@@ -471,26 +526,14 @@ export function createPublications(options, compileRequest) {
         savedReadToken = readToken;
       }
       let artifact;
-      const isStaticDraft = usesRemoteSubscriptions(draft.client, draft.config);
-      if (refresh === true && draft.sources.length && !isStaticDraft) {
-        const lookup = async (tx) => {
-          const { rows } = await getAccess(tx, management, Date.now());
-          return rows.find(({ id, version }) => id === row.id && version === row.version);
-        };
-        try {
-          artifact = await refreshArtifact(db, vault, lookup, { version: row.version, minAge: 60000 });
-        } catch (error) {
-          if (error.status !== 503) throw error;
-        }
-      }
-      if (!artifact && row.artifact && Number(row.built_version) === Number(row.version)) {
-        try { artifact = await payload(row, 'artifact', vault); } catch {}
+      if (row.artifact && Number(row.built_version) === Number(row.version)) {
+        try { artifact = await payload(row, "artifact", vault); } catch {}
       }
       const sources = draft.sources.map(({ remote, ...source }) => source);
       const getSnapshot = snapshotReader(
         db,
         vault,
-        refresh === true && isStaticDraft
+        refresh === true && sources.length
           ? { force: false, minAge: 60000 }
           : { cachedOnly: true },
       );

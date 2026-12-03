@@ -29,7 +29,7 @@ function countLines(text) {
 
 const props = defineProps({
   modelValue: { type: String, default: "" },
-  format: { type: String, default: "yaml" }, // yaml | json | conf
+  format: { type: String, default: "yaml" }, // yaml | json | conf | text
   scope: { type: String, default: "fragment" }, // preview | section-preview | rule | dns-rule | fragment | node-import
   section: { type: String, default: "" },
   readonly: { type: Boolean, default: false },
@@ -407,6 +407,8 @@ function onKeydown(event) {
     return;
   }
 
+  if (props.format === "text") return;
+
   const prev = value[start - 1];
   const next = value[start];
   if (key === "Backspace" && start === end && EDITOR_PAIRS[prev] === next) {
@@ -550,7 +552,7 @@ defineExpose({
           :readonly="readonly"
           :rows="rows"
           :placeholder="placeholder || undefined"
-          :aria-label="`${format.toUpperCase()} 配置编辑器`"
+          :aria-label="format === 'text' ? '纯文本节点编辑器' : `${format.toUpperCase()} 配置编辑器`"
           :aria-invalid="statusState === 'invalid'"
           wrap="off"
           spellcheck="false"

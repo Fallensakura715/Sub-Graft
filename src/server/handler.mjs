@@ -91,6 +91,7 @@ export function createHandler(options) {
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
           'Content-Disposition': 'inline',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
           'Referrer-Policy': 'no-referrer',
           ...(info && { 'Subscription-Userinfo': info }),
         });
@@ -152,8 +153,9 @@ export function createHandler(options) {
             await publications.chargeApi(ip);
             if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
             if (typeof data.text !== 'string' || Buffer.byteLength(data.text) > options.maxConfigBytes) throw Error('节点正文超过大小限制');
+            const inputFormat = data.inputFormat === undefined ? 'auto' : String(data.inputFormat);
             const parsed = data.allClients === true
-              ? await parseUpstreamAll(data.text, data.client, options.loadUtilities)
+              ? await parseUpstreamAll(data.text, data.client, options.loadUtilities, { inputFormat })
               : await parseUpstream(data.text, data.client, options.loadUtilities);
             return json(res, 200, parsed);
           }

@@ -736,6 +736,9 @@ function tokenizeConf(lines) {
 export function tokenizeCode(text, format = "yaml") {
   const lines = String(text ?? "").split("\n");
   const fmt = String(format || "yaml").toLowerCase();
+  if (fmt === "text" || fmt === "plain" || fmt === "txt") {
+    return lines.map((line) => (line ? [{ type: "plain", text: line }] : []));
+  }
   if (fmt === "json" || fmt === "jsonc") return tokenizeJson(lines);
   if (fmt === "conf" || fmt === "ini") return tokenizeConf(lines);
   return tokenizeYaml(lines);

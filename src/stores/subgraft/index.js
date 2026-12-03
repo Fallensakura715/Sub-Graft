@@ -100,6 +100,7 @@ export function createSubGraftStore() {
     api: apiRequest,
     save: persistence.save,
     markClientHydrated: templates.markClientHydrated,
+    compilePublishArtifact: (client) => preview.compilePublishArtifact(client),
     ...navigation,
   });
 
@@ -180,6 +181,7 @@ export function createSubGraftStore() {
     getManualImportDraft: subscriptions.getManualImportDraft,
     clearClientManualText: subscriptions.clearClientManualText,
     nodesText: subscriptions.nodesText,
+    nodeFileContent: subscriptions.nodeFileContent,
     refreshSources: subscriptions.refreshSources,
     saveSource: subscriptions.saveSource,
     deleteSource: subscriptions.deleteSource,

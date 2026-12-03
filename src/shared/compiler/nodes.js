@@ -1,5 +1,8 @@
 import YAML from "yaml";
+import { CLIENTS, usesRemoteSubscriptions } from "../model.js";
 import { parseXrayNodes } from "../xray.js";
+import { mihomoSubscriptions } from "./mihomo.js";
+import { iniRemoteSubscriptions } from "./ios.js";
 import { SINGBOX_REMOVED_OUTBOUND_TYPES, parseIni } from "./shared.js";
 
 export function parseNodes(text, client) {
@@ -124,4 +127,114 @@ export function mergeNodes(client, entries, reserved = []) {
     used.add(label);
     return renameNode(node, label, client);
   });
+}
+
+function stripNodeMeta(node) {
+  if (!node || typeof node !== "object") return node;
+  const { _subId, _subIds, ...rest } = node;
+  return rest;
+}
+
+function iniNodeLines(list) {
+  return (list || [])
+    .map((n) => (typeof n === "string" ? n : n._native || n.raw || n.line || ""))
+    .filter(Boolean);
+}
+
+export function formatNodeFile(
+  client,
+  config,
+  subscriptions = [],
+  { nodes = [], manualNodes = [], index } = {},
+) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  const hasIndex = index !== undefined && index !== null;
+  if (usesRemoteSubscriptions(client, config)) {
+    const allSubs = (subscriptions || [])
+      .filter((sub) => sub?.url)
+      .map(({ id, name, url }) => ({
+        id,
+        name,
+        url: String(url).replaceAll(",", "%2C"),
+      }));
+    const targetSub = hasIndex ? subscriptions?.[index] : null;
+    const targetId = targetSub?.url ? targetSub.id : null;
+    const localNodes = hasIndex ? [] : (manualNodes || []).map(stripNodeMeta);
+
+    if (client === "mihomo") {
+      const allProviders = mihomoSubscriptions(allSubs, config?.groups || []);
+      const providers = hasIndex
+        ? allProviders.filter((entry) => entry.id === targetId)
+        : allProviders;
+      const doc = {};
+      if (localNodes.length) doc.proxies = localNodes;
+      if (providers.length) {
+        doc["proxy-providers"] = Object.fromEntries(
+          providers.map(({ tag, provider }) => [tag, provider]),
+        );
+      }
+      return {
+        mode: "remote",
+        text: Object.keys(doc).length ? YAML.stringify(doc) : "",
+        remoteCount: providers.length,
+        localCount: localNodes.length,
+      };
+    }
+
+    const { remoteProxies: allRemote } = iniRemoteSubscriptions(
+      allSubs,
+      client,
+      config?.groups || [],
+      localNodes,
+    );
+    const remoteProxies = hasIndex
+      ? allRemote.filter((entry) => entry.id === targetId)
+      : allRemote;
+    const localLines = iniNodeLines(localNodes);
+    const parts = [];
+    if (client === "quantumultx") {
+      if (localLines.length) parts.push("[server_local]\n" + localLines.join("\n"));
+      if (remoteProxies.length) {
+        parts.push(
+          "[server_remote]\n" +
+            remoteProxies.map(({ url, tag }) => url + ", tag=" + tag + ", enabled=true").join("\n"),
+        );
+      }
+    } else {
+      if (localLines.length) parts.push("[Proxy]\n" + localLines.join("\n"));
+      if (remoteProxies.length) {
+        parts.push(
+          "[Remote Proxy]\n" +
+            remoteProxies.map(({ url, tag }) => tag + " = " + url + ", enabled=true").join("\n"),
+        );
+      }
+    }
+    return {
+      mode: "remote",
+      text: parts.join("\n\n"),
+      remoteCount: remoteProxies.length,
+      localCount: localLines.length,
+    };
+  }
+
+  const cleanNodes = (nodes || []).map(stripNodeMeta);
+  let text = "";
+  if (client === "mihomo") {
+    text = YAML.stringify({ proxies: cleanNodes });
+  } else if (client === "singbox" || client === "xray") {
+    text = JSON.stringify({ outbounds: cleanNodes }, null, 2);
+  } else {
+    const linesList = iniNodeLines(cleanNodes);
+    if (linesList.length) {
+      text =
+        (client === "quantumultx" ? "[server_local]\n" : "[Proxy]\n") +
+        linesList.join("\n");
+    }
+  }
+  return {
+    mode: "inline",
+    text,
+    remoteCount: 0,
+    localCount: cleanNodes.length,
+  };
 }

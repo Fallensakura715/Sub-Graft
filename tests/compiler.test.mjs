@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import YAML from 'yaml';
 import {createPreset} from '../src/server/presets.mjs';
-import {compile,compileSection,deepMerge,sources,validateConfigText,validateConf,validateEditor,validateRuleSourceUrl,parseIni,parseJsonc,extractConfigSection} from '../src/shared/compiler.js';
+import {compile,compileSection,deepMerge,sources,validateConfigText,validateConf,validateEditor,validateRuleSourceUrl,
+  validatePublishedArtifact,
+  formatNodeFile,parseIni,parseJsonc,extractConfigSection} from '../src/shared/compiler.js';
 import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,defaultClient,hasSensitiveText,newProject,newRule,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
 import {syncSectionToConfig} from '../src/shared/section-sync.js';
 
@@ -1277,4 +1280,123 @@ test('validateEditor, compileSection, and validateRuleSourceUrl run locally with
     assert.ok(compiled.errors.some((msg) => pattern.test(msg)), badUrl);
     assert.ok(compiled.errorDetails.every((detail) => detail.section === 'rules'), badUrl);
   }
+});
+
+
+test("formatNodeFile switches between remote subscription config and inline nodes per client", () => {
+  const subs = [
+    { id: "s1", name: "Feed A", url: "https://nodes.example/a" },
+    { id: "s2", name: "Feed B", url: "https://nodes.example/b,v=1" },
+  ];
+  const mhManual = [{ name: "Manual-HK", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: ["__manual__"] }];
+  const mhCfg = createPreset("mihomo", "simple");
+
+  // Mihomo remote mode: shows proxy-providers + manual proxies
+  const mhRemote = formatNodeFile("mihomo", mhCfg, subs, { manualNodes: mhManual });
+  assert.equal(mhRemote.mode, "remote");
+  assert.equal(mhRemote.remoteCount, 2);
+  assert.equal(mhRemote.localCount, 1);
+  const mhRemoteDoc = YAML.parse(mhRemote.text);
+  assert.equal(mhRemoteDoc.proxies[0].name, "Manual-HK");
+  assert.equal(mhRemoteDoc["proxy-providers"]["Feed A"].url, "https://nodes.example/a");
+  assert.equal(mhRemoteDoc["proxy-providers"]["Feed B"].url, "https://nodes.example/b%2Cv=1");
+
+  // Single-subscription remote view omits manual nodes and scopes to index
+  const mhSingleRemote = formatNodeFile("mihomo", mhCfg, subs, { index: 1, manualNodes: mhManual });
+  assert.equal(mhSingleRemote.mode, "remote");
+  assert.equal(mhSingleRemote.remoteCount, 1);
+  assert.equal(mhSingleRemote.localCount, 0);
+  const mhSingleDoc = YAML.parse(mhSingleRemote.text);
+  assert.equal(mhSingleDoc.proxies, undefined);
+  assert.deepEqual(Object.keys(mhSingleDoc["proxy-providers"]), ["Feed B"]);
+
+  // Mihomo inline mode: shows proxies only
+  mhCfg.inlineNodes = true;
+  const mhInline = formatNodeFile("mihomo", mhCfg, subs, { nodes: mhManual });
+  assert.equal(mhInline.mode, "inline");
+  assert.equal(mhInline.localCount, 1);
+  assert.equal(YAML.parse(mhInline.text)["proxy-providers"], undefined);
+  assert.equal(YAML.parse(mhInline.text).proxies[0].name, "Manual-HK");
+
+  // Loon & Quantumult X remote vs inline
+  const loonManual = [{ name: "Manual-Loon", _native: "Manual-Loon = Shadowsocks,198.51.100.1,443,aes-128-gcm,\"pw\"" }];
+  const loonCfg = createPreset("loon", "simple");
+  const loonRemote = formatNodeFile("loon", loonCfg, subs, { manualNodes: loonManual });
+  assert.equal(loonRemote.mode, "remote");
+  assert.match(loonRemote.text, /^\[Proxy\]/m);
+  assert.match(loonRemote.text, /^\[Remote Proxy\]/m);
+  assert.match(loonRemote.text, /Feed A = https:\/\/nodes\.example\/a, enabled=true/);
+  loonCfg.inlineNodes = true;
+  const loonInline = formatNodeFile("loon", loonCfg, subs, { nodes: loonManual });
+  assert.equal(loonInline.mode, "inline");
+  assert.match(loonInline.text, /^\[Proxy\]/);
+  assert.doesNotMatch(loonInline.text, /\[Remote Proxy\]/);
+
+  const qxManual = [{ name: "Manual-QX", _native: "shadowsocks=198.51.100.1:443, method=aes-128-gcm, password=pw, tag=Manual-QX" }];
+  const qxCfg = createPreset("quantumultx", "simple");
+  const qxRemote = formatNodeFile("quantumultx", qxCfg, subs, { manualNodes: qxManual });
+  assert.equal(qxRemote.mode, "remote");
+  assert.match(qxRemote.text, /^\[server_local\]/m);
+  assert.match(qxRemote.text, /^\[server_remote\]/m);
+  assert.match(qxRemote.text, /https:\/\/nodes\.example\/a, tag=Feed A, enabled=true/);
+
+  // sing-box is always inline
+  const sbCfg = createPreset("singbox", "simple");
+  const sbInline = formatNodeFile("singbox", sbCfg, subs, { nodes: [{ tag: "SB-1", type: "shadowsocks", server: "198.51.100.1", server_port: 443 }] });
+  assert.equal(sbInline.mode, "inline");
+  assert.equal(JSON.parse(sbInline.text).outbounds[0].tag, "SB-1");
+});
+
+test("validatePublishedArtifact enforces strict syntax, client keys, sing-box 1.15 invariants, and ruleset allowlist", () => {
+  assert.throws(() => validatePublishedArtifact("mihomo", "<html>phishing</html>"), /YAML 对象/);
+  assert.throws(() => validatePublishedArtifact("singbox", "// comment\n{\"outbounds\":[]}"), /严格 JSON/);
+  assert.throws(() => validatePublishedArtifact("loon", "<html>phishing</html>"), /\[section\]/);
+  assert.throws(
+    () => validatePublishedArtifact("mihomo", YAML.stringify({
+      mode: "rule",
+      "rule-providers": { evil: { type: "http", url: "https://evil.example/rules.mrs" } },
+    })),
+    /仅允许已配置 GitHub 仓库/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("mihomo", YAML.stringify({
+      mode: "rule",
+      "proxy-providers": { bad: { type: "http", url: "javascript:alert(1)" } },
+    })),
+    /HTTP 或 HTTPS/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("singbox", JSON.stringify({
+      inbounds: [{ type: "tun", stack: "mixed" }],
+      outbounds: [{ type: "direct", tag: "DIRECT" }],
+    })),
+    /stack/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("singbox", JSON.stringify({
+      outbounds: [{ type: "block", tag: "REJECT" }],
+    })),
+    /已移除 block/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("singbox", JSON.stringify({
+      route: { rule_set: [{ tag: "evil", type: "remote", url: "https://evil.example/x.srs" }] },
+    })),
+    /仅允许已配置 GitHub 仓库/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("loon", "[Remote Rule]\nhttps://evil.example/x.list, policy=DIRECT, tag=X, enabled=true\n"),
+    /仅允许已配置 GitHub 仓库/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("quantumultx", "[filter_remote]\nhttps://evil.example/x.list, tag=X, force-policy=direct, enabled=true\n"),
+    /仅允许已配置 GitHub 仓库/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("shadowrocket", "[Rule]\nRULE-SET,https://evil.example/x.list,DIRECT\n"),
+    /仅允许已配置 GitHub 仓库/,
+  );
+  const valid = validatePublishedArtifact("mihomo", "mode: rule\nproxies: []");
+  assert.equal(valid.extension, "yaml");
+  assert.equal(valid.text, "mode: rule\nproxies: []\n");
 });

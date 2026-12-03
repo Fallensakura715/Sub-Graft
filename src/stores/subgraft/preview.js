@@ -212,6 +212,50 @@ export function createPreviewController({
     return result;
   }
 
+  async function compilePublishArtifact(client = state.project.client) {
+    const config = state.project.clients[client];
+    const activeSubs = activeSubscriptionSources();
+    const remoteMode = usesRemoteSubscriptions(client, config);
+    const needsNodes = !remoteMode && activeSubs.length > 0 && hasUncachedSubscriptionSources(client);
+    if (needsNodes) {
+      const fetched = await ensureSubscriptionNodes({ client, force: false, silent: true });
+      if (client !== state.project.client) throw Error("当前项目、客户端或后端已切换");
+      if (fetched.errors?.length && !state.project.clients[client]?.nodes?.length) {
+        const structural = compileLocal(client, state.project.clients[client], { mode: "template" });
+        if (structural.errors?.length) throw Error(structural.errors.join("；"));
+        return null;
+      }
+    }
+    const compiled = compileLocal(client, state.project.clients[client], { mode: "full" });
+    if (compiled.errors?.length || !compiled.text) {
+      if (!remoteMode && activeSubs.length > 0 && !(state.project.clients[client]?.nodes?.length)) {
+        const structural = compileLocal(client, state.project.clients[client], { mode: "template" });
+        if (structural.errors?.length) throw Error(structural.errors.join("；"));
+        return null;
+      }
+      throw Error(compiled.errors?.join("；") || "配置生成失败");
+    }
+    const text =
+      compiled.extension === "json"
+        ? JSON.stringify(compiled.config, null, 2) + "\n"
+        : compiled.text;
+    const subs = state.project.subscriptions.filter((source) => source.url);
+    const info = !remoteMode && subs.length === 1 ? subs[0].info || null : null;
+    const sourceStats = remoteMode
+      ? []
+      : subs
+          .filter((source) => source.updatedAt)
+          .map((source) => ({
+            id: source.id,
+            info: source.info || null,
+            updatedAt: source.updatedAt,
+            ...(source.nodeCounts?.[client] !== undefined && {
+              nodeCount: source.nodeCounts[client],
+            }),
+          }));
+    return { text, info, sourceStats };
+  }
+
   function validatePreviewExport(text) {
     return compileLocal(state.project.client, cfg.value, {
       mode: "full",
@@ -407,6 +451,7 @@ export function createPreviewController({
     scheduleCompile,
     generatePreview,
     previewFull,
+    compilePublishArtifact,
     validatePreviewExport,
     savePreviewEdit,
     generateSectionPreview,

@@ -1419,3 +1419,167 @@ test("imported manual nodes remain visible in other clients' import modal even f
   assert.equal(loonFallback.sourceClient, "mihomo");
   assert.equal(loonFallback.canSync, true);
 });
+
+
+test("publishConfig compiles final artifact in browser for remote and inline modes and nodeFileContent reflects inline vs remote per client", async (t) => {
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => (saved.has(k) ? saved.get(k) : null),
+      setItem: (k, v) => saved.set(k, String(v)),
+      removeItem: (k) => saved.delete(k),
+    },
+  });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+
+  store.state.project.clients.mihomo = createPreset("mihomo", "simple");
+  store.state.project.clients.singbox = createPreset("singbox", "simple");
+  store.state.project.clients.loon = createPreset("loon", "simple");
+  store.state.project.subscriptions = [
+    {
+      id: "sub1",
+      name: "Alpha",
+      url: "https://nodes.example/alpha",
+      info: { upload: 10, download: 20, total: 1000, expire: 1800000000 },
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    },
+  ];
+
+  // 1. nodeFileContent shows remote config when inlineNodes is OFF, and switches to inline when ON
+  const mhRemote = store.nodeFileContent("mihomo");
+  assert.equal(mhRemote.mode, "remote");
+  assert.match(mhRemote.text, /proxy-providers:/);
+  assert.match(mhRemote.text, /https:\/\/nodes\.example\/alpha/);
+  await assert.rejects(
+    store.saveNodesFromEditor("proxies: []", undefined, { mode: "view", client: "mihomo" }),
+    /远程订阅模式/,
+  );
+
+  const publishedPayloads = [];
+  let sourceFetches = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/source") {
+      sourceFetches++;
+      return Response.json({
+        entries: [{
+          id: "sub1",
+          info: { upload: 10, download: 20, total: 1000, expire: 1800000000 },
+          updatedAt: "2026-12-01T00:00:00.000Z",
+          conversions: {
+            mihomo: { nodes: [{ name: "HK-01", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
+            singbox: { nodes: [{ tag: "HK-01", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
+            xray: { nodes: [{ tag: "HK-01", protocol: "shadowsocks", settings: { servers: [{ address: "198.51.100.1", port: 443, method: "aes-128-gcm", password: "pw" }] } }], warnings: [] },
+            loon: { nodes: [{ name: "HK-01", _native: "HK-01 = Shadowsocks,198.51.100.1,443,aes-128-gcm,\"pw\"" }], warnings: [] },
+            quantumultx: { nodes: [{ name: "HK-01", _native: "shadowsocks=198.51.100.1:443, method=aes-128-gcm, password=pw, tag=HK-01" }], warnings: [] },
+            shadowrocket: { nodes: [{ name: "HK-01", _native: "HK-01 = ss, 198.51.100.1, 443, encrypt-method=aes-128-gcm, password=pw" }], warnings: [] },
+          },
+        }],
+      });
+    }
+    if (url === "/api/publish") {
+      publishedPayloads.push(body);
+      return Response.json({
+        managementToken: "a".repeat(32),
+        url: "https://subgraft.example/s/" + "b".repeat(32),
+        workspace: true,
+      });
+    }
+    if (url === "/api/publish/workspace") {
+      return Response.json({ clients: ["mihomo"] });
+    }
+    throw Error("Unexpected fetch: " + url);
+  });
+
+  // 2. Remote-link Mihomo publish sends frontend-compiled YAML artifact with 0 /api/source fetches
+  await store.publishConfig();
+  assert.equal(sourceFetches, 0);
+  assert.equal(publishedPayloads.length, 1);
+  assert.match(publishedPayloads[0].artifact.text, /proxy-providers:/);
+  assert.equal(publishedPayloads[0].artifact.info, null);
+
+  // 3. Inline sing-box publish auto-hydrates nodes once and sends strict JSON artifact (no JSONC comments!)
+  store.switchClient("singbox");
+  await store.publishConfig();
+  assert.equal(sourceFetches, 1);
+  assert.equal(publishedPayloads.length, 2);
+  const sbArtifact = JSON.parse(publishedPayloads[1].artifact.text);
+  assert.ok(sbArtifact.outbounds.some((o) => o.tag === "HK-01"));
+  assert.equal(publishedPayloads[1].artifact.info.download, 20);
+
+  // 4. Turning Mihomo inlineNodes ON makes nodeFileContent("mihomo") show inline proxies
+  store.switchClient("mihomo");
+  store.setInlineNodes(true);
+  const mhInline = store.nodeFileContent("mihomo");
+  assert.equal(mhInline.mode, "inline");
+  assert.match(mhInline.text, /HK-01/);
+  assert.doesNotMatch(mhInline.text, /proxy-providers:/);
+});
+
+test("saveNodesFromEditor sends explicit inputFormat, succeeds across compatible clients when active client is unsupported, and preserves inputFormat in undo/redo", async (t) => {
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+  store.switchClient("xray");
+
+  let lastPayload = null;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/parse-nodes") {
+      lastPayload = JSON.parse(init.body);
+      return Response.json({
+        nodes: [],
+        warnings: [],
+        inputFormat: lastPayload.inputFormat,
+        importedCount: 1,
+        convertible: true,
+        conversions: {
+          mihomo: { nodes: [{ name: "TUIC-1", type: "tuic", server: "198.51.100.55", port: 443 }], warnings: [] },
+          singbox: { nodes: [{ tag: "TUIC-1", type: "tuic", server: "198.51.100.55", server_port: 443 }], warnings: [] },
+          shadowrocket: { nodes: [{ name: "TUIC-1", _native: "TUIC-1=tuic,198.51.100.55,443" }], warnings: [] },
+          xray: { error: "Xray 暂不支持参数或协议 tuic" },
+          loon: { error: "不支持" },
+          quantumultx: { error: "不支持" },
+        },
+      });
+    }
+    throw Error("Unexpected fetch: " + url);
+  });
+
+  const tuicUri = "tuic://11111111-1111-4111-8111-111111111111:pw@198.51.100.55:443#TUIC-1";
+  await store.saveNodesFromEditor(tuicUri, undefined, { mode: "import", inputFormat: "uri" });
+  assert.equal(lastPayload.inputFormat, "uri");
+  assert.equal(store.state.manualNodesInputFormat, "uri");
+  assert.equal(store.manualNodes("mihomo").length, 1);
+  assert.equal(store.manualNodes("singbox").length, 1);
+  assert.equal(store.manualNodes("xray").length, 0);
+  assert.match(store.state.manualNodesErrorsByClient.xray, /tuic/);
+
+  // Inline client view shows imported node even while main page stays on xray
+  assert.match(store.nodeFileContent("singbox").text, /TUIC-1/);
+  // Remote client view (Mihomo default) shows manual node in proxies section
+  assert.match(store.nodeFileContent("mihomo").text, /TUIC-1/);
+
+  // Undo/Redo preserves manualNodesInputFormat
+  await store.saveNodesFromEditor("", undefined, { mode: "import", inputFormat: "base64" });
+  assert.equal(store.state.manualNodesInputFormat, "base64");
+  assert.equal(store.undo(), true);
+  assert.equal(store.state.manualNodesInputFormat, "uri");
+  assert.equal(store.manualNodes("mihomo").length, 1);
+  assert.equal(store.redo(), true);
+  assert.equal(store.state.manualNodesInputFormat, "base64");
+  assert.equal(store.manualNodes("mihomo").length, 0);
+
+  // Plain-text editor helpers handle format="text" cleanly
+  const { tokenizeCode } = await import("../src/utils/editor-highlight.js");
+  const { newlineEdit } = await import("../src/utils/editor-helpers.js");
+  const tokens = tokenizeCode(tuicUri, "text");
+  assert.deepEqual(tokens, [[{ type: "plain", text: tuicUri }]]);
+  assert.deepEqual(newlineEdit("a: {", 4, 4, "text"), { start: 4, end: 4, text: "\n" });
+});
