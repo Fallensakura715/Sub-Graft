@@ -11,6 +11,17 @@ import UiEntryList from "@/components/ui/UiEntryList.vue";
 const store = useSubGraft();
 const sources = computed(() => store.state.project.subscriptions);
 const client = computed(() => store.state.project.client);
+const manualCount = computed(() => store.manualNodes(client.value).length);
+const manualImportError = computed(
+  () => store.state.manualNodesErrorsByClient?.[client.value] || "",
+);
+const hasSharedManualNodes = computed(
+  () =>
+    Boolean(store.state.manualNodesText) ||
+    Object.keys(CLIENTS).some(
+      (id) => id !== client.value && store.manualNodes(id).length > 0,
+    ),
+);
 
 const sourceCards = computed(() =>
   sources.value.map((s, index) => {
@@ -273,8 +284,8 @@ async function exportSourceNodes(index) {
     <div class="flex items-center gap-4 pt-2 text-xs text-muted">
       <span class="min-w-0 flex-1 overflow-hidden tabular-nums">
         <Transition name="subgraft-subtle-fade" mode="out-in">
-          <span :key="store.cfg.value.nodes.length" class="inline-block">
-            {{ store.cfg.value.nodes.length }} 个可用节点
+          <span :key="`${store.cfg.value.nodes.length}:${manualCount}:${Boolean(manualImportError)}:${hasSharedManualNodes}`" class="inline-block">
+            {{ store.cfg.value.nodes.length }} 个可用节点<template v-if="manualCount"> · 含 {{ manualCount }} 个导入节点</template><template v-else-if="manualImportError"> · <span :title="manualImportError">导入节点当前端暂不支持</span></template><template v-else-if="hasSharedManualNodes"> · 其他端已有导入节点</template>
           </span>
         </Transition>
       </span>
@@ -289,7 +300,7 @@ async function exportSourceNodes(index) {
       <button
         type="button"
         class="inline-flex min-h-5.5 items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-muted transition-colors duration-150 ease-subgraft hover:text-accent"
-        @click="store.openModal('nodes', `导入 ${CLIENTS[client].name} 节点`, { mode: 'import' })"
+        @click="store.openModal('nodes', '导入节点', { mode: 'import' })"
       >
         <span>导入节点</span>
       </button>

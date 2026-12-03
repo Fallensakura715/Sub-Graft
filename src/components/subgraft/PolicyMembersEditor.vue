@@ -242,7 +242,7 @@ function editMembers(next) {
               <!-- Individual nodes -->
               <template v-if="filteredNodes.length">
                 <div class="subgraft-menu-heading">
-                  订阅节点（{{ nodeNames.length }}）
+                  可用节点（{{ nodeNames.length }}）
                 </div>
                 <button
                   v-for="name in filteredNodes"

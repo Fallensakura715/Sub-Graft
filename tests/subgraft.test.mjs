@@ -1201,3 +1201,221 @@ test("local editing compiles full configs with zero network calls, supports setI
   assert.match(previewAgain.text, /name: HK-01/);
   assert.equal(sourceCalls, 1);
 });
+
+test("manual node import remembers input text, syncs to all clients without leaking to storage, and auto-joins groups selecting all nodes", async (t) => {
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => (saved.has(k) ? saved.get(k) : null),
+      setItem: (k, v) => saved.set(k, String(v)),
+      removeItem: (k) => saved.delete(k),
+    },
+  });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+
+  // Seed a subscription source cached across clients
+  store.state.project.subscriptions.push({
+    id: "sub-alpha",
+    name: "Alpha",
+    url: "https://nodes.example/alpha",
+    liveNodesByClient: {
+      mihomo: [{ name: "Sub-HK", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: ["sub-alpha"] }],
+      singbox: [{ tag: "Sub-HK", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw", _subIds: ["sub-alpha"] }],
+      loon: [{ name: "Sub-HK", _native: "Sub-HK=shadowsocks,198.51.100.1,443,aes-128-gcm,\"pw\"", _subIds: ["sub-alpha"] }],
+      quantumultx: [{ name: "Sub-HK", _native: "shadowsocks=198.51.100.1:443,method=aes-128-gcm,password=pw,tag=Sub-HK", _subIds: ["sub-alpha"] }],
+      shadowrocket: [{ name: "Sub-HK", _native: "Sub-HK=ss,198.51.100.1,443,encrypt-method=aes-128-gcm,password=\"pw\"", _subIds: ["sub-alpha"] }],
+      xray: [{ tag: "Sub-HK", protocol: "shadowsocks", settings: { servers: [{ address: "198.51.100.1", port: 443, method: "aes-128-gcm", password: "pw" }] }, _subIds: ["sub-alpha"] }],
+    },
+    nodeCounts: { mihomo: 1, singbox: 1, loon: 1, quantumultx: 1, shadowrocket: 1, xray: 1 },
+  });
+
+  const manualUri = "ss://YWVzLTEyOC1nY206cGFzcw@198.51.100.99:443#Manual-VPS";
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/parse-nodes") {
+      const body = JSON.parse(init.body);
+      requests.push(body);
+      if (body.text.startsWith("{")) {
+        return Response.json({
+          nodes: [{ tag: "SB-Only", type: "shadowsocks", server: "198.51.100.88", server_port: 443, method: "aes-128-gcm", password: "pw" }],
+          warnings: [],
+          convertible: false,
+          conversions: {
+            mihomo: { error: "无法解析" },
+            singbox: { nodes: [{ tag: "SB-Only", type: "shadowsocks", server: "198.51.100.88", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
+            loon: { error: "无法解析" },
+            quantumultx: { error: "无法解析" },
+            shadowrocket: { error: "无法解析" },
+            xray: { error: "无法解析" },
+          },
+        });
+      }
+      return Response.json({
+        nodes: [{ name: "Manual-VPS", type: "ss", server: "198.51.100.99", port: 443, cipher: "aes-128-gcm", password: "pw" }],
+        warnings: [],
+        convertible: true,
+        conversions: {
+          mihomo: { nodes: [{ name: "Manual-VPS", type: "ss", server: "198.51.100.99", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
+          singbox: { nodes: [{ tag: "Manual-VPS", type: "shadowsocks", server: "198.51.100.99", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
+          loon: { nodes: [{ name: "Manual-VPS", _native: "Manual-VPS=shadowsocks,198.51.100.99,443,aes-128-gcm,\"pw\"" }], warnings: [] },
+          quantumultx: { nodes: [{ name: "Manual-VPS", _native: "shadowsocks=198.51.100.99:443,method=aes-128-gcm,password=pw,tag=Manual-VPS" }], warnings: [] },
+          shadowrocket: { nodes: [{ name: "Manual-VPS", _native: "Manual-VPS=ss,198.51.100.99,443,encrypt-method=aes-128-gcm,password=\"pw\"" }], warnings: [] },
+          xray: { nodes: [{ tag: "Manual-VPS", protocol: "shadowsocks", settings: { servers: [{ address: "198.51.100.99", port: 443, method: "aes-128-gcm", password: "pw" }] } }], warnings: [] },
+        },
+      });
+    }
+    throw Error("Unexpected network request: " + url);
+  });
+
+  // 1. Import on Mihomo -> syncs to all 6 clients and remembers editor text without leaking to localStorage
+  await store.saveNodesFromEditor(manualUri, undefined, { mode: "import" });
+  assert.equal(requests[0].allClients, true);
+  for (const client of Object.keys(store.state.project.clients)) {
+    assert.equal(store.state.manualNodesTextByClient[client], manualUri, client);
+    assert.deepEqual(store.manualNodes(client).map((n) => n.name || n.tag), ["Manual-VPS"], client);
+    assert.deepEqual(
+      store.state.project.clients[client].nodes.map((n) => n.name || n.tag),
+      ["Manual-VPS", "Sub-HK"],
+      client,
+    );
+  }
+  assert.equal((saved.get("subgraft-v1") || "").includes("198.51.100.99"), false);
+  assert.equal((saved.get("subgraft-v1") || "").includes("Manual-VPS"), false);
+
+  // 2. Policy groups selecting all nodes (SUBSCRIPTION_ALL_ID) automatically include Manual-VPS on every client
+  const mihomoPreview = await store.generatePreview("full", false);
+  assert.deepEqual(mihomoPreview.errors, []);
+  assert.match(mihomoPreview.text, /name: Manual-VPS/);
+  assert.match(mihomoPreview.text, /use:\s*\n\s*- Alpha/);
+
+  store.switchClient("singbox");
+  const singboxPreview = await store.generatePreview("full", false);
+  assert.deepEqual(singboxPreview.errors, []);
+  const sbParsed = singboxPreview.config;
+  const sbProxyGroup = sbParsed.outbounds.find((o) => o.type === "selector" && o.outbounds?.includes("Manual-VPS"));
+  assert.ok(sbProxyGroup);
+  assert.ok(sbProxyGroup.outbounds.includes("Sub-HK"));
+
+  // 3. Importing a sing-box-only JSON updates singbox without wiping Mihomo's manual nodes
+  await store.saveNodesFromEditor('{"outbounds":[]}', undefined, { mode: "import" });
+  assert.deepEqual(store.manualNodes("singbox").map((n) => n.tag), ["SB-Only"]);
+  assert.deepEqual(store.manualNodes("mihomo").map((n) => n.name), ["Manual-VPS"]);
+
+  // 4. Undo restores previous manualNodesTextByClient and nodes
+  assert.equal(store.undo(), true);
+  assert.equal(store.state.manualNodesTextByClient.singbox, manualUri);
+  assert.deepEqual(store.manualNodes("singbox").map((n) => n.tag), ["Manual-VPS"]);
+
+  // 5. Clearing text removes manual nodes across all clients while keeping subscription nodes
+  await store.saveNodesFromEditor("   ", undefined, { mode: "import" });
+  for (const client of Object.keys(store.state.project.clients)) {
+    assert.equal(store.manualNodes(client).length, 0, client);
+    assert.equal(store.state.manualNodesTextByClient[client], undefined, client);
+    assert.deepEqual(store.state.project.clients[client].nodes.map((n) => n.name || n.tag), ["Sub-HK"], client);
+  }
+});
+
+test("imported manual nodes remain visible in other clients' import modal even for unsupported protocols or single-client restores", async (t) => {
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => (saved.has(k) ? saved.get(k) : null),
+      setItem: (k, v) => saved.set(k, String(v)),
+      removeItem: (k) => saved.delete(k),
+    },
+  });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+
+  const tuicUri = "tuic://11111111-1111-4111-8111-111111111111:secret@198.51.100.55:443?sni=example.com#TUIC-Node";
+  const wgJson = JSON.stringify({ outbounds: [{ type: "wireguard", tag: "WG-Only", server: "198.51.100.66", server_port: 51820 }] });
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/parse-nodes") {
+      const body = JSON.parse(init.body);
+      if (body.text === tuicUri) {
+        return Response.json({
+          nodes: [{ name: "TUIC-Node", type: "tuic", server: "198.51.100.55", port: 443 }],
+          warnings: [],
+          convertible: true,
+          conversions: {
+            mihomo: { nodes: [{ name: "TUIC-Node", type: "tuic", server: "198.51.100.55", port: 443 }], warnings: [] },
+            singbox: { nodes: [{ tag: "TUIC-Node", type: "tuic", server: "198.51.100.55", server_port: 443 }], warnings: [] },
+            shadowrocket: { nodes: [{ name: "TUIC-Node", _native: "TUIC-Node=tuic,198.51.100.55,443" }], warnings: [] },
+            xray: { error: "Xray 暂不支持参数或协议 tuic" },
+            loon: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
+            quantumultx: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
+          },
+        });
+      }
+      if (body.text === wgJson) {
+        return Response.json({
+          nodes: [{ tag: "WG-Only", type: "wireguard", server: "198.51.100.66", server_port: 51820 }],
+          warnings: [],
+          convertible: false,
+          conversions: {
+            singbox: { nodes: [{ tag: "WG-Only", type: "wireguard", server: "198.51.100.66", server_port: 51820 }], warnings: [] },
+            mihomo: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
+            xray: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
+            loon: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
+            quantumultx: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
+            shadowrocket: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
+          },
+        });
+      }
+    }
+    throw Error("Unexpected network request: " + url);
+  });
+
+  // 1. Import TUIC in Mihomo -> unsupported clients (Xray, Loon, QX) still display imported text + reason
+  await store.saveNodesFromEditor(tuicUri, undefined, { mode: "import" });
+  assert.equal(store.state.manualNodesText, tuicUri);
+  for (const supported of ["mihomo", "singbox", "shadowrocket"]) {
+    const draft = await store.getManualImportDraft(supported);
+    assert.equal(draft.text, tuicUri, supported);
+    assert.equal(draft.error, "", supported);
+  }
+  for (const unsupported of ["xray", "loon", "quantumultx"]) {
+    const draft = await store.getManualImportDraft(unsupported);
+    assert.equal(draft.text, tuicUri, unsupported);
+    assert.ok(draft.error, unsupported);
+  }
+  assert.equal((saved.get("subgraft-v1") || "").includes("198.51.100.55"), false);
+
+  // 2. Clear and import unconvertible sing-box-only JSON -> other empty clients still see it with incompatibility error
+  await store.saveNodesFromEditor("", undefined, { mode: "import" });
+  store.switchClient("singbox");
+  await store.saveNodesFromEditor(wgJson, undefined, { mode: "import" });
+  const mihomoDraft = await store.getManualImportDraft("mihomo");
+  assert.equal(mihomoDraft.text, wgJson);
+  assert.ok(mihomoDraft.error);
+
+  // 3. Undo restores cleared state cleanly
+  assert.equal(store.undo(), true);
+  assert.equal(store.state.manualNodesText, "");
+  assert.equal((await store.getManualImportDraft("mihomo")).text, "");
+
+  // 4. Restored manual nodes on a single client (with empty manualNodesText) still surface in other clients' import draft
+  store.state.project.clients.mihomo.nodes = [
+    { name: "Restored-HK", type: "ss", server: "198.51.100.77", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: [SUBSCRIPTION_MANUAL_ID] },
+  ];
+  const loonFallback = await store.getManualImportDraft("loon");
+  assert.match(loonFallback.text, /Restored-HK/);
+  assert.equal(loonFallback.sourceClient, "mihomo");
+  assert.equal(loonFallback.canSync, true);
+});

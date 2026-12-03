@@ -170,6 +170,10 @@ export function createSubGraftState() {
 
     editorDirty: false,
     editedSources: new Set(),
+    manualNodesText: "",
+    manualNodesTextByClient: {},
+    manualNodesErrorsByClient: {},
+    manualNodesWarningsByClient: {},
     refreshingSourceIds: new Set(),
     refreshingAll: false,
 

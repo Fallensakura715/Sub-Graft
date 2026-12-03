@@ -35,6 +35,7 @@ const selectedSubs = computed(() =>
 );
 
 const selectedSet = computed(() => new Set(selectedSubs.value));
+const isAllSelected = computed(() => selectedSet.value.has(SUBSCRIPTION_ALL_ID));
 
 const subById = computed(
   () => new Map(subscriptions.value.map((s) => [s.id, s])),
@@ -86,12 +87,27 @@ const showManualOption = computed(
     manualNodeCount.value > 0 || selectedSet.value.has(SUBSCRIPTION_MANUAL_ID),
 );
 
-const totalNodeCount = computed(() => (store.cfg.value.nodes || []).length);
+const totalNodeCount = computed(() => {
+  const nodes = store.cfg.value.nodes || [];
+  let extra = 0;
+  for (const s of subscriptions.value) {
+    if (Array.isArray(subscriptionNodes(s, client.value))) continue;
+    const hasInNodes = nodes.some((n) => nodeSubIds(n).includes(s.id));
+    if (!hasInNodes && typeof s.nodeCounts?.[client.value] === "number") {
+      extra += s.nodeCounts[client.value];
+    }
+  }
+  return nodes.length + extra;
+});
 
 const query = computed(() => search.value.trim().toLowerCase());
 
 const showAllOption = computed(
-  () => !query.value || "全部订阅".includes(query.value) || "all".includes(query.value),
+  () =>
+    !query.value ||
+    "全部节点".includes(query.value) ||
+    "全部订阅".includes(query.value) ||
+    "all".includes(query.value),
 );
 
 const filteredSubscriptions = computed(() =>
@@ -127,7 +143,7 @@ function isValidSub(id) {
 }
 
 function subLabel(id) {
-  if (id === SUBSCRIPTION_ALL_ID) return "全部订阅";
+  if (id === SUBSCRIPTION_ALL_ID) return "全部节点";
   if (id === SUBSCRIPTION_MANUAL_ID) return "手动导入节点";
   const found = subById.value.get(id);
   return found ? String(found.name || "").trim() || "未命名订阅" : "已删除订阅";
@@ -166,21 +182,27 @@ const subscriptionItems = computed(() => selectedSubs.value.map((id) => ({
   label: subLabel(id),
   detail: subChipCount(id),
   invalid: !isValidSub(id),
-  title: isValidSub(id) ? "" : "该订阅已被删除，建议移除",
+  title:
+    id === SUBSCRIPTION_ALL_ID
+      ? "包含全部订阅与手动导入节点（新增节点将自动加入）"
+      : isValidSub(id)
+        ? ""
+        : "该订阅已被删除，建议移除",
 })));
 
 function parseText(value) {
   const idsByLabel = new Map([...textOptions.value].map(([id, label]) => [label, id]));
+  if (!idsByLabel.has("全部订阅")) idsByLabel.set("全部订阅", SUBSCRIPTION_ALL_ID);
   const ids = new Set();
   for (const [index, raw] of value.split(/\r?\n/).entries()) {
     const label = raw.trim();
     if (!label) continue;
     const id = idsByLabel.get(label);
-    if (!id) throw Error(`第 ${index + 1} 行没有匹配的订阅来源。`);
+    if (!id) throw Error(`第 ${index + 1} 行没有匹配的节点来源。`);
     ids.add(id);
   }
   if (ids.has(SUBSCRIPTION_ALL_ID) && ids.size > 1) {
-    throw Error("选择「全部订阅」时，请只保留这一行。");
+    throw Error("选择「全部节点」时，请只保留这一行。");
   }
   return [...ids];
 }
@@ -194,8 +216,14 @@ function setSelected(next, typing = false) {
   else store.save({ markCustom: true });
 }
 
+function allConcreteSubIds() {
+  const ids = subscriptions.value.map((s) => s.id);
+  if (showManualOption.value) ids.push(SUBSCRIPTION_MANUAL_ID);
+  return ids;
+}
+
 function toggleAll() {
-  if (selectedSet.value.has(SUBSCRIPTION_ALL_ID)) {
+  if (isAllSelected.value) {
     setSelected([]);
   } else {
     setSelected([SUBSCRIPTION_ALL_ID]);
@@ -203,13 +231,15 @@ function toggleAll() {
 }
 
 function toggleSub(id) {
-  const withoutAll = selectedSubs.value.filter(
-    (item) => item !== SUBSCRIPTION_ALL_ID,
-  );
-  const idx = withoutAll.indexOf(id);
-  if (idx >= 0) withoutAll.splice(idx, 1);
-  else withoutAll.push(id);
-  setSelected(withoutAll);
+  if (isAllSelected.value) {
+    setSelected(allConcreteSubIds().filter((item) => item !== id));
+    return;
+  }
+  const next = [...selectedSubs.value];
+  const idx = next.indexOf(id);
+  if (idx >= 0) next.splice(idx, 1);
+  else next.push(id);
+  setSelected(next);
 }
 
 function removeSub(id) {
@@ -227,10 +257,10 @@ function editFilter(key, value) {
     label="节点来源"
     :items="subscriptionItems"
     :sort-zone="sortZone"
-    :count-label="selectedSet.has(SUBSCRIPTION_ALL_ID) ? '全部' : ''"
+    :count-label="isAllSelected ? '全部' : ''"
     empty-label="选择订阅或手动导入节点作为筛选来源。"
     :text="subscriptionText"
-    text-hint="每行一个订阅来源。同名时保留名称后的 ID。"
+    text-hint="每行一个节点来源。同名时保留名称后的 ID。"
     :parse-text="parseText"
     @edit="setSelected($event, true)"
     @commit="store.endEditGroup()"
@@ -265,24 +295,24 @@ function editFilter(key, value) {
                 :name="searchId"
                 v-model="search"
                 type="text"
-                placeholder="搜索订阅来源…"
-                aria-label="搜索订阅来源"
+                placeholder="搜索节点来源…"
+                aria-label="搜索节点来源"
                 class="subgraft-input min-h-8 text-xs"
               />
             </div>
             <div class="space-y-0.5">
-              <!-- All subscriptions shortcut -->
+              <!-- All nodes shortcut -->
               <template v-if="showAllOption">
                 <div class="subgraft-menu-heading">快捷范围</div>
                 <button
                   type="button"
                   role="menuitemcheckbox"
-                  :aria-checked="selectedSet.has(SUBSCRIPTION_ALL_ID)"
+                  :aria-checked="isAllSelected"
                   class="subgraft-menu-item"
                   @click="toggleAll"
                 >
                   <span class="flex min-w-0 flex-1 items-center gap-2">
-                    <span class="min-w-0 flex-1 truncate">全部订阅</span>
+                    <span class="min-w-0 flex-1 truncate">全部节点</span>
                     <small
                       v-if="totalNodeCount"
                       class="flex-none text-xs font-normal text-muted tabular-nums"
@@ -290,7 +320,7 @@ function editFilter(key, value) {
                       {{ totalNodeCount }} 节点
                     </small>
                   </span>
-                  <UiIcon v-if="selectedSet.has(SUBSCRIPTION_ALL_ID)" name="check" :size="14" class="shrink-0 text-accent" />
+                  <UiIcon v-if="isAllSelected" name="check" :size="14" class="shrink-0 text-accent" />
                 </button>
               </template>
 
@@ -304,7 +334,7 @@ function editFilter(key, value) {
                   :key="s.id"
                   type="button"
                   role="menuitemcheckbox"
-                  :aria-checked="selectedSet.has(s.id)"
+                  :aria-checked="isAllSelected || selectedSet.has(s.id)"
                   class="subgraft-menu-item"
                   @click="toggleSub(s.id)"
                 >
@@ -317,7 +347,7 @@ function editFilter(key, value) {
                       {{ subNodeCount(s) }} 节点
                     </small>
                   </span>
-                  <UiIcon v-if="selectedSet.has(s.id)" name="check" :size="14" class="shrink-0 text-accent" />
+                  <UiIcon v-if="isAllSelected || selectedSet.has(s.id)" name="check" :size="14" class="shrink-0 text-accent" />
                 </button>
               </template>
 
@@ -327,7 +357,7 @@ function editFilter(key, value) {
                 <button
                   type="button"
                   role="menuitemcheckbox"
-                  :aria-checked="selectedSet.has(SUBSCRIPTION_MANUAL_ID)"
+                  :aria-checked="isAllSelected || selectedSet.has(SUBSCRIPTION_MANUAL_ID)"
                   class="subgraft-menu-item"
                   @click="toggleSub(SUBSCRIPTION_MANUAL_ID)"
                 >
@@ -340,7 +370,7 @@ function editFilter(key, value) {
                       {{ manualNodeCount }} 节点
                     </small>
                   </span>
-                  <UiIcon v-if="selectedSet.has(SUBSCRIPTION_MANUAL_ID)" name="check" :size="14" class="shrink-0 text-accent" />
+                  <UiIcon v-if="isAllSelected || selectedSet.has(SUBSCRIPTION_MANUAL_ID)" name="check" :size="14" class="shrink-0 text-accent" />
                 </button>
               </template>
 
@@ -348,13 +378,13 @@ function editFilter(key, value) {
                 v-if="!showAllOption && !filteredSubscriptions.length && !filteredManual"
                 class="px-2.5 py-3 text-center text-xs text-muted"
               >
-                没有匹配的订阅来源
+                没有匹配的节点来源
               </p>
               <p
                 v-else-if="!subscriptions.length && !showManualOption"
                 class="px-2.5 py-2 text-xs text-muted"
               >
-                尚未添加订阅链接；选择「全部订阅」后，新增订阅节点将自动加入此策略组。
+                尚未添加订阅链接；选择「全部节点」后，新增订阅和手动导入节点将自动加入此策略组。
               </p>
             </div>
           </template>

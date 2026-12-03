@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import YAML from 'yaml';
 import { CLIENTS, SUBSCRIPTION_MANUAL_ID, usesRemoteSubscriptions, withoutRemoteNodes } from '../shared/model.js';
+import { isObjectConfig } from '../shared/section-meta.js';
 import { mergeNodes, parseNodes } from '../shared/compiler.js';
 import { clashToXray } from '../shared/xray.js';
 import { upstreamRequest, upstreamUrl } from './upstream.mjs';
@@ -84,21 +86,359 @@ function decodeSubscription(text) {
   }
 }
 
-export async function parseUpstream(text, client, utilities = () => (utilityPromise ??= loadUtilities())) {
-  if (!Object.hasOwn(CLIENTS, client)) throw Error('未知客户端');
-  const target = Object.hasOwn(targets, client) ? targets[client] : null;
-  text = decodeSubscription(text.trim());
-  if (!/^[a-z][\w+.-]*:\/\//im.test(text)) {
+function applySingboxTls(proxy, tls, { useSni = false } = {}) {
+  if (!tls || typeof tls !== 'object') return;
+  if (!useSni && tls.enabled) proxy.tls = true;
+  if (tls.server_name) {
+    if (useSni) proxy.sni = tls.server_name;
+    else proxy.servername = tls.server_name;
+  }
+  if (tls.insecure) proxy['skip-cert-verify'] = true;
+  if (tls.alpn) proxy.alpn = Array.isArray(tls.alpn) ? tls.alpn : [tls.alpn];
+  if (tls.utls?.fingerprint) proxy['client-fingerprint'] = tls.utls.fingerprint;
+  if (tls.reality?.enabled && tls.reality.public_key) {
+    proxy['reality-opts'] = {
+      'public-key': tls.reality.public_key,
+      ...(tls.reality.short_id ? { 'short-id': tls.reality.short_id } : {}),
+    };
+  }
+}
+
+function applySingboxTransport(proxy, transport) {
+  if (!transport || typeof transport !== 'object' || !transport.type) return true;
+  if (transport.type === 'ws') {
+    proxy.network = 'ws';
+    proxy['ws-opts'] = {
+      ...(transport.path ? { path: transport.path } : {}),
+      ...(transport.headers ? { headers: transport.headers } : {}),
+      ...(transport.max_early_data ? { 'max-early-data': transport.max_early_data } : {}),
+      ...(transport.early_data_header_name ? { 'early-data-header-name': transport.early_data_header_name } : {}),
+    };
+    return true;
+  }
+  if (transport.type === 'grpc') {
+    proxy.network = 'grpc';
+    proxy['grpc-opts'] = { 'grpc-service-name': transport.service_name || '' };
+    return true;
+  }
+  if (transport.type === 'http') {
+    proxy.network = proxy.tls ? 'h2' : 'http';
+    proxy[proxy.tls ? 'h2-opts' : 'http-opts'] = {
+      ...(transport.host ? { host: Array.isArray(transport.host) ? transport.host : [transport.host] } : {}),
+      ...(transport.path ? { path: proxy.tls ? transport.path : [transport.path] } : {}),
+    };
+    return true;
+  }
+  if (transport.type === 'httpupgrade') {
+    proxy.network = 'ws';
+    proxy['ws-opts'] = {
+      ...(transport.path ? { path: transport.path } : {}),
+      ...(transport.host ? { headers: { Host: transport.host } } : {}),
+      'v2ray-http-upgrade': true,
+    };
+    return true;
+  }
+  return false;
+}
+
+function singboxJsonToClash(decoded) {
+  const nodes = parseNodes(decoded, 'singbox');
+  const proxies = [];
+  for (const n of nodes) {
+    const port = Number(n.server_port);
+    if (!n.tag || !n.server || !Number.isInteger(port) || port < 1 || port > 65535) continue;
+    let proxy = null;
+    if (n.type === 'shadowsocks') {
+      if (!n.method || !n.password) continue;
+      proxy = {
+        name: n.tag,
+        type: 'ss',
+        server: n.server,
+        port,
+        cipher: n.method,
+        password: n.password,
+        ...(n.udp_over_tcp ? { 'udp-over-tcp': true } : {}),
+      };
+    } else if (n.type === 'vmess') {
+      if (!n.uuid) continue;
+      proxy = {
+        name: n.tag,
+        type: 'vmess',
+        server: n.server,
+        port,
+        uuid: n.uuid,
+        alterId: n.alter_id ?? 0,
+        cipher: n.security || 'auto',
+        udp: true,
+      };
+      applySingboxTls(proxy, n.tls);
+      if (!applySingboxTransport(proxy, n.transport)) continue;
+    } else if (n.type === 'vless') {
+      if (!n.uuid) continue;
+      proxy = {
+        name: n.tag,
+        type: 'vless',
+        server: n.server,
+        port,
+        uuid: n.uuid,
+        ...(n.flow ? { flow: n.flow } : {}),
+        udp: true,
+      };
+      applySingboxTls(proxy, n.tls);
+      if (!applySingboxTransport(proxy, n.transport)) continue;
+    } else if (n.type === 'trojan') {
+      if (!n.password) continue;
+      proxy = { name: n.tag, type: 'trojan', server: n.server, port, password: n.password, udp: true };
+      applySingboxTls(proxy, n.tls, { useSni: true });
+      if (!applySingboxTransport(proxy, n.transport)) continue;
+    } else if (n.type === 'hysteria2') {
+      if (!n.password) continue;
+      proxy = {
+        name: n.tag,
+        type: 'hysteria2',
+        server: n.server,
+        port,
+        password: n.password,
+        ...(n.up_mbps ? { up: n.up_mbps + ' Mbps' } : {}),
+        ...(n.down_mbps ? { down: n.down_mbps + ' Mbps' } : {}),
+        ...(n.obfs?.type ? { obfs: n.obfs.type, ...(n.obfs.password ? { 'obfs-password': n.obfs.password } : {}) } : {}),
+      };
+      applySingboxTls(proxy, n.tls, { useSni: true });
+    } else if (n.type === 'tuic') {
+      if (!n.uuid || !n.password) continue;
+      proxy = {
+        name: n.tag,
+        type: 'tuic',
+        server: n.server,
+        port,
+        uuid: n.uuid,
+        password: n.password,
+        ...(n.congestion_control ? { 'congestion-controller': n.congestion_control } : {}),
+        ...(n.udp_relay_mode ? { 'udp-relay-mode': n.udp_relay_mode } : {}),
+      };
+      applySingboxTls(proxy, n.tls, { useSni: true });
+    } else if (n.type === 'anytls') {
+      if (!n.password) continue;
+      proxy = { name: n.tag, type: 'anytls', server: n.server, port, password: n.password, udp: true };
+      applySingboxTls(proxy, n.tls, { useSni: true });
+    } else if (n.type === 'socks') {
+      proxy = {
+        name: n.tag,
+        type: 'socks5',
+        server: n.server,
+        port,
+        ...(n.username ? { username: n.username } : {}),
+        ...(n.password ? { password: n.password } : {}),
+        udp: true,
+      };
+    } else if (n.type === 'http') {
+      proxy = {
+        name: n.tag,
+        type: 'http',
+        server: n.server,
+        port,
+        ...(n.username ? { username: n.username } : {}),
+        ...(n.password ? { password: n.password } : {}),
+      };
+      applySingboxTls(proxy, n.tls);
+    }
+    if (proxy) proxies.push(proxy);
+  }
+  return { proxies, sourceCount: nodes.length };
+}
+
+function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false } = {}) {
+  if (!stream || typeof stream !== 'object') return true;
+  if (stream.security === 'tls') {
+    const tls = stream.tlsSettings || {};
+    if (!useSni) proxy.tls = true;
+    if (tls.serverName) {
+      if (useSni) proxy.sni = tls.serverName;
+      else proxy.servername = tls.serverName;
+    }
+    if (tls.allowInsecure) proxy['skip-cert-verify'] = true;
+    if (tls.alpn) proxy.alpn = Array.isArray(tls.alpn) ? tls.alpn : [tls.alpn];
+    if (tls.fingerprint) proxy['client-fingerprint'] = tls.fingerprint;
+  } else if (stream.security === 'reality') {
+    const reality = stream.realitySettings || {};
+    if (!useSni) proxy.tls = true;
+    if (reality.serverName) {
+      if (useSni) proxy.sni = reality.serverName;
+      else proxy.servername = reality.serverName;
+    }
+    if (reality.fingerprint) proxy['client-fingerprint'] = reality.fingerprint;
+    const pubKey = reality.password || reality.publicKey;
+    if (pubKey) {
+      proxy['reality-opts'] = {
+        'public-key': pubKey,
+        ...(reality.shortId ? { 'short-id': reality.shortId } : {}),
+      };
+    }
+  }
+  const network = stream.network || 'tcp';
+  if (network === 'tcp' || network === 'raw') return true;
+  if (allowHysteria && network === 'hysteria') return true;
+  if (network === 'ws') {
+    const ws = stream.wsSettings || {};
+    proxy.network = 'ws';
+    proxy['ws-opts'] = {
+      ...(ws.path ? { path: ws.path } : {}),
+      ...(ws.headers ? { headers: ws.headers } : {}),
+    };
+    return true;
+  }
+  if (network === 'grpc') {
+    const grpc = stream.grpcSettings || {};
+    proxy.network = 'grpc';
+    proxy['grpc-opts'] = { 'grpc-service-name': grpc.serviceName || '' };
+    return true;
+  }
+  if (network === 'xhttp' || network === 'splithttp') {
+    proxy.network = 'xhttp';
+    proxy['xhttp-opts'] = stream.xhttpSettings || stream.splithttpSettings || {};
+    return true;
+  }
+  return false;
+}
+
+function xrayJsonToClash(decoded) {
+  const nodes = parseNodes(decoded, 'xray');
+  const proxies = [];
+  for (const n of nodes) {
+    const proto = n.protocol;
+    let proxy = null;
+    if (proto === 'shadowsocks') {
+      const s = n.settings?.servers?.[0];
+      const port = Number(s?.port);
+      if (!s?.address || !Number.isInteger(port) || !s.method || !s.password) continue;
+      proxy = { name: n.tag, type: 'ss', server: s.address, port, cipher: s.method, password: s.password };
+    } else if (proto === 'vmess') {
+      const v = n.settings?.vnext?.[0];
+      const u = v?.users?.[0];
+      const port = Number(v?.port);
+      if (!v?.address || !Number.isInteger(port) || !u?.id) continue;
+      proxy = {
+        name: n.tag,
+        type: 'vmess',
+        server: v.address,
+        port,
+        uuid: u.id,
+        alterId: u.alterId ?? 0,
+        cipher: u.security || 'auto',
+        udp: true,
+      };
+      if (!applyXrayStream(proxy, n.streamSettings)) continue;
+    } else if (proto === 'vless') {
+      const v = n.settings?.vnext?.[0];
+      const u = v?.users?.[0];
+      const port = Number(v?.port);
+      if (!v?.address || !Number.isInteger(port) || !u?.id) continue;
+      proxy = {
+        name: n.tag,
+        type: 'vless',
+        server: v.address,
+        port,
+        uuid: u.id,
+        ...(u.flow ? { flow: u.flow } : {}),
+        ...(u.encryption && u.encryption !== 'none' ? { encryption: u.encryption } : {}),
+        udp: true,
+      };
+      if (!applyXrayStream(proxy, n.streamSettings)) continue;
+    } else if (proto === 'trojan') {
+      const s = n.settings?.servers?.[0];
+      const port = Number(s?.port);
+      if (!s?.address || !Number.isInteger(port) || !s.password) continue;
+      proxy = { name: n.tag, type: 'trojan', server: s.address, port, password: s.password, udp: true };
+      if (!applyXrayStream(proxy, n.streamSettings, { useSni: true })) continue;
+    } else if (proto === 'socks') {
+      const s = n.settings?.servers?.[0];
+      const u = s?.users?.[0];
+      const port = Number(s?.port);
+      if (!s?.address || !Number.isInteger(port)) continue;
+      proxy = {
+        name: n.tag,
+        type: 'socks5',
+        server: s.address,
+        port,
+        ...(u?.user ? { username: u.user, password: u.pass || '' } : {}),
+        udp: true,
+      };
+    } else if (proto === 'http') {
+      const s = n.settings?.servers?.[0];
+      const u = s?.users?.[0];
+      const port = Number(s?.port);
+      if (!s?.address || !Number.isInteger(port)) continue;
+      proxy = {
+        name: n.tag,
+        type: 'http',
+        server: s.address,
+        port,
+        ...(u?.user ? { username: u.user, password: u.pass || '' } : {}),
+      };
+      if (!applyXrayStream(proxy, n.streamSettings)) continue;
+    } else if (proto === 'hysteria' && n.settings?.version === 2) {
+      const port = Number(n.settings?.port);
+      const auth = n.streamSettings?.hysteriaSettings?.auth;
+      if (!n.settings?.address || !Number.isInteger(port) || !auth) continue;
+      proxy = { name: n.tag, type: 'hysteria2', server: n.settings.address, port, password: auth };
+      if (!applyXrayStream(proxy, n.streamSettings, { useSni: true, allowHysteria: true })) continue;
+    }
+    if (proxy) proxies.push(proxy);
+  }
+  return { proxies, sourceCount: nodes.length };
+}
+
+function parseSubStoreInput(decoded, parse) {
+  const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
+  if (!hasUri) {
+    // Wrap bare Clash proxy YAML arrays or single proxy objects under `proxies:`
+    // so Sub-Store does not misparse them with its line-based fallback parser.
     try {
-      return { nodes: parseNodes(text, client), warnings: [] };
+      const yaml = YAML.parse(decoded);
+      const bare = Array.isArray(yaml)
+        ? yaml
+        : yaml && typeof yaml === 'object' && !yaml.proxies && yaml.name && yaml.type && yaml.server
+          ? [yaml]
+          : null;
+      if (bare?.length && bare.every((n) => n && typeof n === 'object' && n.name && n.type && n.server)) {
+        const parsed = parse(YAML.stringify({ proxies: bare }));
+        if (parsed?.length) return { parsed, sourceCount: bare.length };
+      }
     } catch {}
   }
   try {
-    const { parse, produce } = await utilities();
-    const parsed = parse(text);
-    if (!parsed.length || parsed.length > 4000) throw Error();
+    const parsed = parse(decoded);
+    if (parsed?.length) return { parsed, sourceCount: parsed.length };
+  } catch {}
+  if (!hasUri) {
+    for (const toClash of [singboxJsonToClash, xrayJsonToClash]) {
+      try {
+        const { proxies, sourceCount } = toClash(decoded);
+        if (proxies.length) {
+          const parsed = parse(YAML.stringify({ proxies }));
+          if (parsed?.length) return { parsed, sourceCount };
+        }
+      } catch {}
+    }
+  }
+  return { parsed: null, sourceCount: 0 };
+}
+
+function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback = true, sourceCount = parsed?.length || 0 } = {}) {
+  const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
+  if (!hasUri && isObjectConfig(client)) {
+    try {
+      return { nodes: parseNodes(decoded, client), warnings: [] };
+    } catch {}
+  }
+  try {
+    if (!parsed?.length || parsed.length > 4000) throw Error();
+    const target = Object.hasOwn(targets, client) ? targets[client] : null;
     const produceTarget = client === 'xray' ? 'ClashMeta' : target;
-    const produced = parseNodes(produce(parsed, produceTarget), client === 'xray' ? 'mihomo' : client);
+    const produced = parseNodes(
+      produce(structuredClone(parsed), produceTarget),
+      client === 'xray' ? 'mihomo' : client,
+    );
     let nodes = produced;
     if (client === 'xray') {
       nodes = [];
@@ -112,14 +452,57 @@ export async function parseUpstream(text, client, utilities = () => (utilityProm
       }
       if (!nodes.length) throw rejected;
     }
-    const skipped = parsed.length - nodes.length;
+    const skipped = Math.max(parsed.length, sourceCount) - nodes.length;
     if (skipped < 0) throw Error();
     const warnings = skipped ? [`已跳过 ${skipped} 个无法转换为 ${CLIENTS[client].name} 格式的节点。`] : [];
     return { nodes, warnings };
   } catch (error) {
+    if (allowRawIniFallback && !isObjectConfig(client) && (!parsed || !parsed.length) && !hasUri) {
+      try {
+        return { nodes: parseNodes(decoded, client), warnings: [] };
+      } catch {}
+    }
     const types = error?.message?.match(/未适配的 Xray 参数 ([\w.-]+)/)?.[1];
     throw Error(types ? 'Xray 暂不支持参数或协议 ' + types : '无法解析订阅节点，或来源含目标客户端不支持的协议');
   }
+}
+
+export async function parseUpstream(text, client, utilities = () => (utilityPromise ??= loadUtilities())) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error('未知客户端');
+  const decoded = decodeSubscription(text.trim());
+  const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
+  if (!hasUri && isObjectConfig(client)) {
+    try {
+      return { nodes: parseNodes(decoded, client), warnings: [] };
+    } catch {}
+  }
+  const { parse, produce } = await utilities();
+  const { parsed, sourceCount } = parseSubStoreInput(decoded, parse);
+  return convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback: true, sourceCount });
+}
+
+export async function parseUpstreamAll(text, client, utilities = () => (utilityPromise ??= loadUtilities())) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error('未知客户端');
+  const decoded = decodeSubscription(text.trim());
+  const { parse, produce } = await utilities();
+  const { parsed, sourceCount } = parseSubStoreInput(decoded, parse);
+  const conversions = {};
+  for (const id of Object.keys(CLIENTS)) {
+    try {
+      conversions[id] = convertParsedForClient(decoded, id, parsed, produce, {
+        allowRawIniFallback: id === client,
+        sourceCount,
+      });
+    } catch (error) {
+      conversions[id] = { error: error.message };
+    }
+  }
+  if (conversions[client]?.error) throw Error(conversions[client].error);
+  return {
+    ...conversions[client],
+    convertible: Boolean(parsed?.length),
+    conversions,
+  };
 }
 
 export async function fetchSource(url, options) {

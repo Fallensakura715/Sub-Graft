@@ -6,7 +6,9 @@ export function parseNodes(text, client) {
   if (client === "xray") return parseXrayNodes(text);
   if (client === "mihomo") {
     const v = YAML.parse(text);
-    const nodes = Array.isArray(v) ? v : v?.proxies;
+    const nodes = Array.isArray(v)
+      ? v
+      : v?.proxies ?? (v && typeof v === "object" && v.name && v.type && v.server ? [v] : null);
     if (!Array.isArray(nodes) || !nodes.length)
       throw Error("未返回有效的 Clash proxies 节点");
     return nodes.map((n) => {
@@ -17,7 +19,10 @@ export function parseNodes(text, client) {
   }
   if (client === "singbox") {
     const v = JSON.parse(text);
-    const nodes = (Array.isArray(v) ? v : v?.outbounds)?.filter(
+    const list = Array.isArray(v)
+      ? v
+      : v?.outbounds ?? (v && typeof v === "object" && v.type && v.tag ? [v] : null);
+    const nodes = list?.filter(
       (n) => !SINGBOX_REMOVED_OUTBOUND_TYPES.has(n?.type) && !["direct", "selector", "urltest"].includes(n?.type),
     );
     if (!nodes?.length) throw Error("未返回有效的 sing-box 出站");
@@ -26,18 +31,48 @@ export function parseNodes(text, client) {
       return n;
     });
   }
-  const ini = parseIni(text),
+  const trimmed = String(text || "").trim();
+  if (!trimmed) throw Error("没有解析到节点");
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    let isJson = false;
+    try {
+      JSON.parse(trimmed);
+      isJson = true;
+    } catch {}
+    if (isJson) throw Error("没有解析到节点");
+  }
+  const ini = parseIni(trimmed),
     q = client === "quantumultx";
-  const entries = ini[q ? "server_local" : "Proxy"] || ini[""] || [];
-  const result = entries
-    .filter((s) => s.includes("="))
-    .map((s) => {
-      const name = q
-        ? s.match(/(?:^|,)\s*tag\s*=\s*([^,]+)/)?.[1]
-        : s.split("=")[0].trim();
+  const sectionKey = Object.keys(ini).find(
+    (k) => k.toLowerCase() === (q ? "server_local" : "proxy"),
+  );
+  const hasOtherSections = Object.keys(ini).some((k) => k !== "");
+  if (!sectionKey && hasOtherSections) throw Error("没有解析到节点");
+  const entries = sectionKey ? ini[sectionKey] : ini[""] || [];
+  if (!entries.length) throw Error("没有解析到节点");
+  const result = entries.map((s) => {
+    const eq = s.indexOf("=");
+    if (eq <= 0) throw Error("节点格式无效");
+    if (q) {
+      const m = s.match(
+        /^[a-zA-Z][a-zA-Z0-9_-]*\s*=\s*[^,]+,.*(?:^|,)\s*tag\s*=\s*([^,]+)/,
+      );
+      const name = m?.[1]?.trim();
       if (!name) throw Error("无法识别节点名称");
       return { name, _native: s };
-    });
+    }
+    const name = s.slice(0, eq).trim();
+    const rhs = s.slice(eq + 1).trim();
+    if (
+      !name ||
+      /^[a-z][\w+.-]*:\/\//i.test(name) ||
+      /:\s*https?:\/\//i.test(name) ||
+      !/^(?:[a-zA-Z][a-zA-Z0-9_-]*\s*,\s*\S+|direct|reject(?:-[\w-]+)?)$/i.test(rhs)
+    ) {
+      throw Error("节点格式无效");
+    }
+    return { name, _native: s };
+  });
   if (!result.length) throw Error("没有解析到节点");
   return result;
 }
