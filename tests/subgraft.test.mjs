@@ -1583,3 +1583,79 @@ test("saveNodesFromEditor sends explicit inputFormat, succeeds across compatible
   assert.deepEqual(tokens, [[{ type: "plain", text: tuicUri }]]);
   assert.deepEqual(newlineEdit("a: {", 4, 4, "text"), { start: 4, end: 4, text: "\n" });
 });
+
+test("Shadowrocket excludeSubscriptionNodes toggle and Mihomo remoteProviders support undo, template preservation, and source cleanup", async (t) => {
+  const { createPreset } = await import("../src/server/presets.mjs");
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+  let sourceFetchCalls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/source")) {
+      sourceFetchCalls++;
+      return Response.json({ entries: [] });
+    }
+    const m = String(url).match(/\/presets\/([a-z]+)-(simple|routing)\.json/);
+    if (m) return Response.json(createPreset(m[1], m[2]));
+    throw Error("Unexpected fetch: " + url);
+  });
+
+  // Add a subscription + manual Shadowrocket node + cached sub node
+  store.state.project.subscriptions.push({
+    id: "sub-1",
+    name: "MainSub",
+    url: "https://example.com/sub",
+    nodesByClient: {
+      shadowrocket: [{ name: "Sub-HK", _subIds: ["sub-1"], _native: "Sub-HK = ss, 1.1.1.1, 443, encrypt-method=aes-128-gcm, password=pw" }],
+    },
+    nodeCounts: { shadowrocket: 1 },
+  });
+  store.state.project.clients.shadowrocket.nodes = [
+    { name: "Manual-JP", _subIds: ["__manual__"], _native: "Manual-JP = ss, 2.2.2.2, 443, encrypt-method=aes-128-gcm, password=pw" },
+    { name: "Sub-HK", _subIds: ["sub-1"], _native: "Sub-HK = ss, 1.1.1.1, 443, encrypt-method=aes-128-gcm, password=pw" },
+  ];
+
+  // Switch to Shadowrocket and toggle excludeSubscriptionNodes
+  store.switchClient("shadowrocket");
+  store.setExcludeSubscriptionNodes(true);
+  assert.equal(store.cfg.value.excludeSubscriptionNodes, true);
+
+  // nodeFileContent returns manual-only nodes
+  const nf = store.nodeFileContent("shadowrocket");
+  assert.equal(nf.mode, "manual");
+  assert.match(nf.text, /Manual-JP/);
+  assert.doesNotMatch(nf.text, /Sub-HK/);
+
+  // Preview requires zero /api/source fetches and excludes Sub-HK
+  const preview = await store.previewRemote();
+  assert.deepEqual(preview.errors, []);
+  assert.equal(sourceFetchCalls, 0);
+  assert.match(preview.text, /Manual-JP/);
+  assert.doesNotMatch(preview.text, /Sub-HK/);
+
+  // Template switch preserves excludeSubscriptionNodes
+  await store.chooseTemplate("routing");
+  assert.equal(store.cfg.value.excludeSubscriptionNodes, true);
+
+  // Undo/redo works for setExcludeSubscriptionNodes
+  store.setExcludeSubscriptionNodes(false);
+  assert.equal(store.cfg.value.excludeSubscriptionNodes, undefined);
+  assert.equal(store.undo(), true);
+  assert.equal(store.cfg.value.excludeSubscriptionNodes, true);
+
+  // Mihomo remoteProviders options + template preservation + reset + cleanup on deleteSource
+  store.switchClient("mihomo");
+  store.setRemoteProviderOption("sub-1", "interval", 7200);
+  store.setRemoteProviderOption("sub-1", "overrideUdp", "true");
+  assert.equal(store.cfg.value.remoteProviders["sub-1"].interval, 7200);
+  assert.equal(store.cfg.value.remoteProviders["sub-1"].overrideUdp, "true");
+  await store.chooseTemplate("routing");
+  assert.equal(store.cfg.value.remoteProviders["sub-1"].interval, 7200);
+
+  store.resetRemoteProvider("sub-1");
+  assert.equal(store.cfg.value.remoteProviders, undefined);
+  assert.equal(store.undo(), true);
+  assert.equal(store.cfg.value.remoteProviders["sub-1"].interval, 7200);
+
+  store.deleteSource(0);
+  assert.equal(store.cfg.value.remoteProviders, undefined);
+});

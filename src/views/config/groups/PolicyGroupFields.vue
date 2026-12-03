@@ -145,7 +145,7 @@ function setMeta(key, value) {
           auto-grow
           :rows="2"
           wide
-          placeholder="填写 proxy-providers 名称"
+          placeholder="填写额外自定义 proxy-providers 名称（已选订阅会自动引用）"
           @update:model-value="item.use = $event"
           @typing="store.saveTyping(`group-use:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"

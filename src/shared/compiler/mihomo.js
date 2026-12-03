@@ -22,29 +22,128 @@ import {
   sources,
 } from "./shared.js";
 
-export function mihomoSubscriptions(remoteSubscriptions, groups = []) {
+const DEFAULT_PROVIDER_INTERVAL = 3600;
+const DEFAULT_HEALTH_CHECK_URL = "https://www.gstatic.com/generate_204";
+const DEFAULT_HEALTH_CHECK_INTERVAL = 300;
+const DANGEROUS_HEADER_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+
+function triBool(val) {
+  if (val === true || val === "true") return true;
+  if (val === false || val === "false") return false;
+  return undefined;
+}
+
+export function parseMihomoProviderHeaders(opt) {
+  const header = {};
+  let hasUserAgent = false;
+  for (const raw of String(opt?.headers || "").split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const match = /^([^:\r\n]+?)\s*:\s*(.*)$/.exec(trimmed);
+    if (!match) continue;
+    const key = match[1].trim();
+    const val = match[2].trim();
+    if (!key || DANGEROUS_HEADER_KEYS.has(key)) continue;
+    if (key.toLowerCase() === "user-agent") hasUserAgent = true;
+    (header[key] ??= []).push(val);
+  }
+  const ua = String(opt?.userAgent || "").trim();
+  if (ua && !hasUserAgent) {
+    header["User-Agent"] = [ua];
+  }
+  return Object.keys(header).length ? header : null;
+}
+
+export function mihomoSubscriptions(remoteSubscriptions, groups = [], remoteProviders = {}) {
   const used = new Set([
     "default", "GLOBAL", "__proto__", "prototype", "constructor",
     ...groups.map(({ name }) => name),
   ]);
+  const optsMap =
+    remoteProviders && typeof remoteProviders === "object" && !Array.isArray(remoteProviders)
+      ? remoteProviders
+      : {};
   return remoteSubscriptions.map(({ id, name, url }) => {
     const base = String(name || id).trim();
     let tag = base;
     for (let i = 2; used.has(tag); i++) tag = base + " " + i;
     used.add(tag);
+    const opt =
+      Object.hasOwn(optsMap, id) && optsMap[id] && typeof optsMap[id] === "object"
+        ? optsMap[id]
+        : {};
+    const enabled = opt.enabled !== false;
+    const interval = parseDurationSeconds(opt.interval) ?? DEFAULT_PROVIDER_INTERVAL;
+    const path = String(opt.path || "").trim();
+    const proxy = String(opt.proxy || "").trim();
+    const sizeLimit = optInt(opt.sizeLimit);
+    const filter = String(opt.filter || "").trim();
+    const excludeFilter = String(opt.excludeFilter || "").trim();
+    const excludeType = String(opt.excludeType || "").trim();
+    const header = parseMihomoProviderHeaders(opt);
+
+    const healthCheck =
+      opt.healthCheckEnable === false
+        ? { enable: false }
+        : {
+            enable: true,
+            url: String(opt.healthCheckUrl || "").trim() || DEFAULT_HEALTH_CHECK_URL,
+            interval: parseDurationSeconds(opt.healthCheckInterval) ?? DEFAULT_HEALTH_CHECK_INTERVAL,
+            ...(optInt(opt.healthCheckTimeout) !== undefined
+              ? { timeout: optInt(opt.healthCheckTimeout) }
+              : {}),
+            ...(opt.healthCheckLazy === false ? { lazy: false } : {}),
+            ...(String(opt.healthCheckExpectedStatus || "").trim()
+              ? { "expected-status": String(opt.healthCheckExpectedStatus).trim() }
+              : {}),
+          };
+
+    const override = {
+      ...(String(opt.overridePrefix || "").trim()
+        ? { "additional-prefix": String(opt.overridePrefix).replace(/[\r\n]/g, "") }
+        : {}),
+      ...(String(opt.overrideSuffix || "").trim()
+        ? { "additional-suffix": String(opt.overrideSuffix).replace(/[\r\n]/g, "") }
+        : {}),
+      ...(triBool(opt.overrideUdp) !== undefined ? { udp: triBool(opt.overrideUdp) } : {}),
+      ...(triBool(opt.overrideTfo) !== undefined ? { tfo: triBool(opt.overrideTfo) } : {}),
+      ...(triBool(opt.overrideMptcp) !== undefined ? { mptcp: triBool(opt.overrideMptcp) } : {}),
+      ...(triBool(opt.overrideSkipCertVerify) !== undefined
+        ? { "skip-cert-verify": triBool(opt.overrideSkipCertVerify) }
+        : {}),
+      ...(triBool(opt.overrideUdpOverTcp) !== undefined
+        ? { "udp-over-tcp": triBool(opt.overrideUdpOverTcp) }
+        : {}),
+      ...(String(opt.overrideDialerProxy || "").trim()
+        ? { "dialer-proxy": String(opt.overrideDialerProxy).trim() }
+        : {}),
+      ...(String(opt.overrideInterfaceName || "").trim()
+        ? { "interface-name": String(opt.overrideInterfaceName).trim() }
+        : {}),
+      ...(optInt(opt.overrideRoutingMark) !== undefined
+        ? { "routing-mark": optInt(opt.overrideRoutingMark) }
+        : {}),
+    };
+
+    const provider = {
+      type: "http",
+      url,
+      ...(path ? { path } : {}),
+      interval,
+      ...(proxy ? { proxy } : {}),
+      ...(sizeLimit !== undefined ? { "size-limit": sizeLimit } : {}),
+      ...(filter ? { filter } : {}),
+      ...(excludeFilter ? { "exclude-filter": excludeFilter } : {}),
+      ...(excludeType ? { "exclude-type": excludeType } : {}),
+      ...(header ? { header } : {}),
+      "health-check": healthCheck,
+      ...(Object.keys(override).length ? { override } : {}),
+    };
     return {
       id,
       tag,
-      provider: {
-        type: "http",
-        url,
-        interval: 3600,
-        "health-check": {
-          enable: true,
-          url: "https://www.gstatic.com/generate_204",
-          interval: 300,
-        },
-      },
+      enabled,
+      provider,
     };
   });
 }
@@ -474,7 +573,38 @@ function buildMihomoBase(c, remoteSubscriptions, mode = "template") {
   return out;
 }
 
-function collectMihomoDisabledComments(raw, c, out, comments, remoteSubscriptions, mode = "template") {
+function collectMihomoDisabledComments(
+  raw,
+  c,
+  out,
+  comments,
+  remoteSubscriptions,
+  mode = "template",
+  disabledProviders = [],
+) {
+  // Disabled proxy-providers
+  if (disabledProviders.length) {
+    const orphanProviders = [];
+    for (const { tag, provider } of disabledProviders) {
+      const block = YAML.stringify({ [tag]: provider }, { lineWidth: 0 }).trimEnd();
+      if (out["proxy-providers"]) {
+        addMapComment(comments, "proxy-providers", block);
+      } else {
+        orphanProviders.push(block);
+      }
+    }
+    if (orphanProviders.length) {
+      const indented = orphanProviders
+        .map((b) =>
+          b
+            .split(/\r?\n/)
+            .map((l) => "  " + l)
+            .join("\n"),
+        )
+        .join("\n");
+      addExtensionComment(comments, "groups", "proxy-providers:\n" + indented);
+    }
+  }
   if (!raw || !comments) return;
 
   // Disabled proxy-groups
@@ -600,7 +730,13 @@ function collectMihomoDisabledComments(raw, c, out, comments, remoteSubscription
 }
 
 export function mihomoConfig(c, rawConfig = null, comments = null, remote = [], mode = "template") {
-  const remoteSubscriptions = mihomoSubscriptions(remote, rawConfig?.groups || c.groups);
+  const allRemoteSubscriptions = mihomoSubscriptions(
+    remote,
+    rawConfig?.groups || c.groups,
+    c.remoteProviders,
+  );
+  const remoteSubscriptions = allRemoteSubscriptions.filter((item) => item.enabled);
+  const disabledProviders = allRemoteSubscriptions.filter((item) => !item.enabled);
   const out = buildMihomoBase(c, remoteSubscriptions, mode),
     rules = [];
   if (rawConfig && comments) {
@@ -628,7 +764,15 @@ export function mihomoConfig(c, rawConfig = null, comments = null, remote = [], 
         }
       }
     }
-    collectMihomoDisabledComments(rawConfig, c, out, comments, remoteSubscriptions, mode);
+    collectMihomoDisabledComments(
+      rawConfig,
+      c,
+      out,
+      comments,
+      remoteSubscriptions,
+      mode,
+      disabledProviders,
+    );
   } else {
     for (const r of c.rules.filter((r) => r.enabled)) {
       rules.push(...buildMihomoRuleItems(r));

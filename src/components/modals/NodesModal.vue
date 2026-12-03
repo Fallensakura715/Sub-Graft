@@ -2,7 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { subscriptionNodes } from "@/stores/subgraft/subscriptions.js";
-import { CLIENTS, usesRemoteSubscriptions } from "@/shared/model.js";
+import {
+  CLIENTS,
+  excludesSubscriptionNodes,
+  usesRemoteSubscriptions,
+} from "@/shared/model.js";
 import { readUpload } from "@/utils/backup.js";
 import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -69,6 +73,12 @@ const isRemoteMode = computed(
     props.mode === "view" &&
     usesRemoteSubscriptions(viewClient.value, viewConfig.value),
 );
+const isManualOnlyMode = computed(
+  () =>
+    props.mode === "view" &&
+    props.index === undefined &&
+    excludesSubscriptionNodes(viewClient.value, viewConfig.value),
+);
 const isEditable = computed(() => props.mode === "import" || !isRemoteMode.value);
 
 const editorFormat = computed(() => {
@@ -84,9 +94,9 @@ const editorPlaceholder = computed(() => {
   if (props.mode === "import") {
     return IMPORT_PLACEHOLDERS[inputFormat.value] || IMPORT_PLACEHOLDERS.uri;
   }
-  return isRemoteMode.value
-    ? "暂无远程订阅链接或手动导入节点"
-    : "暂无节点，可先添加订阅或点击「导入节点」";
+  if (isRemoteMode.value) return "暂无远程订阅链接或手动导入节点";
+  if (isManualOnlyMode.value) return "暂无手动导入节点（订阅节点在客户端配置）";
+  return "暂无节点，可先添加订阅或点击「导入节点」";
 });
 
 const dirty = computed(() => {
@@ -146,6 +156,7 @@ const clientTabs = computed(() =>
   CLIENT_ENTRIES.map(([id, info]) => {
     const config = store.state.project.clients[id];
     const remote = usesRemoteSubscriptions(id, config);
+    const manualOnly = props.index === undefined && excludesSubscriptionNodes(id, config);
     const hasError =
       props.index === undefined && Boolean(store.state.manualNodesErrorsByClient?.[id]);
     let badge = "";
@@ -157,6 +168,9 @@ const clientTabs = computed(() =>
             ? 1
             : 0;
       badge = subCount ? `远程 · ${subCount}` : "远程";
+    } else if (manualOnly) {
+      const count = store.manualNodes(id).length;
+      badge = count ? `仅手动 · ${count}` : "仅手动";
     } else {
       const count =
         props.index === undefined
@@ -177,7 +191,7 @@ const clientTabs = computed(() =>
 const canCopy = computed(() => Boolean(text.value.trim()));
 const canExport = computed(() => {
   if (props.mode !== "view") return false;
-  return nodeFile.value.mode === "inline"
+  return nodeFile.value.mode === "inline" || nodeFile.value.mode === "manual"
     ? nodeFile.value.localCount > 0
     : Boolean(nodeFile.value.text.trim());
 });
@@ -332,11 +346,12 @@ watch(
       ? {
           client: viewClient.value,
           remote: isRemoteMode.value,
+          manualOnly: isManualOnlyMode.value,
           index: props.index,
         }
       : null,
   async (payload, _prev, onCleanup) => {
-    if (!payload || payload.remote) {
+    if (!payload || payload.remote || payload.manualOnly) {
       hydrating.value = false;
       return;
     }
@@ -558,6 +573,19 @@ onBeforeUnmount(() => {
           <template v-else>
             {{ CLIENTS[viewClient].name }} 未开启「内嵌节点」，当前显示远程订阅配置段<template v-if="nodeFile.localCount">（含 {{ nodeFile.localCount }} 个手动导入节点）</template>；开启「内嵌节点」后可查看并编辑内联节点。
           </template>
+        </span>
+      </div>
+
+      <div
+        v-else-if="isManualOnlyMode"
+        role="status"
+        class="flex flex-none flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-muted"
+      >
+        <span class="rounded-sm bg-accent-soft px-1.5 py-0.5 font-medium text-accent">
+          仅含手动节点
+        </span>
+        <span class="min-w-0 flex-1">
+          Shadowrocket 已关闭「包含订阅节点」，配置仅嵌入手动导入的单节点；订阅节点请在 Shadowrocket 客户端自行添加。
         </span>
       </div>
 

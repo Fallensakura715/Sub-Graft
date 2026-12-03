@@ -2,6 +2,7 @@ import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
   clone,
+  excludesSubscriptionNodes,
   nodeSubscriptionIds,
   uid,
   usesRemoteSubscriptions,
@@ -289,6 +290,11 @@ export function createSubscriptionController({
         manualNodes: hasIndex ? [] : manualNodes(client),
       });
     }
+    if (!hasIndex && excludesSubscriptionNodes(client, config)) {
+      return formatNodeFile(client, config, subs, {
+        manualNodes: manualNodes(client),
+      });
+    }
     const inlineList = hasIndex
       ? subscriptionNodes(subs[index], client) || []
       : mergedInlineNodes(client);
@@ -411,7 +417,15 @@ export function createSubscriptionController({
 
   function deleteSource(index) {
     state.editedSources.add(state.project.client);
-    state.project.subscriptions.splice(index, 1);
+    const [removed] = state.project.subscriptions.splice(index, 1);
+    if (removed?.id) {
+      for (const config of Object.values(state.project.clients)) {
+        if (config?.remoteProviders && Object.hasOwn(config.remoteProviders, removed.id)) {
+          delete config.remoteProviders[removed.id];
+          if (!Object.keys(config.remoteProviders).length) delete config.remoteProviders;
+        }
+      }
+    }
     rebuildClientNodes();
     save({ immediatePersist: true });
   }

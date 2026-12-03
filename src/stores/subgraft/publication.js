@@ -47,7 +47,12 @@ function publicationVersion({ client, config, sources }) {
   };
   return signature({
     client,
-    config: { ...config, inlineNodes: Boolean(config.inlineNodes), nodes: config.nodes?.map(cleanNode) },
+    config: {
+      ...config,
+      inlineNodes: Boolean(config.inlineNodes),
+      excludeSubscriptionNodes: Boolean(config.excludeSubscriptionNodes),
+      nodes: config.nodes?.map(cleanNode),
+    },
     sources: sources.map((source) => ({ ...source, nodes: source.nodes?.map(cleanNode) })),
   });
 }

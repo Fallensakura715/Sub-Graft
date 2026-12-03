@@ -1,9 +1,12 @@
 import YAML from "yaml";
 import {
   CLIENTS,
+  SUBSCRIPTION_MANUAL_ID,
   activeClientConfig,
+  excludesSubscriptionNodes,
   isEntryEnabled,
   lines,
+  onlyManualNodes,
   usesRemoteSubscriptions,
   withoutRemoteNodes,
 } from "../model.js";
@@ -43,9 +46,9 @@ import {
   validateRuleSourceUrl,
 } from "./shared.js";
 import { validate, validateEditor, validatePublishedArtifact } from "./validate.js";
-import { mihomoConfig } from "./mihomo.js";
+import { mihomoConfig, mihomoSubscriptions } from "./mihomo.js";
 import { singboxConfig } from "./singbox.js";
-import { iniConfig } from "./ios.js";
+import { formatIniRemoteProxyLine, iniConfig, iniRemoteSubscriptions } from "./ios.js";
 import { formatNodeFile, mergeNodes, parseNodes } from "./nodes.js";
 
 export {
@@ -73,7 +76,11 @@ export {
   formatDuration,
   parseDurationSeconds,
   groupIncludedSubscriptions,
+  groupSources,
   matchGroupNodes,
+  mihomoSubscriptions,
+  iniRemoteSubscriptions,
+  formatIniRemoteProxyLine,
 };
 
 function mergeFragments(config, c, client) {
@@ -186,16 +193,32 @@ export function compile(
   const rawConfig = rawInput;
   const c = activeClientConfig(rawConfig);
   remoteSubscriptions = usesRemoteSubscriptions(client, rawConfig) && mode === "full" ? remoteSubscriptions : [];
+  const activeRemote =
+    client === "mihomo"
+      ? remoteSubscriptions.filter(({ id }) => rawConfig?.remoteProviders?.[id]?.enabled !== false)
+      : remoteSubscriptions;
+  const clientManagedSubs = excludesSubscriptionNodes(client, rawConfig);
   if (mode === "template") {
     c.nodes = [];
     c.nodeWarnings = [];
+  } else if (clientManagedSubs) {
+    c.nodes = onlyManualNodes(c.nodes);
   } else {
     c.nodes = withoutRemoteNodes(c.nodes, remoteSubscriptions);
   }
   const omittedGroups = new Set();
   if (mode === "full" && client !== "xray") {
     for (const group of c.groups) {
-      if (!group.omitWhenEmpty || groupSources(group, remoteSubscriptions).length || lines(group.use).length) continue;
+      const hasClientSubs =
+        clientManagedSubs &&
+        groupIncludedSubscriptions(group).some((id) => id !== SUBSCRIPTION_MANUAL_ID);
+      if (
+        !group.omitWhenEmpty ||
+        hasClientSubs ||
+        groupSources(group, activeRemote).length ||
+        lines(group.use).length
+      )
+        continue;
       try {
         if (!members(group, c).length) omittedGroups.add(group.name);
       } catch {
@@ -210,7 +233,7 @@ export function compile(
     }
   }
   const report = validate(c, client, mode, {
-    remoteSubscriptions,
+    remoteSubscriptions: activeRemote,
   });
   if (report.errors.length)
     return { ...report, text: "", extension: CLIENTS[client].ext };
@@ -377,7 +400,10 @@ export function compileSection(
     ["groups", "preview"].includes(section) && usesRemoteSubscriptions(client, rawInput)
       ? remoteSubscriptions
       : [];
-  const mode = rawInput?.nodes?.length || effectiveRemote.length ? "full" : "template";
+  const mode =
+    rawInput?.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, rawInput)
+      ? "full"
+      : "template";
   const result = compile(rawInput, client, { mode, remoteSubscriptions: effectiveRemote });
   return extractConfigSection(result, client, String(section || ""));
 }

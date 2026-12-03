@@ -489,3 +489,14 @@ test("clashToXray converts ech-opts and httpupgrade to native Xray streamSetting
   assert.deepEqual(huNode.streamSettings.httpupgradeSettings, { path: "/hu", host: "example.com" });
   assert.equal(huNode.streamSettings.tlsSettings.echConfigList, "cloudflare-ech.com+https://dns.alidns.com/dns-query");
 });
+
+test("Loon [Remote Proxy] and Quantumult X [server_remote] completions include remote provider flags", () => {
+  const loon = completion("loon", "conf", "[Remote Proxy]\nsub = https://example.com/sub, ");
+  for (const key of ["udp", "fast-open", "vmess-aead", "block-quic", "parser-enabled", "img-url", "enabled"]) {
+    assert.ok(loon.fields.includes(key), "loon Remote Proxy missing " + key);
+  }
+  const qx = completion("quantumultx", "conf", "[server_remote]\nhttps://example.com/sub, ");
+  for (const key of ["tag", "update-interval", "opt-parser", "udp-relay", "fast-open", "via-interface", "server-tag-regex", "img-url", "enabled"]) {
+    assert.ok(qx.fields.includes(key), "qx server_remote missing " + key);
+  }
+});

@@ -12,6 +12,8 @@ const SENSITIVE_PEM_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
 const SENSITIVE_INI_SECTION_RE =
   /^\s*\[(?:server_local|server_remote|proxy|remote\s+proxy)\]\s*$/im;
 const SENSITIVE_PROXY_PROVIDERS_RE = /(?:^|[\s{,])["']?proxy-providers["']?\s*:/i;
+const SENSITIVE_HEADER_LINE_RE =
+  /^\s*(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)\s*:/i;
 const SENSITIVE_OBJECT_KEY_RE = new RegExp(
   `^(?:${SENSITIVE_KEY_PATTERN}|username|user|proxy-providers)$`,
   "i",
@@ -118,6 +120,23 @@ function stripClientSecrets(rawClient) {
   }
   if (c.nativeBase && typeof c.nativeBase === "object") {
     stripSensitiveObject(c.nativeBase);
+  }
+  if (
+    c.remoteProviders &&
+    typeof c.remoteProviders === "object" &&
+    !Array.isArray(c.remoteProviders)
+  ) {
+    for (const opt of Object.values(c.remoteProviders)) {
+      if (!opt || typeof opt !== "object") continue;
+      if (typeof opt.headers === "string" && opt.headers.trim()) {
+        opt.headers = opt.headers
+          .split(/\r?\n/)
+          .filter((row) => !hasSensitiveText(row) && !SENSITIVE_HEADER_LINE_RE.test(row))
+          .join("\n");
+      }
+      if (hasSensitiveText(opt.extraParams)) opt.extraParams = "";
+      if (hasSensitiveText(opt.userAgent)) opt.userAgent = "";
+    }
   }
   if (c.mitm) {
     c.mitm.p12 = "";

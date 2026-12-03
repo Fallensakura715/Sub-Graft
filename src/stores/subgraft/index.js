@@ -131,6 +131,7 @@ export function createSubGraftStore() {
     state,
     cfg,
     save: persistence.save,
+    saveTyping: persistence.saveTyping,
     toast,
     openRulePicker: repository.openRulePicker,
     syncSubscriptionNodes: subscriptions.syncSubscriptionNodes,

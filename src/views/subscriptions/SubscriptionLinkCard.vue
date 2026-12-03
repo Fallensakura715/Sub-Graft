@@ -1,7 +1,11 @@
 <script setup>
 import { computed, onDeactivated, ref, useId, watch } from "vue";
 import { useSubGraft } from "@/stores";
-import { CLIENTS, supportsRemoteSubscriptions } from "@/shared/model.js";
+import {
+  CLIENTS,
+  supportsOptionalSubscriptionNodes,
+  supportsRemoteSubscriptions,
+} from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
@@ -15,7 +19,13 @@ const linkInputId = useId();
 
 const client = computed(() => store.state.project.client);
 const supportsRemote = computed(() => supportsRemoteSubscriptions(client.value));
+const supportsOptionalSubNodes = computed(() =>
+  supportsOptionalSubscriptionNodes(client.value),
+);
 const inlineNodes = computed(() => Boolean(store.cfg.value?.inlineNodes));
+const includeSubscriptionNodes = computed(
+  () => !store.cfg.value?.excludeSubscriptionNodes,
+);
 const linkReady = computed(() => Boolean(store.pullUrl.value));
 const linkAction = computed(() => (linkReady.value ? "更新配置" : "生成链接"));
 const publishTarget = computed(() =>
@@ -139,6 +149,18 @@ async function doImport() {
           :model-value="inlineNodes"
           label="内嵌节点"
           @update:model-value="store.setInlineNodes($event)"
+        />
+      </div>
+      <div
+        v-else-if="supportsOptionalSubNodes"
+        class="flex items-center gap-2 text-xs text-muted"
+        title="开启时将订阅节点与手动节点一并内嵌并在拉取时更新；关闭时仅嵌入手动导入的单节点，订阅节点在 Shadowrocket 客户端自行添加并静态分发"
+      >
+        <span class="select-none">{{ includeSubscriptionNodes ? "包含订阅节点" : "仅含手动节点" }}</span>
+        <UiSwitch
+          :model-value="includeSubscriptionNodes"
+          label="包含订阅节点"
+          @update:model-value="store.setExcludeSubscriptionNodes(!$event)"
         />
       </div>
     </div>

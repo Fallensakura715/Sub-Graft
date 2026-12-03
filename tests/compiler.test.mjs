@@ -1400,3 +1400,258 @@ test("validatePublishedArtifact enforces strict syntax, client keys, sing-box 1.
   assert.equal(valid.extension, "yaml");
   assert.equal(valid.text, "mode: rule\nproxies: []\n");
 });
+
+test("Mihomo, Loon, and Quantumult X compile and round-trip structured remoteProviders with secret redaction", () => {
+  const remoteSubscriptions = [
+    { id: "sub-a", name: "Alpha", url: "https://nodes.example/alpha" },
+    { id: "sub-b", name: "Beta", url: "https://nodes.example/beta" },
+  ];
+
+  // Mihomo: full structured provider options + disabled provider comment + section-sync + formatNodeFile
+  const mihomo = createPreset("mihomo", "simple");
+  mihomo.remoteProviders = {
+    "sub-a": {
+      interval: 7200,
+      proxy: "DIRECT",
+      path: "./proxy_providers/alpha.yaml",
+      sizeLimit: 1048576,
+      filter: "HK|JP",
+      excludeFilter: "Expire",
+      excludeType: "http|ss",
+      userAgent: "clash.meta",
+      headers: "Accept: */*\nAuthorization: Bearer top-secret\nCookie: sid=xyz",
+      healthCheckUrl: "https://cp.cloudflare.com/generate_204",
+      healthCheckInterval: 600,
+      healthCheckTimeout: 3000,
+      healthCheckLazy: false,
+      healthCheckExpectedStatus: "204",
+      overridePrefix: "[A] ",
+      overrideSuffix: " [VIP]",
+      overrideUdp: "true",
+      overrideTfo: "false",
+      overrideMptcp: "true",
+      overrideSkipCertVerify: "false",
+      overrideUdpOverTcp: "true",
+      overrideDialerProxy: "DIRECT",
+      overrideInterfaceName: "eth0",
+      overrideRoutingMark: 255,
+    },
+    "sub-b": {
+      enabled: false,
+      interval: 1800,
+    },
+  };
+  const mRes = compile(mihomo, "mihomo", { mode: "full", remoteSubscriptions });
+  assert.deepEqual(mRes.errors, []);
+  const mDoc = YAML.parse(mRes.text);
+  assert.ok(mDoc["proxy-providers"].Alpha);
+  assert.equal(mDoc["proxy-providers"].Beta, undefined);
+  assert.match(mRes.text, /#\s*Beta:/);
+  const alpha = mDoc["proxy-providers"].Alpha;
+  assert.equal(alpha.interval, 7200);
+  assert.equal(alpha.proxy, "DIRECT");
+  assert.equal(alpha.path, "./proxy_providers/alpha.yaml");
+  assert.equal(alpha["size-limit"], 1048576);
+  assert.equal(alpha.filter, "HK|JP");
+  assert.equal(alpha["exclude-filter"], "Expire");
+  assert.equal(alpha["exclude-type"], "http|ss");
+  assert.deepEqual(alpha.header["User-Agent"], ["clash.meta"]);
+  assert.deepEqual(alpha.header.Accept, ["*/*"]);
+  assert.deepEqual(alpha["health-check"], {
+    enable: true,
+    url: "https://cp.cloudflare.com/generate_204",
+    interval: 600,
+    timeout: 3000,
+    lazy: false,
+    "expected-status": "204",
+  });
+  assert.deepEqual(alpha.override, {
+    "additional-prefix": "[A] ",
+    "additional-suffix": " [VIP]",
+    udp: true,
+    tfo: false,
+    mptcp: true,
+    "skip-cert-verify": false,
+    "udp-over-tcp": true,
+    "dialer-proxy": "DIRECT",
+    "interface-name": "eth0",
+    "routing-mark": 255,
+  });
+  assert.deepEqual(mDoc["proxy-groups"][1].use, ["Alpha"]);
+
+  // formatNodeFile reflects customized Mihomo provider and omits disabled provider
+  const mNodeFile = formatNodeFile("mihomo", mihomo, remoteSubscriptions);
+  assert.equal(mNodeFile.mode, "remote");
+  assert.equal(mNodeFile.remoteCount, 1);
+  assert.match(mNodeFile.text, /interval: 7200/);
+  assert.doesNotMatch(mNodeFile.text, /Beta:/);
+
+  // section-sync round-trip for Mihomo groups + proxy-providers
+  const mSection = compileSection(mihomo, "mihomo", "groups", { remoteSubscriptions });
+  const mSynced = syncSectionToConfig("mihomo", "groups", mSection.text, mihomo, remoteSubscriptions, { mode: "full" });
+  assert.deepEqual(mSynced.errors, []);
+  assert.equal(mSynced.exactMatch, true);
+  assert.equal(mSynced.config.remoteProviders["sub-a"].interval, 7200);
+  assert.equal(mSynced.config.remoteProviders["sub-a"].overrideUdp, "true");
+  assert.equal(mSynced.config.remoteProviders["sub-a"].healthCheckLazy, false);
+  assert.equal(mSynced.config.remoteProviders["sub-b"].enabled, false);
+
+  // stripSecrets redacts sensitive headers while keeping safe non-sensitive provider params
+  const proj = newProject();
+  proj.clients.mihomo = mihomo;
+  const stripped = stripSecrets(proj);
+  assert.equal(stripped.clients.mihomo.remoteProviders["sub-a"].interval, 7200);
+  assert.equal(stripped.clients.mihomo.remoteProviders["sub-a"].userAgent, "clash.meta");
+  assert.equal(stripped.clients.mihomo.remoteProviders["sub-a"].headers, "Accept: */*");
+
+  // Loon [Remote Proxy] visual options + section-sync + formatNodeFile
+  const loon = createPreset("loon", "simple");
+  loon.remoteProviders = {
+    "sub-a": {
+      udp: "true",
+      fastOpen: "false",
+      vmessAead: "true",
+      blockQuic: "true",
+      parserEnabled: "true",
+      imgUrl: "https://example.com/icon.png?v=1",
+      extraParams: "skip-cert-verify=true",
+    },
+    "sub-b": { enabled: false },
+  };
+  const lRes = compile(loon, "loon", { mode: "full", remoteSubscriptions });
+  assert.deepEqual(lRes.errors, []);
+  const lIni = parseIni(lRes.text);
+  assert.equal(
+    lIni["Remote Proxy"][0],
+    "Alpha = https://nodes.example/alpha, udp=true, fast-open=false, vmess-aead=true, block-quic=true, parser-enabled=true, img-url=https://example.com/icon.png?v=1, skip-cert-verify=true, enabled=true",
+  );
+  assert.equal(lIni["Remote Proxy"][1], "Beta = https://nodes.example/beta, enabled=false");
+  const lSec = compileSection(loon, "loon", "groups", { remoteSubscriptions });
+  const lSynced = syncSectionToConfig("loon", "groups", lSec.text, loon, remoteSubscriptions, { mode: "full" });
+  assert.deepEqual(lSynced.errors, []);
+  assert.equal(lSynced.exactMatch, true);
+  assert.equal(lSynced.config.remoteProviders["sub-a"].parserEnabled, "true");
+  assert.equal(lSynced.config.remoteProviders["sub-a"].extraParams, "skip-cert-verify=true");
+  assert.equal(lSynced.config.remoteProviders["sub-b"].enabled, false);
+
+  // Quantumult X [server_remote] visual options + section-sync
+  const qx = createPreset("quantumultx", "simple");
+  qx.remoteProviders = {
+    "sub-a": {
+      updateInterval: 86400,
+      optParser: "true",
+      imgUrl: "https://example.com/qx.png",
+      viaInterface: "%TUN%",
+      udpRelay: "true",
+      fastOpen: "false",
+      serverTagRegex: "HK,JP",
+      extraParams: "insert=false",
+    },
+    "sub-b": { enabled: false },
+  };
+  const qRes = compile(qx, "quantumultx", { mode: "full", remoteSubscriptions });
+  assert.deepEqual(qRes.errors, []);
+  const qIni = parseIni(qRes.text);
+  assert.equal(
+    qIni.server_remote[0],
+    "https://nodes.example/alpha, tag=Alpha, update-interval=86400, opt-parser=true, img-url=https://example.com/qx.png, via-interface=%TUN%, udp-relay=true, fast-open=false, server-tag-regex=HK\\x2CJP, insert=false, enabled=true",
+  );
+  assert.equal(qIni.server_remote[1], "https://nodes.example/beta, tag=Beta, enabled=false");
+  const qSec = compileSection(qx, "quantumultx", "groups", { remoteSubscriptions });
+  const qSynced = syncSectionToConfig("quantumultx", "groups", qSec.text, qx, remoteSubscriptions, { mode: "full" });
+  assert.deepEqual(qSynced.errors, []);
+  assert.equal(qSynced.exactMatch, true);
+  assert.equal(qSynced.config.remoteProviders["sub-a"].updateInterval, 86400);
+  assert.equal(qSynced.config.remoteProviders["sub-a"].serverTagRegex, "HK,JP");
+  assert.equal(qSynced.config.remoteProviders["sub-b"].enabled, false);
+
+  // Validation catches malformed regex / headers / extraParams
+  const badMihomo = createPreset("mihomo", "simple");
+  badMihomo.remoteProviders = { "sub-a": { filter: "[invalid", headers: "MalformedHeader" } };
+  const badRes = compile(badMihomo, "mihomo", { mode: "template" });
+  assert.ok(badRes.errors.length >= 2);
+  assert.ok(badRes.errorDetails.every((d) => d.section === "groups"));
+});
+
+test("Shadowrocket excludeSubscriptionNodes embeds only manual nodes, keeps policy-regex-filter, and round-trips", () => {
+  const sr = createPreset("shadowrocket", "routing");
+  sr.excludeSubscriptionNodes = true;
+  sr.nodes = [
+    {
+      name: "Manual-VPS",
+      _subIds: [SUBSCRIPTION_MANUAL_ID],
+      _native: "Manual-VPS = ss, 198.51.100.1, 443, encrypt-method=aes-128-gcm, password=pw",
+    },
+    {
+      name: "Sub-HK-01",
+      _subIds: ["sub-asia"],
+      _native: "Sub-HK-01 = ss, 198.51.100.2, 443, encrypt-method=aes-128-gcm, password=pw",
+    },
+  ];
+  const full = compile(sr, "shadowrocket", { mode: "full" });
+  assert.deepEqual(full.errors, []);
+  assert.deepEqual(full.warnings, []);
+  const ini = parseIni(full.text);
+  // Only manual node embedded in [Proxy], subscription node excluded
+  assert.equal(ini.Proxy.length, 1);
+  assert.match(ini.Proxy[0], /^Manual-VPS = ss,/);
+  assert.doesNotMatch(full.text, /Sub-HK-01/);
+  // Region groups with omitWhenEmpty are preserved with policy-regex-filter for client subscriptions
+  const hkLine = ini["Proxy Group"].find((line) => line.startsWith("🇭🇰 HK ="));
+  assert.ok(hkLine);
+  assert.match(hkLine, /policy-regex-filter=/);
+  const autoLine = ini["Proxy Group"].find((line) => line.startsWith("🟡 AUTO ="));
+  assert.ok(autoLine);
+  assert.match(autoLine, /Manual-VPS/);
+  assert.match(autoLine, /policy-regex-filter=/);
+
+  // Zero manual nodes also compiles cleanly with zero errors/warnings
+  const emptySr = createPreset("shadowrocket", "routing");
+  emptySr.excludeSubscriptionNodes = true;
+  const emptyRes = compile(emptySr, "shadowrocket", { mode: "full" });
+  assert.deepEqual(emptyRes.errors, []);
+  assert.deepEqual(emptyRes.warnings, []);
+  assert.ok(parseIni(emptyRes.text)["Proxy Group"].some((line) => line.startsWith("🇭🇰 HK =")));
+
+  // Manual-only group does NOT emit policy-regex-filter
+  const manualOnlySr = createPreset("shadowrocket", "simple");
+  manualOnlySr.excludeSubscriptionNodes = true;
+  manualOnlySr.nodes = sr.nodes;
+  manualOnlySr.groups[0].includeSubscriptions = [SUBSCRIPTION_MANUAL_ID];
+  manualOnlySr.groups[0].filter = "Manual";
+  const manualRes = compile(manualOnlySr, "shadowrocket", { mode: "full" });
+  assert.deepEqual(manualRes.errors, []);
+  assert.doesNotMatch(parseIni(manualRes.text)["Proxy Group"][0], /policy-regex-filter=/);
+  assert.match(parseIni(manualRes.text)["Proxy Group"][0], /Manual-VPS/);
+
+  // formatNodeFile returns manual-only [Proxy]
+  const nodeFile = formatNodeFile("shadowrocket", sr, [{ id: "sub-asia", name: "Asia", url: "https://nodes.example/a" }], {
+    nodes: sr.nodes,
+  });
+  assert.equal(nodeFile.mode, "manual");
+  assert.equal(nodeFile.localCount, 1);
+  assert.match(nodeFile.text, /Manual-VPS/);
+  assert.doesNotMatch(nodeFile.text, /Sub-HK-01/);
+
+  // section-sync round-trip
+  const sec = compileSection(sr, "shadowrocket", "groups");
+  const synced = syncSectionToConfig("shadowrocket", "groups", sec.text, sr);
+  assert.deepEqual(synced.errors, []);
+  assert.equal(synced.exactMatch, true);
+
+  // validateProject enforces client boundaries & strips prototype keys
+  const proj = newProject();
+  proj.clients.shadowrocket.excludeSubscriptionNodes = true;
+  proj.clients.singbox.excludeSubscriptionNodes = true;
+  proj.clients.mihomo.remoteProviders = {
+    "sub-a": { interval: 7200 },
+    __proto__: { polluted: true },
+  };
+  proj.clients.singbox.remoteProviders = { "sub-a": { interval: 7200 } };
+  const clean = validateProject(proj);
+  assert.equal(clean.clients.shadowrocket.excludeSubscriptionNodes, true);
+  assert.equal(clean.clients.singbox.excludeSubscriptionNodes, undefined);
+  assert.equal(clean.clients.mihomo.remoteProviders["sub-a"].interval, 7200);
+  assert.equal(Object.hasOwn(clean.clients.mihomo.remoteProviders, "__proto__"), false);
+  assert.equal(clean.clients.singbox.remoteProviders, undefined);
+});

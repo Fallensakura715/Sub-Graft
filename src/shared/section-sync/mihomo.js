@@ -12,6 +12,100 @@ const REVERSE_MIHOMO_RULE_MAP = Object.fromEntries(
     .map(([k, v]) => [v.toUpperCase(), k]),
 );
 
+const DEFAULT_MIHOMO_PROVIDER_URL = "https://www.gstatic.com/generate_204";
+
+function triBoolStr(v) {
+  if (v === true || v === "true") return "true";
+  if (v === false || v === "false") return "false";
+  return "";
+}
+
+function parseMihomoRemoteProviderEntry(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const opt = {};
+  const interval = parseDurationSeconds(raw.interval);
+  if (interval !== undefined && interval !== 3600) opt.interval = interval;
+  if (raw.path) opt.path = String(raw.path).trim();
+  if (raw.proxy) opt.proxy = String(raw.proxy).trim();
+  const sizeLimit = intVal(raw["size-limit"], "");
+  if (sizeLimit !== "") opt.sizeLimit = sizeLimit;
+  if (raw.filter) opt.filter = String(raw.filter).trim();
+  if (raw["exclude-filter"]) opt.excludeFilter = String(raw["exclude-filter"]).trim();
+  if (raw["exclude-type"]) opt.excludeType = String(raw["exclude-type"]).trim();
+
+  if (raw.header && typeof raw.header === "object" && !Array.isArray(raw.header)) {
+    const headerLines = [];
+    for (const [key, val] of Object.entries(raw.header)) {
+      if (key === "__proto__" || key === "prototype" || key === "constructor") continue;
+      const vals = Array.isArray(val) ? val.map(String) : val !== undefined && val !== null ? [String(val)] : [];
+      if (key.toLowerCase() === "user-agent" && vals.length === 1 && !opt.userAgent) {
+        opt.userAgent = vals[0].trim();
+      } else {
+        for (const item of vals) headerLines.push(key + ": " + item);
+      }
+    }
+    if (headerLines.length) opt.headers = headerLines.join("\n");
+  }
+
+  const hc = raw["health-check"];
+  if (hc && typeof hc === "object" && !Array.isArray(hc)) {
+    if (hc.enable === false) {
+      opt.healthCheckEnable = false;
+    } else {
+      const hcUrl = hc.url ? String(hc.url).trim() : "";
+      if (hcUrl && hcUrl !== DEFAULT_MIHOMO_PROVIDER_URL) opt.healthCheckUrl = hcUrl;
+      const hcInt = parseDurationSeconds(hc.interval);
+      if (hcInt !== undefined && hcInt !== 300) opt.healthCheckInterval = hcInt;
+      const hcTimeout = intVal(hc.timeout, "");
+      if (hcTimeout !== "") opt.healthCheckTimeout = hcTimeout;
+      if (hc.lazy === false) opt.healthCheckLazy = false;
+      if (hc["expected-status"] !== undefined && String(hc["expected-status"]).trim()) {
+        opt.healthCheckExpectedStatus = String(hc["expected-status"]).trim();
+      }
+    }
+  }
+
+  const ov = raw.override;
+  if (ov && typeof ov === "object" && !Array.isArray(ov)) {
+    if (ov["additional-prefix"]) opt.overridePrefix = String(ov["additional-prefix"]);
+    if (ov["additional-suffix"]) opt.overrideSuffix = String(ov["additional-suffix"]);
+    if (ov["dialer-proxy"]) opt.overrideDialerProxy = String(ov["dialer-proxy"]).trim();
+    if (ov["interface-name"]) opt.overrideInterfaceName = String(ov["interface-name"]).trim();
+    const mark = intVal(ov["routing-mark"], "");
+    if (mark !== "") opt.overrideRoutingMark = mark;
+    for (const [yamlKey, fieldKey] of [
+      ["udp", "overrideUdp"],
+      ["tfo", "overrideTfo"],
+      ["mptcp", "overrideMptcp"],
+      ["skip-cert-verify", "overrideSkipCertVerify"],
+      ["udp-over-tcp", "overrideUdpOverTcp"],
+    ]) {
+      const val = triBoolStr(ov[yamlKey]);
+      if (val) opt[fieldKey] = val;
+    }
+  }
+  return opt;
+}
+
+function syncMihomoRemoteProviders(parsedProviders, remote, c) {
+  if (!remote.length || !parsedProviders || typeof parsedProviders !== "object" || Array.isArray(parsedProviders)) {
+    return;
+  }
+  const next = { ...(c.remoteProviders || {}) };
+  for (const { id, tag } of remote) {
+    if (Object.hasOwn(parsedProviders, tag)) {
+      const parsedOpt = parseMihomoRemoteProviderEntry(parsedProviders[tag]);
+      if (Object.keys(parsedOpt).length) next[id] = parsedOpt;
+      else delete next[id];
+    } else {
+      const existing = Object.hasOwn(next, id) && next[id] && typeof next[id] === "object" ? next[id] : {};
+      next[id] = { ...existing, enabled: false };
+    }
+  }
+  if (Object.keys(next).length) c.remoteProviders = next;
+  else delete c.remoteProviders;
+}
+
 function buildMihomoProviderSource(tag, raw, existing) {
   const url = String(raw?.url || existing?.url || "").trim();
   let path = existing?.path || tag;
@@ -275,7 +369,8 @@ export function syncMihomo(section, parsed, c, subscriptions = [], options = {})
 
   if (section === "groups" && Array.isArray(parsed["proxy-groups"])) {
     const prev = c.groups || [];
-    const remote = mihomoSubscriptions(subscriptions, prev);
+    const remote = mihomoSubscriptions(subscriptions, prev, c.remoteProviders);
+    syncMihomoRemoteProviders(parsed["proxy-providers"], remote, c);
     const byTag = new Map(remote.map(({ tag, id }) => [tag, id]));
     const remoteIds = new Set(byTag.values());
     const localConfig = { ...c, nodes: withoutRemoteNodes(c.nodes || [], remote) };
@@ -294,7 +389,8 @@ export function syncMihomo(section, parsed, c, subscriptions = [], options = {})
       );
       const synced = syncGroupMembers(proxies, existing, localConfig, nodeSet, "PROXY_NODE", extraNodeNames);
       const selectedRemote = providerNames.flatMap((tag) => byTag.has(tag) ? [byTag.get(tag)] : []);
-      const previousRemote = groupSources(existing, remote).map(({ id }) => id);
+      const activeRemote = remote.filter(({ id }) => c.remoteProviders?.[id]?.enabled !== false);
+      const previousRemote = groupSources(existing, activeRemote).map(({ id }) => id);
       const previous = groupIncludedSubscriptions(existing);
       if (selectedRemote.length || previousRemote.length) {
         if (selectedRemote.length === previousRemote.length && selectedRemote.every((id, i) => id === previousRemote[i])) {

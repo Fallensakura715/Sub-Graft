@@ -96,6 +96,13 @@ export function nodeSubscriptionIds(node) {
   return node?._subId ? [node._subId] : [];
 }
 
+export function onlyManualNodes(nodes) {
+  return (nodes || []).filter((node) => {
+    const ids = nodeSubscriptionIds(node);
+    return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID);
+  });
+}
+
 export function withoutRemoteNodes(nodes, remoteSubscriptions) {
   if (!remoteSubscriptions.length) return nodes;
   const remoteIds = new Set(remoteSubscriptions.map(({ id }) => id));

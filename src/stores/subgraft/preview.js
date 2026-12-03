@@ -2,7 +2,10 @@ import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
   clone,
+  embedsSubscriptionNodes,
+  excludesSubscriptionNodes,
   nodeSubscriptionIds,
+  onlyManualNodes,
   usesRemoteSubscriptions,
   withoutRemoteNodes,
 } from "../../shared/model.js";
@@ -42,8 +45,10 @@ export function createPreviewController({
   }
 
   function hasPreviewSources(client = state.project.client) {
+    const config = state.project.clients[client];
+    if (excludesSubscriptionNodes(client, config)) return true;
     return (
-      (state.project.clients[client]?.nodes?.length || 0) > 0 ||
+      (config?.nodes?.length || 0) > 0 ||
       state.project.subscriptions.some((source) => Boolean(source?.url))
     );
   }
@@ -61,8 +66,10 @@ export function createPreviewController({
     const activeSubs = activeSubscriptionSources();
     const remoteSubscriptions = usesRemoteSubscriptions(client, config) ? activeSubs : [];
     const reserved = ["DIRECT", "REJECT", ...(config.groups || []).map(({ name }) => name)];
-    if (remoteSubscriptions.length) {
-      const manual = withoutRemoteNodes(config.nodes || [], remoteSubscriptions);
+    if (remoteSubscriptions.length || excludesSubscriptionNodes(client, config)) {
+      const manual = excludesSubscriptionNodes(client, config)
+        ? onlyManualNodes(config.nodes || [])
+        : withoutRemoteNodes(config.nodes || [], remoteSubscriptions);
       config.nodes = mergeNodes(
         client,
         [{ id: SUBSCRIPTION_MANUAL_ID, name: "手工节点", nodes: manual }],
@@ -143,7 +150,7 @@ export function createPreviewController({
     try {
       const needsNodes =
         resolvedMode === "full" &&
-        !usesRemoteSubscriptions(key, state.project.clients[key]) &&
+        embedsSubscriptionNodes(key, state.project.clients[key]) &&
         hasUncachedSubscriptionSources(key);
       let sourceErrors = [];
       if (needsNodes) {
@@ -190,7 +197,7 @@ export function createPreviewController({
     const key = state.project.client;
     const currentConfig = state.project.clients[key];
     const needsNodes =
-      !usesRemoteSubscriptions(key, currentConfig) &&
+      embedsSubscriptionNodes(key, currentConfig) &&
       hasUncachedSubscriptionSources(key);
     let sourceErrors = [];
     if (needsNodes) {
@@ -215,8 +222,8 @@ export function createPreviewController({
   async function compilePublishArtifact(client = state.project.client) {
     const config = state.project.clients[client];
     const activeSubs = activeSubscriptionSources();
-    const remoteMode = usesRemoteSubscriptions(client, config);
-    const needsNodes = !remoteMode && activeSubs.length > 0 && hasUncachedSubscriptionSources(client);
+    const embedsSubs = embedsSubscriptionNodes(client, config);
+    const needsNodes = embedsSubs && activeSubs.length > 0 && hasUncachedSubscriptionSources(client);
     if (needsNodes) {
       const fetched = await ensureSubscriptionNodes({ client, force: false, silent: true });
       if (client !== state.project.client) throw Error("当前项目、客户端或后端已切换");
@@ -228,7 +235,7 @@ export function createPreviewController({
     }
     const compiled = compileLocal(client, state.project.clients[client], { mode: "full" });
     if (compiled.errors?.length || !compiled.text) {
-      if (!remoteMode && activeSubs.length > 0 && !(state.project.clients[client]?.nodes?.length)) {
+      if (embedsSubs && activeSubs.length > 0 && !(state.project.clients[client]?.nodes?.length)) {
         const structural = compileLocal(client, state.project.clients[client], { mode: "template" });
         if (structural.errors?.length) throw Error(structural.errors.join("；"));
         return null;
@@ -240,8 +247,8 @@ export function createPreviewController({
         ? JSON.stringify(compiled.config, null, 2) + "\n"
         : compiled.text;
     const subs = state.project.subscriptions.filter((source) => source.url);
-    const info = !remoteMode && subs.length === 1 ? subs[0].info || null : null;
-    const sourceStats = remoteMode
+    const info = embedsSubs && subs.length === 1 ? subs[0].info || null : null;
+    const sourceStats = !embedsSubs
       ? []
       : subs
           .filter((source) => source.updatedAt)
@@ -328,7 +335,7 @@ export function createPreviewController({
     try {
       if (
         ["groups", "preview"].includes(section) &&
-        !usesRemoteSubscriptions(client, cfg.value) &&
+        embedsSubscriptionNodes(client, cfg.value) &&
         hasUncachedSubscriptionSources(client)
       ) {
         await ensureSubscriptionNodes({ force: false });

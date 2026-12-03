@@ -1,5 +1,7 @@
 import {
   CLIENTS,
+  SUBSCRIPTION_MANUAL_ID,
+  excludesSubscriptionNodes,
   fileTag,
   isEntryEnabled,
   lines,
@@ -31,8 +33,24 @@ export function remoteNodeFilter(g) {
     "(?!.*(?:" + scoped(exclude) + ")).*$";
 }
 
-export function iniRemoteSubscriptions(remoteSubscriptions = [], client, groups = [], localNodes = []) {
+function triBool(val) {
+  if (val === true || val === "true") return true;
+  if (val === false || val === "false") return false;
+  return undefined;
+}
+
+export function iniRemoteSubscriptions(
+  remoteSubscriptions = [],
+  client,
+  groups = [],
+  localNodes = [],
+  remoteProviders = {},
+) {
   const q = client === "quantumultx";
+  const optsMap =
+    remoteProviders && typeof remoteProviders === "object" && !Array.isArray(remoteProviders)
+      ? remoteProviders
+      : {};
   const usedNames = new Set([
     ...(groups || []).map((group) => group?.name),
     ...(localNodes || []).map((node) => node?.name || node?.tag),
@@ -50,9 +68,71 @@ export function iniRemoteSubscriptions(remoteSubscriptions = [], client, groups 
       const name = line(source.name || source.id, "订阅名称").trim() || "订阅 " + (index + 1);
       const label = name.replaceAll(",", "，").replaceAll("=", "＝");
       const tag = !q && /^(?:[#;\[]|\/\/)/.test(label) ? "订阅 " + label : label;
-      return { ...source, tag: availableTag(tag) };
+      const options =
+        Object.hasOwn(optsMap, source.id) &&
+        optsMap[source.id] &&
+        typeof optsMap[source.id] === "object"
+          ? optsMap[source.id]
+          : {};
+      return { ...source, tag: availableTag(tag), options };
     }),
   };
+}
+
+export function formatIniRemoteProxyLine(entry, client) {
+  const q = client === "quantumultx";
+  const opt = entry?.options || {};
+  const extras = String(opt.extraParams || "")
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const enabled = opt.enabled === false ? "false" : "true";
+
+  if (q) {
+    const parts = [line(entry.url, "远程订阅地址"), "tag=" + entry.tag];
+    if (optInt(opt.updateInterval) !== undefined) {
+      parts.push("update-interval=" + optInt(opt.updateInterval));
+    }
+    if (triBool(opt.optParser) !== undefined) {
+      parts.push("opt-parser=" + triBool(opt.optParser));
+    }
+    if (String(opt.imgUrl || "").trim()) {
+      parts.push("img-url=" + line(String(opt.imgUrl).trim(), "图标地址").replaceAll(",", "%2C"));
+    }
+    if (String(opt.viaInterface || "").trim()) {
+      parts.push("via-interface=" + atom(String(opt.viaInterface).trim(), "出口接口"));
+    }
+    if (triBool(opt.udpRelay) !== undefined) {
+      parts.push("udp-relay=" + triBool(opt.udpRelay));
+    }
+    if (triBool(opt.fastOpen) !== undefined) {
+      parts.push("fast-open=" + triBool(opt.fastOpen));
+    }
+    if (String(opt.serverTagRegex || "").trim()) {
+      parts.push(
+        "server-tag-regex=" +
+          line(String(opt.serverTagRegex).trim(), "节点过滤正则").replaceAll(",", "\\x2C"),
+      );
+    }
+    for (const extra of extras) parts.push(line(extra, "远程代理参数"));
+    parts.push("enabled=" + enabled);
+    return parts.join(", ");
+  }
+
+  const parts = [line(entry.url, "远程订阅地址")];
+  if (triBool(opt.udp) !== undefined) parts.push("udp=" + triBool(opt.udp));
+  if (triBool(opt.fastOpen) !== undefined) parts.push("fast-open=" + triBool(opt.fastOpen));
+  if (triBool(opt.vmessAead) !== undefined) parts.push("vmess-aead=" + triBool(opt.vmessAead));
+  if (triBool(opt.blockQuic) !== undefined) parts.push("block-quic=" + triBool(opt.blockQuic));
+  if (triBool(opt.parserEnabled) !== undefined) {
+    parts.push("parser-enabled=" + triBool(opt.parserEnabled));
+  }
+  if (String(opt.imgUrl || "").trim()) {
+    parts.push("img-url=" + line(String(opt.imgUrl).trim(), "图标地址").replaceAll(",", "%2C"));
+  }
+  for (const extra of extras) parts.push(line(extra, "远程代理参数"));
+  parts.push("enabled=" + enabled);
+  return entry.tag + " = " + parts.join(", ");
 }
 
 function setMetaOption(metaList, key, val) {
@@ -140,12 +220,25 @@ function buildIniGroupLine(
   }
 
   // Loon & Shadowrocket
+  const clientManagedSubs = excludesSubscriptionNodes(client, c);
+  const hasClientSubs = subIds.some((id) => id !== SUBSCRIPTION_MANUAL_ID);
   setMetaOption(metaList, "policy-regex-filter", "");
-  if (client === "shadowrocket" && mode === "template" && hasSubs && filter && !localMatched.length) {
+  if (
+    client === "shadowrocket" &&
+    filter &&
+    ((mode === "template" && hasSubs && !localMatched.length) ||
+      (clientManagedSubs && hasClientSubs))
+  ) {
     setMetaOption(metaList, "policy-regex-filter", line(filter, "节点过滤表达式"));
   }
   const hasFilterMeta = metaList.some((x) => /^policy-regex-filter\s*=/i.test(x));
-  if (!mem.length && hasSubs && !hasFilterMeta && !hasRemoteMembers && (mode !== "full" || !filter))
+  if (
+    !mem.length &&
+    hasSubs &&
+    !hasFilterMeta &&
+    !hasRemoteMembers &&
+    (mode !== "full" || !filter || (clientManagedSubs && hasClientSubs))
+  )
     mem.push("PROXY");
   if (!mem.length && !hasFilterMeta && !hasRemoteMembers && !allowEmpty)
     throw sectionError("groups", "策略组 " + g.name + " 没有成员");
@@ -299,6 +392,7 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
     client,
     c.groups,
     localNodes,
+    c.remoteProviders,
   );
   const remoteFilters = [];
   const groups = [];
@@ -441,7 +535,7 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
     put("policy", groups);
     put("server_local", native);
     if (remoteProxies.length)
-      put("server_remote", remoteProxies.map(({ url, tag }) => url + ", tag=" + tag + ", enabled=true"));
+      put("server_remote", remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client)));
     put("filter_remote", remote);
     put("filter_local", inline);
     if (m.enabled) {
@@ -571,7 +665,7 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
     put("General", general);
     put("Proxy", native);
     if (client === "loon" && remoteProxies.length)
-      put("Remote Proxy", remoteProxies.map(({ url, tag }) => tag + " = " + url + ", enabled=true"));
+      put("Remote Proxy", remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client)));
     if (remoteFilters.length) put("Remote Filter", remoteFilters);
     put("Proxy Group", groups);
     put("Rule", inline);
