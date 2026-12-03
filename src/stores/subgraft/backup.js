@@ -22,6 +22,10 @@ export function createBackupController({
     validated.preferences ??= defaultPreferences();
     markAllHydrated?.();
     state.project = validated;
+    state.manualNodesText = "";
+    state.manualNodesTextByClient = {};
+    state.manualNodesErrorsByClient = {};
+    state.manualNodesWarningsByClient = {};
     state.appView = "convert";
     state.page = "general";
     state.compileResult = null;

@@ -7,7 +7,7 @@ import {
 } from '../shared/compiler.js';
 import { listRepository } from './repositories.mjs';
 import { CLIENTS, activeClientConfig, usesRemoteSubscriptions } from '../shared/model.js';
-import { parseUpstream, userinfoHeader } from './subscriptions.mjs';
+import { parseUpstream, parseUpstreamAll, userinfoHeader } from './subscriptions.mjs';
 import { createPublications, secretsEqual, serviceError, validToken } from './publications.mjs';
 
 const MAX = 12 * 1024 * 1024;
@@ -152,7 +152,10 @@ export function createHandler(options) {
             await publications.chargeApi(ip);
             if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
             if (typeof data.text !== 'string' || Buffer.byteLength(data.text) > options.maxConfigBytes) throw Error('节点正文超过大小限制');
-            return json(res, 200, await parseUpstream(data.text, data.client, options.loadUtilities));
+            const parsed = data.allClients === true
+              ? await parseUpstreamAll(data.text, data.client, options.loadUtilities)
+              : await parseUpstream(data.text, data.client, options.loadUtilities);
+            return json(res, 200, parsed);
           }
           const management = req.headers['x-subgraft-management'];
           if (url.pathname === '/api/storage/test') {

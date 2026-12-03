@@ -23,6 +23,7 @@ import {
   fullConfigSections,
   groupIncludedSubscriptions,
   groupSources,
+  matchGroupNodes,
   members,
   mergeIni,
   parseConfigSection,
@@ -70,6 +71,7 @@ export {
   formatDuration,
   parseDurationSeconds,
   groupIncludedSubscriptions,
+  matchGroupNodes,
 };
 
 function mergeFragments(config, c, client) {

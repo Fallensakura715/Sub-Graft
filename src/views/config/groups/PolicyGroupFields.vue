@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { matchGroupNodes } from "@/shared/compiler.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
@@ -33,7 +34,11 @@ const defaultMemberOptions = computed(() => {
     ? g.includeSubscriptions.length > 0
     : Boolean(g.includeNodes);
   if (includesNodes) {
-    for (const n of c.value.nodes || []) push(n?.name || n?.tag);
+    try {
+      for (const name of matchGroupNodes(g, c.value.nodes || [])) push(name);
+    } catch {
+      for (const n of c.value.nodes || []) push(n?.name || n?.tag);
+    }
   }
   if (g.defaultMember) push(g.defaultMember);
   return out;

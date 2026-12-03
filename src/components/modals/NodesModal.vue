@@ -20,14 +20,19 @@ const editorRef = ref(null);
 const baseline = ref("");
 const text = ref("");
 const busy = ref(false);
+const importError = ref("");
+const importWarnings = ref([]);
+const sourceClient = ref("");
+const canSync = ref(false);
 let focusTimer = null;
 
-const format = computed(() => CLIENTS[store.state.project.client].ext);
+const client = computed(() => store.state.project.client);
+const format = computed(() => CLIENTS[client.value].ext);
 const dirty = computed(() => text.value !== baseline.value);
 
 const modalTitle = computed(() => {
   if (props.mode === "import") {
-    return `导入 ${CLIENTS[store.state.project.client].name} 节点`;
+    return "导入节点";
   }
   const sourceName =
     props.index === undefined
@@ -36,14 +41,25 @@ const modalTitle = computed(() => {
   return `${sourceName} · 节点文件`;
 });
 
+const syncNotice = computed(() => {
+  if (props.mode !== "import") return "";
+  if (sourceClient.value && CLIENTS[sourceClient.value]) {
+    return `当前显示来自 ${CLIENTS[sourceClient.value].name} 的手动导入节点，同步后将应用到 ${CLIENTS[client.value].name}。`;
+  }
+  if (canSync.value) {
+    return `${CLIENTS[client.value].name} 尚未应用这些导入节点，点击同步可重新应用到多端。`;
+  }
+  return "";
+});
+
 async function uploadFile() {
   const content = await readUpload(".yaml,.yml,.json,.conf,.txt");
   if (content !== null) text.value = content;
 }
 
-async function save({ closeAfter = false } = {}) {
+async function save({ closeAfter = false, force = false } = {}) {
   if (busy.value) return;
-  if (!dirty.value) {
+  if (!dirty.value && !(force && canSync.value)) {
     if (closeAfter) store.closeModal();
     return;
   }
@@ -51,8 +67,16 @@ async function save({ closeAfter = false } = {}) {
   try {
     await store.saveNodesFromEditor(text.value, props.index, {
       closeModal: closeAfter,
+      mode: props.mode,
     });
     baseline.value = text.value;
+    if (!closeAfter && props.mode === "import") {
+      const draft = await store.getManualImportDraft(store.state.project.client);
+      importError.value = draft.error;
+      importWarnings.value = draft.warnings;
+      sourceClient.value = draft.sourceClient;
+      canSync.value = draft.canSync;
+    }
     modalRef.value?.dismissConfirm();
   } catch (err) {
     modalRef.value?.dismissConfirm();
@@ -70,29 +94,60 @@ async function doExport() {
   }
 }
 
-if (props.mode === "view") {
-  watch(
-    () =>
-      props.index === undefined
-        ? store.cfg.value.nodes
-        : subscriptionNodes(
-            store.state.project.subscriptions[props.index],
-            store.state.project.client,
-          ),
-    async (nodes, _previous, onCleanup) => {
-      if (dirty.value || busy.value) return;
-      let active = true;
-      onCleanup(() => {
-        active = false;
-      });
-      const nextText = await store.nodesText(nodes);
-      if (!active || dirty.value || busy.value) return;
-      text.value = nextText;
-      baseline.value = nextText;
-    },
-    { immediate: true },
-  );
-}
+watch(
+  () => {
+    const activeClient = store.state.project.client;
+    if (props.mode === "import") {
+      return {
+        client: activeClient,
+        sharedText: store.state.manualNodesText || "",
+        savedText: store.state.manualNodesTextByClient?.[activeClient] || "",
+        savedError: store.state.manualNodesErrorsByClient?.[activeClient] || "",
+        savedWarnings: (store.state.manualNodesWarningsByClient?.[activeClient] || []).join("\n"),
+        allManualNodes: Object.keys(CLIENTS).map((id) => store.manualNodes(id)),
+      };
+    }
+    return {
+      client: activeClient,
+      nodes:
+        props.index === undefined
+          ? store.cfg.value.nodes
+          : subscriptionNodes(
+              store.state.project.subscriptions[props.index],
+              activeClient,
+            ),
+    };
+  },
+  async (payload, _previous, onCleanup) => {
+    if (busy.value) return;
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    if (props.mode === "import") {
+      const draft = await store.getManualImportDraft(payload.client);
+      if (!active || busy.value) return;
+      importError.value = draft.error;
+      importWarnings.value = draft.warnings;
+      sourceClient.value = draft.sourceClient;
+      canSync.value = draft.canSync;
+      if (dirty.value) return;
+      text.value = draft.text;
+      baseline.value = draft.text;
+      return;
+    }
+    if (dirty.value) return;
+    const nextText = await store.nodesText(payload.nodes);
+    if (!active || dirty.value || busy.value) return;
+    importError.value = "";
+    importWarnings.value = [];
+    sourceClient.value = "";
+    canSync.value = false;
+    text.value = nextText;
+    baseline.value = nextText;
+  },
+  { immediate: true },
+);
 
 onMounted(() => {
   focusTimer = setTimeout(() => editorRef.value?.focus(), 0);
@@ -144,6 +199,39 @@ onBeforeUnmount(() => {
         <span>导出</span>
       </UiButton>
     </template>
+
+    <div
+      v-if="mode === 'import' && importError"
+      role="status"
+      class="flex flex-none items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning"
+    >
+      <span>
+        {{ CLIENTS[client].name }} 暂不支持当前导入内容：{{ importError }}（其他兼容客户端已同步，编辑保存后仍会同步到多端）
+      </span>
+    </div>
+    <div
+      v-else-if="mode === 'import' && importWarnings.length"
+      role="status"
+      class="flex flex-none items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning"
+    >
+      <span>{{ importWarnings.join(" ") }}</span>
+    </div>
+    <div
+      v-else-if="mode === 'import' && syncNotice"
+      role="status"
+      class="flex flex-none items-center justify-between gap-2 rounded-lg border border-accent-border bg-accent-soft px-3 py-2 text-xs leading-relaxed text-accent"
+    >
+      <span>{{ syncNotice }}</span>
+      <UiButton
+        variant="soft-primary"
+        size="xs"
+        class="shrink-0"
+        :disabled="busy"
+        @click="save({ closeAfter: false, force: true })"
+      >
+        同步到当前端
+      </UiButton>
+    </div>
 
     <CodeEditor
       ref="editorRef"

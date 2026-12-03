@@ -46,6 +46,10 @@ export function createPersistenceController({
       pendingDnsServer: state.pendingDnsServer,
       pendingMitmHost: state.pendingMitmHost,
       pendingMitmHostIndex: state.pendingMitmHostIndex,
+      manualNodesText: state.manualNodesText || "",
+      manualNodesTextByClient: { ...(state.manualNodesTextByClient || {}) },
+      manualNodesErrorsByClient: { ...(state.manualNodesErrorsByClient || {}) },
+      manualNodesWarningsByClient: { ...(state.manualNodesWarningsByClient || {}) },
       preview: state.committedPreview,
     };
   }
@@ -168,6 +172,10 @@ export function createPersistenceController({
     state.pendingDnsServer = projectState.pendingDnsServer ?? null;
     state.pendingMitmHost = Boolean(projectState.pendingMitmHost);
     state.pendingMitmHostIndex = projectState.pendingMitmHostIndex ?? null;
+    state.manualNodesText = projectState.manualNodesText || "";
+    state.manualNodesTextByClient = { ...(projectState.manualNodesTextByClient || {}) };
+    state.manualNodesErrorsByClient = { ...(projectState.manualNodesErrorsByClient || {}) };
+    state.manualNodesWarningsByClient = { ...(projectState.manualNodesWarningsByClient || {}) };
     state.committedPreview = preview;
     state.previewDraft = preview?.text || "";
     state.previewVerified = preview?.text || "";

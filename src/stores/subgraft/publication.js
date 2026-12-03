@@ -523,11 +523,17 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
         cfg.value.nodes = mergeSubscriptionNodes(state.project.subscriptions, client, remote.config.nodes, { keepUncached: true });
         markClientHydrated?.(client);
         state.project.clients[client] = { ...remote.config, nodes: cfg.value.nodes };
+        delete state.manualNodesTextByClient[client];
+        delete state.manualNodesErrorsByClient[client];
+        delete state.manualNodesWarningsByClient[client];
       } else if (!versions.value.has(currentKey) && !current.config.nodes.some(isManualNode)) {
         const manualNodes = (remote.config.nodes || []).filter(isManualNode);
         if (manualNodes.length) {
           cfg.value.nodes = mergeSubscriptionNodes(state.project.subscriptions, client,
             [...manualNodes, ...cfg.value.nodes], { keepUncached: true });
+          delete state.manualNodesTextByClient[client];
+          delete state.manualNodesErrorsByClient[client];
+          delete state.manualNodesWarningsByClient[client];
         }
       }
       versions.value.set(currentKey, publicationVersion(remote));
@@ -595,6 +601,10 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     state.project.subscriptions = [...sources.values()];
     if (Array.isArray(clients)) rememberWorkspace(managementToken, backend, workspace?.importedTokens);
     state.editedSources.clear();
+    state.manualNodesText = "";
+    state.manualNodesTextByClient = {};
+    state.manualNodesErrorsByClient = {};
+    state.manualNodesWarningsByClient = {};
     state.compileResult = null;
     state.committedPreview = undefined;
     state.previewDraft = state.previewVerified = "";

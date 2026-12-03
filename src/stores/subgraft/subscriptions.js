@@ -34,6 +34,39 @@ export function subscriptionNodes(source, client) {
   return source?.liveNodesByClient?.[client] ?? source?.nodesByClient?.[client];
 }
 
+export function filterManualNodes(nodes, subs = []) {
+  const subIds = new Set((subs || []).map((s) => s.id));
+  return (nodes || []).filter((node) => {
+    const ids = sourceIds(node);
+    return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !subIds.has(id));
+  });
+}
+
+function replaceManualNodes(subs, clientKey, currentNodes, nextManualNodes) {
+  const cachedIds = new Set(
+    (subs || [])
+      .filter((sub) => Array.isArray(subscriptionNodes(sub, clientKey)))
+      .map(({ id }) => id),
+  );
+  const validSubIds = new Set((subs || []).map(({ id }) => id));
+  const preservedUncached = [];
+  for (const node of currentNodes || []) {
+    const remaining = sourceIds(node).filter(
+      (id) => id !== SUBSCRIPTION_MANUAL_ID && validSubIds.has(id) && !cachedIds.has(id),
+    );
+    if (remaining.length) {
+      const { _subId, ...rest } = node;
+      preservedUncached.push({ ...rest, _subIds: remaining });
+    }
+  }
+  return mergeSubscriptionNodes(
+    subs,
+    clientKey,
+    [...tagNodesWithSub(nextManualNodes, SUBSCRIPTION_MANUAL_ID), ...preservedUncached],
+    { keepUncached: true },
+  );
+}
+
 export function mergeSubscriptionNodes(subs, clientKey, existing = [], { keepUncached = false } = {}) {
   const byContent = new Map();
   const cachedIds = keepUncached && new Set(subs
@@ -132,13 +165,86 @@ export function createSubscriptionController({
     return { notices, touchedClients };
   }
 
-  async function nodesText(nodes) {
+  function manualNodes(client = state.project.client) {
+    return filterManualNodes(
+      state.project.clients[client]?.nodes || [],
+      state.project.subscriptions || [],
+    );
+  }
+
+  function clearClientManualText(client = state.project.client) {
+    delete state.manualNodesTextByClient[client];
+    delete state.manualNodesErrorsByClient[client];
+    delete state.manualNodesWarningsByClient[client];
+    if (Object.keys(CLIENTS).every((id) => !manualNodes(id).length)) {
+      state.manualNodesText = "";
+      state.manualNodesErrorsByClient = {};
+      state.manualNodesWarningsByClient = {};
+    }
+  }
+
+  async function getManualImportDraft(client = state.project.client) {
+    const ownNodes = manualNodes(client);
+    const ownSavedText = state.manualNodesTextByClient?.[client] || "";
+    const ownError = state.manualNodesErrorsByClient?.[client] || "";
+    const ownWarnings = state.manualNodesWarningsByClient?.[client] || [];
+
+    if (ownSavedText && ownNodes.length) {
+      return {
+        text: ownSavedText,
+        error: "",
+        warnings: ownWarnings,
+        sourceClient: "",
+        canSync: false,
+      };
+    }
+    if (ownNodes.length) {
+      return {
+        text: await nodesText(ownNodes, client),
+        error: "",
+        warnings: ownWarnings,
+        sourceClient: "",
+        canSync: false,
+      };
+    }
+    if (state.manualNodesText) {
+      return {
+        text: state.manualNodesText,
+        error: ownError,
+        warnings: [],
+        sourceClient: "",
+        canSync: !ownError,
+      };
+    }
+    for (const other of Object.keys(CLIENTS)) {
+      if (other === client) continue;
+      const otherNodes = manualNodes(other);
+      if (otherNodes.length) {
+        return {
+          text: await nodesText(otherNodes, other),
+          error: "",
+          warnings: [],
+          sourceClient: other,
+          canSync: true,
+        };
+      }
+    }
+    return {
+      text: "",
+      error: "",
+      warnings: [],
+      sourceClient: "",
+      canSync: false,
+    };
+  }
+
+  async function nodesText(nodes, client = state.project.client) {
     const cleanNodes = (nodes || []).map(stripNodeMeta);
-    if (state.project.client === "mihomo") {
+    if (client === "mihomo") {
       const { default: YAML } = await import("yaml");
       return YAML.stringify({ proxies: cleanNodes });
     }
-    if (["singbox", "xray"].includes(state.project.client)) {
+    if (["singbox", "xray"].includes(client)) {
       return JSON.stringify({ outbounds: cleanNodes }, null, 2);
     }
     return cleanNodes
@@ -270,30 +376,135 @@ export function createSubscriptionController({
     }
   }
 
-  async function saveNodesFromEditor(text, index, { closeModal: shouldClose = true } = {}) {
+  async function saveNodesFromEditor(
+    text,
+    index,
+    { closeModal: shouldClose = true, mode } = {},
+  ) {
+    const activeClient = state.project.client;
+    const effectiveMode = mode || (index === undefined || index === null ? "import" : "view");
+    if ((index === undefined || index === null) && effectiveMode === "import") {
+      if (!String(text || "").trim()) {
+        state.manualNodesText = "";
+        state.manualNodesTextByClient = {};
+        state.manualNodesErrorsByClient = {};
+        state.manualNodesWarningsByClient = {};
+        for (const client of Object.keys(CLIENTS)) {
+          const config = state.project.clients[client];
+          if (!config) continue;
+          config.nodes = replaceManualNodes(state.project.subscriptions, client, config.nodes, []);
+          config.nodeWarnings = [];
+          state.editedSources.add(client);
+        }
+        if (shouldClose) closeModal();
+        save({ immediatePersist: true });
+        toast("已清空手动导入节点。");
+        return;
+      }
+      const d = await api("/api/parse-nodes", {
+        client: activeClient,
+        text,
+        allClients: true,
+      });
+      const conversions =
+        d.conversions && typeof d.conversions === "object"
+          ? d.conversions
+          : { [activeClient]: d };
+      const convertible =
+        d.convertible ??
+        Object.entries(conversions).some(
+          ([client, res]) => client !== activeClient && Array.isArray(res?.nodes) && !res?.error,
+        );
+      state.manualNodesText = text;
+      const syncedClients = [];
+      const unsupportedClients = [];
+      for (const client of Object.keys(CLIENTS)) {
+        const config = state.project.clients[client];
+        if (!config) continue;
+        const converted = conversions[client];
+        if (Array.isArray(converted?.nodes) && !converted.error) {
+          config.nodes = replaceManualNodes(
+            state.project.subscriptions,
+            client,
+            config.nodes,
+            converted.nodes,
+          );
+          config.nodeWarnings = converted.warnings || [];
+          state.manualNodesTextByClient[client] = text;
+          delete state.manualNodesErrorsByClient[client];
+          if (converted.warnings?.length) {
+            state.manualNodesWarningsByClient[client] = [...converted.warnings];
+          } else {
+            delete state.manualNodesWarningsByClient[client];
+          }
+          state.editedSources.add(client);
+          syncedClients.push(client);
+        } else if (client !== activeClient) {
+          if (convertible) {
+            config.nodes = replaceManualNodes(
+              state.project.subscriptions,
+              client,
+              config.nodes,
+              [],
+            );
+            delete state.manualNodesTextByClient[client];
+            delete state.manualNodesWarningsByClient[client];
+            state.manualNodesErrorsByClient[client] =
+              converted?.error || "当前客户端暂不支持该节点协议";
+            state.editedSources.add(client);
+            unsupportedClients.push(CLIENTS[client].name);
+          } else if (
+            converted?.error &&
+            !filterManualNodes(config.nodes, state.project.subscriptions).length
+          ) {
+            delete state.manualNodesTextByClient[client];
+            delete state.manualNodesWarningsByClient[client];
+            state.manualNodesErrorsByClient[client] = converted.error;
+          }
+        }
+      }
+      if (shouldClose) closeModal();
+      save({ immediatePersist: true });
+      const warningText = (d.warnings || []).join(" ");
+      if (syncedClients.length > 1) {
+        const suffix = unsupportedClients.length
+          ? `（${unsupportedClients.join("、")} 暂不支持）`
+          : "";
+        toast(`已导入 ${d.nodes.length} 个节点并同步到多端${suffix}。` + warningText);
+      } else {
+        toast(`已保存 ${d.nodes.length} 个节点。` + warningText);
+      }
+      return;
+    }
+
     const d = await api("/api/parse-nodes", {
-      client: state.project.client,
+      client: activeClient,
       text,
     });
     if (index === undefined || index === null) {
-      cfg.value.nodes = mergeSubscriptionNodes(state.project.subscriptions, state.project.client, tagNodesWithSub(d.nodes, SUBSCRIPTION_MANUAL_ID));
+      cfg.value.nodes = mergeSubscriptionNodes(
+        state.project.subscriptions,
+        activeClient,
+        tagNodesWithSub(d.nodes, SUBSCRIPTION_MANUAL_ID),
+      );
       cfg.value.nodeWarnings = d.warnings;
+      clearClientManualText(activeClient);
     } else {
       const s = state.project.subscriptions[index];
-      if (s.liveNodesByClient) delete s.liveNodesByClient[state.project.client];
-      (s.nodesByClient ??= {})[state.project.client] = tagNodesWithSub(
+      if (s.liveNodesByClient) delete s.liveNodesByClient[activeClient];
+      (s.nodesByClient ??= {})[activeClient] = tagNodesWithSub(
         d.nodes,
         s.id,
       );
-      (s.nodeCounts ??= {})[state.project.client] = d.nodes.length;
+      (s.nodeCounts ??= {})[activeClient] = d.nodes.length;
       s.warnings = d.warnings;
       cfg.value.nodes = mergeSubscriptionNodes(
         state.project.subscriptions,
-        state.project.client,
+        activeClient,
         cfg.value.nodes,
       );
     }
-    state.editedSources.add(state.project.client);
+    state.editedSources.add(activeClient);
     if (shouldClose) closeModal();
     save({ immediatePersist: true });
     toast(`已保存 ${d.nodes.length} 个节点。` + (d.warnings || []).join(" "));
@@ -330,6 +541,9 @@ export function createSubscriptionController({
   return {
     hasUncachedSubscriptionSources,
     ensureSubscriptionNodes,
+    manualNodes,
+    getManualImportDraft,
+    clearClientManualText,
     nodesText,
     refreshSources,
     saveSource,

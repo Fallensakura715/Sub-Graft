@@ -150,7 +150,7 @@ function groupPreview(g) {
       : [];
   let subLabel = "";
   if (selectedSubs.includes(SUBSCRIPTION_ALL_ID)) {
-    subLabel = "全部订阅";
+    subLabel = "全部节点";
   } else if (selectedSubs.length) {
     subLabel = selectedSubs
       .map((id) =>

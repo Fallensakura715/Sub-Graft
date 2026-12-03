@@ -9,7 +9,7 @@ import { createServer } from '../src/server/server.mjs';
 import { publicationOptions } from '../src/server/publications.mjs';
 import { createPreset } from '../src/server/presets.mjs';
 import { CLIENTS, newRule } from '../src/shared/model.js';
-import { compile, mergeNodes } from '../src/shared/compiler.js';
+import { compile, mergeNodes, parseNodes } from '../src/shared/compiler.js';
 import { parseUpstream } from '../src/server/subscriptions.mjs';
 import { openDatabase } from '../src/server/storage/database.mjs';
 import { openVault } from '../src/server/storage/objects.mjs';
@@ -1008,6 +1008,143 @@ test('public mode anti-abuse enforces minimum refresh floor, source force-refres
     const text = await pulled.text();
     assert.doesNotMatch(text, /phishing/);
     assert.equal(YAML.parse(text)['proxy-providers'].PubFeed.url, addr);
+  } finally {
+    await close(app);
+  }
+});
+
+test('Clash YAML subscriptions with = characters convert all nodes for Loon and Shadowrocket and parse-nodes supports allClients', async () => {
+  const clashYaml = [
+    'port: 7890',
+    'proxies:',
+    '  - name: SS-HK',
+    '    type: ss',
+    '    server: 198.51.100.1',
+    '    port: 443',
+    '    cipher: aes-128-gcm',
+    '    password: pw',
+    '  - name: Trojan-WS',
+    '    type: trojan',
+    '    server: 198.51.100.2',
+    '    port: 443',
+    '    password: tpw',
+    '    network: ws',
+    '    ws-opts:',
+    '      path: /?ed=2048',
+    '      headers:',
+    '        Host: ws.example',
+    '  - name: VMess-JP',
+    '    type: vmess',
+    '    server: 198.51.100.3',
+    '    port: 443',
+    '    uuid: 11111111-1111-4111-8111-111111111111',
+    '    alterId: 0',
+    '    cipher: auto',
+    '    tls: true',
+  ].join('\n');
+
+  // Strict INI parseNodes must never mistake Clash YAML or JSON for native Loon/Shadowrocket lines
+  assert.throws(() => parseNodes(clashYaml, 'loon'), /节点格式无效|没有解析到节点/);
+  assert.throws(() => parseNodes(clashYaml, 'shadowrocket'), /节点格式无效|没有解析到节点/);
+  assert.throws(() => parseNodes('{"outbounds":[{"tag":"A","path":"/?ed=2048"}]}', 'loon'), /没有解析到节点/);
+
+  for (const client of Object.keys(CLIENTS)) {
+    const { nodes, warnings } = await parseUpstream(clashYaml, client);
+    assert.deepEqual(nodes.map((n) => n.tag || n.name), ['SS-HK', 'Trojan-WS', 'VMess-JP'], client);
+    assert.deepEqual(warnings, [], client);
+  }
+
+  // Cross-client INI conversion converts Loon syntax into Surge/Shadowrocket syntax properly
+  const loonNative = 'HK = shadowsocks,198.51.100.1,443,aes-128-gcm,"pw",udp=true';
+  const asSr = await parseUpstream(loonNative, 'shadowrocket');
+  assert.equal(asSr.nodes.length, 1);
+  assert.match(asSr.nodes[0]._native, /^HK=ss,198\.51\.100\.1,443,.*encrypt-method=aes-128-gcm/);
+
+  const app = createServer({ sqlitePath: ':memory:', request: async () => good(clashYaml) });
+  const url = await listen(app);
+  try {
+    // /api/source allClients returns all 3 nodes for Loon and Shadowrocket too
+    const refreshed = await (await post(url + '/api/source', {
+      client: 'loon',
+      allClients: true,
+      sources: [source('yaml', 'YamlSub')],
+    })).json();
+    for (const client of Object.keys(CLIENTS)) {
+      assert.equal(refreshed.entries[0].conversions[client].nodes.length, 3, client);
+    }
+
+    // /api/parse-nodes allClients converts URI to every client format
+    const multi = await (await post(url + '/api/parse-nodes', {
+      client: 'mihomo',
+      text: sample('ManualOne'),
+      allClients: true,
+    })).json();
+    assert.equal(multi.convertible, true);
+    assert.equal(multi.nodes[0].name, 'ManualOne');
+    for (const client of Object.keys(CLIENTS)) {
+      assert.equal(multi.conversions[client].nodes.length, 1, client);
+      assert.equal(multi.conversions[client].nodes[0].tag || multi.conversions[client].nodes[0].name, 'ManualOne', client);
+    }
+
+    // Native sing-box JSON, Xray JSON, and bare Clash YAML arrays convert across all 6 clients
+    const sbJson = JSON.stringify({
+      outbounds: [{ type: 'shadowsocks', tag: 'SB-Native', server: '198.51.100.9', server_port: 443, method: 'aes-128-gcm', password: 'pw' }],
+    });
+    const sbRes = await (await post(url + '/api/parse-nodes', {
+      client: 'singbox',
+      text: sbJson,
+      allClients: true,
+    })).json();
+    assert.equal(sbRes.convertible, true);
+    assert.equal(sbRes.nodes[0].tag, 'SB-Native');
+    for (const client of Object.keys(CLIENTS)) {
+      assert.equal(sbRes.conversions[client].nodes.length, 1, 'singbox->' + client);
+      assert.equal(sbRes.conversions[client].nodes[0].tag || sbRes.conversions[client].nodes[0].name, 'SB-Native', 'singbox->' + client);
+    }
+
+    const xrayJson = JSON.stringify({
+      outbounds: [{
+        tag: 'XR-Native',
+        protocol: 'vless',
+        settings: { vnext: [{ address: '198.51.100.10', port: 443, users: [{ id: '11111111-1111-4111-8111-111111111111', encryption: 'none' }] }] },
+        streamSettings: { network: 'tcp', security: 'tls', tlsSettings: { serverName: 'example.com' } },
+      }],
+    });
+    const xrRes = await (await post(url + '/api/parse-nodes', {
+      client: 'xray',
+      text: xrayJson,
+      allClients: true,
+    })).json();
+    assert.equal(xrRes.convertible, true);
+    for (const client of Object.keys(CLIENTS)) {
+      assert.equal(xrRes.conversions[client].nodes.length, 1, 'xray->' + client);
+      assert.equal(xrRes.conversions[client].nodes[0].tag || xrRes.conversions[client].nodes[0].name, 'XR-Native', 'xray->' + client);
+    }
+
+    const bareClash = '- name: Bare-SS\n  type: ss\n  server: 198.51.100.11\n  port: 443\n  cipher: aes-128-gcm\n  password: pw\n';
+    const bareRes = await (await post(url + '/api/parse-nodes', {
+      client: 'mihomo',
+      text: bareClash,
+      allClients: true,
+    })).json();
+    assert.equal(bareRes.convertible, true);
+    for (const client of Object.keys(CLIENTS)) {
+      assert.equal(bareRes.conversions[client].nodes.length, 1, 'bareClash->' + client);
+      assert.equal(bareRes.conversions[client].nodes[0].tag || bareRes.conversions[client].nodes[0].name, 'Bare-SS', 'bareClash->' + client);
+    }
+
+    // Truly unconvertible sing-box-only outbound stays convertible: false and succeeds for singbox
+    const sbExclusive = JSON.stringify({
+      outbounds: [{ type: 'wireguard', tag: 'SB-WG', server: '198.51.100.12', server_port: 51820, private_key: 'k', peer_public_key: 'p' }],
+    });
+    const wgRes = await (await post(url + '/api/parse-nodes', {
+      client: 'singbox',
+      text: sbExclusive,
+      allClients: true,
+    })).json();
+    assert.equal(wgRes.convertible, false);
+    assert.equal(wgRes.nodes[0].tag, 'SB-WG');
+    assert.ok(wgRes.conversions.mihomo.error);
   } finally {
     await close(app);
   }

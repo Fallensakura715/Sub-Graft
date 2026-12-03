@@ -2,7 +2,7 @@
 import GroupSubscriptionsEditor from "@/components/subgraft/GroupSubscriptionsEditor.vue";
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
-import { isEntryEnabled } from "@/shared/model.js";
+import { SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID, isEntryEnabled } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
@@ -45,6 +45,35 @@ const activeTab = computed({
   set: (v) => store.setTab("xray-outbounds", v),
 });
 
+const subNameMap = computed(
+  () =>
+    new Map(
+      (store.state.project.subscriptions || []).map((s) => [
+        s.id,
+        String(s.name || "").trim() || "未命名订阅",
+      ]),
+    ),
+);
+
+function balancerPreview(b) {
+  const selectedSubs = Array.isArray(b.includeSubscriptions)
+    ? b.includeSubscriptions
+    : b.includeNodes
+      ? [SUBSCRIPTION_ALL_ID]
+      : [];
+  const subLabel = selectedSubs.includes(SUBSCRIPTION_ALL_ID)
+    ? "全部节点"
+    : selectedSubs
+        .map((id) =>
+          id === SUBSCRIPTION_MANUAL_ID
+            ? "手动导入节点"
+            : subNameMap.value.get(id) || "已删除订阅",
+        )
+        .join(", ");
+  const selectorText = String(b.selector || "").trim().replace(/\s+/g, ", ");
+  return [b.strategy || "random", subLabel, selectorText].filter(Boolean).join(" · ");
+}
+
 const balancerAddPos = computed(() =>
   store.addPosition("balancers", (c.value.balancers || []).length, 0),
 );
@@ -69,6 +98,7 @@ function nodeSummary(node) {
 
 function deleteXrayNode(index) {
   c.value.nodes?.splice(index, 1);
+  store.clearClientManualText("xray");
   store.save({ markCustom: true });
 }
 </script>
@@ -80,7 +110,7 @@ function deleteXrayNode(index) {
         <UiButton
           variant="soft-primary"
           size="sm"
-          @click="store.openModal('nodes', '导入 Xray 节点', { mode: 'import' })"
+          @click="store.openModal('nodes', '导入节点', { mode: 'import' })"
         >
           <UiIcon name="plus" :size="14" />
           <span>导入出站</span>
@@ -115,7 +145,7 @@ function deleteXrayNode(index) {
               kind="balancers"
               :item-id="entry.item.id ?? entry.idx"
               :name="String(entry.item.tag || '').trim() || '负载均衡器'"
-              :preview="`${entry.item.strategy || 'random'} · ${String(entry.item.selector || '').replace(/\s+/g, ', ')}`"
+              :preview="balancerPreview(entry.item)"
               :disabled="!isEntryEnabled(c, 'balancers', entry.item, entry.idx)"
               sort-zone="balancers"
               :sort-index="entry.idx"
