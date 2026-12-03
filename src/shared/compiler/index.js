@@ -42,11 +42,11 @@ import {
   validateConfigText,
   validateRuleSourceUrl,
 } from "./shared.js";
-import { validate, validateEditor } from "./validate.js";
+import { validate, validateEditor, validatePublishedArtifact } from "./validate.js";
 import { mihomoConfig } from "./mihomo.js";
 import { singboxConfig } from "./singbox.js";
 import { iniConfig } from "./ios.js";
-import { mergeNodes, parseNodes } from "./nodes.js";
+import { formatNodeFile, mergeNodes, parseNodes } from "./nodes.js";
 
 export {
   validateConfigText,
@@ -59,10 +59,12 @@ export {
   validateConf,
   validate,
   validateEditor,
+  validatePublishedArtifact,
   validateRuleSourceUrl,
   sources,
   parseIni,
   mergeIni,
+  formatNodeFile,
   mergeNodes,
   parseNodes,
   stripJsonComments,

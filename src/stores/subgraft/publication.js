@@ -52,7 +52,7 @@ function publicationVersion({ client, config, sources }) {
   });
 }
 
-export function createPublicationController({ state, cfg, prefs, api, toast, openModal, closeModal, switchClient, save, markClientHydrated }) {
+export function createPublicationController({ state, cfg, prefs, api, toast, openModal, closeModal, switchClient, save, markClientHydrated, compilePublishArtifact }) {
   const registry = ref(load(registryKey, {}));
   let pendingTokens = load(pendingTokensKey, {});
   const health = new Map();
@@ -210,6 +210,10 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     const current = record.value;
     const old = !asNew && !current?.stale && validToken(current?.managementToken) ? current : undefined;
     const base = state.project.backend;
+    const artifact = compilePublishArtifact
+      ? await compilePublishArtifact(state.project.client)
+      : null;
+    if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
     const payload = configPayload();
     const pendingKey = workspaceKey(base);
     let management = workspaceToken.value || old?.managementToken;
@@ -236,7 +240,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     const sourceIds = state.project.subscriptions.map(({ id }) => id);
     const stats = new Map(state.project.subscriptions.map(({ id, info, updatedAt }) => [id, { info, updatedAt }]));
     const sources = payload.sources.map((source) => ({ ...source, ...stats.get(source.id) }));
-    const result = await backendApi("/api/publish", { ...payload, sources, storage, challenge, sourceIds, newManagementToken }, headers(management), base);
+    const result = await backendApi("/api/publish", { ...payload, sources, ...(artifact ? { artifact } : {}), storage, challenge, sourceIds, newManagementToken }, headers(management), base);
     const value = {
       url: result.url || old?.url || "", managementToken: result.managementToken || management || newManagementToken,
       storage: result.storage || storage?.mode || old?.storage || "default",

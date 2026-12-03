@@ -840,7 +840,7 @@ test('the default publication database uses its own URL and exposes only the sto
     assert.equal(result.status, 201);
     const publication = await result.json();
     assert.equal(publication.storage, 'default');
-    assert.equal(stored.size, 2);
+    assert.equal(stored.size, 1);
     assert.equal((await fetch(publication.url)).status, 200);
     assert.equal(stored.size, 2);
     assert.equal((await post(url + '/api/publish/revoke', {}, publication.managementToken)).status, 200);
@@ -959,7 +959,7 @@ test('inline-node publications refresh upstream on every pull when refreshMs is 
   }
 });
 
-test('public mode anti-abuse enforces minimum refresh floor, source force-refresh cooldown, and ignores client-supplied raw artifacts', async () => {
+test('public mode anti-abuse enforces minimum refresh floor, source force-refresh cooldown, and validates client-supplied artifacts', async () => {
   const envBase = {
     SUBGRAFT_PUBLIC: '1',
     SUBGRAFT_PUBLIC_URL: 'https://subgraft.example',
@@ -993,20 +993,44 @@ test('public mode anti-abuse enforces minimum refresh floor, source force-refres
     assert.equal(first.entries[0].nodes[0].tag, 'PublicNode-1');
     assert.equal(second.entries[0].nodes[0].tag, 'PublicNode-1');
 
-    // Client-supplied raw artifact text is ignored; server compiles strictly from validated config
-    const res = await post(url + '/api/publish', {
+    // Malicious raw HTML artifact text is strictly rejected with 400
+    const badRes = await post(url + '/api/publish', {
       client: 'mihomo',
       config: createPreset('mihomo', 'simple'),
       sources: feed,
       artifact: { text: '<html>phishing</html>', extension: 'html' },
+    });
+    assert.equal(badRes.status, 400);
+
+    // Non-allowlisted ruleset URLs inside artifact are strictly rejected with 400
+    const badRuleRes = await post(url + '/api/publish', {
+      client: 'mihomo',
+      config: createPreset('mihomo', 'simple'),
+      sources: feed,
+      artifact: {
+        text: YAML.stringify({ mode: 'rule', 'rule-providers': { evil: { type: 'http', url: 'https://evil.example/r.mrs' } } }),
+        extension: 'yaml',
+      },
+    });
+    assert.equal(badRuleRes.status, 400);
+
+    // Valid frontend-compiled YAML artifact with forged extension=html always serves as application/yaml + sandbox CSP
+    const mhCfg = createPreset('mihomo', 'simple');
+    const { compile } = await import('../src/shared/compiler.js');
+    const localCompiled = compile(mhCfg, 'mihomo', { mode: 'full', remoteSubscriptions: feed });
+    const res = await post(url + '/api/publish', {
+      client: 'mihomo',
+      config: mhCfg,
+      sources: feed,
+      artifact: { text: localCompiled.text, extension: 'html' },
     });
     assert.equal(res.status, 201);
     const pub = await res.json();
     const pulled = await fetch(url + '/s/' + pub.readToken);
     assert.equal(pulled.status, 200);
     assert.match(pulled.headers.get('content-type'), /yaml/);
+    assert.equal(pulled.headers.get('content-security-policy'), "default-src 'none'; sandbox");
     const text = await pulled.text();
-    assert.doesNotMatch(text, /phishing/);
     assert.equal(YAML.parse(text)['proxy-providers'].PubFeed.url, addr);
   } finally {
     await close(app);
@@ -1192,4 +1216,214 @@ test('VLESS WS ECH nodes convert cleanly for Xray and Shadowrocket across dynami
   assert.equal(roundTripped.conversions.mihomo.nodes[0]['ech-opts']?.['query-server-name'], 'cloudflare-ech.com');
   assert.equal(roundTripped.conversions.singbox.nodes[0].tls.ech.enabled, true);
   assert.equal(roundTripped.conversions.singbox.nodes[0].tls.ech.query_server_name, 'cloudflare-ech.com');
+});
+
+
+test("frontend-compiled publish skips backend compilation on publish/draft and compiles inline remote feeds only on pull", async () => {
+  const { compile } = await import("../src/shared/compiler.js");
+  let version = 0;
+  let broken = false;
+  let hits = 0;
+  const selfHosted = createServer({
+    sqlitePath: ":memory:",
+    refreshMs: 0,
+    request: async () => {
+      hits++;
+      if (broken) return { status: 500 };
+      version++;
+      return good(sample("ServerNode-v" + version));
+    },
+  });
+  const selfUrl = await listen(selfHosted);
+  try {
+    const feed = [source("one", "First")];
+    const sbConfig = createPreset("singbox", "simple");
+    const manualNode = {
+      tag: "FrontendCompiled-1",
+      type: "shadowsocks",
+      server: "198.51.100.88",
+      server_port: 443,
+      method: "aes-128-gcm",
+      password: "pw",
+    };
+    const localCompiled = compile(
+      { ...sbConfig, nodes: [manualNode] },
+      "singbox",
+      { mode: "full" },
+    );
+    const localJson = JSON.stringify(localCompiled.config, null, 2) + "\n";
+
+    // 1. Pure manual sing-box (sources: []) published with frontend artifact -> 0 upstream hits & static serving
+    const pureRes = await post(selfUrl + "/api/publish", {
+      client: "singbox",
+      config: { ...sbConfig, nodes: [manualNode] },
+      sources: [],
+      artifact: { text: localJson },
+    });
+    assert.equal(pureRes.status, 201);
+    const purePub = await pureRes.json();
+    const purePull = await (await fetch(purePub.url)).text();
+    assert.match(purePull, /FrontendCompiled-1/);
+    assert.equal(hits, 0);
+
+    // 2. Inline sing-box with remote feed in self-hosted mode (refreshMs: 0):
+    //    - publish stores frontend artifact as immediate fallback with 0 upstream hits
+    //    - draft refresh refreshes snapshot only without compiling
+    //    - first pull when upstream is broken falls back to frontend artifact (200, not 503!)
+    //    - subsequent pull when upstream recovers compiles fresh server nodes
+    broken = true;
+    const dynRes = await post(selfUrl + "/api/publish", {
+      client: "singbox",
+      config: sbConfig,
+      sources: feed,
+      artifact: { text: localJson, info: { upload: 1, download: 2, total: 100, expire: 1700000000 } },
+    });
+    assert.equal(dynRes.status, 201);
+    const dynPub = await dynRes.json();
+    assert.equal(hits, 0);
+
+    const fallbackPull = await fetch(dynPub.url);
+    assert.equal(fallbackPull.status, 200);
+    assert.match(await fallbackPull.text(), /FrontendCompiled-1/);
+    assert.equal(hits, 1);
+
+    broken = false;
+    const freshPull = await fetch(dynPub.url);
+    assert.equal(freshPull.status, 200);
+    assert.match(await freshPull.text(), /ServerNode-v1/);
+    assert.equal(hits, 2);
+
+    // Opening draft with refresh: true refreshes snapshot only without breaking/compiling
+    const draftRes = await post(selfUrl + "/api/publish/draft", { refresh: true }, dynPub.managementToken);
+    assert.equal(draftRes.status, 200);
+    const draft = await draftRes.json();
+    assert.equal(draft.sourceNodes[0].nodes[0].tag, "ServerNode-v1");
+  } finally {
+    await close(selfHosted);
+  }
+
+  // 3. Public mode (refreshMs: 60000): immediate pull within cooldown reuses frontend-compiled artifact with 0 extra upstream hits
+  let pubHits = 0;
+  const publicApp = createServer({
+    sqlitePath: ":memory:",
+    refreshMs: 60000,
+    request: async () => {
+      pubHits++;
+      return good(sample("PubUpstream-v" + pubHits));
+    },
+  });
+  const pubUrl = await listen(publicApp);
+  try {
+    const feed = [source("pub", "PubFeed")];
+    // Simulate frontend fetching nodes via /api/source, compiling locally, and publishing artifact
+    const srcRes = await (await post(pubUrl + "/api/source", { client: "singbox", sources: feed, allClients: true })).json();
+    assert.equal(pubHits, 1);
+    const sbConfig = createPreset("singbox", "simple");
+    const compiled = compile({ ...sbConfig, nodes: srcRes.entries[0].nodes }, "singbox", { mode: "full" });
+    const artifactText = JSON.stringify(compiled.config, null, 2) + "\n";
+
+    const pubRes = await post(pubUrl + "/api/publish", {
+      client: "singbox",
+      config: sbConfig,
+      sources: feed,
+      artifact: { text: artifactText, info: srcRes.entries[0].info },
+    });
+    assert.equal(pubRes.status, 201);
+    const pub = await pubRes.json();
+    // Immediate pull within 60s reuses frontend-compiled artifact directly (still pubHits === 1)
+    const pull1 = await fetch(pub.url);
+    assert.equal(pull1.status, 200);
+    assert.match(await pull1.text(), /PubUpstream-v1/);
+    assert.equal(pubHits, 1);
+
+    // Forced snapshot refresh changes snapshot version -> next pull triggers backend compile with v2!
+    await post(pubUrl + "/api/source", { client: "singbox", sources: feed, force: true });
+    assert.equal(pubHits, 2);
+    const pull2 = await fetch(pub.url);
+    assert.equal(pull2.status, 200);
+    assert.match(await pull2.text(), /PubUpstream-v2/);
+    assert.equal(pubHits, 2);
+  } finally {
+    await close(publicApp);
+  }
+});
+
+test("/api/parse-nodes honors explicit inputFormat (uri, base64, clients) and succeeds across compatible clients even if active client lacks protocol", async () => {
+  const app = createServer({ sqlitePath: ":memory:" });
+  const url = await listen(app);
+  try {
+    const ssUri = "ss://YWVzLTEyOC1nY206cHc=@198.51.100.10:443#SS-Import";
+    const tuicUri = "tuic://11111111-1111-4111-8111-111111111111:secret@198.51.100.55:443?sni=example.com#TUIC-Import";
+
+    // 1. Strict base64 rejects plain URI text, accepts real Base64
+    const badB64 = await post(url + "/api/parse-nodes", {
+      client: "mihomo",
+      text: ssUri,
+      allClients: true,
+      inputFormat: "base64",
+    });
+    assert.equal(badB64.status, 400);
+
+    const goodB64 = await post(url + "/api/parse-nodes", {
+      client: "mihomo",
+      text: Buffer.from(ssUri).toString("base64"),
+      allClients: true,
+      inputFormat: "base64",
+    });
+    assert.equal(goodB64.status, 200);
+    const b64Body = await goodB64.json();
+    assert.equal(b64Body.importedCount, 1);
+    for (const c of Object.keys(CLIENTS)) {
+      assert.equal(b64Body.conversions[c].nodes.length, 1, "base64->" + c);
+    }
+
+    // 2. Strict uri rejects Mihomo YAML, accepts tuic:// even when active client is xray (which lacks TUIC)
+    const badUri = await post(url + "/api/parse-nodes", {
+      client: "mihomo",
+      text: "proxies:\n  - name: A\n    type: ss\n    server: 1.1.1.1\n    port: 443\n    cipher: aes-128-gcm\n    password: pw",
+      allClients: true,
+      inputFormat: "uri",
+    });
+    assert.equal(badUri.status, 400);
+
+    const tuicOnXray = await post(url + "/api/parse-nodes", {
+      client: "xray",
+      text: tuicUri,
+      allClients: true,
+      inputFormat: "uri",
+    });
+    assert.equal(tuicOnXray.status, 200);
+    const tuicBody = await tuicOnXray.json();
+    assert.equal(tuicBody.importedCount, 1);
+    assert.equal(tuicBody.conversions.mihomo.nodes.length, 1);
+    assert.equal(tuicBody.conversions.singbox.nodes.length, 1);
+    assert.ok(tuicBody.conversions.xray.error);
+
+    // 3. Specific client format (singbox JSON) parses strictly as singbox and syncs to Mihomo/Loon/etc.
+    const sbJson = JSON.stringify({
+      outbounds: [{ type: "shadowsocks", tag: "SB-Native", server: "198.51.100.12", server_port: 443, method: "aes-128-gcm", password: "pw" }],
+    });
+    const fromSb = await post(url + "/api/parse-nodes", {
+      client: "loon",
+      text: sbJson,
+      allClients: true,
+      inputFormat: "singbox",
+    });
+    assert.equal(fromSb.status, 200);
+    const sbBody = await fromSb.json();
+    assert.equal(sbBody.conversions.singbox.nodes[0].tag, "SB-Native");
+    assert.equal(sbBody.conversions.mihomo.nodes[0].name, "SB-Native");
+    assert.equal(sbBody.conversions.loon.nodes[0].name, "SB-Native");
+
+    // Unknown inputFormat is rejected
+    const badFmt = await post(url + "/api/parse-nodes", {
+      client: "mihomo",
+      text: ssUri,
+      allClients: true,
+      inputFormat: "__proto__",
+    });
+    assert.equal(badFmt.status, 400);
+  } finally {
+    await close(app);
+  }
 });

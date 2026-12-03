@@ -613,3 +613,167 @@ export function validateEditor({ client, scope, text, section = "" } = {}) {
   }
   return { errors };
 }
+
+const PUBLISHED_TOP_KEYS = {
+  mihomo: new Set([
+    "proxies", "proxy-providers", "proxy-groups", "rules", "rule-providers",
+    "dns", "mode", "allow-lan", "bind-address", "mixed-port", "port",
+    "socks-port", "redir-port", "tproxy-port", "listeners", "tun", "profile",
+  ]),
+  singbox: new Set([
+    "outbounds", "inbounds", "route", "dns", "log", "experimental", "ntp", "endpoints",
+  ]),
+  xray: new Set([
+    "outbounds", "inbounds", "routing", "dns", "log", "policy", "stats", "api", "fakedns",
+  ]),
+};
+
+const PUBLISHED_INI_SECTIONS = {
+  quantumultx: new Set([
+    "general", "dns", "policy", "server_local", "server_remote",
+    "filter_local", "filter_remote", "rewrite_local", "rewrite_remote", "mitm",
+  ]),
+  loon: new Set([
+    "general", "proxy", "remote proxy", "remote filter", "proxy group",
+    "rule", "remote rule", "host", "rewrite", "mitm", "script",
+  ]),
+  shadowrocket: new Set([
+    "general", "proxy", "proxy group", "rule", "host", "url rewrite", "mitm",
+  ]),
+};
+
+function assertHttpUrl(value, label) {
+  let parsed;
+  try {
+    parsed = new URL(String(value || "").trim());
+  } catch {
+    throw Error(label + "地址无效");
+  }
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw Error(label + "须使用 HTTP 或 HTTPS");
+  }
+}
+
+export function validatePublishedArtifact(client, text) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  if (typeof text !== "string" || !text.trim()) {
+    throw Error("发布的配置内容不能为空");
+  }
+  if (client === "mihomo") {
+    let parsed;
+    try {
+      parsed = YAML.parse(text);
+    } catch (err) {
+      throw Error("Mihomo 配置 YAML 语法无效：" + err.message);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw Error("Mihomo 配置顶层必须是 YAML 对象");
+    }
+    if (!Object.keys(parsed).some((key) => PUBLISHED_TOP_KEYS.mihomo.has(key))) {
+      throw Error("Mihomo 配置缺少有效字段");
+    }
+    if (
+      parsed["rule-providers"] &&
+      typeof parsed["rule-providers"] === "object" &&
+      !Array.isArray(parsed["rule-providers"])
+    ) {
+      for (const provider of Object.values(parsed["rule-providers"])) {
+        if (provider && typeof provider === "object" && provider.url !== undefined) {
+          validateRuleSourceUrl(provider.url);
+        }
+      }
+    }
+    if (
+      parsed["proxy-providers"] &&
+      typeof parsed["proxy-providers"] === "object" &&
+      !Array.isArray(parsed["proxy-providers"])
+    ) {
+      for (const provider of Object.values(parsed["proxy-providers"])) {
+        if (provider && typeof provider === "object" && provider.url !== undefined) {
+          assertHttpUrl(provider.url, "远程订阅");
+        }
+      }
+    }
+  } else if (client === "singbox" || client === "xray") {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      throw Error(CLIENTS[client].name + " 配置必须是严格 JSON：" + err.message);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw Error(CLIENTS[client].name + " 配置顶层必须是 JSON 对象");
+    }
+    if (!Object.keys(parsed).some((key) => PUBLISHED_TOP_KEYS[client].has(key))) {
+      throw Error(CLIENTS[client].name + " 配置缺少有效字段");
+    }
+    if (client === "singbox") {
+      if (
+        Array.isArray(parsed.inbounds) &&
+        parsed.inbounds.some((item) => item?.type === "tun" && "stack" in item)
+      ) {
+        throw Error("sing-box 1.15 TUN 入站不能包含 stack 字段");
+      }
+      if (Array.isArray(parsed.outbounds)) {
+        const removed = parsed.outbounds.find((item) =>
+          SINGBOX_REMOVED_OUTBOUND_TYPES.has(item?.type),
+        );
+        if (removed) {
+          throw Error(`sing-box 1.13+ 已移除 ${removed.type} 出站类型`);
+        }
+      }
+      if (Array.isArray(parsed.route?.rule_set)) {
+        for (const entry of parsed.route.rule_set) {
+          if (entry && typeof entry === "object" && entry.url !== undefined) {
+            validateRuleSourceUrl(entry.url);
+          }
+        }
+      }
+    }
+  } else {
+    const sections = validateConf(text);
+    const allowed = PUBLISHED_INI_SECTIONS[client];
+    const entries = Object.entries(sections);
+    if (!entries.some(([name]) => allowed.has(name.toLowerCase()))) {
+      throw Error(CLIENTS[client].name + " 配置缺少有效配置段");
+    }
+    for (const [name, list] of entries) {
+      const lower = name.toLowerCase();
+      if (client === "quantumultx" && lower === "filter_remote") {
+        for (const rawLine of list) {
+          const url = rawLine.split(",")[0]?.trim();
+          if (url) validateRuleSourceUrl(url);
+        }
+      } else if (client === "loon" && lower === "remote rule") {
+        for (const rawLine of list) {
+          const url = rawLine.split(",")[0]?.trim();
+          if (url) validateRuleSourceUrl(url);
+        }
+      } else if (client === "shadowrocket" && lower === "rule") {
+        for (const rawLine of list) {
+          const parts = rawLine.split(",");
+          if (/^rule-set$/i.test(parts[0]?.trim() || "") && parts[1]?.trim()) {
+            validateRuleSourceUrl(parts[1].trim());
+          }
+        }
+      } else if (client === "quantumultx" && lower === "server_remote") {
+        for (const rawLine of list) {
+          const url = rawLine.split(",")[0]?.trim();
+          if (url) assertHttpUrl(url, "远程订阅");
+        }
+      } else if (client === "loon" && lower === "remote proxy") {
+        for (const rawLine of list) {
+          const eq = rawLine.indexOf("=");
+          if (eq >= 0) {
+            const url = rawLine.slice(eq + 1).split(",")[0]?.trim();
+            if (url) assertHttpUrl(url, "远程订阅");
+          }
+        }
+      }
+    }
+  }
+  return {
+    text: text.trimEnd() + "\n",
+    extension: CLIENTS[client].ext,
+  };
+}

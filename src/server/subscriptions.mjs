@@ -20,7 +20,9 @@ async function loadUtilities() {
   return import('data:text/javascript;base64,' + Buffer.from(prelude + code.toString('utf8')).toString('base64'));
 }
 
-function parseUserinfo(value) {
+export const NODE_INPUT_FORMATS = new Set(["auto", "uri", "base64", ...Object.keys(CLIENTS)]);
+
+export function parseUserinfo(value) {
   const result = {};
   for (const field of String(value || '').split(';')) {
     const part = field.trim().match(/^([a-z]+)\s*=\s*(\d{1,16})$/i);
@@ -83,6 +85,26 @@ function decodeSubscription(text) {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim();
   } catch {
     throw Error('订阅 Base64 内容不是有效的 UTF-8 文本');
+  }
+}
+
+function decodeStrictBase64(text) {
+  const encoded = String(text || "").replace(/\s/g, "");
+  if (!encoded || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
+    throw Error("内容不是有效的 Base64 编码");
+  }
+  const bytes = Buffer.from(encoded, "base64");
+  if (!bytes.length || ![bytes.toString("base64").replace(/=+$/, ""), bytes.toString("base64url")]
+    .includes(encoded.replace(/=+$/, "")) || (encoded.includes("=") && encoded.length % 4 !== 0)) {
+    throw Error("内容不是有效的 Base64 编码");
+  }
+  try {
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim();
+    if (!decoded) throw Error("Base64 解码结果为空");
+    return decoded;
+  } catch (error) {
+    if (error.message === "Base64 解码结果为空") throw error;
+    throw Error("Base64 内容不是有效的 UTF-8 文本");
   }
 }
 
@@ -476,9 +498,9 @@ function isInlineEchConfig(value) {
   return rem !== 3 && (!pad || pad.length === rem);
 }
 
-function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback = true, sourceCount = parsed?.length || 0 } = {}) {
+function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback = true, sourceCount = parsed?.length || 0, skipDirectObjectParse = false } = {}) {
   const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
-  if (!hasUri && isObjectConfig(client)) {
+  if (!skipDirectObjectParse && !hasUri && isObjectConfig(client)) {
     try {
       return { nodes: parseNodes(decoded, client), warnings: [] };
     } catch {}
@@ -551,25 +573,134 @@ export async function parseUpstream(text, client, utilities = () => (utilityProm
   return convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback: true, sourceCount });
 }
 
-export async function parseUpstreamAll(text, client, utilities = () => (utilityPromise ??= loadUtilities())) {
-  if (!Object.hasOwn(CLIENTS, client)) throw Error('未知客户端');
-  const decoded = decodeSubscription(text.trim());
+function parseByInputFormat(trimmed, inputFormat, parse) {
+  if (inputFormat === "auto") {
+    const decoded = decodeSubscription(trimmed);
+    const { parsed, sourceCount } = parseSubStoreInput(decoded, parse);
+    return { decoded, parsed, sourceCount, nativeByClient: null };
+  }
+  if (inputFormat === "base64") {
+    const decoded = decodeStrictBase64(trimmed);
+    const { parsed, sourceCount } = parseSubStoreInput(decoded, parse);
+    if (!parsed?.length) throw Error("Base64 内容未解析到有效节点");
+    return { decoded, parsed, sourceCount, nativeByClient: null };
+  }
+  if (inputFormat === "uri") {
+    if (!/^[a-z][\w+.-]*:\/\//im.test(trimmed)) {
+      throw Error("未识别到有效的节点链接（如 vless://、vmess://、ss://、trojan:// 等）");
+    }
+    let parsed = null;
+    try {
+      parsed = parse(trimmed);
+    } catch {}
+    if (!parsed?.length) throw Error("无法解析节点链接，请检查链接格式或协议是否受支持");
+    return { decoded: trimmed, parsed, sourceCount: parsed.length, nativeByClient: null };
+  }
+  // Specific client native format
+  const nativeNodes = parseNodes(trimmed, inputFormat);
+  let parsed = null;
+  let sourceCount = nativeNodes.length;
+  if (inputFormat === "mihomo") {
+    try {
+      parsed = parse(YAML.stringify({ proxies: nativeNodes }));
+    } catch {}
+  } else if (inputFormat === "singbox") {
+    try {
+      const converted = singboxJsonToClash(trimmed);
+      sourceCount = converted.sourceCount || nativeNodes.length;
+      if (converted.proxies.length) {
+        parsed = parse(YAML.stringify({ proxies: converted.proxies }));
+      }
+    } catch {}
+  } else if (inputFormat === "xray") {
+    try {
+      const converted = xrayJsonToClash(trimmed);
+      sourceCount = converted.sourceCount || nativeNodes.length;
+      if (converted.proxies.length) {
+        parsed = parse(YAML.stringify({ proxies: converted.proxies }));
+      }
+    } catch {}
+  } else {
+    const iniSection = inputFormat === "quantumultx" ? "[server_local]" : "[Proxy]";
+    const extracted = iniSection + "\n" + nativeNodes.map((n) => n._native).join("\n");
+    try {
+      parsed = parse(extracted);
+    } catch {}
+    if (!parsed?.length) {
+      try {
+        parsed = parse(trimmed);
+      } catch {}
+    }
+  }
+  return {
+    decoded: trimmed,
+    parsed: parsed?.length ? parsed : null,
+    sourceCount,
+    nativeByClient: { [inputFormat]: { nodes: nativeNodes, warnings: [] } },
+  };
+}
+
+export async function parseUpstreamAll(
+  text,
+  client,
+  utilities = () => (utilityPromise ??= loadUtilities()),
+  { inputFormat = "auto" } = {},
+) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  if (!NODE_INPUT_FORMATS.has(inputFormat)) throw Error("未知节点输入格式");
+  const trimmed = String(text || "").trim();
+  if (!trimmed) throw Error("节点内容不能为空");
   const { parse, produce } = await utilities();
-  const { parsed, sourceCount } = parseSubStoreInput(decoded, parse);
+  const { decoded, parsed, sourceCount, nativeByClient } = parseByInputFormat(
+    trimmed,
+    inputFormat,
+    parse,
+  );
   const conversions = {};
   for (const id of Object.keys(CLIENTS)) {
+    if (nativeByClient?.[id]) {
+      conversions[id] = nativeByClient[id];
+      continue;
+    }
     try {
       conversions[id] = convertParsedForClient(decoded, id, parsed, produce, {
-        allowRawIniFallback: id === client,
+        allowRawIniFallback: inputFormat === "auto" && id === client,
         sourceCount,
+        skipDirectObjectParse: inputFormat !== "auto" && inputFormat !== id,
       });
     } catch (error) {
       conversions[id] = { error: error.message };
     }
   }
-  if (conversions[client]?.error) throw Error(conversions[client].error);
+  if (inputFormat === "auto") {
+    if (conversions[client]?.error) throw Error(conversions[client].error);
+    return {
+      ...conversions[client],
+      inputFormat,
+      importedCount: conversions[client].nodes.length,
+      convertible: Boolean(parsed?.length),
+      conversions,
+    };
+  }
+  if (Object.hasOwn(CLIENTS, inputFormat) && conversions[inputFormat]?.error) {
+    throw Error(conversions[inputFormat].error);
+  }
+  const succeeded = Object.keys(CLIENTS).filter(
+    (id) => !conversions[id]?.error && Array.isArray(conversions[id]?.nodes),
+  );
+  if (!succeeded.length) {
+    throw Error(conversions[client]?.error || "无法解析订阅节点，或来源含目标客户端不支持的协议");
+  }
+  const primary = Object.hasOwn(CLIENTS, inputFormat)
+    ? conversions[inputFormat]
+    : !conversions[client]?.error
+      ? conversions[client]
+      : conversions[succeeded[0]];
   return {
-    ...conversions[client],
+    nodes: conversions[client]?.error ? [] : conversions[client].nodes,
+    warnings: conversions[client]?.error ? [] : conversions[client].warnings,
+    inputFormat,
+    importedCount: primary?.nodes?.length || 0,
     convertible: Boolean(parsed?.length),
     conversions,
   };
@@ -649,5 +780,5 @@ export async function compilePublished(data, options, compileRequest, getSnapsho
   const sourceStats = fetched.filter(({ updatedAt }) => updatedAt)
     .map(({ id, info, nodes, updatedAt }) => ({ id, info, updatedAt, nodeCount: nodes.length }));
   const sourceVersions = new Map(fetched.map(({ url, version }) => [url, version]));
-  return { ...result, info: data.sources.length === 1 ? fetched[0]?.info : null, sourceStats, sourceVersions, isStatic: false };
+  return { ...result, info: data.sources.length === 1 ? fetched[0]?.info : null, sourceStats, sourceVersions, isStatic: data.sources.length === 0 };
 }

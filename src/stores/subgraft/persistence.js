@@ -47,6 +47,7 @@ export function createPersistenceController({
       pendingMitmHost: state.pendingMitmHost,
       pendingMitmHostIndex: state.pendingMitmHostIndex,
       manualNodesText: state.manualNodesText || "",
+      manualNodesInputFormat: state.manualNodesInputFormat || "uri",
       manualNodesTextByClient: { ...(state.manualNodesTextByClient || {}) },
       manualNodesErrorsByClient: { ...(state.manualNodesErrorsByClient || {}) },
       manualNodesWarningsByClient: { ...(state.manualNodesWarningsByClient || {}) },
@@ -173,6 +174,7 @@ export function createPersistenceController({
     state.pendingMitmHost = Boolean(projectState.pendingMitmHost);
     state.pendingMitmHostIndex = projectState.pendingMitmHostIndex ?? null;
     state.manualNodesText = projectState.manualNodesText || "";
+    state.manualNodesInputFormat = projectState.manualNodesInputFormat || "uri";
     state.manualNodesTextByClient = { ...(projectState.manualNodesTextByClient || {}) };
     state.manualNodesErrorsByClient = { ...(projectState.manualNodesErrorsByClient || {}) };
     state.manualNodesWarningsByClient = { ...(projectState.manualNodesWarningsByClient || {}) };

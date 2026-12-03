@@ -22,6 +22,9 @@ export function getLoadedCompletion() {
 }
 
 export function newlineEdit(text, start, end, format) {
+  if (format === "text" || format === "plain") {
+    return { start, end, text: "\n" };
+  }
   const lineStart = lineStartAt(text, start);
   const before = text.slice(lineStart, start);
   const after = /^[ \t]*([}\])])/.exec(text.slice(end));
