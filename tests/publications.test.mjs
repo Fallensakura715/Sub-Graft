@@ -1149,3 +1149,47 @@ test('Clash YAML subscriptions with = characters convert all nodes for Loon and 
     await close(app);
   }
 });
+
+test('VLESS WS ECH nodes convert cleanly for Xray and Shadowrocket across dynamic DNS and Base64 ECH', async () => {
+  const { parseUpstreamAll } = await import('../src/server/subscriptions.mjs');
+  const dnsEch = 'vless://11111111-1111-4111-8111-111111111111@198.51.100.20:443'
+    + '?encryption=none&security=tls&sni=example.com&fp=chrome&alpn=http%2F1.1'
+    + '&type=ws&host=example.com&path=%2F%3Fed%3D2560'
+    + '&ech=cloudflare-ech.com%2Bhttps%3A%2F%2Fdns.alidns.com%2Fdns-query#VLESS-WS-ECH-DNS';
+  const b64Ech = 'vless://11111111-1111-4111-8111-111111111111@198.51.100.21:443'
+    + '?encryption=none&security=tls&sni=example.com&type=ws&host=example.com&path=%2Fws'
+    + '&ech=AEX%2BDQBB5QAgACBl1234567890%3D%3D#VLESS-WS-ECH-B64';
+
+  const dnsRes = await parseUpstreamAll(dnsEch, 'mihomo');
+  for (const client of Object.keys(CLIENTS)) {
+    assert.equal(dnsRes.conversions[client].error, undefined, 'dnsEch->' + client);
+    assert.equal(dnsRes.conversions[client].nodes.length, 1, 'dnsEch->' + client);
+  }
+  assert.equal(
+    dnsRes.conversions.xray.nodes[0].streamSettings.tlsSettings.echConfigList,
+    'cloudflare-ech.com+https://dns.alidns.com/dns-query',
+  );
+  assert.equal(dnsRes.conversions.xray.nodes[0].streamSettings.wsSettings.path, '/?ed=2560');
+  assert.match(dnsRes.conversions.shadowrocket.nodes[0]._native, /^VLESS-WS-ECH-DNS=vless,/);
+  assert.match(dnsRes.conversions.shadowrocket.warnings[0], /动态 DNS ECH/);
+
+  const b64Res = await parseUpstreamAll(b64Ech, 'mihomo');
+  for (const client of Object.keys(CLIENTS)) {
+    assert.equal(b64Res.conversions[client].error, undefined, 'b64Ech->' + client);
+    assert.equal(b64Res.conversions[client].nodes.length, 1, 'b64Ech->' + client);
+  }
+  assert.equal(
+    b64Res.conversions.xray.nodes[0].streamSettings.tlsSettings.echConfigList,
+    'AEX+DQBB5QAgACBl1234567890==',
+  );
+  assert.match(b64Res.conversions.shadowrocket.nodes[0]._native, /ech-config=AEX\+DQBB5QAgACBl1234567890==/);
+  assert.deepEqual(b64Res.conversions.shadowrocket.warnings, []);
+
+  // Round-tripping native Xray JSON with echConfigList preserves ECH on Mihomo and sing-box
+  const xrayJson = JSON.stringify({ outbounds: dnsRes.conversions.xray.nodes });
+  const roundTripped = await parseUpstreamAll(xrayJson, 'xray');
+  assert.equal(roundTripped.conversions.mihomo.nodes[0]['ech-opts']?.enable, true);
+  assert.equal(roundTripped.conversions.mihomo.nodes[0]['ech-opts']?.['query-server-name'], 'cloudflare-ech.com');
+  assert.equal(roundTripped.conversions.singbox.nodes[0].tls.ech.enabled, true);
+  assert.equal(roundTripped.conversions.singbox.nodes[0].tls.ech.query_server_name, 'cloudflare-ech.com');
+});

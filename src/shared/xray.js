@@ -594,6 +594,57 @@ export function parseXrayNodes(text) {
   return nodes;
 }
 
+const DEFAULT_XRAY_ECH_DOH = "https://dns.alidns.com/dns-query";
+
+function isInlineEchBase64(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (trimmed.length < 16 || /^(?:true|false)$/i.test(trimmed)) return false;
+  const match = /^([A-Za-z0-9+/]+|[A-Za-z0-9_-]+)(={0,2})$/.exec(trimmed);
+  if (!match) return false;
+  const [, body, pad] = match;
+  const rem = (4 - (body.length % 4)) % 4;
+  return rem !== 3 && (!pad || pad.length === rem);
+}
+
+function resolveXrayEch(node) {
+  const opts = node["ech-opts"];
+  if (opts && typeof opts === "object") {
+    if (!opts.enable) return null;
+    const config = String(opts.config || "").trim();
+    const qsn = String(opts["query-server-name"] || "").trim();
+    const dns = String(opts._dns || opts.dns || "").trim();
+    let echConfigList = "";
+    if (config) {
+      if (isInlineEchBase64(config) || config.includes("://")) echConfigList = config;
+      else if (config.includes(".")) echConfigList = `${config}+${dns || DEFAULT_XRAY_ECH_DOH}`;
+      else echConfigList = dns || DEFAULT_XRAY_ECH_DOH;
+    } else if (dns) {
+      echConfigList = qsn ? `${qsn}+${dns}` : dns;
+    } else if (qsn) {
+      echConfigList = `${qsn}+${DEFAULT_XRAY_ECH_DOH}`;
+    } else if (String(node._echConfigList || "").trim()) {
+      echConfigList = String(node._echConfigList).trim();
+    } else {
+      echConfigList = DEFAULT_XRAY_ECH_DOH;
+    }
+    const forceQuery = String(opts["_force-query"] || opts["force-query"] || "").trim();
+    const sockopt = opts._sockopt && typeof opts._sockopt === "object" && !Array.isArray(opts._sockopt)
+      ? opts._sockopt
+      : null;
+    return {
+      echConfigList,
+      ...(["none", "half", "full"].includes(forceQuery) ? { echForceQuery: forceQuery } : {}),
+      ...(sockopt ? { echSockopt: sockopt } : {}),
+    };
+  }
+  const raw = String(node._echConfigList || "").trim();
+  if (!raw) return null;
+  if (isInlineEchBase64(raw) || raw.includes("://")) return { echConfigList: raw };
+  if (raw.includes(".")) return { echConfigList: `${raw}+${DEFAULT_XRAY_ECH_DOH}` };
+  return { echConfigList: DEFAULT_XRAY_ECH_DOH };
+}
+
 export function clashToXray(nodes) {
   return nodes.map(node => {
     const unsupported = parameter => { throw Error("节点「" + node.name + "」包含未适配的 Xray 参数 " + parameter + "，请导入原生出站 JSON"); };
@@ -601,7 +652,7 @@ export function clashToXray(nodes) {
     const port = +node.port;
     const endpoint = { address, port };
     if (!Number.isInteger(port) || port < 1 || port > 65535) unsupported("port");
-    for (const key of ["plugin", "smux", "dialer-proxy", "ech-opts", "udp-over-tcp", "h2-opts", "http-opts", "reality-opts.pqv"])
+    for (const key of ["plugin", "smux", "dialer-proxy", "udp-over-tcp", "h2-opts", "http-opts", "reality-opts.pqv"])
       if (key === "reality-opts.pqv" ? node["reality-opts"]?.pqv : node[key]) unsupported(key);
     let protocol = type, settings;
     if (type === "vless" || type === "vmess") {
@@ -632,7 +683,9 @@ export function clashToXray(nodes) {
     } else unsupported(type);
     const stream = {};
     const reality = node["reality-opts"];
+    const ech = resolveXrayEch(node);
     if (reality) {
+      if (ech) unsupported("ech-opts");
       if (!reality["public-key"] || !(node.servername || node.sni)) unsupported("reality-opts");
       stream.security = "reality";
       stream.realitySettings = {
@@ -643,23 +696,36 @@ export function clashToXray(nodes) {
       stream.security = "tls";
       stream.tlsSettings = {
         serverName: node.servername || node.sni || address,
-        ...(node.alpn ? { alpn: node.alpn } : {}),
+        ...(node.alpn ? { alpn: Array.isArray(node.alpn) ? node.alpn : [node.alpn] } : {}),
         ...(node["skip-cert-verify"] ? { allowInsecure: true } : {}),
         ...(node["client-fingerprint"] ? { fingerprint: node["client-fingerprint"] } : {}),
+        ...(ech || {}),
       };
+    } else if (ech) {
+      unsupported("ech-opts");
     }
     const network = node.network || "tcp";
     if (type === "hysteria2") {
       if (node.network || reality) unsupported(node.network || "reality-opts");
       stream.network = "hysteria";
       stream.hysteriaSettings = { version: 2, auth: node.password };
-    } else if (network === "ws") {
+    } else if (network === "ws" || network === "httpupgrade") {
       const ws = node["ws-opts"] || {};
-      if (ws["early-data-header-name"] && ws["early-data-header-name"].toLowerCase() !== "sec-websocket-protocol") unsupported("early-data-header-name");
-      const path = ws.path || "/";
-      stream.network = "ws";
-      stream.wsSettings = { path: ws["max-early-data"] ? path + (path.includes("?") ? "&" : "?") + "ed=" + ws["max-early-data"] : path,
-        ...(ws.headers ? { headers: ws.headers } : {}) };
+      if (network === "httpupgrade" || ws["v2ray-http-upgrade"]) {
+        const host = ws.headers?.Host || ws.headers?.host;
+        stream.network = "httpupgrade";
+        stream.httpupgradeSettings = {
+          path: ws.path || "/",
+          ...(host ? { host } : {}),
+          ...(ws.headers && !host ? { headers: ws.headers } : {}),
+        };
+      } else {
+        if (ws["early-data-header-name"] && ws["early-data-header-name"].toLowerCase() !== "sec-websocket-protocol") unsupported("early-data-header-name");
+        const path = ws.path || "/";
+        stream.network = "ws";
+        stream.wsSettings = { path: ws["max-early-data"] ? path + (path.includes("?") ? "&" : "?") + "ed=" + ws["max-early-data"] : path,
+          ...(ws.headers ? { headers: ws.headers } : {}) };
+      }
     } else if (network === "grpc") {
       stream.network = "grpc";
       stream.grpcSettings = { serviceName: node["grpc-opts"]?.["grpc-service-name"] || "" };
