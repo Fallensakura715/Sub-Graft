@@ -26,6 +26,7 @@ const tls = object({
   ...fields(["serverName fingerprint minVersion maxVersion cipherSuites masterKeyLog echConfigList pinnedPeerCertSha256 verifyPeerCertByName", string],
     ["allowInsecure enableSessionResumption disableSystemRoot useSystemCA", boolean],
     ["alpn curvePreferences", scalarList]),
+  echForceQuery: choice("none", "half", "full"),
   echSockopt: sockopt,
   certificates: array(object(fields(["certificateFile keyFile", string], ["certificate key", list],
     ["ocspStapling", integer], ["oneTimeLoading buildChain", boolean], ["usage", choice("encipherment", "verify", "issue")]))),

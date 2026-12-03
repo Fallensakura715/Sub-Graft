@@ -455,3 +455,37 @@ test("section-meta stays schema-free so server and worker runtimes never bundle 
     assert.doesNotMatch(code, /config-schema|schemas\/|section-sync/, rel + " must not import editor schemas or section-sync");
   }
 });
+
+test("clashToXray converts ech-opts and httpupgrade to native Xray streamSettings", () => {
+  const [dnsNode, b64Node, disabledNode, huNode] = clashToXray([
+    {
+      name: "ECH-DNS", type: "vless", server: "198.51.100.1", port: 443,
+      uuid: "11111111-1111-4111-8111-111111111111", tls: true, servername: "example.com",
+      network: "ws", "ws-opts": { path: "/ws", headers: { Host: "example.com" } },
+      "ech-opts": { enable: true, "query-server-name": "cloudflare-ech.com", _dns: "https://dns.alidns.com/dns-query", "_force-query": "full" },
+    },
+    {
+      name: "ECH-B64", type: "vless", server: "198.51.100.2", port: 443,
+      uuid: "11111111-1111-4111-8111-111111111111", tls: true, servername: "example.com",
+      "ech-opts": { enable: true, config: "AEX+DQBB5QAgACBl1234567890==" },
+    },
+    {
+      name: "ECH-Off", type: "vless", server: "198.51.100.3", port: 443,
+      uuid: "11111111-1111-4111-8111-111111111111", tls: true, servername: "example.com",
+      "ech-opts": { enable: false, config: "AEX+DQBB5QAgACBl1234567890==" },
+    },
+    {
+      name: "HU-ECH", type: "vless", server: "198.51.100.4", port: 443,
+      uuid: "11111111-1111-4111-8111-111111111111", tls: true, servername: "example.com",
+      network: "ws", "ws-opts": { path: "/hu", headers: { Host: "example.com" }, "v2ray-http-upgrade": true },
+      "ech-opts": { enable: true, "query-server-name": "cloudflare-ech.com" },
+    },
+  ]);
+  assert.equal(dnsNode.streamSettings.tlsSettings.echConfigList, "cloudflare-ech.com+https://dns.alidns.com/dns-query");
+  assert.equal(dnsNode.streamSettings.tlsSettings.echForceQuery, "full");
+  assert.equal(b64Node.streamSettings.tlsSettings.echConfigList, "AEX+DQBB5QAgACBl1234567890==");
+  assert.equal(disabledNode.streamSettings.tlsSettings.echConfigList, undefined);
+  assert.equal(huNode.streamSettings.network, "httpupgrade");
+  assert.deepEqual(huNode.streamSettings.httpupgradeSettings, { path: "/hu", host: "example.com" });
+  assert.equal(huNode.streamSettings.tlsSettings.echConfigList, "cloudflare-ech.com+https://dns.alidns.com/dns-query");
+});

@@ -102,6 +102,17 @@ function applySingboxTls(proxy, tls, { useSni = false } = {}) {
       ...(tls.reality.short_id ? { 'short-id': tls.reality.short_id } : {}),
     };
   }
+  if (tls.ech?.enabled) {
+    const ech = { enable: true };
+    if (tls.ech.query_server_name) ech['query-server-name'] = tls.ech.query_server_name;
+    const rawConfig = Array.isArray(tls.ech.config)
+      ? tls.ech.config.filter((item) => !/^-----/.test(String(item).trim())).join('').trim()
+      : typeof tls.ech.config === 'string'
+        ? tls.ech.config.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '').trim()
+        : '';
+    if (rawConfig) ech.config = rawConfig;
+    proxy['ech-opts'] = ech;
+  }
 }
 
 function applySingboxTransport(proxy, transport) {
@@ -259,6 +270,26 @@ function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false 
     if (tls.allowInsecure) proxy['skip-cert-verify'] = true;
     if (tls.alpn) proxy.alpn = Array.isArray(tls.alpn) ? tls.alpn : [tls.alpn];
     if (tls.fingerprint) proxy['client-fingerprint'] = tls.fingerprint;
+    if (tls.echConfigList) {
+      const raw = String(tls.echConfigList).trim();
+      if (raw) {
+        const ech = { enable: true };
+        if (!raw.includes('://')) {
+          ech.config = raw;
+        } else {
+          const parts = raw.split('+');
+          if (parts.length === 2 && parts[0].trim() && parts[1].trim()) {
+            ech['query-server-name'] = parts[0].trim();
+            ech._dns = parts[1].trim();
+          } else {
+            ech._dns = raw;
+          }
+        }
+        if (['none', 'half', 'full'].includes(tls.echForceQuery)) ech['_force-query'] = tls.echForceQuery;
+        if (tls.echSockopt && typeof tls.echSockopt === 'object' && !Array.isArray(tls.echSockopt)) ech._sockopt = tls.echSockopt;
+        proxy['ech-opts'] = ech;
+      }
+    }
   } else if (stream.security === 'reality') {
     const reality = stream.realitySettings || {};
     if (!useSni) proxy.tls = true;
@@ -284,6 +315,16 @@ function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false 
     proxy['ws-opts'] = {
       ...(ws.path ? { path: ws.path } : {}),
       ...(ws.headers ? { headers: ws.headers } : {}),
+    };
+    return true;
+  }
+  if (network === 'httpupgrade') {
+    const hu = stream.httpupgradeSettings || {};
+    proxy.network = 'ws';
+    proxy['ws-opts'] = {
+      ...(hu.path ? { path: hu.path } : {}),
+      ...(hu.host ? { headers: { Host: hu.host } } : hu.headers ? { headers: hu.headers } : {}),
+      'v2ray-http-upgrade': true,
     };
     return true;
   }
@@ -424,6 +465,17 @@ function parseSubStoreInput(decoded, parse) {
   return { parsed: null, sourceCount: 0 };
 }
 
+function isInlineEchConfig(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (trimmed.length < 16 || /^(?:true|false)$/i.test(trimmed)) return false;
+  const match = /^([A-Za-z0-9+/]+|[A-Za-z0-9_-]+)(={0,2})$/.exec(trimmed);
+  if (!match) return false;
+  const [, body, pad] = match;
+  const rem = (4 - (body.length % 4)) % 4;
+  return rem !== 3 && (!pad || pad.length === rem);
+}
+
 function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback = true, sourceCount = parsed?.length || 0 } = {}) {
   const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
   if (!hasUri && isObjectConfig(client)) {
@@ -435,8 +487,24 @@ function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniF
     if (!parsed?.length || parsed.length > 4000) throw Error();
     const target = Object.hasOwn(targets, client) ? targets[client] : null;
     const produceTarget = client === 'xray' ? 'ClashMeta' : target;
+    const input = structuredClone(parsed);
+    let strippedDynamicEch = 0;
+    if (client === 'shadowrocket') {
+      for (const item of input) {
+        if (!item || typeof item !== 'object' || item['reality-opts']) continue;
+        const echOpts = item['ech-opts'] && typeof item['ech-opts'] === 'object' ? item['ech-opts'] : null;
+        const hasEch = echOpts ? Boolean(echOpts.enable) : Boolean(String(item._echConfigList || '').trim());
+        if (!hasEch) continue;
+        const inlineCandidate = echOpts ? echOpts.config : item._echConfigList;
+        if (!isInlineEchConfig(inlineCandidate)) {
+          delete item['ech-opts'];
+          delete item._echConfigList;
+          strippedDynamicEch++;
+        }
+      }
+    }
     const produced = parseNodes(
-      produce(structuredClone(parsed), produceTarget),
+      produce(input, produceTarget),
       client === 'xray' ? 'mihomo' : client,
     );
     let nodes = produced;
@@ -454,7 +522,9 @@ function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniF
     }
     const skipped = Math.max(parsed.length, sourceCount) - nodes.length;
     if (skipped < 0) throw Error();
-    const warnings = skipped ? [`已跳过 ${skipped} 个无法转换为 ${CLIENTS[client].name} 格式的节点。`] : [];
+    const warnings = [];
+    if (skipped) warnings.push(`已跳过 ${skipped} 个无法转换为 ${CLIENTS[client].name} 格式的节点。`);
+    if (strippedDynamicEch) warnings.push(`Shadowrocket 配置行暂不支持动态 DNS ECH，已保留 ${strippedDynamicEch} 个节点并省略动态 ECH（如需 ECH 请提供 Base64 ECHConfigList）。`);
     return { nodes, warnings };
   } catch (error) {
     if (allowRawIniFallback && !isObjectConfig(client) && (!parsed || !parsed.length) && !hasUri) {
