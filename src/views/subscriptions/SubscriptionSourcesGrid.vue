@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
-import { CLIENTS } from "@/shared/model.js";
+import { CLIENTS, excludesSubscriptionNodes } from "@/shared/model.js";
 import { sourceDates, sourceStats } from "@/utils/subscriptions.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -12,6 +12,9 @@ const store = useSubGraft();
 const sources = computed(() => store.state.project.subscriptions);
 const client = computed(() => store.state.project.client);
 const manualCount = computed(() => store.manualNodes(client.value).length);
+const isManualOnlyClient = computed(() =>
+  excludesSubscriptionNodes(client.value, store.cfg.value),
+);
 const manualImportError = computed(
   () => store.state.manualNodesErrorsByClient?.[client.value] || "",
 );
@@ -284,8 +287,13 @@ async function exportSourceNodes(index) {
     <div class="flex items-center gap-4 pt-2 text-xs text-muted">
       <span class="min-w-0 flex-1 overflow-hidden tabular-nums">
         <Transition name="subgraft-subtle-fade" mode="out-in">
-          <span :key="`${store.cfg.value.nodes.length}:${manualCount}:${Boolean(manualImportError)}:${hasSharedManualNodes}`" class="inline-block">
-            {{ store.cfg.value.nodes.length }} 个可用节点<template v-if="manualCount"> · 含 {{ manualCount }} 个导入节点</template><template v-else-if="manualImportError"> · <span :title="manualImportError">导入节点当前端暂不支持</span></template><template v-else-if="hasSharedManualNodes"> · 其他端已有导入节点</template>
+          <span :key="`${store.cfg.value.nodes.length}:${manualCount}:${isManualOnlyClient}:${Boolean(manualImportError)}:${hasSharedManualNodes}`" class="inline-block">
+            <template v-if="isManualOnlyClient">
+              仅嵌入 {{ manualCount }} 个手动节点（订阅节点在客户端配置）<template v-if="!manualCount && manualImportError"> · <span :title="manualImportError">导入节点当前端暂不支持</span></template>
+            </template>
+            <template v-else>
+              {{ store.cfg.value.nodes.length }} 个可用节点<template v-if="manualCount"> · 含 {{ manualCount }} 个导入节点</template><template v-else-if="manualImportError"> · <span :title="manualImportError">导入节点当前端暂不支持</span></template><template v-else-if="hasSharedManualNodes"> · 其他端已有导入节点</template>
+            </template>
           </span>
         </Transition>
       </span>

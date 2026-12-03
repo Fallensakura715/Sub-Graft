@@ -10,7 +10,7 @@ export const CLIENTS = {
     ruleSetNames: true,
     remoteSubscriptions: true,
   },
-  shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true },
+  shadowrocket: { name: "Shadowrocket", ext: "conf", mitm: true, optionalSubscriptionNodes: true },
 };
 
 export function supportsRemoteSubscriptions(client) {
@@ -19,6 +19,18 @@ export function supportsRemoteSubscriptions(client) {
 
 export function usesRemoteSubscriptions(client, config) {
   return supportsRemoteSubscriptions(client) && config?.inlineNodes !== true;
+}
+
+export function supportsOptionalSubscriptionNodes(client) {
+  return Object.hasOwn(CLIENTS, client) && CLIENTS[client].optionalSubscriptionNodes === true;
+}
+
+export function excludesSubscriptionNodes(client, config) {
+  return supportsOptionalSubscriptionNodes(client) && config?.excludeSubscriptionNodes === true;
+}
+
+export function embedsSubscriptionNodes(client, config) {
+  return !usesRemoteSubscriptions(client, config) && !excludesSubscriptionNodes(client, config);
 }
 
 export const REPOS = [

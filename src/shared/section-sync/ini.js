@@ -1,7 +1,9 @@
 import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
+  excludesSubscriptionNodes,
   newRule,
+  onlyManualNodes,
   uid,
   withoutRemoteNodes,
 } from "../model.js";
@@ -367,10 +369,92 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
         : iniSectionLookup(parsed, "Proxy Group");
     if (!groupLines) return;
     const prev = c.groups || [];
-    const { remoteProxies } = iniRemoteSubscriptions(subscriptions, client, prev, c.nodes || []);
+    const { remoteProxies } = iniRemoteSubscriptions(
+      subscriptions,
+      client,
+      prev,
+      c.nodes || [],
+      c.remoteProviders,
+    );
     const byRemoteTag = new Map(remoteProxies.map(({ tag, id }) => [tag, id]));
     const remoteIds = new Set(byRemoteTag.values());
-    const localConfig = { ...c, nodes: withoutRemoteNodes(c.nodes || [], remoteProxies) };
+    const remoteSectionLines =
+      client === "quantumultx"
+        ? iniSectionLookup(parsed, "server_remote")
+        : client === "loon"
+          ? iniSectionLookup(parsed, "Remote Proxy")
+          : null;
+    if (remoteProxies.length && Array.isArray(remoteSectionLines)) {
+      const nextProviders = { ...(c.remoteProviders || {}) };
+      for (const rawLine of remoteSectionLines) {
+        const trimmed = String(rawLine || "").trim();
+        if (!trimmed || /^[#;]/.test(trimmed)) continue;
+        let tag = "";
+        let optionParts = [];
+        if (client === "loon") {
+          const eq = trimmed.indexOf("=");
+          if (eq < 0) continue;
+          tag = trimmed.slice(0, eq).trim();
+          optionParts = splitIniCsv(trimmed.slice(eq + 1)).slice(1);
+        } else {
+          const allParts = splitIniCsv(trimmed).slice(1);
+          for (const part of allParts) {
+            const m = /^tag\s*=\s*(.*)$/i.exec(part);
+            if (m) tag = m[1].trim();
+            else optionParts.push(part);
+          }
+        }
+        const subId = byRemoteTag.get(tag);
+        if (!subId) continue;
+        const opt = {};
+        const extras = [];
+        for (const part of optionParts) {
+          const kv = /^([a-zA-Z0-9_-]+)\s*=\s*(.*)$/.exec(part);
+          if (!kv) {
+            if (part) extras.push(part);
+            continue;
+          }
+          const rawKey = kv[1];
+          const k = rawKey.toLowerCase();
+          const v = kv[2].trim();
+          if (k === "enabled") {
+            if (v.toLowerCase() === "false") opt.enabled = false;
+            continue;
+          }
+          if (client === "loon") {
+            if (k === "udp" && /^(?:true|false)$/i.test(v)) opt.udp = v.toLowerCase();
+            else if (k === "fast-open" && /^(?:true|false)$/i.test(v)) opt.fastOpen = v.toLowerCase();
+            else if (k === "vmess-aead" && /^(?:true|false)$/i.test(v)) opt.vmessAead = v.toLowerCase();
+            else if (k === "block-quic" && /^(?:true|false)$/i.test(v)) opt.blockQuic = v.toLowerCase();
+            else if (k === "parser-enabled" && /^(?:true|false)$/i.test(v)) opt.parserEnabled = v.toLowerCase();
+            else if (k === "img-url" && v) opt.imgUrl = v;
+            else extras.push(rawKey + "=" + v);
+          } else {
+            if (k === "update-interval") {
+              const num = intVal(v, "");
+              if (num !== "") opt.updateInterval = num;
+            } else if (k === "opt-parser" && /^(?:true|false)$/i.test(v)) opt.optParser = v.toLowerCase();
+            else if (k === "img-url" && v) opt.imgUrl = v;
+            else if (k === "via-interface" && v) opt.viaInterface = v;
+            else if (k === "udp-relay" && /^(?:true|false)$/i.test(v)) opt.udpRelay = v.toLowerCase();
+            else if (k === "fast-open" && /^(?:true|false)$/i.test(v)) opt.fastOpen = v.toLowerCase();
+            else if (k === "server-tag-regex" && v) opt.serverTagRegex = v.replaceAll("\\x2C", ",");
+            else extras.push(rawKey + "=" + v);
+          }
+        }
+        if (extras.length) opt.extraParams = extras.join("\n");
+        if (Object.keys(opt).length) nextProviders[subId] = opt;
+        else delete nextProviders[subId];
+      }
+      if (Object.keys(nextProviders).length) c.remoteProviders = nextProviders;
+      else delete c.remoteProviders;
+    }
+    const localConfig = {
+      ...c,
+      nodes: excludesSubscriptionNodes(client, c)
+        ? onlyManualNodes(c.nodes || [])
+        : withoutRemoteNodes(c.nodes || [], remoteProxies),
+    };
     const extraNodeNames = options.extraNodeNames || new Set();
     const nodeSet = new Set([
       ...(options.mode === "template" ? [] : localConfig.nodes.map((n) => n.name || n.tag)),

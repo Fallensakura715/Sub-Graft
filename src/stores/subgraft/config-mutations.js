@@ -10,6 +10,7 @@ import {
   newSingboxInbound,
   newXrayExtraInbound,
   reorder,
+  supportsOptionalSubscriptionNodes,
   supportsRemoteSubscriptions,
   uid,
 } from "../../shared/model.js";
@@ -21,6 +22,7 @@ export function createConfigMutations({
   state,
   cfg,
   save,
+  saveTyping,
   toast,
   openRulePicker,
   syncSubscriptionNodes,
@@ -525,6 +527,61 @@ export function createConfigMutations({
     save({ immediatePersist: true });
   }
 
+  function setExcludeSubscriptionNodes(enabled) {
+    if (!supportsOptionalSubscriptionNodes(state.project.client)) return;
+    const next = Boolean(enabled);
+    if (Boolean(cfg.value.excludeSubscriptionNodes) === next) return;
+    if (next) cfg.value.excludeSubscriptionNodes = true;
+    else delete cfg.value.excludeSubscriptionNodes;
+    state.previewEdited = false;
+    state.committedPreview = undefined;
+    save({ immediatePersist: true });
+  }
+
+  function setRemoteProviderOption(subId, field, value, { typing = false } = {}) {
+    if (!supportsRemoteSubscriptions(state.project.client)) return;
+    if (
+      !subId ||
+      subId === "__proto__" ||
+      subId === "prototype" ||
+      subId === "constructor" ||
+      !field ||
+      field === "__proto__" ||
+      field === "prototype" ||
+      field === "constructor"
+    ) {
+      return;
+    }
+    const isDefaultTrueBool =
+      field === "enabled" || field === "healthCheckEnable" || field === "healthCheckLazy";
+    const shouldOmit = isDefaultTrueBool
+      ? value !== false
+      : value === "" || value === null || value === undefined;
+    const map = (cfg.value.remoteProviders ??= {});
+    const entry = (map[subId] ??= {});
+    if (shouldOmit) {
+      delete entry[field];
+      if (!Object.keys(entry).length) delete map[subId];
+      if (!Object.keys(map).length) delete cfg.value.remoteProviders;
+    } else {
+      entry[field] = value;
+    }
+    if (typing && saveTyping) {
+      saveTyping(`rp:${subId}:${field}`, { markCustom: true });
+    } else {
+      save({ markCustom: true });
+    }
+  }
+
+  function resetRemoteProvider(subId) {
+    if (!supportsRemoteSubscriptions(state.project.client)) return;
+    const map = cfg.value.remoteProviders;
+    if (!map || !Object.hasOwn(map, subId)) return;
+    delete map[subId];
+    if (!Object.keys(map).length) delete cfg.value.remoteProviders;
+    save({ markCustom: true });
+  }
+
   function dispose() {
     for (const timer of collapseCleanupTimers) clearTimeout(timer);
     collapseCleanupTimers.clear();
@@ -562,6 +619,9 @@ export function createConfigMutations({
     generatePanelToken,
     mitmHostValues,
     setInlineNodes,
+    setExcludeSubscriptionNodes,
+    setRemoteProviderOption,
+    resetRemoteProvider,
     reorderZone,
     dispose,
   };

@@ -1,4 +1,11 @@
-import { BUILTIN_TEMPLATE_NAMES, CLIENTS, SUBSCRIPTION_ALL_ID, templatesFor } from "./clients.js";
+import {
+  BUILTIN_TEMPLATE_NAMES,
+  CLIENTS,
+  SUBSCRIPTION_ALL_ID,
+  supportsOptionalSubscriptionNodes,
+  supportsRemoteSubscriptions,
+  templatesFor,
+} from "./clients.js";
 
 export const uid = () =>
   globalThis.crypto?.randomUUID?.() ||
@@ -789,6 +796,15 @@ export function applyTemplate(project, id, presetConfig = null) {
         : defaultClient(key);
   c.nodes = old.nodes;
   c.nodeWarnings = old.nodeWarnings;
+  if (supportsRemoteSubscriptions(key)) {
+    if (old?.inlineNodes === true) c.inlineNodes = true;
+    if (old?.remoteProviders && Object.keys(old.remoteProviders).length) {
+      c.remoteProviders = clone(old.remoteProviders);
+    }
+  }
+  if (supportsOptionalSubscriptionNodes(key) && old?.excludeSubscriptionNodes === true) {
+    c.excludeSubscriptionNodes = true;
+  }
   c.templateId = id;
   c.templateName = custom?.name || t?.name || "自定义配置";
   project.clients[key] = c;

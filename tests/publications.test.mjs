@@ -1427,3 +1427,91 @@ test("/api/parse-nodes honors explicit inputFormat (uri, base64, clients) and su
     await close(app);
   }
 });
+
+test("Shadowrocket excludeSubscriptionNodes publishes statically with zero upstream fetches and embeds only manual nodes", async () => {
+  let requests = 0;
+  const app = createServer({
+    sqlitePath: ":memory:",
+    request: async () => {
+      requests++;
+      return good(sample("Sub-HK"));
+    },
+  });
+  const origin = await listen(app);
+  try {
+    const config = createPreset("shadowrocket", "routing");
+    config.excludeSubscriptionNodes = true;
+    config.nodes = [
+      {
+        name: "Manual-VPS",
+        _subIds: ["__manual__"],
+        _native: "Manual-VPS = ss, 198.51.100.9, 443, encrypt-method=aes-128-gcm, password=pw",
+      },
+      {
+        name: "Sub-HK",
+        _subIds: ["asia"],
+        _native: "Sub-HK = ss, 198.51.100.10, 443, encrypt-method=aes-128-gcm, password=pw",
+      },
+    ];
+    const pubRes = await post(origin + "/api/publish", {
+      client: "shadowrocket",
+      config,
+      sources: [source("asia", "Asia")],
+    });
+    assert.equal(pubRes.status, 201);
+    const pub = await pubRes.json();
+    const pull1 = await fetch(pub.url);
+    assert.equal(pull1.status, 200);
+    const text1 = await pull1.text();
+    assert.equal(requests, 0);
+    assert.match(text1, /Manual-VPS = ss,/);
+    assert.doesNotMatch(text1, /Sub-HK/);
+    assert.match(text1, /policy-regex-filter=/);
+    const pull2 = await fetch(pub.url);
+    assert.equal(pull2.status, 200);
+    assert.equal(await pull2.text(), text1);
+    assert.equal(requests, 0);
+  } finally {
+    await close(app);
+  }
+});
+
+test("Mihomo static publication respects customized remoteProviders parameters", async () => {
+  let requests = 0;
+  const app = createServer({
+    sqlitePath: ":memory:",
+    request: async () => {
+      requests++;
+      return good();
+    },
+  });
+  const origin = await listen(app);
+  try {
+    const config = createPreset("mihomo", "simple");
+    config.remoteProviders = {
+      asia: {
+        interval: 1800,
+        proxy: "DIRECT",
+        overrideUdp: "true",
+        healthCheckEnable: false,
+      },
+    };
+    const pubRes = await post(origin + "/api/publish", {
+      client: "mihomo",
+      config,
+      sources: [source("asia", "Asia")],
+    });
+    assert.equal(pubRes.status, 201);
+    const pub = await pubRes.json();
+    const pull = await fetch(pub.url);
+    assert.equal(pull.status, 200);
+    const text = await pull.text();
+    assert.equal(requests, 0);
+    assert.match(text, /interval: 1800/);
+    assert.match(text, /proxy: DIRECT/);
+    assert.match(text, /udp: true/);
+    assert.match(text, /enable: false/);
+  } finally {
+    await close(app);
+  }
+});

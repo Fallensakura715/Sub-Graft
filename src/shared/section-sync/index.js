@@ -1,5 +1,5 @@
 import YAML from "yaml";
-import { usesRemoteSubscriptions } from "../model.js";
+import { excludesSubscriptionNodes, usesRemoteSubscriptions } from "../model.js";
 import {
   configSectionHasKey,
   isObjectConfig,
@@ -272,7 +272,7 @@ export function syncSectionToConfig(
         ? "template"
         : client === "singbox" && !next.nodes?.length && extraNodeNames.size > 0
           ? "template"
-          : explicitMode || (next.nodes?.length || effectiveRemote.length ? "full" : "template");
+          : explicitMode || (next.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, next) ? "full" : "template");
     try {
       const probe = structuredClone(next);
       if (!probe.templateId) probe.templateId = "custom";
@@ -345,7 +345,7 @@ export function syncSectionToConfig(
     const probe = structuredClone(next);
     if (!probe.templateId) probe.templateId = "custom";
     const mode =
-      explicitMode || (probe.nodes?.length || effectiveRemote.length ? "full" : "template");
+      explicitMode || (probe.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, probe) ? "full" : "template");
     const compiled = compile(probe, client, { mode, remoteSubscriptions: effectiveRemote });
     if (!compiled.errors.length) {
       const extracted = extractConfigSection(compiled, client, section);

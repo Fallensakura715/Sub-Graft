@@ -1,4 +1,9 @@
-import { BUILTIN_TEMPLATE_NAMES, CLIENTS, supportsRemoteSubscriptions } from "./clients.js";
+import {
+  BUILTIN_TEMPLATE_NAMES,
+  CLIENTS,
+  supportsOptionalSubscriptionNodes,
+  supportsRemoteSubscriptions,
+} from "./clients.js";
 import {
   defaultClient,
   newBuiltinBackend,
@@ -133,6 +138,44 @@ export function validateProject(p) {
       saved.inlineNodes = true;
     } else {
       delete saved.inlineNodes;
+    }
+    if (supportsOptionalSubscriptionNodes(id) && saved.excludeSubscriptionNodes === true) {
+      saved.excludeSubscriptionNodes = true;
+    } else {
+      delete saved.excludeSubscriptionNodes;
+    }
+    if (
+      supportsRemoteSubscriptions(id) &&
+      saved.remoteProviders &&
+      typeof saved.remoteProviders === "object" &&
+      !Array.isArray(saved.remoteProviders)
+    ) {
+      const cleanProviders = {};
+      for (const [subId, rawOpt] of Object.entries(saved.remoteProviders)) {
+        if (
+          !subId ||
+          subId === "__proto__" ||
+          subId === "prototype" ||
+          subId === "constructor" ||
+          !rawOpt ||
+          typeof rawOpt !== "object" ||
+          Array.isArray(rawOpt)
+        ) {
+          continue;
+        }
+        const entry = {};
+        for (const [k, v] of Object.entries(rawOpt)) {
+          if (k === "__proto__" || k === "prototype" || k === "constructor") continue;
+          if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+            entry[k] = v;
+          }
+        }
+        if (Object.keys(entry).length) cleanProviders[subId] = entry;
+      }
+      if (Object.keys(cleanProviders).length) saved.remoteProviders = cleanProviders;
+      else delete saved.remoteProviders;
+    } else {
+      delete saved.remoteProviders;
     }
     if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, saved.templateId)) {
       saved.templateName = BUILTIN_TEMPLATE_NAMES[saved.templateId];

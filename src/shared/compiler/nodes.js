@@ -1,8 +1,13 @@
 import YAML from "yaml";
-import { CLIENTS, usesRemoteSubscriptions } from "../model.js";
+import {
+  CLIENTS,
+  excludesSubscriptionNodes,
+  onlyManualNodes,
+  usesRemoteSubscriptions,
+} from "../model.js";
 import { parseXrayNodes } from "../xray.js";
 import { mihomoSubscriptions } from "./mihomo.js";
-import { iniRemoteSubscriptions } from "./ios.js";
+import { formatIniRemoteProxyLine, iniRemoteSubscriptions } from "./ios.js";
 import { SINGBOX_REMOVED_OUTBOUND_TYPES, parseIni } from "./shared.js";
 
 export function parseNodes(text, client) {
@@ -162,10 +167,14 @@ export function formatNodeFile(
     const localNodes = hasIndex ? [] : (manualNodes || []).map(stripNodeMeta);
 
     if (client === "mihomo") {
-      const allProviders = mihomoSubscriptions(allSubs, config?.groups || []);
+      const allProviders = mihomoSubscriptions(
+        allSubs,
+        config?.groups || [],
+        config?.remoteProviders,
+      );
       const providers = hasIndex
         ? allProviders.filter((entry) => entry.id === targetId)
-        : allProviders;
+        : allProviders.filter((entry) => entry.enabled);
       const doc = {};
       if (localNodes.length) doc.proxies = localNodes;
       if (providers.length) {
@@ -186,6 +195,7 @@ export function formatNodeFile(
       client,
       config?.groups || [],
       localNodes,
+      config?.remoteProviders,
     );
     const remoteProxies = hasIndex
       ? allRemote.filter((entry) => entry.id === targetId)
@@ -197,7 +207,7 @@ export function formatNodeFile(
       if (remoteProxies.length) {
         parts.push(
           "[server_remote]\n" +
-            remoteProxies.map(({ url, tag }) => url + ", tag=" + tag + ", enabled=true").join("\n"),
+            remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client)).join("\n"),
         );
       }
     } else {
@@ -205,7 +215,7 @@ export function formatNodeFile(
       if (remoteProxies.length) {
         parts.push(
           "[Remote Proxy]\n" +
-            remoteProxies.map(({ url, tag }) => tag + " = " + url + ", enabled=true").join("\n"),
+            remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client)).join("\n"),
         );
       }
     }
@@ -214,6 +224,17 @@ export function formatNodeFile(
       text: parts.join("\n\n"),
       remoteCount: remoteProxies.length,
       localCount: localLines.length,
+    };
+  }
+
+  if (!hasIndex && excludesSubscriptionNodes(client, config)) {
+    const manualList = (manualNodes?.length ? manualNodes : onlyManualNodes(nodes)).map(stripNodeMeta);
+    const linesList = iniNodeLines(manualList);
+    return {
+      mode: "manual",
+      text: linesList.length ? "[Proxy]\n" + linesList.join("\n") : "",
+      remoteCount: 0,
+      localCount: manualList.length,
     };
   }
 

@@ -7,9 +7,10 @@ import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
   isEntryEnabled,
+  supportsOptionalSubscriptionNodes,
+  supportsRemoteSubscriptions,
 } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
-import { isRemoteFragment } from "@/utils/remote.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -22,21 +23,22 @@ import UiAddRow from "@/components/ui/UiAddRow.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 import SingboxOutboundFields from "./SingboxOutboundFields.vue";
 import PolicyGroupFields from "./PolicyGroupFields.vue";
+import RemoteSubscriptionsPanel from "./RemoteSubscriptionsPanel.vue";
 
 const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
+const supportsRemote = computed(() => supportsRemoteSubscriptions(client.value));
+const supportsOptionalSubNodes = computed(() =>
+  supportsOptionalSubscriptionNodes(client.value),
+);
 
 const activeTab = computed({
-  get: () => store.currentTab("groups", "local"),
-  set: (v) => store.setTab("groups", v),
+  get: () => (supportsRemote.value ? store.currentTab("groups", "local") : "local"),
+  set: (v) => {
+    if (supportsRemote.value) store.setTab("groups", v);
+  },
 });
-
-const isRemote = (item) => isRemoteFragment(item, "groups");
-const isLocal = (item) => !isRemote(item);
-const hasRemoteEntries = computed(() =>
-  (c.value.nativeExtensionEntries?.groups || []).some(isRemote),
-);
 
 const subNameMap = computed(
   () =>
@@ -207,13 +209,28 @@ function onGroupTypeChange(g, nextType) {
 
 <template>
   <div class="space-y-4">
-    <SectionHeader :title="client === 'singbox' ? '策略组与出站' : '策略组'" />
+    <SectionHeader :title="client === 'singbox' ? '策略组与出站' : '策略组'">
+      <template v-if="supportsOptionalSubNodes" #actions>
+        <div
+          class="flex items-center gap-2 rounded-md border border-line/70 bg-surface px-2.5 py-1 text-xs text-muted"
+          title="开启时将订阅节点与手动节点一并内嵌；关闭时仅嵌入手动导入的单节点，订阅节点在 Shadowrocket 客户端自行添加"
+        >
+          <span class="select-none">{{ !c.excludeSubscriptionNodes ? "包含订阅节点" : "仅含手动节点" }}</span>
+          <UiSwitch
+            :model-value="!c.excludeSubscriptionNodes"
+            label="包含订阅节点"
+            @update:model-value="store.setExcludeSubscriptionNodes(!$event)"
+          />
+        </div>
+      </template>
+    </SectionHeader>
 
     <UiTabs
+      v-if="supportsRemote"
       v-model="activeTab"
       aria-label="策略组配置"
       :tabs="[
-        ['local', client === 'singbox' ? '策略组与出站' : '策略组'],
+        ['local', '策略组'],
         ['remote', '远程代理'],
       ]"
     >
@@ -221,26 +238,17 @@ function onGroupTypeChange(g, nextType) {
         <UiButton
           variant="soft-primary"
           size="sm"
-          @click="store.addNativeExtension('groups', '', '', undefined, true)"
+          @click="store.openModal('source', '添加订阅')"
         >
           <UiIcon name="plus" :size="14" />
-          <span>添加</span>
+          <span>添加订阅</span>
         </UiButton>
       </template>
     </UiTabs>
 
     <Transition name="subgraft-tab" mode="out-in">
-      <div v-if="activeTab === 'remote'" key="remote">
-        <NativeExtensionsPanel
-          section-key="groups"
-          title="远程代理"
-          :filter-fn="isRemote"
-        />
-        <Transition name="subgraft-fade">
-          <div v-if="!hasRemoteEntries" class="subgraft-empty">
-            没有远程代理配置。点击右上角的「添加」录入原生配置片段。
-          </div>
-        </Transition>
+      <div v-if="supportsRemote && activeTab === 'remote'" key="remote">
+        <RemoteSubscriptionsPanel />
       </div>
 
       <div v-else key="local" class="flex flex-col gap-2">
@@ -319,8 +327,7 @@ function onGroupTypeChange(g, nextType) {
 
         <NativeExtensionsPanel
           section-key="groups"
-          title="策略组与出站"
-          :filter-fn="isLocal"
+          :title="client === 'singbox' ? '策略组与出站' : '策略组'"
         />
       </div>
     </Transition>

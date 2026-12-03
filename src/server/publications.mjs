@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
-import { CLIENTS, usesRemoteSubscriptions } from '../shared/model.js';
+import { CLIENTS, embedsSubscriptionNodes } from '../shared/model.js';
 import { validatePublishedArtifact } from '../shared/compiler.js';
 import { protectionRequested } from './protection-options.mjs';
 import { createObjectStorage, normalizeBinding, openVault, storageMode } from './storage/objects.mjs';
@@ -380,7 +380,7 @@ export function createPublications(options, compileRequest) {
     }
     const checked = await compileRequest({ ...input, mode: "template", structuralOnly: true });
     if (checked.errors?.length) throw Error(checked.errors.join("；"));
-    const isStatic = usesRemoteSubscriptions(input.client, input.config) || input.sources.length === 0;
+    const isStatic = !embedsSubscriptionNodes(input.client, input.config) || input.sources.length === 0;
     const submittedArtifact = normalizePublishedArtifact(input.client, data.artifact, input.sources);
     const binding = data.storage || !current ? normalizeBinding(data.storage, options) : previousBinding;
     const changeStorage = current && JSON.stringify(binding) !== JSON.stringify(previousBinding);

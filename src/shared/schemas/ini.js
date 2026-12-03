@@ -18,7 +18,7 @@ const policyTypes = "static available round-robin dest-hash url-latency-benchmar
 const nodeTypes = "shadowsocks vmess vless trojan http socks5 hysteria2 tuic anytls";
 const lineOptions = {
   remote: fields(["tag policy force-policy via-interface policy-regex-filter resource-tag-regex server-tag-regex img-url", string],
-    ["enabled opt-parser insert", boolean], ["update-interval", integer]),
+    ["enabled opt-parser insert udp fast-open vmess-aead block-quic parser-enabled udp-relay", boolean], ["update-interval", integer]),
   node: fields(["username password method obfs obfs-host obfs-uri sni servername tag server_check_url ws-path ws-headers", string],
     ["udp-relay fast-open tls tls-verification tfo udp", boolean]),
   group: fields(["url policy-regex-filter icon img-url resource-tag-regex server-tag-regex", string],

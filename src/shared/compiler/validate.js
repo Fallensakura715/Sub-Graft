@@ -4,10 +4,12 @@ import {
   SINGBOX_DNS_ACTIONS,
   SINGBOX_GROUP_TYPES,
   SINGBOX_ROUTE_ACTIONS,
+  excludesSubscriptionNodes,
   lines,
   compatible,
   inferBehavior,
   singboxRuleAction,
+  supportsRemoteSubscriptions,
 } from "../model.js";
 import { isObjectConfig } from "../section-meta.js";
 import {
@@ -116,6 +118,51 @@ function validateXray(c, balancerTags, addError) {
     new Set(xrayInTags).size !== xrayInTags.length
   )
     addError("inbounds", "Xray 入站标签不能为空或重复");
+}
+
+function validateRemoteProviders(c, client, addError) {
+  if (!supportsRemoteSubscriptions(client)) return;
+  const map = c.remoteProviders;
+  if (!map || typeof map !== "object" || Array.isArray(map)) return;
+  for (const [subId, opt] of Object.entries(map)) {
+    if (!opt || typeof opt !== "object" || opt.enabled === false) continue;
+    const label = "远程代理 " + subId;
+    if (client === "mihomo") {
+      for (const pattern of [opt.filter, opt.excludeFilter]) {
+        try {
+          compileNodeRegex(pattern);
+        } catch (err) {
+          addError("groups", label + "：" + err.message);
+        }
+      }
+      if (opt.headers) {
+        for (const raw of String(opt.headers).split(/\r?\n/)) {
+          const trimmed = raw.trim();
+          if (!trimmed) continue;
+          if (!/^[^:\r\n]+\s*:/.test(trimmed)) {
+            addError("groups", label + " 请求头格式须为 Key: Value：" + trimmed);
+          }
+        }
+      }
+    } else if (client === "quantumultx" || client === "loon") {
+      if (client === "quantumultx" && opt.serverTagRegex) {
+        try {
+          compileNodeRegex(opt.serverTagRegex);
+        } catch (err) {
+          addError("groups", label + "：" + err.message);
+        }
+      }
+      if (opt.extraParams) {
+        for (const raw of String(opt.extraParams).split(/\r?\n/)) {
+          const trimmed = raw.trim();
+          if (!trimmed) continue;
+          if (/^\[.*\]$/.test(trimmed) || !/^[^=,\r\n]+\s*=/.test(trimmed)) {
+            addError("groups", label + " 额外参数格式须为 key=value：" + trimmed);
+          }
+        }
+      }
+    }
+  }
 }
 
 function validateNodeFilters(group, label, addError) {
@@ -470,7 +517,13 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
 
   if (!c.templateId)
     addError("convert", "请先选择现成模板或创建自定义模板。");
-  if (mode === "full" && client !== "xray" && !c.nodes?.length && !remoteSubscriptions.length)
+  if (
+    mode === "full" &&
+    client !== "xray" &&
+    !excludesSubscriptionNodes(client, c) &&
+    !c.nodes?.length &&
+    !remoteSubscriptions.length
+  )
     addWarning("preview", "当前尚未导入或获取订阅节点，已生成不含节点的完整配置。");
 
   const groups = collectGroupTags(c, client, addError);
@@ -525,6 +578,7 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
     addError("rules", "兜底策略不存在：" + c.final);
 
   validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError);
+  validateRemoteProviders(c, client, addError);
   for (const file of sources(c)) {
     try {
       validateRuleSourceUrl(file.url);

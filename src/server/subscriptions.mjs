@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import YAML from 'yaml';
-import { CLIENTS, SUBSCRIPTION_MANUAL_ID, usesRemoteSubscriptions, withoutRemoteNodes } from '../shared/model.js';
+import {
+  CLIENTS,
+  SUBSCRIPTION_MANUAL_ID,
+  embedsSubscriptionNodes,
+  excludesSubscriptionNodes,
+  onlyManualNodes,
+  withoutRemoteNodes,
+} from '../shared/model.js';
 import { isObjectConfig } from '../shared/section-meta.js';
 import { mergeNodes, parseNodes } from '../shared/compiler.js';
 import { clashToXray } from '../shared/xray.js';
@@ -738,7 +745,9 @@ export async function mapSources(sources, concurrency, process) {
 
 export async function compileStatic(data, compileRequest) {
   if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
-  const manual = withoutRemoteNodes(data.config.nodes || [], data.sources || []);
+  const manual = excludesSubscriptionNodes(data.client, data.config)
+    ? onlyManualNodes(data.config.nodes || [])
+    : withoutRemoteNodes(data.config.nodes || [], data.sources || []);
   const config = {
     ...data.config,
     nodes: mergeNodes(
@@ -752,7 +761,7 @@ export async function compileStatic(data, compileRequest) {
 
 export async function compilePublished(data, options, compileRequest, getSnapshot) {
   if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
-  if (usesRemoteSubscriptions(data.client, data.config)) {
+  if (!embedsSubscriptionNodes(data.client, data.config)) {
     const result = await compileStatic(data, compileRequest);
     return { ...result, info: null, sourceStats: [], sourceVersions: new Map(), isStatic: true };
   }
