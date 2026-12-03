@@ -1,73 +1,16 @@
 import { createHash } from 'node:crypto';
-import YAML from 'yaml';
 import {
   compile,
   validate,
-  extractConfigSection,
-  validateConfigSection,
-  parseJsonc,
   sources,
-  validateConfigText,
-  validateConf,
-  customRules,
-} from './compiler.mjs';
+  validateRuleSourceUrl,
+} from '../shared/compiler.js';
 import { listRepository } from './repositories.mjs';
-import { REPOS, CLIENTS, activeClientConfig } from '../shared/model.js';
-import { isObjectConfig } from '../shared/section-meta.js';
-import { normalizeSources, parseUpstream, userinfoHeader } from './subscriptions.mjs';
+import { CLIENTS, activeClientConfig, usesRemoteSubscriptions } from '../shared/model.js';
+import { parseUpstream, userinfoHeader } from './subscriptions.mjs';
 import { createPublications, secretsEqual, serviceError, validToken } from './publications.mjs';
-import { syncSectionToConfig } from './section-sync.mjs';
 
 const MAX = 12 * 1024 * 1024;
-const ALLOWED_RAW_GITHUB_PATHS = [
-  '/privacy-protection-tools/anti-ad.github.io/master/docs/mihomo.mrs',
-  '/privacy-protection-tools/anti-ad.github.io/master/docs/anti-ad-sing-box.srs',
-  '/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs',
-  '/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs',
-];
-const ALLOWED_RAW_GITHUB_PREFIXES = [
-  '/Repcz/Tool/X/',
-  '/ddgksf2013/Filter/master/',
-  '/ddgksf2013/Filter/refs/heads/master/',
-  '/fmz200/wool_scripts/main/',
-];
-const ALLOWED_JSDELIVR_PREFIXES = [
-  '/gh/Repcz/Tool@X/',
-  '/gh/fmz200/wool_scripts@main/',
-];
-
-function validRaw(url) {
-  let u;
-  try {
-    u = new URL(url);
-  } catch {
-    throw Error('规则集地址无效');
-  }
-  if (u.protocol !== 'https:' || u.username || u.password || u.port) throw Error('规则集地址须为 HTTPS');
-  if (u.search || u.hash) throw Error('规则集地址不支持查询参数或片段');
-  let decodedPath;
-  try {
-    decodedPath = decodeURIComponent(u.pathname);
-  } catch {
-    throw Error('规则集地址无效');
-  }
-  if (decodedPath.split('/').some((part) => part === '..' || part === '.') || decodedPath.includes('\\')) {
-    throw Error('规则集不属于已配置仓库');
-  }
-  if (u.hostname === 'testingcf.jsdelivr.net') {
-    if (!ALLOWED_JSDELIVR_PREFIXES.some((prefix) => u.pathname.startsWith(prefix))) {
-      throw Error('规则集不属于已配置仓库');
-    }
-    return u.toString();
-  }
-  if (u.hostname !== 'raw.githubusercontent.com') throw Error('仅允许已配置 GitHub 仓库中的原始规则地址');
-  const ok =
-    ALLOWED_RAW_GITHUB_PATHS.includes(u.pathname) ||
-    ALLOWED_RAW_GITHUB_PREFIXES.some((prefix) => u.pathname.startsWith(prefix)) ||
-    REPOS.some((r) => u.pathname.startsWith('/' + r.owner + '/' + r.repo + '/' + r.branch + '/' + r.prefix));
-  if (!ok) throw Error('规则集不属于已配置仓库');
-  return u.toString();
-}
 
 function parseJsonBody(raw) {
   let value;
@@ -108,50 +51,27 @@ function json(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
-async function compileRequest(data) {
-  if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
-  if (!data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少客户端配置');
-  for (const file of sources(activeClientConfig(data.config))) validRaw(file.url);
-  if (data.structuralOnly) {
-    return validate(data.config, data.client, 'template');
-  }
-  const mode = data.mode === 'full' ? 'full' : 'template';
-  const remoteSubscriptions = mode === 'full' && CLIENTS[data.client].remoteSubscriptions === true
-    ? subscriptionSources(data)
-    : [];
-  const result = compile(data.config, data.client, { mode, remoteSubscriptions });
-  if (data.configText !== undefined) {
-    const checked = validateConfigText(data.client, String(data.configText));
-    result.errors = [...result.errors, ...checked.errors];
-    result.errorDetails = [
-      ...(result.errorDetails || []),
-      ...checked.errors.map((message) => ({ message, section: 'preview' })),
-    ];
-    if (!result.errors.length) result.text = String(data.configText).trimEnd() + '\n';
-  }
-  return result;
-}
-
-async function compileSectionRequest(data, options) {
-  if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
-  const sources = sectionSources(data, options);
-  const mode = data.config?.nodes?.length || sources.length ? 'full' : 'template';
-  const result = await compileRequest({ ...data, sources, mode }, options);
-  return extractConfigSection(result, data.client, String(data.section || ''));
-}
-
-function sectionSources(data, options) {
-  return data.sources && data.section === 'groups' && CLIENTS[data.client].remoteSubscriptions
-    ? normalizeSources(data.sources, options)
-    : [];
-}
-
 function subscriptionSources(data) {
   return Array.isArray(data.sources) ? data.sources : [];
 }
 
+async function compileRequest(data) {
+  if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
+  if (!data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少客户端配置');
+  const active = activeClientConfig(data.config);
+  for (const file of sources(active)) validateRuleSourceUrl(file.url);
+  if (data.structuralOnly) {
+    return validate(active, data.client, 'template');
+  }
+  const mode = data.mode === 'full' ? 'full' : 'template';
+  const remoteSubscriptions = mode === 'full' && usesRemoteSubscriptions(data.client, data.config)
+    ? subscriptionSources(data)
+    : [];
+  return compile(data.config, data.client, { mode, remoteSubscriptions });
+}
+
 export function createHandler(options) {
-  const publications = createPublications(options, (data) => compileRequest(data, options));
+  const publications = createPublications(options, (data) => compileRequest(data));
   const handler = async (req, res) => {
     try {
       const host = req.headers.host || '127.0.0.1';
@@ -225,73 +145,8 @@ export function createHandler(options) {
           if (url.pathname === '/api/verify' && options.protection?.verifyChallenge) {
             return json(res, 200, await publications.verifyBrowser(data, ip, req.headers['x-subgraft-browser']));
           }
-
-          if (url.pathname === '/api/validate-editor') {
-            await publications.chargeApi(ip);
-            if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
-            let errors = [];
-            if (data.scope === 'section-preview') {
-              errors = validateConfigSection(data.client, String(data.section || ''), String(data.text || '')).errors;
-            } else if (data.scope === 'rule') {
-              try {
-                customRules({ name: '自定义配置', values: String(data.text || '') }, data.client);
-              } catch (error) {
-                errors = [error.message];
-              }
-            } else if (data.scope === 'dns-rule') {
-              try {
-                const value = parseJsonc(String(data.text || ''));
-                if (
-                  !(Array.isArray(value)
-                    ? value.every((item) => item && typeof item === 'object' && !Array.isArray(item))
-                    : value && typeof value === 'object' && !Array.isArray(value))
-                ) {
-                  throw Error('JSON DNS 规则须为对象或对象数组');
-                }
-              } catch (error) {
-                errors = [error.message];
-              }
-            } else if (data.scope === 'fragment') {
-              const text = String(data.text || '').trim();
-              try {
-                if (!text) throw Error('配置片段不能为空');
-                if (isObjectConfig(data.client)) {
-                  const value = data.client === 'mihomo' ? YAML.parse(text) : parseJsonc(text);
-                  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('配置片段必须是对象');
-                } else {
-                  validateConf(text);
-                }
-              } catch (error) {
-                errors = [error.message];
-              }
-            } else {
-              errors = validateConfigText(data.client, String(data.text || '')).errors;
-            }
-            return json(res, 200, { errors });
-          }
-
-          if (url.pathname === '/api/compile') {
-            await publications.chargeApi(ip);
-            if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
-            if (data.sources) data.sources = normalizeSources(data.sources, options);
-            return json(res, 200, await compileRequest(data, options));
-          }
-          if (url.pathname === '/api/compile-section') {
-            await publications.chargeApi(ip);
-            return json(res, 200, await compileSectionRequest(data, options));
-          }
-          if (url.pathname === '/api/apply-section') {
-            await publications.chargeApi(ip);
-            if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
-            if (!data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少客户端配置');
-            return json(
-              res,
-              200,
-              syncSectionToConfig(data.client, String(data.section || ''), String(data.text || ''), data.config, sectionSources(data, options)),
-            );
-          }
-          if (url.pathname === '/api/preview' || url.pathname === '/api/source') {
-            return json(res, 200, await publications.preview(data, ip, url.pathname === '/api/source', req.headers['x-subgraft-browser']));
+          if (url.pathname === '/api/source') {
+            return json(res, 200, await publications.fetchSources(data, ip, req.headers['x-subgraft-browser']));
           }
           if (url.pathname === '/api/parse-nodes') {
             await publications.chargeApi(ip);
@@ -336,4 +191,3 @@ export function createHandler(options) {
   };
   return Object.assign(handler, { cleanup: publications.cleanup, close: publications.close });
 }
-

@@ -1,4 +1,4 @@
-import { BUILTIN_TEMPLATE_NAMES, CLIENTS, applyTemplate, publicTemplate, uid } from "../../shared/model.js";
+import { BUILTIN_TEMPLATE_NAMES, CLIENTS, applyTemplate, publicTemplate, supportsRemoteSubscriptions, uid } from "../../shared/model.js";
 import { fetchBuiltinPreset } from "../../utils/presets.js";
 import { saveUnhydratedClients } from "./state.js";
 
@@ -59,6 +59,9 @@ export function createTemplateController({
     const config = await fetchBuiltinPreset(client, id, { cache: presetCache });
     config.nodes = previous.nodes;
     config.nodeWarnings = previous.nodeWarnings;
+    if (supportsRemoteSubscriptions(client) && previous?.inlineNodes === true) {
+      config.inlineNodes = true;
+    }
     if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, id)) {
       config.templateName = BUILTIN_TEMPLATE_NAMES[id];
     }
@@ -76,6 +79,9 @@ export function createTemplateController({
         const previous = state.project.clients[client];
         config.nodes = previous?.nodes || [];
         config.nodeWarnings = previous?.nodeWarnings || [];
+        if (supportsRemoteSubscriptions(client) && previous?.inlineNodes === true) {
+          config.inlineNodes = true;
+        }
         state.project.clients[client] = config;
         markClientHydrated(client);
         if (!state.canUndo && !state.canRedo) {

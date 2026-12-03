@@ -2,7 +2,7 @@ import {
   lines,
   fileTag,
   isEntryEnabled,
-} from "../../shared/model.js";
+} from "../model.js";
 import {
   SINGBOX_DNS_RULE_MATCH_KEYS,
   SINGBOX_PROTOCOL_OUTBOUND_KEYS,
@@ -20,7 +20,7 @@ import {
   sectionError,
   shiftArrayComments,
   sources,
-} from "./shared.mjs";
+} from "./shared.js";
 
 const MANAGED_TOP_KEYS = [
   "log",

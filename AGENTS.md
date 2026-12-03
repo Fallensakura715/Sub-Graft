@@ -4,7 +4,7 @@ Guidance for coding agents working on SubGraft.
 
 ## Project Overview
 
-SubGraft is a local-first web application and Node.js / Vercel / Cloudflare Workers HTTP service that edits structured proxy configuration projects and compiles native configs for six clients: `mihomo` (YAML), `singbox` 1.15 (JSON), `loon` (CONF), `quantumultx` (CONF), `shadowrocket` (CONF), and `xray` (JSON). It embeds Sub-Store's standalone node parser and converter, browses allowlisted GitHub ruleset repositories, and explicitly publishes dynamic `/s/<token>` pull links.
+SubGraft is a local-first web application and Node.js / Vercel / Cloudflare Workers HTTP service that edits structured proxy configuration projects and compiles native configs for six clients: `mihomo` (YAML), `singbox` 1.15 (JSON), `loon` (CONF), `quantumultx` (CONF), `shadowrocket` (CONF), and `xray` (JSON). All editing-time compilation, validation, section previews, and reverse-sync run directly in the browser via `src/shared/` with zero network latency. The backend is slimmed to upstream subscription fetching & Sub-Store node parsing (`/api/source`, `/api/parse-nodes`), allowlisted GitHub ruleset browsing (`/api/rules`), encrypted publication & token management (`/api/publish*`, `/api/storage/test`, `/api/verify`, `/api/health`, `/api/cleanup`), static `/s/<token>` serving for remote-subscription configs, and pull-time upstream refresh + compilation for inline-node configs.
 
 - **Stack**: Plain ES Modules (`"type": "module"`), Node.js `>=24.11.0`, `pnpm` (`pnpm@11.25.0`), Vue 3 SFC (`<script setup>`), Vite 6, Tailwind CSS v4 (`@tailwindcss/vite`), `yaml`, `qrcode-generator`, `postgres`, `aws4`, `ipaddr.js`. No TypeScript, no ESLint/Prettier config, no external test runner.
 - **Language**: All user-facing UI labels, toasts, validation messages, and server error strings are in **Simplified Chinese (`zh-CN`)**.
@@ -26,7 +26,7 @@ pnpm test                        # Run all tests via `node --test tests/*.test.m
 ## Repository Layout
 
 ```text
-Dockerfile                    Multi-stage production image (copies only package.json, node_modules/, dist/, public/defaults/, src/server/, src/shared/)
+Dockerfile                    Multi-stage production image (copies only package.json, node_modules/, dist/, src/server/, src/shared/)
 .dockerignore                 Excludes git/caches/tests/docs/deploy/serverless files from Docker build context
 workers.js                    Cloudflare Workers entrypoint (/api/*, /s/*, scheduled cleanup, static ASSETS + CSP)
 wrangler.toml                 Cloudflare Workers & D1 configuration (runs src/scripts/prepare-worker.mjs before bundling)
@@ -82,35 +82,36 @@ src/
       PanelView.vue           Panel & API settings
       MitmView.vue            MITM & Rewrite (Loon / Quantumult X / Shadowrocket)
       PreviewView.vue         Full config preview, live editing, copy, download, export
-  shared/                     Code shared by browser and server/worker runtimes
+  shared/                     Isomorphic code shared by browser and server/worker runtimes (zero Node-only imports)
     section-meta.js           Lightweight section metadata, key mappings, and isObjectConfig() (zero schema JSON dependency)
     config-schema.js          Full editor schema resolver (schemaNode, schemaAt); browser autocompletion & schema tests ONLY
     editor-themes.js          Editor theme catalog and defaults
     model.js                  Barrel re-export for src/shared/model/*
     model/                    Split by responsibility (clients.js, defaults.js, entries.js, secrets.js, validate.js)
+    compiler.js               Barrel re-export for src/shared/compiler/*
+    compiler/                 Isomorphic compiler & validation pipeline (index.js, shared.js, validate.js, mihomo.js, singbox.js, ios.js, nodes.js, comments.js, ini.js, jsonc.js, sections.js)
+    section-sync.js           Barrel re-export for src/shared/section-sync/* (browser & tests ONLY; not imported by server/worker)
+    section-sync/             Browser-local reverse-sync parsers (index.js, helpers.js, mihomo.js, singbox.js, xray.js, ini.js)
+    xray.js                   Xray compilation, node parsing, clashToXray, XRAY_NON_PROXY_PROTOCOLS
     schemas/                  Editor-only client schemas (mihomo.js, mihomo-example.json, sing-box.json, xray.js, ini.js, types.js)
-  server/                     HTTP server, storage, and compilation pipeline
+  server/                     Slim HTTP server, upstream proxy, encrypted storage, and publication pipeline
     server.mjs                Node createServer(), static dist/ serving with strict CSP, binds handler.mjs
     handler.mjs               Runtime-agnostic /api/* and /s/<token> router, rate-limit hooks, allowlist & Object.hasOwn guards
-    publications.mjs          Managed publication lifecycle, encrypted snapshots, refresh leases, token auth & cleanup
-    subscriptions.mjs         Upstream subscription fetching, Base64 decoding, Sub-Store conversion, compiled output caching
+    publications.mjs          Managed publication lifecycle, static artifact build vs dynamic refresh leases, encrypted snapshots, token auth & cleanup
+    subscriptions.mjs         Upstream subscription fetching, Base64 decoding, Sub-Store conversion, static & dynamic compilePublished helpers
     upstream.mjs              SSRF-hardened public URL validation, DNS/IP policy checks, safe redirect handling
     protection-options.mjs    Optional private-protection hook normalization
     storage/                  Persistence adapters (database.mjs, objects.mjs, source-snapshots.mjs, schema.sql)
-    compiler.mjs              Barrel re-export for src/server/compiler/*
-    compiler/                 Modular compiler pipeline (index.mjs, shared.mjs, validate.mjs, mihomo.mjs, singbox.mjs, ios.mjs, nodes.mjs, comments.mjs, ini.mjs, jsonc.mjs, sections.mjs)
-    section-sync.mjs          Barrel re-export for src/server/section-sync/*
-    section-sync/             Modular reverse-sync parsers (index.mjs, helpers.mjs, mihomo.mjs, singbox.mjs, xray.mjs, ini.mjs)
-    xray.mjs                  Xray compilation, node parsing, clashToXray, XRAY_NON_PROXY_PROTOCOLS
-    presets.mjs               Builds independent routing and simple client presets
+    presets.mjs               Builds independent routing and simple client presets (consumed by generate-presets.mjs & tests)
     repositories.mjs          GitHub Git Trees browser for allowlisted REPOS (5-min in-memory cache, path-traversal hardened)
-    rule-adapter.mjs          Lossless list normalization and inlining for iOS clients
     vendor/                   Pinned Sub-Store standalone ESM bundle (proxy-utils.esm.mjs) & license/notice
   scripts/
     dev.mjs                   Dual-process dev launcher
+    generate-presets.mjs      Generates static preset JSON files in public/presets/
     prepare-worker.mjs        Verifies Sub-Store SHA-256 and prepares Workers-compatible bundle via regex export matching
 public/
-  defaults/                   Native sing-box routing defaults (singbox-1.15.json)
+  defaults/                   Native client base templates (mihomo, singbox 1.15, loon, quantumultx, shadowrocket)
+  presets/                    Prebuilt routing and simple client presets
   client-icons/               Client icon assets and license notes
 tests/                        Node built-in test suites (*.test.mjs)
 ```
@@ -122,17 +123,22 @@ tests/                        Node built-in test suites (*.test.mjs)
 - **Naming conventions**: PascalCase for Vue SFCs (`UiModal.vue`, `RulesView.vue`); kebab-case for JS/MJS/CSS modules (`use-drag-sort.js`, `use-popover.js`, `editor-completion.js`, `section-meta.js`). Vue composables in `src/composables/` always use the `use-` prefix.
 - **Shared UI primitives & view decomposition**: Reuse shared components (`CodeEditorModal.vue`, `CustomFragmentCard.vue`, `TemplateMenu.vue`, `usePopover`) and store helpers (`toggleItemEnabled`) rather than duplicating modal, popover, or fragment boilerplate across views.
 - **Reactive store isolation**: `createSubGraftStore()` in `src/stores/subgraft/index.js` (re-exported via `src/stores/index.js`) creates per-instance `reactive()` state provided via `provideSubGraft()` / `useSubGraft()`. Do not introduce module-level mutable workspace state (verified by `tests/subgraft.test.mjs`).
+- **Browser-local compilation, validation & reverse-sync**: Full/section previews (`src/stores/subgraft/preview.js`), live editor diagnostics (`src/components/subgraft/CodeEditor.vue`), section reverse-sync (`src/shared/section-sync.js`), and export checks (`src/components/modals/ExportModal.vue`) execute locally in the browser against `src/shared/compiler.js` and `src/shared/section-sync.js` without backend round-trips. When a user adds or updates a subscription URL, `ensureSubscriptionNodes()` silently hydrates parsed nodes via `POST /api/source` (`allClients: true`) so full previews work across every client.
 - **Debounced persistence, history & conversion link sync**:
   - Use `store.save({ markCustom })` for discrete changes (toggles, selects, add/delete, reorder).
   - Use `store.saveTyping(groupKey, { markCustom })` for continuous text input so edit history and `localStorage` persistence (600 ms) are debounced without serializing the full project on every keystroke; `flushPersist()` runs on `pagehide`/`beforeunload`.
-  - Both Undo (`Ctrl/Cmd+Z`) and Redo (`Ctrl/Cmd+Shift+Z` / `Ctrl+Y`) are supported via keyboard shortcuts and topbar buttons.
+  - Both Undo (`Ctrl/Cmd+Z`) and Redo (`Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`) are supported via keyboard shortcuts and topbar buttons.
 - **Structured validation errors**: `validate()` and `compile()` return both `errors: string[]` and `errorDetails: Array<{ message, section }>`. UI validation jumps use `errorDetails[].section` directly—never guess sections by matching Chinese strings with regex.
 - **Design tokens, theming & CSP-safe styling**: Use Tailwind v4 semantic utilities defined in `src/styles/tokens.css` (`bg-surface`, `bg-canvas`, `text-ink-strong`, `text-muted`, `border-line`, `bg-accent`, `rounded-lg`, etc.) so both light and `[data-theme="dark"]` themes stay consistent. Never inject inline `<style>` tags; avoid static inline `style` attributes and reserve dynamic `:style` / `.style` strictly for runtime measurements (drag coordinates, popovers, sliding indicators, editor scroll/caret positioning, autosize textarea height). Reuse icons from `UiIcon.vue`.
 
 ## Domain & Compiler Invariants
 
 - **Six supported clients only**: `mihomo`, `singbox`, `loon`, `quantumultx`, `shadowrocket`, `xray`. Always validate dynamic client keys with `Object.hasOwn(CLIENTS, client)`.
-- **Server/Worker schema isolation**: Server, compiler, section-sync, Vercel, and Cloudflare Workers modules MUST import lightweight section metadata from `src/shared/section-meta.js` and MUST NEVER import `src/shared/config-schema.js` or `src/shared/schemas/*` (keeps ~476 KB of editor JSON schemas out of serverless/worker bundles).
+- **Server/Worker bundle isolation**: Server, compiler, Vercel, and Cloudflare Workers modules MUST import lightweight section metadata from `src/shared/section-meta.js` and MUST NEVER import `src/shared/config-schema.js`, `src/shared/schemas/*`, or `src/shared/section-sync*` (keeps ~476 KB of editor JSON schemas and browser-only reverse-sync parsers out of serverless/worker bundles). `src/shared/compiler/*`, `src/shared/section-sync/*`, and `src/shared/xray.js` MUST remain browser-safe (zero `node:*` imports).
+- **Remote subscriptions vs inline nodes (`inlineNodes`)**:
+  - `supportsRemoteSubscriptions(client)` (`src/shared/model/clients.js`) is `true` for `mihomo`, `loon`, and `quantumultx`; `usesRemoteSubscriptions(client, config)` is `true` when remote subscriptions are supported and `!config.inlineNodes`.
+  - When `usesRemoteSubscriptions` is `true`, `POST /api/publish` synchronously compiles the static remote-link config in memory (ignoring any client-supplied raw artifact), enforces ruleset allowlist & `maxArtifactBytes`, and persists it with `source_count = 0, built_version = version`. Subsequent `GET /s/<token>` requests serve the stored static artifact directly with zero upstream fetches and zero recompilation; republishing via `POST /api/publish` updates the same `/s/<token>` link in place.
+  - When `usesRemoteSubscriptions` is `false` (`singbox`, `xray`, `shadowrocket`, or remote-capable clients with `inlineNodes: true`), `GET /s/<token>` refreshes upstream subscriptions via Sub-Store and recompiles inline nodes under distributed lease coalescing with stale-on-error fallback. Self-hosted mode defaults to `SUBGRAFT_REFRESH_SECONDS=0` (refresh on every pull); `publicMode` enforces a minimum `SUBGRAFT_REFRESH_SECONDS >= 15` (default `60`) and a 15-second forced-refresh cooldown per source on `POST /api/source`.
 - **Client format boundaries**:
   - `isObjectConfig(client)` (from `src/shared/section-meta.js`) distinguishes object configs (`mihomo`, `singbox`, `xray`) from INI `.conf` clients (`loon`, `quantumultx`, `shadowrocket`).
   - `singbox` targets **1.15**: do not emit `stack` on TUN inbounds; do not emit removed `block` or `dns` special outbound types (use route rule `action: "reject"` instead, and never include `REJECT` as a selector/urltest outbound member); preserve native route anchors (`sniff`, `resolve`) and separate DNS servers/rules; keep `nativeBase` minimal (unmanaged base extras only) and compile declaratively in one pass without patch-style deletion chains.
@@ -141,29 +147,32 @@ tests/                        Node built-in test suites (*.test.mjs)
   - `MITM` features apply only where `CLIENTS[id].mitm` is `true` (`loon`, `quantumultx`, `shadowrocket`).
 - **Extension & override layers**: Structured custom fragments live in `nativeExtensionEntries` (validated and compiled in order) and explicit raw section edits live in `sectionOverrides`. Legacy override/migration fields (`advanced`, `nativeExtensions`, `nativeIni`, `singbox.inbound`, `prepareMitmEntries`) have been removed and are stripped by `validateProject()` and `stripSecrets()`.
 - **Non-destructive entry toggles**: Disabled rules, groups, balancers, DNS rows, native extensions, inbounds, and MITM items remain in project state via `entryEnabled` (keyed with `entryStateKey()`), are excluded from active compiled configs by `activeClientConfig()`, and are emitted as comments in YAML/JSONC/CONF previews.
-- **Single source of truth across compiler, section-sync & editor**: Share section keys via `src/shared/section-meta.js`, inbound/listener constants via `src/shared/model.js`, and sing-box/Xray match-key helpers via `src/server/compiler/shared.mjs` / `src/server/xray.mjs`. When adding/changing client config fields or sections, keep `src/shared/model/*`, `src/shared/section-meta.js`, `src/shared/config-schema.js`, `src/shared/schemas/*`, `src/server/compiler/*` (or `xray.mjs`), `src/server/section-sync/*`, and `src/views/config/*` in sync so section previews, reverse-sync, validation, and editor autocompletion agree.
+- **Single source of truth across compiler, section-sync & editor**: Share section keys via `src/shared/section-meta.js`, inbound/listener constants via `src/shared/model.js`, and sing-box/Xray match-key helpers via `src/shared/compiler/shared.js` / `src/shared/xray.js`. When adding/changing client config fields or sections, keep `src/shared/model/*`, `src/shared/section-meta.js`, `src/shared/config-schema.js`, `src/shared/schemas/*`, `src/shared/compiler/*` (or `src/shared/xray.js`), `src/shared/section-sync/*`, and `src/views/config/*` in sync so section previews, reverse-sync, validation, and editor autocompletion agree.
 
 ## Security & Privacy Requirements
 
 - **Unified secret stripping (`src/shared/model/secrets.js`)**: `SENSITIVE_TEXT_RE`, `hasSensitiveText()`, `stripSensitiveObject()`, and `stripSecrets()` / `publicTemplate()` form the single source of truth for credential detection and redaction (re-exported via `src/shared/model.js`). Do not add ad-hoc duplicate secret regexes or manual field lists elsewhere (for example, `src/stores/subgraft/publication.js` delegates `hasVolatileDraft()` directly to `publicTemplate()`). `localStorage` (`subgraft-v1`), ordinary project backups, and `publicTemplate()` MUST strip subscription URLs, fetched/imported nodes, `sectionOverrides`, secret-containing `nativeExtensionEntries`, `panel.secret`, inbound/outbound credentials, MITM `p12`/`passphrase`, and nested sensitive fields in `native`/`nativeObject`/`nativeBase`. Whenever you add a new credential or sensitive field to `model/`, update `secrets.js` and `validateProject()` and add test coverage.
 - **Server request safety (`src/server/handler.mjs`, `src/server/server.mjs`, `workers.js`, `vercel.mjs`)**:
+  - Keep the slim API surface: `GET /api/health`, `GET /api/cleanup` (cron-secret gated), `GET /api/rules`, `POST /api/verify`, `POST /api/source`, `POST /api/parse-nodes`, `POST /api/storage/test`, `POST /api/publish`, `POST /api/publish/{revoke,rotate,status,draft,rotate-management,workspace}`, and `GET /s/<token>`. Do not re-expose browser-local compile/section-sync/editor-validation endpoints on the server.
   - Preserve same-origin / `Sec-Fetch-Site: cross-site` rejection and `application/json` checks on `/api/*`.
   - Preserve rate-limit hook (`chargeApi`) coverage across all high-cost endpoints (leaving `/api/health` exempt and `/api/cleanup` cron-secret gated), and authorize management tokens before payload validation in `publications.mjs`.
   - Preserve `Object.hasOwn(CLIENTS, ...)` checks for all dynamic client lookups across API endpoints and parsers.
-  - Preserve `validRaw()` HTTPS + allowlisted `REPOS` prefix checks, query/fragment rejection, and percent-decoded path-traversal (`.`, `..`, `\`) rejection for remote ruleset fetching, and preserve folder-path sanitization in `listRepository()`.
+  - Preserve `validateRuleSourceUrl()` (`src/shared/compiler/shared.js`) HTTPS + allowlisted `REPOS` prefix checks, query/fragment rejection, and percent-decoded path-traversal (`.`, `..`, `\`) rejection for remote ruleset URLs, and preserve folder-path sanitization in `listRepository()`.
+  - Never trust client-submitted raw `artifact` blobs on `POST /api/publish`; always compile static artifacts server-side from validated structured config and enforce `maxConfigBytes` / `maxArtifactBytes`.
   - Preserve the 12 MB payload cap (`MAX`), `AbortSignal.timeout`, `dist/` path-traversal containment, and production CSP (`style-src 'self'; style-src-attr 'unsafe-inline'` with strict `script-src` and `object-src 'none'`).
   - Keep separate hashed management and read tokens, encrypted payloads, and versioned refresh leases in the publishing backend.
-- **Prototype pollution**: Keep `__proto__`, `prototype`, and `constructor` guards in `deepMerge()` (including recursive array/object validation in `src/server/compiler/shared.mjs`) and `setPath()` (`src/utils/object-path.js`).
+- **Prototype pollution**: Keep `__proto__`, `prototype`, and `constructor` guards in `deepMerge()` (including recursive array/object validation in `src/shared/compiler/shared.js`) and `setPath()` (`src/utils/object-path.js`).
 
 ## Testing & Verification
 
 Run `pnpm test` (or `node --test tests/*.test.mjs`) after every change. Tests use `node:test` and `node:assert/strict` with ephemeral `createServer()` instances (port `0`) and mocked `globalThis.fetch`—no live network or external conversion service is required.
 
-- `tests/compiler.test.mjs` — compilation for all clients/presets, sing-box 1.15 invariants & structured `errorDetails`, `activeClientConfig`, `deepMerge`, custom rules, section previews/overrides, unified secret redaction, and `section-sync` round-trips.
+- `tests/compiler.test.mjs` — compilation for all clients/presets, `inlineNodes` remote vs inline output, sing-box 1.15 invariants & structured `errorDetails`, `activeClientConfig`, `deepMerge`, custom rules, section previews/overrides, `validateEditor`, unified secret redaction, and `section-sync` round-trips.
 - `tests/schema.test.mjs` — `editorCompletion`, `schemaAt`, `section-meta.js` schema-isolation verification, Xray presets/compilation/secrets, visualized schema fields, multi-inbounds & sing-box dual cache decoupling.
-- `tests/server.test.mjs` — HTTP API endpoints, ruleset allowlist & traversal rejection, prototype-key client rejection, rate-limit coverage across high-cost endpoints, static serving & CSP headers, editor validation, apply-section sync.
+- `tests/server.test.mjs` — slim HTTP API endpoints, removal of frontend-migrated compile/section-sync/preview/validate-editor endpoints, ruleset allowlist & traversal rejection, prototype-key client rejection, rate-limit coverage across high-cost endpoints, and static serving & CSP headers.
 - `tests/subscriptions.test.mjs` — client import URLs (including UTF-8/non-ASCII Base64), subscription stats/dates, preferences & `stripSecrets`.
-- `tests/publications.test.mjs` — dynamic pulling, refresh leases, statistics, management/read tokens, quotas, storage tests, and cleanup.
-- `tests/subgraft.test.mjs` — SubGraft store isolation, encrypted backups, template install/reset, edit history Undo/Redo, debounced typing persistence, `hasVolatileDraft`/`toggleItemEnabled`, structured validation routing, prototype pollution guards.
+- `tests/publications.test.mjs` — static remote-link publishing & in-place updates, dynamic inline-node pulling & refresh leases, public-mode anti-abuse cooldowns & refresh floor, statistics, management/read tokens, quotas, storage tests, and cleanup.
+- `tests/subgraft.test.mjs` — SubGraft store isolation, browser-local preview/section-sync/validation, `inlineNodes` toggling & template preservation, encrypted backups, template install/reset, edit history Undo/Redo, debounced typing persistence, `hasVolatileDraft`/`toggleItemEnabled`, structured validation routing, and prototype pollution guards.
+- `deploy/private-protection/protection.test.mjs` — optional private-protection Turnstile verification, per-IP/per-link/upstream/management rate limits, and rotation quotas.
 
 When changing frontend code, CSS, or Vite config, also run `pnpm build` to verify the production bundle compiles cleanly.

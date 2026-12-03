@@ -1,10 +1,10 @@
-import { SUBSCRIPTION_ALL_ID } from "../../shared/model.js";
-import { groupIncludedSubscriptions, matchGroupNodes } from "../compiler/shared.mjs";
+import { SUBSCRIPTION_ALL_ID } from "../model.js";
+import { groupIncludedSubscriptions, matchGroupNodes } from "../compiler/shared.js";
 
 export const listStr = (v, sep = "\n") =>
   Array.isArray(v) ? v.map((x) => String(x)).join(sep) : v == null ? "" : String(v);
 
-export function syncGroupMembers(names, existing, config, nodeNames, placeholder) {
+export function syncGroupMembers(names, existing, config, nodeNames, placeholder, extraNodeNames = new Set()) {
   const existingSubs = groupIncludedSubscriptions(existing);
   if (existing?.filter || existing?.excludeFilter) {
     let automatic = new Set();
@@ -17,7 +17,7 @@ export function syncGroupMembers(names, existing, config, nodeNames, placeholder
     return {
       includeSubscriptions: existingSubs,
       members: names.filter((name) =>
-        name !== placeholder && (explicit.has(name) || !automatic.has(name)),
+        name !== placeholder && (explicit.has(name) || (!automatic.has(name) && !extraNodeNames.has(name))),
       ),
     };
   }
@@ -93,4 +93,49 @@ export function canonicalEqual(a, b) {
   const kb = Object.keys(b).filter((k) => b[k] !== undefined).sort();
   if (ka.length !== kb.length) return false;
   return ka.every((k, i) => k === kb[i] && canonicalEqual(a[k], b[k]));
+}
+
+export function preserveOmittedGroups(prevGroups = [], nextGroups = [], baselineGroupNames = null) {
+  if (!baselineGroupNames || !prevGroups.length) return nextGroups;
+  const omitted = prevGroups.filter(
+    (g) => g?.omitWhenEmpty && g.name && !baselineGroupNames.has(g.name),
+  );
+  if (!omitted.length) return nextGroups;
+  const omittedNames = new Set(omitted.map((g) => g.name));
+  const prevByName = new Map(prevGroups.map((g) => [g.name, g]));
+  const result = nextGroups.map((group) => {
+    const prev = prevByName.get(group.name);
+    if (!prev?.members?.length) return group;
+    const current = Array.isArray(group.members) ? [...group.members] : [];
+    const missing = prev.members.filter((m) => omittedNames.has(m) && !current.includes(m));
+    if (!missing.length) return group;
+    const merged = [...current];
+    for (const member of missing) {
+      const prevIdx = prev.members.indexOf(member);
+      let insertAt = merged.length;
+      for (let i = prevIdx + 1; i < prev.members.length; i++) {
+        const nextPos = merged.indexOf(prev.members[i]);
+        if (nextPos >= 0) {
+          insertAt = nextPos;
+          break;
+        }
+      }
+      merged.splice(insertAt, 0, member);
+    }
+    return { ...group, members: merged };
+  });
+  for (const group of omitted) {
+    if (result.some((g) => g.name === group.name)) continue;
+    const prevIdx = prevGroups.findIndex((g) => g.name === group.name);
+    let insertAt = result.length;
+    for (let i = prevIdx + 1; i < prevGroups.length; i++) {
+      const nextPos = result.findIndex((g) => g.name === prevGroups[i].name);
+      if (nextPos >= 0) {
+        insertAt = nextPos;
+        break;
+      }
+    }
+    result.splice(insertAt, 0, structuredClone(group));
+  }
+  return result;
 }

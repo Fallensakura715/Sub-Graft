@@ -104,7 +104,7 @@ onMounted(() => {
     store.state.page === "preview" &&
     !store.state.compileResult
   ) {
-    void store.generatePreview("template", false);
+    void store.generatePreview(undefined, false);
   }
   systemTheme?.addEventListener("change", syncTheme);
   window.addEventListener("keydown", store.handleHistoryKeydown);

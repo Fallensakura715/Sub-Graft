@@ -1,5 +1,5 @@
-import { configSectionKeys } from "../../shared/section-meta.js";
-import { hasApplicableComments } from "./comments.mjs";
+import { configSectionKeys } from "../section-meta.js";
+import { hasApplicableComments } from "./comments.js";
 
 export function stripJsonComments(text) {
   const s = String(text ?? "");

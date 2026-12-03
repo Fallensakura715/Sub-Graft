@@ -38,11 +38,16 @@ onBeforeUnmount(() => { store.state.editorDirty = false; });
 function submit() {
   try {
     if (props.sourceId && sourceIndex.value < 0) throw Error("此订阅已删除");
+    const prevUrl = existing.value?.url || "";
+    const nextUrl = String(url.value || "").trim();
     store.saveSource(sourceIndex.value, {
       name: name.value,
-      url: url.value,
+      url: nextUrl,
     });
     store.state.editorDirty = false;
+    if (nextUrl && nextUrl !== prevUrl) {
+      void store.ensureSubscriptionNodes({ force: false, silent: true });
+    }
   } catch (err) {
     store.toast(err.message);
   }

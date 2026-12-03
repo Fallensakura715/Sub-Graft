@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compile, parseNodes, parseIni, extractConfigSection } from "../src/server/compiler.mjs";
+import { compile, parseNodes, parseIni, extractConfigSection } from "../src/shared/compiler.js";
 import { createPreset } from "../src/server/presets.mjs";
-import { clashToXray } from "../src/server/xray.mjs";
+import { clashToXray } from "../src/shared/xray.js";
 import { schemaAt } from "../src/shared/config-schema.js";
 import { newProject, validateProject, defaultClient, stripSecrets, ruleTypesFor } from "../src/shared/model.js";
 import { editorCompletion } from "../src/utils/editor-completion.js";
@@ -435,14 +435,23 @@ test("section-meta stays schema-free so server and worker runtimes never bundle 
   const metaSrc = await readFile(new URL("../src/shared/section-meta.js", import.meta.url), "utf8");
   assert.doesNotMatch(metaSrc, /schemas\/|config-schema/);
   for (const rel of [
-    "../src/server/compiler/index.mjs",
-    "../src/server/compiler/sections.mjs",
-    "../src/server/compiler/comments.mjs",
-    "../src/server/compiler/jsonc.mjs",
-    "../src/server/compiler/validate.mjs",
-    "../src/server/section-sync/index.mjs",
+    "../src/shared/compiler/index.js",
+    "../src/shared/compiler/sections.js",
+    "../src/shared/compiler/comments.js",
+    "../src/shared/compiler/jsonc.js",
+    "../src/shared/compiler/validate.js",
+    "../src/shared/section-sync/index.js",
   ]) {
     const code = await readFile(new URL(rel, import.meta.url), "utf8");
     assert.doesNotMatch(code, /config-schema|schemas\//, rel + " must not import heavy schemas");
+  }
+  for (const rel of [
+    "../src/server/handler.mjs",
+    "../src/server/publications.mjs",
+    "../src/server/subscriptions.mjs",
+    "../workers.js",
+  ]) {
+    const code = await readFile(new URL(rel, import.meta.url), "utf8");
+    assert.doesNotMatch(code, /config-schema|schemas\/|section-sync/, rel + " must not import editor schemas or section-sync");
   }
 });

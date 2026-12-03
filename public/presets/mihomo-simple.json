@@ -202,12 +202,13 @@
       "timeout": "",
       "strategy": "consistent-hashing",
       "filter": "",
-      "excludeFilter": "",
+      "excludeFilter": "官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅",
       "use": "",
       "icon": "",
       "lazy": true,
       "hidden": false,
-      "disableUdp": false
+      "disableUdp": false,
+      "omitWhenEmpty": true
     },
     {
       "name": "🪩 AI",

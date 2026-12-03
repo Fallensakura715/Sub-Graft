@@ -3,7 +3,7 @@ import {
   SINGBOX_OUTBOUND_TYPES,
   uid,
   newSingboxInbound,
-} from "../../shared/model.js";
+} from "../model.js";
 import {
   SINGBOX_DNS_RULE_MATCH_KEYS,
   SINGBOX_PROTOCOL_OUTBOUND_KEYS,
@@ -12,13 +12,13 @@ import {
   extractSingboxDialerFields,
   parseDurationSeconds,
   tagAlias,
-} from "../compiler/shared.mjs";
+} from "../compiler/shared.js";
 
 const SINGBOX_INBOUND_TYPE_SET = new Set(SINGBOX_INBOUND_TYPES.map(([t]) => t));
 const SINGBOX_PROTOCOL_KEY_SET = new Set(SINGBOX_PROTOCOL_OUTBOUND_KEYS);
-import { boolVal, hostsStr, intVal, listStr, syncGroupMembers } from "./helpers.mjs";
+import { boolVal, hostsStr, intVal, listStr, preserveOmittedGroups, syncGroupMembers } from "./helpers.js";
 
-export function syncSingbox(section, parsed, c) {
+export function syncSingbox(section, parsed, c, options = {}) {
   const g = (c.general ??= {});
   const d = (c.dns ??= {});
   const p = (c.panel ??= {});
@@ -213,7 +213,11 @@ export function syncSingbox(section, parsed, c) {
 
   if (section === "groups" && Array.isArray(parsed.outbounds)) {
     const prev = c.groups || [];
-    const nodeTags = new Set((c.nodes || []).map((n) => n.tag || n.name));
+    const extraNodeNames = options.extraNodeNames || new Set();
+    const nodeTags = new Set([
+      ...(options.mode === "template" ? [] : (c.nodes || []).map((n) => n.tag || n.name)),
+      ...extraNodeNames,
+    ]);
     const protocolTypes = new Set(
       SINGBOX_OUTBOUND_TYPES.map(([t]) => t).filter(
         (t) => !["select", "url-test", "direct", "custom"].includes(t),
@@ -227,7 +231,7 @@ export function syncSingbox(section, parsed, c) {
         !nodeTags.has(o.tag),
     );
     if (managedOutbounds.length) {
-      c.groups = managedOutbounds.map((o) => {
+      const mapped = managedOutbounds.map((o) => {
         const existing = prev.find((x) => x.name === o.tag || x.nativeTag === o.tag);
         if (["selector", "urltest"].includes(o.type)) {
           const membersRaw = (o.outbounds || []).map((t) => tagAlias(String(t)));
@@ -235,7 +239,7 @@ export function syncSingbox(section, parsed, c) {
             id: existing?.id || uid(),
             name: String(o.tag || ""),
             type: o.type === "selector" ? "select" : "url-test",
-            ...syncGroupMembers(membersRaw, existing, c, nodeTags, "PROXY"),
+            ...syncGroupMembers(membersRaw, existing, c, nodeTags, "PROXY", extraNodeNames),
             ...(existing?.omitWhenEmpty ? { omitWhenEmpty: true } : {}),
             ...(existing?.requireMembers ? { requireMembers: true } : {}),
             filter: existing?.filter || "",
@@ -302,6 +306,7 @@ export function syncSingbox(section, parsed, c) {
           nativeTag: o.tag,
         };
       });
+      c.groups = preserveOmittedGroups(prev, mapped, options.baselineGroupNames);
     }
     return;
   }

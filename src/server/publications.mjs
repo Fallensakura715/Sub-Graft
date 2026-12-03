@@ -1,9 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
-import { CLIENTS } from '../shared/model.js';
+import { CLIENTS, usesRemoteSubscriptions } from '../shared/model.js';
 import { protectionRequested } from './protection-options.mjs';
 import { createObjectStorage, normalizeBinding, openVault, storageMode } from './storage/objects.mjs';
-import { compilePublished, mapSources, normalizeSources, parseUpstream } from './subscriptions.mjs';
+import { compilePublished, compileStatic, mapSources, normalizeSources, parseUpstream } from './subscriptions.mjs';
 import { createSourceSnapshots } from './storage/source-snapshots.mjs';
 
 const day = 86400000;
@@ -46,7 +46,7 @@ export function publicationOptions(env = process.env, { openDatabase, createProt
     policy: { publicMode, allowHosts: (env.SUBGRAFT_TRUSTED_UPSTREAM_HOSTS || '').split(',').map((value) => value.trim()).filter(Boolean) },
     allowUserStorage: env.SUBGRAFT_ALLOW_USER_STORAGE !== '0',
     postgresStorageHosts: (env.SUBGRAFT_POSTGRES_STORAGE_HOSTS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean),
-    refreshMs: integer(env, 'SUBGRAFT_REFRESH_SECONDS', publicMode ? 60 : 0, 0) * 1000,
+    refreshMs: integer(env, 'SUBGRAFT_REFRESH_SECONDS', publicMode ? 60 : 0, publicMode ? 15 : 0) * 1000,
     unusedMs: integer(env, 'SUBGRAFT_UNUSED_DAYS', 30) * day,
     unbuiltMs: integer(env, 'SUBGRAFT_NEVER_PULLED_DAYS', 7) * day,
     maxSources: integer(env, 'SUBGRAFT_MAX_SOURCES', 8),
@@ -325,8 +325,22 @@ export function createPublications(options, compileRequest) {
       if (!input.config.nodes?.length && savedConfig.config.nodes?.length && !retained) input.config = { ...input.config, nodes: savedConfig.config.nodes };
       if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
     }
-    const checked = await compileRequest({ ...input, mode: 'template', structuralOnly: true });
-    if (checked.errors?.length) throw Error(checked.errors.join('；'));
+    const isStatic = usesRemoteSubscriptions(input.client, input.config);
+    let staticArtifactValue = null;
+    if (isStatic) {
+      const compiled = await compileStatic(input, compileRequest);
+      if (compiled.errors?.length || !compiled.text) {
+        throw Error(compiled.errors?.join('；') || '配置生成失败');
+      }
+      const text = compiled.extension === 'json' ? JSON.stringify(compiled.config, null, 2) + '\n' : compiled.text;
+      if (Buffer.byteLength(text) > options.maxArtifactBytes) {
+        throw serviceError(413, '配置产物超过大小限制');
+      }
+      staticArtifactValue = { text, extension: compiled.extension, info: null, sourceStats: [] };
+    } else {
+      const checked = await compileRequest({ ...input, mode: 'template', structuralOnly: true });
+      if (checked.errors?.length) throw Error(checked.errors.join('；'));
+    }
     const binding = data.storage || !current ? normalizeBinding(data.storage, options) : previousBinding;
     const changeStorage = current && JSON.stringify(binding) !== JSON.stringify(previousBinding);
     const readToken = current ? undefined : token();
@@ -335,8 +349,10 @@ export function createPublications(options, compileRequest) {
       await verifyRemoval(binding, bindingBlob, id, db, vault);
     }
     const config = await stage(binding, bindingBlob, id, 'config', input, db, vault);
-    const oldArtifact = changeStorage && current.artifact ? await payload(current, 'artifact', vault) : null;
-    const artifact = oldArtifact && await stage(binding, bindingBlob, id, 'artifact', oldArtifact, db, vault);
+    const oldArtifact = !isStatic && changeStorage && current.artifact ? await payload(current, 'artifact', vault) : null;
+    const artifact = staticArtifactValue
+      ? await stage(binding, bindingBlob, id, 'artifact', staticArtifactValue, db, vault)
+      : oldArtifact && await stage(binding, bindingBlob, id, 'artifact', oldArtifact, db, vault);
     const managementToken = !current && !workspaceId ? token() : undefined;
     const rowManagementDigest = !current && digest(managementToken || token());
     const reused = await db.transaction(async (tx) => {
@@ -364,14 +380,21 @@ export function createPublications(options, compileRequest) {
       const artifactValue = artifact ? artifact.value : latest?.artifact || '';
       const bytes = Buffer.byteLength(bindingBlob) + storedBytes(artifactValue) + config.bytes;
       await assertCapacity(tx, { change: bytes - Number(latest?.bytes || 0), added: !latest, owner: publicationOwner });
+      const nextSourceCount = isStatic ? 0 : input.sources.length;
       if (latest) {
         await enqueue(tx, latest.binding, latest.config);
-        if (changeStorage) await enqueue(tx, latest.binding, latest.artifact);
-        await tx.all('UPDATE subgraft_publication SET version = version + 1, source_count = ?, binding = ?, config = ?, artifact = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?',
-          input.sources.length, bindingBlob, config.value, artifactValue, bytes, '', id);
+        if (changeStorage || isStatic) await enqueue(tx, latest.binding, latest.artifact);
+        if (isStatic) {
+          await tx.all('UPDATE subgraft_publication SET version = version + 1, source_count = 0, binding = ?, config = ?, artifact = ?, built = ?, built_version = version + 1, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?',
+            bindingBlob, config.value, artifactValue, now, bytes, '', id);
+          await tx.all('DELETE FROM subgraft_publication_source WHERE publication_id = ?', id);
+        } else {
+          await tx.all('UPDATE subgraft_publication SET version = version + 1, source_count = ?, binding = ?, config = ?, artifact = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?',
+            nextSourceCount, bindingBlob, config.value, artifactValue, bytes, '', id);
+        }
       } else {
-        await tx.all('INSERT INTO subgraft_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?)',
-          id, digest(readToken), rowManagementDigest, publicationOwner, input.client, now, '', bindingBlob, config.value, '', bytes, input.sources.length);
+        await tx.all('INSERT INTO subgraft_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?)',
+          id, digest(readToken), rowManagementDigest, publicationOwner, input.client, now, isStatic ? now : 0, isStatic ? 1 : 0, '', bindingBlob, config.value, isStatic ? artifactValue : '', bytes, nextSourceCount);
         if (proposedDigest) await tx.all('INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, proposedDigest, publicationOwner, now);
         if (workspaceId) await attachPublication(tx, workspaceId, input.client, id);
       }
@@ -448,7 +471,8 @@ export function createPublications(options, compileRequest) {
         savedReadToken = readToken;
       }
       let artifact;
-      if (refresh === true && draft.sources.length) {
+      const isStaticDraft = usesRemoteSubscriptions(draft.client, draft.config);
+      if (refresh === true && draft.sources.length && !isStaticDraft) {
         const lookup = async (tx) => {
           const { rows } = await getAccess(tx, management, Date.now());
           return rows.find(({ id, version }) => id === row.id && version === row.version);
@@ -463,12 +487,22 @@ export function createPublications(options, compileRequest) {
         try { artifact = await payload(row, 'artifact', vault); } catch {}
       }
       const sources = draft.sources.map(({ remote, ...source }) => source);
-      const getSnapshot = snapshotReader(db, vault, { cachedOnly: true });
+      const getSnapshot = snapshotReader(
+        db,
+        vault,
+        refresh === true && isStaticDraft
+          ? { force: false, minAge: 60000 }
+          : { cachedOnly: true },
+      );
       const current = await mapSources(sources, options.concurrency, async (source) => {
-        const snapshot = await getSnapshot(source);
-        if (!snapshot) return null;
-        const { nodes } = await snapshotNodes(snapshot, draft.client);
-        return { id: source.id, info: snapshot.info, updatedAt: snapshot.updatedAt, nodes };
+        try {
+          const snapshot = await getSnapshot(source);
+          if (!snapshot) return null;
+          const { nodes } = await snapshotNodes(snapshot, draft.client);
+          return { id: source.id, info: snapshot.info, updatedAt: snapshot.updatedAt, nodes };
+        } catch {
+          return null;
+        }
       });
       const sourceStats = new Map((artifact?.sourceStats || []).map((entry) => [entry.id, entry]));
       const sourceNodes = new Map((artifact?.sourceNodes || []).map((entry) => [entry.id, entry]));
@@ -530,8 +564,8 @@ export function createPublications(options, compileRequest) {
       const bytes = storedBytes(latest.config) + Buffer.byteLength(latest.binding) + artifact.bytes;
       await assertCapacity(tx, { change: bytes - Number(latest.bytes) });
       await enqueue(tx, latest.binding, latest.artifact);
-      await tx.all('UPDATE subgraft_publication SET artifact = ?, bytes = ?, built = ?, built_version = version, lease = ?, lease_until = 0 WHERE id = ?',
-        artifact.value, bytes, Date.now(), '', row.id);
+      await tx.all('UPDATE subgraft_publication SET artifact = ?, bytes = ?, built = ?, built_version = version, source_count = ?, lease = ?, lease_until = 0 WHERE id = ?',
+        artifact.value, bytes, Date.now(), result.isStatic ? 0 : latest.source_count, '', row.id);
       await tx.all('DELETE FROM subgraft_publication_source WHERE publication_id = ?', row.id);
       for (const [url, version] of result.sourceVersions) {
         await tx.all('INSERT INTO subgraft_publication_source (publication_id, source_id, version) VALUES (?, ?, ?)',
@@ -556,8 +590,10 @@ export function createPublications(options, compileRequest) {
       const row = await lookup(tx);
       if (!row || expired(row, options, now)) throw serviceError(404, '订阅链接不存在或已撤销');
       if (pull) await protection?.chargePull?.(tx, row.id, now);
+      if (row.built_version === row.version && !Number(row.source_count) && row.artifact) {
+        return { row };
+      }
       if (row.built_version === row.version && now - Number(row.built) < Math.max(options.refreshMs, minAge)) {
-        if (!Number(row.source_count)) return { row };
         const [sources] = await tx.all(`SELECT COUNT(*) AS tracked,
           COALESCE(SUM(CASE WHEN snapshot.version <> publication.version THEN 1 ELSE 0 END), 0) AS changed
           FROM subgraft_publication_source AS publication
@@ -605,36 +641,30 @@ export function createPublications(options, compileRequest) {
     return result;
   }
 
-  async function preview(data, ip, sourceOnly = false, browser) {
+  async function fetchSources(data, ip, browser) {
     await chargeApi(ip);
     const verification = await verifyChallenge(data, browser);
-    const input = sourceOnly
-      ? validate({ ...data, config: { groups: [], rules: [] } }, { allowInvalidUrls: true })
-      : validate(data);
+    const input = validate({ ...data, config: { groups: [], rules: [] } }, { allowInvalidUrls: true });
     const { db, vault } = await open();
-    const getSnapshot = snapshotReader(db, vault, { force: sourceOnly });
-    if (sourceOnly) {
-      const clients = data.allClients === true ? Object.keys(CLIENTS) : [input.client];
-      const entries = await mapSources(input.sources, options.concurrency, async (source) => {
-        const { id } = source;
-        if (source.error) return { id, error: source.error };
-        try {
-          const snapshot = await getSnapshot(source);
-          const results = await Promise.all(clients.map(async (client) => [client, await snapshotNodes(snapshot, client)]));
-          const conversions = Object.fromEntries(results);
-          return { id, info: snapshot.info, updatedAt: snapshot.updatedAt, ...conversions[input.client],
-            ...(data.allClients === true && { conversions }) };
-        } catch (error) {
-          return { id, error: error.message, ...(error.status && { status: error.status }) };
-        }
-      });
-      if (entries.length && entries.every(({ status }) => status === 429)) {
-        throw serviceError(429, '今日刷新次数已达上限');
+    const getSnapshot = snapshotReader(db, vault, { force: data.force !== false });
+    const clients = data.allClients === true ? Object.keys(CLIENTS) : [input.client];
+    const entries = await mapSources(input.sources, options.concurrency, async (source) => {
+      const { id } = source;
+      if (source.error) return { id, error: source.error };
+      try {
+        const snapshot = await getSnapshot(source);
+        const results = await Promise.all(clients.map(async (client) => [client, await snapshotNodes(snapshot, client)]));
+        const conversions = Object.fromEntries(results);
+        return { id, info: snapshot.info, updatedAt: snapshot.updatedAt, ...conversions[input.client],
+          ...(data.allClients === true && { conversions }) };
+      } catch (error) {
+        return { id, error: error.message, ...(error.status && { status: error.status }) };
       }
-      return { entries, verification };
+    });
+    if (entries.length && entries.every(({ status }) => status === 429)) {
+      throw serviceError(429, '今日刷新次数已达上限');
     }
-    const { sourceVersions, ...result } = await compilePublished(input, options, compileRequest, getSnapshot);
-    return { ...result, verification };
+    return { entries, verification };
   }
 
   async function cleanup() {
@@ -669,7 +699,7 @@ export function createPublications(options, compileRequest) {
     return { processed: jobs.length, failed };
   }
 
-  return { publish, manage, pull, preview, verifyBrowser, testStorage, cleanup, chargeApi, close: async () => {
+  return { publish, manage, pull, fetchSources, verifyBrowser, testStorage, cleanup, chargeApi, close: async () => {
     if (resources) await (await resources).db.close();
   } };
 }

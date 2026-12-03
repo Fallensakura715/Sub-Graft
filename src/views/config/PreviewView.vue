@@ -1,16 +1,26 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
-import { CLIENTS } from "@/shared/model.js";
+import { CLIENTS, supportsRemoteSubscriptions } from "@/shared/model.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
+import UiSwitch from "@/components/ui/UiSwitch.vue";
 import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
 const store = useSubGraft();
 
 const clientMeta = computed(() => CLIENTS[store.state.project.client]);
+const supportsRemote = computed(() => supportsRemoteSubscriptions(store.state.project.client));
+const inlineNodes = computed(() => Boolean(store.cfg.value?.inlineNodes));
+
+function toggleInlineNodes(value) {
+  store.setInlineNodes(value);
+  if (store.state.project.subscriptions.some((s) => s.url) && previewMode.value !== "full") {
+    void store.generatePreview("full", false);
+  }
+}
 const errors = computed(() => store.state.compileResult?.errors || []);
 const errorIssues = computed(() =>
   store.validationIssues.value.length
@@ -107,6 +117,18 @@ function onDownload() {
         </h2>
 
         <div class="flex flex-none items-center gap-1.5">
+          <div
+            v-if="supportsRemote"
+            class="mr-1 flex items-center gap-1.5 text-xs text-muted"
+            title="关闭时写入远程订阅链接；开启时内嵌全部订阅节点"
+          >
+            <span class="select-none">内嵌节点</span>
+            <UiSwitch
+              :model-value="inlineNodes"
+              label="内嵌节点"
+              @update:model-value="toggleInlineNodes"
+            />
+          </div>
           <UiButton
             variant="ghost"
             size="xs"

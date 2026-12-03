@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { DEFAULT_EDITOR_THEME } from "@/shared/editor-themes.js";
+import { validateEditor } from "@/shared/compiler.js";
 import {
   EDITOR_PAIRS,
   editorDiagnostic,
@@ -183,17 +184,17 @@ function scheduleCheck(text) {
   statusState.value = "pending";
   statusText.value = "检查中…";
   const seq = ++validationSeq;
-  validationTimer = setTimeout(async () => {
+  validationTimer = setTimeout(() => {
     if (seq !== validationSeq) return;
     try {
       const client = store.state.project.client;
-      const result = await store.api("/api/validate-editor", {
+      const result = validateEditor({
         client,
         scope: props.scope,
         text,
-        ...(props.scope === "section-preview"
-          ? { section: props.section || store.state.previewSection }
-          : {}),
+        section: props.scope === "section-preview"
+          ? props.section || store.state.previewSection
+          : "",
       });
       if (seq !== validationSeq) return;
       if (props.scope === "preview") {
@@ -205,7 +206,7 @@ function scheduleCheck(text) {
     } catch (error) {
       if (seq === validationSeq) setDiagnostics([error.message]);
     }
-  }, 300);
+  }, 150);
 }
 
 function flushScroll() {

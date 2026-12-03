@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { CLIENTS, SUBSCRIPTION_MANUAL_ID, withoutRemoteNodes } from '../shared/model.js';
-import { parseNodes } from './compiler.mjs';
-import { clashToXray } from './xray.mjs';
+import { CLIENTS, SUBSCRIPTION_MANUAL_ID, usesRemoteSubscriptions, withoutRemoteNodes } from '../shared/model.js';
+import { mergeNodes, parseNodes } from '../shared/compiler.js';
+import { clashToXray } from '../shared/xray.js';
 import { upstreamRequest, upstreamUrl } from './upstream.mjs';
 
 const targets = { mihomo: 'ClashMeta', singbox: 'sing-box', loon: 'Loon', quantumultx: 'QX', shadowrocket: 'Surge' };
@@ -122,55 +122,6 @@ export async function parseUpstream(text, client, utilities = () => (utilityProm
   }
 }
 
-function nodeIdentity(node) {
-  const { _subId, _subIds, ...clean } = node;
-  return JSON.stringify(clean, (_key, value) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
-  });
-}
-
-function renameNode(node, name, client) {
-  const renamed = node.tag === undefined ? { ...node, name } : { ...node, tag: name };
-  if (node._native) {
-    renamed._native = client === 'quantumultx'
-      ? node._native.replace(/((?:^|,)\s*tag\s*=\s*)[^,]+/, (_part, prefix) => prefix + name)
-      : node._native.replace(/^[^=]+/, () => name);
-  }
-  return renamed;
-}
-
-function mergeNodes(client, entries, reserved = []) {
-  const nodes = new Map();
-  const sourceNames = new Map(entries.map(({ id, name }) => [id, name]));
-  for (const { id, nodes: values } of entries) {
-    for (const value of values || []) {
-      const key = nodeIdentity(value);
-      const existing = nodes.get(key);
-      const ids = new Set([...(existing?._subIds || []), ...(value._subIds || []), id].filter(Boolean));
-      nodes.set(key, { ...(existing || value), _subIds: [...ids] });
-    }
-  }
-  const counts = new Map();
-  const occupied = new Set(reserved);
-  for (const { tag, name } of nodes.values()) {
-    const label = tag || name;
-    counts.set(label, 1 + (counts.get(label) || 0));
-  }
-  const used = new Set(occupied);
-  for (const [name, count] of counts) if (count === 1 && !occupied.has(name)) used.add(name);
-  return [...nodes.values()].map((node) => {
-    const name = node.tag || node.name;
-    if (counts.get(name) === 1 && !occupied.has(name)) return node;
-    const source = sourceNames.get(node._subIds[0]) || '手工节点';
-    const base = name + ' ' + source.replace(/[=,\r\n]/g, ' ').trim();
-    let label = base;
-    for (let suffix = 2; used.has(label); suffix++) label = base + ' ' + suffix;
-    used.add(label);
-    return renameNode(node, label, client);
-  });
-}
-
 export async function fetchSource(url, options) {
   const request = options.request || upstreamRequest;
   const params = {
@@ -201,22 +152,34 @@ export async function mapSources(sources, concurrency, process) {
   return results;
 }
 
+export async function compileStatic(data, compileRequest) {
+  if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
+  const manual = withoutRemoteNodes(data.config.nodes || [], data.sources || []);
+  const config = {
+    ...data.config,
+    nodes: mergeNodes(
+      data.client,
+      [{ id: SUBSCRIPTION_MANUAL_ID, name: '手工节点', nodes: manual }],
+      ['DIRECT', 'REJECT', ...(data.config.groups || []).map(({ name }) => name)],
+    ),
+  };
+  return compileRequest({ ...data, config, mode: 'full', sources: data.sources || [] });
+}
+
 export async function compilePublished(data, options, compileRequest, getSnapshot) {
   if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
-  const direct = CLIENTS[data.client].remoteSubscriptions === true;
-  const remote = direct ? data.sources : [];
+  if (usesRemoteSubscriptions(data.client, data.config)) {
+    const result = await compileStatic(data, compileRequest);
+    return { ...result, info: null, sourceStats: [], sourceVersions: new Map(), isStatic: true };
+  }
   const fetched = await mapSources(data.sources, options.concurrency, async (source) => {
     try {
       const snapshot = await getSnapshot(source);
-      // Clients with native subscriptions read the URL themselves.
-      const converted = direct ? { nodes: [], warnings: [] } : await parseUpstream(snapshot.text, data.client, options.loadUtilities);
+      const converted = await parseUpstream(snapshot.text, data.client, options.loadUtilities);
       return { ...source, ...converted, info: snapshot.info, updatedAt: snapshot.updatedAt, version: snapshot.version };
     } catch (error) {
-      if (!direct) {
-        if (error.status) throw error;
-        throw Error('订阅「' + source.name + '」' + error.message);
-      }
-      return { ...source, nodes: [], warnings: [error.message], info: null, version: '' };
+      if (error.status) throw error;
+      throw Error('订阅「' + source.name + '」' + error.message);
     }
   });
   const manual = withoutRemoteNodes(data.config.nodes || [], data.sources);
@@ -229,9 +192,9 @@ export async function compilePublished(data, options, compileRequest, getSnapsho
     nodes: mergeNodes(data.client, [{ id: SUBSCRIPTION_MANUAL_ID, name: '手工节点', nodes: manual }, ...fetched],
       ['DIRECT', 'REJECT', ...(data.config.groups || []).map(({ name }) => name)]),
   };
-  const result = await compileRequest({ ...data, config, mode: 'full', sources: remote });
+  const result = await compileRequest({ ...data, config, mode: 'full', sources: [] });
   const sourceStats = fetched.filter(({ updatedAt }) => updatedAt)
-    .map(({ id, info, nodes, updatedAt }) => ({ id, info, updatedAt, ...(!direct && { nodeCount: nodes.length }) }));
+    .map(({ id, info, nodes, updatedAt }) => ({ id, info, updatedAt, nodeCount: nodes.length }));
   const sourceVersions = new Map(fetched.map(({ url, version }) => [url, version]));
-  return { ...result, info: data.sources.length === 1 ? fetched[0]?.info : null, sourceStats, sourceVersions };
+  return { ...result, info: data.sources.length === 1 ? fetched[0]?.info : null, sourceStats, sourceVersions, isStatic: false };
 }

@@ -12,10 +12,10 @@ import {
   classifySingboxRuleType,
   parseIni,
   tagAlias,
-} from "../server/compiler/shared.mjs";
-import { syncMihomo } from "../server/section-sync/mihomo.mjs";
-import { syncSingbox } from "../server/section-sync/singbox.mjs";
-import { syncIni } from "../server/section-sync/ini.mjs";
+} from "../shared/compiler/shared.js";
+import { syncMihomo } from "../shared/section-sync/mihomo.js";
+import { syncSingbox } from "../shared/section-sync/singbox.js";
+import { syncIni } from "../shared/section-sync/ini.js";
 
 const sections = ["general", "dns", "inbounds", "panel", "groups", "rules"];
 const iniSections = ["general", "dns", "groups", "rules", "mitm"];
@@ -34,7 +34,7 @@ function mihomoPreset(native, mode) {
     const raw = native["proxy-groups"].find((g) => g.name === group.name);
     if (raw["include-all"]) {
       group.includeSubscriptions = [SUBSCRIPTION_ALL_ID];
-      if (group.filter && !group.members.length) group.omitWhenEmpty = true;
+      if ((group.filter || group.excludeFilter) && !group.members.length) group.omitWhenEmpty = true;
     }
   }
 
@@ -68,8 +68,10 @@ function singboxPreset(native, mihomoGroups, mode) {
   config.ruleDownload = native.http_clients.find((c) => c.tag === native.route.default_http_client).detour;
   for (const group of config.groups) {
     if (!["select", "url-test"].includes(group.type) || group.members.length) continue;
+    const mihomoGroup = mihomoGroups.find((g) => g.name === group.name);
     group.includeSubscriptions = [SUBSCRIPTION_ALL_ID];
-    group.filter = mihomoGroups.find((g) => g.name === group.name)?.filter || "";
+    group.filter = mihomoGroup?.filter || "";
+    group.excludeFilter = mihomoGroup?.excludeFilter || "";
     if (group.filter) group.omitWhenEmpty = true;
     else group.requireMembers = true;
   }
