@@ -152,7 +152,7 @@ async function exportKind(mode) {
           :disabled="busy || store.batchPublishing.value || !store.updatablePublishedClients.value.length"
           @click="perform(() => store.publishAllPublished())"
         >
-          {{ store.batchPublishing.value ? "正在更新全部" : store.updatablePublishedClients.value.length ? `更新全部链接 (${store.updatablePublishedClients.value.length})` : "全部链接已是最新" }}
+          {{ store.batchPublishing.value ? "正在更新全部" : store.updatablePublishedClients.value.length ? `更新全部配置 (${store.updatablePublishedClients.value.length})` : "全部配置已是最新" }}
         </UiButton>
         <UiButton size="sm" :disabled="busy" @click="store.openModal('export', '更新配置')">更换发布存储</UiButton>
         <UiButton size="sm" variant="danger-tint" :disabled="busy"

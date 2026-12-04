@@ -2276,3 +2276,117 @@ test("syncWorkspace restores all published clients in one request without refres
   assert.deepEqual(publishCalls.map(({ client }) => client).sort(), ["clash", "singbox"]);
   assert.equal(store.updatablePublishedClients.value.length, 0);
 });
+
+test("reloading published workspace and Undo/Redo cache traffic info and expiry alongside cached nodes", async (t) => {
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+      removeItem: (key) => saved.delete(key),
+    },
+  });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const token = "c".repeat(32);
+  const clashUrl = "https://subgraft.example/s/" + "d".repeat(32);
+  const clashRemote = createPreset("clash", "simple");
+  const ts = "2026-12-04T06:00:00.000Z";
+  const info = { upload: 1024, download: 2048, total: 100 * 1024 ** 3, expire: 1900000000 };
+  const cachedNode = { name: "Edge-HK", type: "vless", server: "1.1.1.1", port: 443, uuid: "11111111-1111-1111-1111-111111111111" };
+
+  // 1. Seed localStorage as if user refreshed subscription (updatedAt=ts, info=info), published, then reloaded:
+  // stripSecrets retains updatedAt & nodeCounts while stripping url, nodes, and info.
+  const writer = createSubGraftStore();
+  writer.state.project.clients.clash = structuredClone(clashRemote);
+  writer.state.project.subscriptions = [{
+    id: "sub1",
+    name: "Edge",
+    url: "https://edge.example/sub",
+    info,
+    updatedAt: ts,
+    nodeCounts: { clash: 1 },
+    liveNodesByClient: { clash: [cachedNode] },
+  }];
+  writer.markClientHydrated("clash");
+
+  // Also check publishConfig caches sourceStats for remote-link clash while keeping top-level info null
+  let publishedArtifact = null;
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (String(url).endsWith("/api/publish")) {
+      publishedArtifact = JSON.parse(init.body).artifact;
+      return Response.json({ managementToken: token, url: clashUrl, storage: "default", version: 1, workspace: true });
+    }
+    throw Error("Unexpected fetch: " + url);
+  });
+  await writer.publishConfig();
+  fetchMock.mock.restore();
+  assert.equal(publishedArtifact.info, null);
+  assert.equal(publishedArtifact.sourceStats.length, 1);
+  assert.deepEqual(publishedArtifact.sourceStats[0].info, info);
+  assert.equal(publishedArtifact.sourceStats[0].updatedAt, ts);
+
+  // Also test Undo/Redo subNodeCache retains traffic info & expiry after a refresh
+  writer.save({ immediatePersist: true });
+  writer.state.project.subscriptions[0].info = { ...info, download: 4096 };
+  writer.state.project.subscriptions[0].updatedAt = "2026-12-04T06:05:00.000Z";
+  writer.cfg.value.logLevel = "debug";
+  writer.save({ markCustom: true });
+  writer.undo();
+  assert.equal(writer.state.project.subscriptions[0].info.download, 4096);
+  assert.equal(writer.state.project.subscriptions[0].info.expire, 1900000000);
+  assert.equal(writer.state.project.subscriptions[0].updatedAt, "2026-12-04T06:05:00.000Z");
+  assert.equal(writer.state.project.subscriptions[0].liveNodesByClient.clash.length, 1);
+
+  // Reset updatedAt to ts for the reload test (matching server draft timestamp)
+  writer.state.project.subscriptions[0].updatedAt = ts;
+  writer.state.project.subscriptions[0].info = info;
+  writer.save({ immediatePersist: true });
+  writer.dispose();
+
+  saved.set("subgraft-publications-v2", JSON.stringify({
+    [JSON.stringify(["workspace", ""])]: { managementToken: token },
+    [JSON.stringify(["clash", ""])]: { url: clashUrl, managementToken: token, storage: "default", sourceIds: ["sub1"] },
+  }));
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).endsWith("/api/publish/workspace")) {
+      return Response.json({
+        clients: ["clash"],
+        drafts: {
+          clash: {
+            client: "clash",
+            config: clashRemote,
+            sources: [{ id: "sub1", name: "Edge", url: "https://edge.example/sub", info, updatedAt: ts }],
+            sourceStats: [{ id: "sub1", info, updatedAt: ts, nodeCount: 1 }],
+            sourceNodes: [{ id: "sub1", nodes: [cachedNode] }],
+            url: clashUrl,
+            storage: "default",
+            version: 1,
+          },
+        },
+      });
+    }
+    throw Error("Unexpected fetch: " + url);
+  });
+
+  // 2. Reload: localStorage has updatedAt=ts & url="" & info=undefined.
+  // syncWorkspace MUST restore BOTH info (traffic + expiry) AND cached liveNodesByClient!
+  const reader = createSubGraftStore();
+  t.after(() => reader.dispose());
+  assert.equal(reader.state.project.subscriptions[0].url, "");
+  assert.equal(reader.state.project.subscriptions[0].info, undefined);
+  assert.equal(reader.state.project.subscriptions[0].updatedAt, ts);
+
+  await reader.syncWorkspace({ auto: true, force: true });
+  assert.equal(reader.state.project.subscriptions[0].url, "https://edge.example/sub");
+  assert.deepEqual(reader.state.project.subscriptions[0].info, info);
+  assert.equal(reader.state.project.subscriptions[0].updatedAt, ts);
+  assert.equal(reader.state.project.subscriptions[0].liveNodesByClient.clash.length, 1);
+  assert.equal(reader.state.project.subscriptions[0].liveNodesByClient.clash[0].name, "Edge-HK");
+});

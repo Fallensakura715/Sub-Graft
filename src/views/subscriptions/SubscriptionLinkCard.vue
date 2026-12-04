@@ -237,11 +237,11 @@ async function doImport() {
           v-if="showBatchUpdate"
           variant="soft-primary"
           size="lg"
-          :title="updatableCount ? `并行更新 ${updatableCount} 个有变更的已发布客户端链接` : '所有已发布客户端的配置均已是最新'"
+          :title="updatableCount ? `并行更新 ${updatableCount} 个有变更的已发布客户端配置` : '所有已发布客户端的配置均已是最新'"
           :disabled="store.batchPublishing.value || publishBusy || !!challengeSiteKey || store.syncing.value || !updatableCount"
           @click="updateAllLinks()"
         >
-          {{ store.batchPublishing.value ? "正在更新全部" : updatableCount ? `更新全部 (${updatableCount})` : "更新全部链接" }}
+          {{ store.batchPublishing.value ? "正在更新全部" : updatableCount ? `更新全部配置 (${updatableCount})` : "更新全部配置" }}
         </UiButton>
         <UiButton
           variant="primary"

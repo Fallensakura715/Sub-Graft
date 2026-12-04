@@ -75,7 +75,7 @@ export async function resolvePublicDns(hostname, signal) {
 
 export async function upstreamRequest(value, options = {}) {
   const { policy, method = 'GET', headers = {}, body, redirectLimit = 2, maxBytes = 1024 * 1024 } = options;
-  const signal = options.signal || AbortSignal.timeout(8000);
+  const signal = options.signal || AbortSignal.timeout(15000);
   const { url, hostname, trusted } = upstreamUrl(value, policy);
   const address = await publicAddress(hostname, trusted, signal);
   const protocolRequest = url.protocol === 'https:' ? https : http;

@@ -85,3 +85,14 @@ test('buildImportUrl encodes UTF-8 and non-ASCII URLs safely without unescape()'
   const singbox = buildImportUrl(link, 'singbox', '香港节点');
   assert.equal(singbox, `sing-box://import-remote-profile?url=${encodeURIComponent(link)}#${encodeURIComponent('香港节点')}`);
 });
+
+
+test('sourceStats and sourceDates format PB quotas and normalize millisecond expire timestamps', () => {
+  const pbStats = sourceStats(
+    { info: { upload: 0, download: 0, total: 99 * 1024 ** 5, expire: 4102415999000 } },
+    Date.parse('2026-12-04T00:00:00Z'),
+  );
+  assert.equal(pbStats.traffic, '99.0 PB / 99.0 PB');
+  assert.match(pbStats.expiry, /天后到期/);
+  assert.match(sourceDates({ info: { expire: 4102415999000 } }).expires, /2099\/12\/31/);
+});

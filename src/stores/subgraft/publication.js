@@ -516,12 +516,12 @@ export function createPublicationController({
       if (!failed.length) {
         toast(
           updated.length === 1
-            ? `已更新 ${updated[0].name} 链接`
-            : `已更新全部 ${updated.length} 个客户端链接`,
+            ? `已更新 ${updated[0].name} 配置`
+            : `已更新全部 ${updated.length} 个客户端配置`,
         );
       } else if (updated.length) {
         toast(
-          `已更新 ${updated.length} 个链接，${failed.length} 个失败：${failed.map((item) => `${item.name}（${item.error}）`).join("；")}`,
+          `已更新 ${updated.length} 个配置，${failed.length} 个失败：${failed.map((item) => `${item.name}（${item.error}）`).join("；")}`,
         );
       } else {
         throw Error(failed.map((item) => `${item.name}：${item.error}`).join("；"));
@@ -576,13 +576,31 @@ export function createPublicationController({
     const nodesById = new Map((draft.sourceNodes || []).map(({ id, nodes }) => [id, nodes]));
     return hydratePublishedSources(draft.sources, draft.client).map((source) => {
       const stats = statsById.get(source.id);
-      if (!stats || Date.parse(source.updatedAt) >= Date.parse(stats.updatedAt)) return source;
       const nodes = nodesById.get(source.id);
+      if (!stats && !Array.isArray(nodes)) return source;
+      const sourceTs = Date.parse(source.updatedAt);
+      const statsTs = Date.parse(stats?.updatedAt);
+      const sourceStrictlyNewer =
+        Number.isFinite(sourceTs) && Number.isFinite(statsTs) && sourceTs > statsTs;
+      if (sourceStrictlyNewer) {
+        return {
+          ...source,
+          info: source.info ?? stats?.info,
+          ...(Array.isArray(nodes) && !source.nodesByClient?.[draft.client] && {
+            liveNodesByClient: { [draft.client]: tagNodesWithSub(nodes, source.id) },
+          }),
+        };
+      }
+      const statsStrictlyNewer =
+        Number.isFinite(statsTs) && (!Number.isFinite(sourceTs) || statsTs > sourceTs);
+      const nextInfo = statsStrictlyNewer
+        ? (stats.info !== undefined ? stats.info : source.info)
+        : (stats?.info ?? source.info);
       return {
         ...source,
-        info: stats.info,
-        updatedAt: stats.updatedAt,
-        ...(stats.nodeCount !== undefined && { nodeCounts: { ...source.nodeCounts, [draft.client]: stats.nodeCount } }),
+        info: nextInfo,
+        updatedAt: stats?.updatedAt || source.updatedAt,
+        ...(stats?.nodeCount !== undefined && { nodeCounts: { ...source.nodeCounts, [draft.client]: stats.nodeCount } }),
         ...(Array.isArray(nodes) && { liveNodesByClient: { [draft.client]: tagNodesWithSub(nodes, source.id) } }),
       };
     });
@@ -595,21 +613,37 @@ export function createPublicationController({
       if (removedIds.has(source.id)) continue;
       const current = sources.get(source.id);
       if (current?.url && current.url !== source.url) continue;
-      const newer = Date.parse(current?.updatedAt) >= Date.parse(source.updatedAt) ||
-        (!source.updatedAt && current?.updatedAt);
+      // localStorage strips url, nodes, and info while retaining updatedAt; only treat
+      // current metadata as live when current.url is still populated in this session.
+      const currentHasLiveData = Boolean(current?.url);
+      const currentTs = Date.parse(current?.updatedAt);
+      const sourceTs = Date.parse(source.updatedAt);
+      const currentStrictlyNewer =
+        currentHasLiveData &&
+        Number.isFinite(currentTs) &&
+        (!Number.isFinite(sourceTs) || currentTs > sourceTs);
+      const currentSameOrNewer =
+        currentHasLiveData &&
+        Number.isFinite(currentTs) &&
+        (!Number.isFinite(sourceTs) || currentTs >= sourceTs);
       const liveNodesByClient = { ...current?.liveNodesByClient };
-      if (source.liveNodesByClient?.[client] && (!newer || !subscriptionNodes(current, client))) {
+      if (source.liveNodesByClient?.[client] && (!currentSameOrNewer || !subscriptionNodes(current, client))) {
         liveNodesByClient[client] = source.liveNodesByClient[client];
       }
+      const nextInfo = currentStrictlyNewer
+        ? (current.info !== undefined ? current.info : source.info)
+        : currentSameOrNewer
+          ? (current.info ?? source.info)
+          : (source.info ?? current?.info);
       sources.set(source.id, {
         ...source,
         ...current,
         url: source.url,
-        info: newer ? current.info : source.info,
-        updatedAt: newer ? current.updatedAt : source.updatedAt,
+        info: nextInfo,
+        updatedAt: currentSameOrNewer ? current.updatedAt : (source.updatedAt || current?.updatedAt),
         nodesByClient: { ...source.nodesByClient, ...current?.nodesByClient },
         liveNodesByClient,
-        nodeCounts: newer
+        nodeCounts: currentSameOrNewer
           ? { ...source.nodeCounts, ...current?.nodeCounts }
           : { ...current?.nodeCounts, ...source.nodeCounts },
       });
@@ -730,11 +764,14 @@ export function createPublicationController({
     if (canMerge) {
       mergePublishedSources(draft, removedIds);
     } else {
-      const sourcesById = new Map(draft.sources.map((source) => [source.id, source]));
+      const sourcesById = new Map(publishedSources(draft).map((source) => [source.id, source]));
       for (const source of state.project.subscriptions) {
         const saved = sourcesById.get(source.id);
         if (!source.url && saved?.url) {
           source.url = saved.url;
+          if (source.info == null && saved.info) source.info = saved.info;
+          if (!source.updatedAt && saved.updatedAt) source.updatedAt = saved.updatedAt;
+          if (saved.nodeCounts) source.nodeCounts = { ...saved.nodeCounts, ...source.nodeCounts };
         }
       }
     }
@@ -991,11 +1028,23 @@ export function createPublicationController({
       const published = publishedSources(item);
       for (const source of published) {
         const previous = sources.get(source.id);
-        sources.set(source.id, !previous || previous.url !== source.url ? source : {
-          ...previous, ...source,
+        if (!previous || previous.url !== source.url) {
+          sources.set(source.id, source);
+          continue;
+        }
+        const prevTs = Date.parse(previous.updatedAt);
+        const nextTs = Date.parse(source.updatedAt);
+        const keepPrev = Number.isFinite(prevTs) && (!Number.isFinite(nextTs) || prevTs > nextTs);
+        sources.set(source.id, {
+          ...previous,
+          ...source,
+          info: keepPrev ? (previous.info ?? source.info) : (source.info ?? previous.info),
+          updatedAt: keepPrev ? previous.updatedAt : (source.updatedAt || previous.updatedAt),
           nodesByClient: { ...previous.nodesByClient, ...source.nodesByClient },
           liveNodesByClient: { ...previous.liveNodesByClient, ...source.liveNodesByClient },
-          nodeCounts: { ...previous.nodeCounts, ...source.nodeCounts },
+          nodeCounts: keepPrev
+            ? { ...source.nodeCounts, ...previous.nodeCounts }
+            : { ...previous.nodeCounts, ...source.nodeCounts },
         });
       }
       if (published.some((source) => source.nodesByClient || source.liveNodesByClient)) {

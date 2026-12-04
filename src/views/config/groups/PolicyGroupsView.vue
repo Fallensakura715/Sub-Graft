@@ -7,7 +7,6 @@ import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
   isEntryEnabled,
-  supportsOptionalSubscriptionNodes,
   supportsRemoteSubscriptions,
 } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
@@ -29,9 +28,6 @@ const store = useSubGraft();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const supportsRemote = computed(() => supportsRemoteSubscriptions(client.value));
-const supportsOptionalSubNodes = computed(() =>
-  supportsOptionalSubscriptionNodes(client.value),
-);
 
 const activeTab = computed({
   get: () => (supportsRemote.value ? store.currentTab("groups", "local") : "local"),
@@ -209,21 +205,7 @@ function onGroupTypeChange(g, nextType) {
 
 <template>
   <div class="space-y-4">
-    <SectionHeader :title="client === 'singbox' ? '策略组与出站' : '策略组'">
-      <template v-if="supportsOptionalSubNodes" #actions>
-        <div
-          class="flex items-center gap-2 rounded-md border border-line/70 bg-surface px-2.5 py-1 text-xs text-muted"
-          title="开启时将订阅节点与手动节点一并内嵌；关闭时仅嵌入手动导入的单节点，订阅节点在 Shadowrocket 客户端自行添加"
-        >
-          <span class="select-none">{{ !c.excludeSubscriptionNodes ? "包含订阅节点" : "仅含手动节点" }}</span>
-          <UiSwitch
-            :model-value="!c.excludeSubscriptionNodes"
-            label="包含订阅节点"
-            @update:model-value="store.setExcludeSubscriptionNodes(!$event)"
-          />
-        </div>
-      </template>
-    </SectionHeader>
+    <SectionHeader :title="client === 'singbox' ? '策略组与出站' : '策略组'" />
 
     <UiTabs
       v-if="supportsRemote"

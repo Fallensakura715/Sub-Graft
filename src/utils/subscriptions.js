@@ -23,6 +23,7 @@ export function buildImportUrl(url, client, name = "SubGraft") {
 export function sourceStats(source, now = Date.now()) {
   const info = source.info || {};
   const bytes = (value) => {
+    if (value >= 1024 ** 5) return (value / 1024 ** 5).toFixed(1) + " PB";
     if (value >= 1024 ** 4) return (value / 1024 ** 4).toFixed(1) + " TB";
     if (value >= 1024 ** 3) return (value / 1024 ** 3).toFixed(1) + " GB";
     if (value >= 1024 ** 2) return (value / 1024 ** 2).toFixed(1) + " MB";
@@ -35,8 +36,12 @@ export function sourceStats(source, now = Date.now()) {
   const remaining = Number.isFinite(info.total)
     ? Math.max(0, info.total - (info.upload || 0) - (info.download || 0))
     : null;
-  const expiry = info.expire
-    ? Math.ceil((info.expire * 1000 - now) / 86400000)
+  const rawExpire = Number(info.expire);
+  const expireMs = Number.isFinite(rawExpire) && rawExpire > 0
+    ? (rawExpire >= 1e12 ? rawExpire : rawExpire * 1000)
+    : 0;
+  const expiry = expireMs
+    ? Math.ceil((expireMs - now) / 86400000)
     : null;
   return {
     traffic:
@@ -75,8 +80,12 @@ export function sourceDates(source) {
       ? fallback
       : ZH_DATE_FORMATTER.format(date);
   };
+  const rawExpire = Number(source.info?.expire);
+  const expireMs = Number.isFinite(rawExpire) && rawExpire > 0
+    ? (rawExpire >= 1e12 ? rawExpire : rawExpire * 1000)
+    : 0;
   return {
     updated: format(source.updatedAt, "尚未更新"),
-    expires: format(Number(source.info?.expire) * 1000, "未提供"),
+    expires: format(expireMs, "未提供"),
   };
 }

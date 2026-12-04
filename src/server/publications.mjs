@@ -97,7 +97,7 @@ export function publicationOptions(env = process.env, { openDatabase, createProt
     maxPublications: integer(env, 'SUBGRAFT_MAX_PUBLICATIONS', publicMode ? 500 : 1000),
     maxPerOwner: integer(env, 'SUBGRAFT_MAX_PER_BROWSER', publicMode ? Object.keys(CLIENTS).length : 100),
     upstreamBytes: integer(env, 'SUBGRAFT_MAX_UPSTREAM_BYTES', 1024 * 1024),
-    upstreamTimeout: integer(env, 'SUBGRAFT_UPSTREAM_TIMEOUT_MS', 8000),
+    upstreamTimeout: integer(env, 'SUBGRAFT_UPSTREAM_TIMEOUT_MS', 15000),
     concurrency: integer(env, 'SUBGRAFT_UPSTREAM_CONCURRENCY', 3),
     cronSecret: env.CRON_SECRET,
     githubToken: (env.GITHUB_TOKEN || '').trim(),
@@ -463,9 +463,13 @@ export function createPublications(options, compileRequest) {
         const saved = previousById.get(source.id);
         if (source.nodes === undefined && saved?.nodes !== undefined &&
             source.url === saved.url) source.nodes = saved.nodes;
-        if (saved && source.updatedAt === undefined && source.url === saved.url) {
-          source.info ??= saved.info;
-          source.updatedAt = saved.updatedAt;
+        if (saved && source.url === saved.url) {
+          if (source.updatedAt === undefined) {
+            source.info ??= saved.info;
+            source.updatedAt = saved.updatedAt;
+          } else if (source.info == null && saved.info && source.updatedAt === saved.updatedAt) {
+            source.info = saved.info;
+          }
         }
         previousById.delete(source.id);
       }
@@ -473,6 +477,25 @@ export function createPublications(options, compileRequest) {
       const savedSources = [...previousById.values()].filter(({ id }) => !retained || retained.has(id));
       input.sources = normalizeSources([...input.sources, ...savedSources], options, { keepNodes: true });
       if (!input.config.nodes?.length && savedConfig.config.nodes?.length && !retained) input.config = { ...input.config, nodes: savedConfig.config.nodes };
+      if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
+    }
+    const needSnapshotMeta = input.sources.filter((source) => !source.info || !source.updatedAt);
+    if (needSnapshotMeta.length) {
+      const getCachedSnapshot = snapshotReader(db, vault, { cachedOnly: true });
+      await mapSources(needSnapshotMeta, options.concurrency, async (source) => {
+        try {
+          const snapshot = await getCachedSnapshot(source);
+          if (!snapshot) return;
+          const snapTs = Date.parse(snapshot.updatedAt);
+          const srcTs = Date.parse(source.updatedAt);
+          if (!source.updatedAt || (Number.isFinite(snapTs) && (!Number.isFinite(srcTs) || snapTs > srcTs))) {
+            source.info = snapshot.info ?? source.info;
+            source.updatedAt = snapshot.updatedAt || source.updatedAt;
+          } else if (source.info == null && snapshot.info && snapTs === srcTs) {
+            source.info = snapshot.info;
+          }
+        } catch {}
+      });
       if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
     }
     const checked = await compileRequest({ ...input, mode: "template", structuralOnly: true });
@@ -651,8 +674,11 @@ export function createPublications(options, compileRequest) {
           if (!snapshot) return;
           const needed = [...urlToClients.get(source.url)];
           if (needed.length === 1) {
-            const converted = await snapshotNodes(snapshot, needed[0]);
-            convertedByUrl.set(source.url, { snapshot, byClient: { [needed[0]]: converted } });
+            let converted = null;
+            try {
+              converted = await snapshotNodes(snapshot, needed[0]);
+            } catch {}
+            convertedByUrl.set(source.url, { snapshot, byClient: converted ? { [needed[0]]: converted } : {} });
           } else {
             let conversions;
             try {
@@ -675,14 +701,31 @@ export function createPublications(options, compileRequest) {
         const converted = convertedByUrl.get(source.url);
         if (!converted) continue;
         const entry = converted.byClient[draft.client];
-        const nodes = Array.isArray(entry?.nodes) ? entry.nodes : [];
-        sourceStats.set(source.id, {
-          id: source.id,
-          info: converted.snapshot.info,
-          updatedAt: converted.snapshot.updatedAt,
-          nodeCount: nodes.length,
-        });
-        sourceNodes.set(source.id, { id: source.id, nodes });
+        const nodes = Array.isArray(entry?.nodes) ? entry.nodes : null;
+        const existingStat = sourceStats.get(source.id);
+        const snapTs = Date.parse(converted.snapshot.updatedAt);
+        const existTs = Date.parse(existingStat?.updatedAt);
+        const srcTs = Date.parse(source.updatedAt);
+        const existingNewer = Number.isFinite(existTs) && Number.isFinite(snapTs) && existTs > snapTs;
+        if (!existingNewer) {
+          const fallbackInfo =
+            (snapTs === existTs ? existingStat?.info : null) ??
+            (snapTs === srcTs ? source.info : null) ??
+            null;
+          sourceStats.set(source.id, {
+            id: source.id,
+            info: converted.snapshot.info ?? fallbackInfo,
+            updatedAt: converted.snapshot.updatedAt,
+            ...(nodes !== null
+              ? { nodeCount: nodes.length }
+              : existingStat?.nodeCount !== undefined
+                ? { nodeCount: existingStat.nodeCount }
+                : {}),
+          });
+        } else if (existingStat.info == null && converted.snapshot.info) {
+          sourceStats.set(source.id, { ...existingStat, info: converted.snapshot.info });
+        }
+        if (nodes !== null) sourceNodes.set(source.id, { id: source.id, nodes });
       }
       drafts[row.client] = {
         ...draft,
@@ -791,8 +834,11 @@ export function createPublications(options, compileRequest) {
         try {
           const snapshot = await getSnapshot(source);
           if (!snapshot) return null;
-          const { nodes } = await snapshotNodes(snapshot, draft.client);
-          return { id: source.id, info: snapshot.info, updatedAt: snapshot.updatedAt, nodes };
+          let nodes = null;
+          try {
+            ({ nodes } = await snapshotNodes(snapshot, draft.client));
+          } catch {}
+          return { id: source.id, source, info: snapshot.info, updatedAt: snapshot.updatedAt, nodes };
         } catch {
           return null;
         }
@@ -800,9 +846,31 @@ export function createPublications(options, compileRequest) {
       const sourceStats = new Map((artifact?.sourceStats || []).map((entry) => [entry.id, entry]));
       const sourceNodes = new Map();
       for (const entry of current.filter(Boolean)) {
-        const { id, info, updatedAt, nodes } = entry;
-        sourceStats.set(id, { id, info, updatedAt, nodeCount: nodes.length });
-        sourceNodes.set(id, { id, nodes });
+        const { id, source, info, updatedAt, nodes } = entry;
+        const existingStat = sourceStats.get(id);
+        const snapTs = Date.parse(updatedAt);
+        const existTs = Date.parse(existingStat?.updatedAt);
+        const srcTs = Date.parse(source.updatedAt);
+        const existingNewer = Number.isFinite(existTs) && Number.isFinite(snapTs) && existTs > snapTs;
+        if (!existingNewer) {
+          const fallbackInfo =
+            (snapTs === existTs ? existingStat?.info : null) ??
+            (snapTs === srcTs ? source.info : null) ??
+            null;
+          sourceStats.set(id, {
+            id,
+            info: info ?? fallbackInfo,
+            updatedAt,
+            ...(Array.isArray(nodes)
+              ? { nodeCount: nodes.length }
+              : existingStat?.nodeCount !== undefined
+                ? { nodeCount: existingStat.nodeCount }
+                : {}),
+          });
+        } else if (existingStat.info == null && info) {
+          sourceStats.set(id, { ...existingStat, info });
+        }
+        if (Array.isArray(nodes)) sourceNodes.set(id, { id, nodes });
       }
       return { ...draft, version, sources, matches, storage, readToken: savedReadToken,
         workspaceClients,
