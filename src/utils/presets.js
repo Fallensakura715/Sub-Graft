@@ -3,7 +3,9 @@ import { BUILTIN_TEMPLATE_NAMES, CLIENTS, hydratePresetConfig } from "../shared/
 export function presetUrl(client, mode = "simple") {
   if (!Object.hasOwn(CLIENTS, client)) throw Error("不支持的客户端");
   if (!Object.hasOwn(BUILTIN_TEMPLATE_NAMES, mode)) throw Error("模板类型无效");
-  return "/presets/" + encodeURIComponent(client) + "-" + encodeURIComponent(mode) + ".json";
+  const rawBase = import.meta.env?.BASE_URL || "/";
+  const base = rawBase.endsWith("/") ? rawBase : rawBase + "/";
+  return base + "presets/" + encodeURIComponent(client) + "-" + encodeURIComponent(mode) + ".json";
 }
 
 export async function fetchBuiltinPreset(

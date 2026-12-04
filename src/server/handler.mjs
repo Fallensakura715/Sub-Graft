@@ -104,25 +104,29 @@ export function createHandler(options) {
           return json(res, 200, await publications.cleanup());
         }
         const origin = req.headers.origin;
-        const trustedOrigin = Boolean(origin && options.allowedOrigins.includes(origin));
+        const allowAnyOrigin = options.allowedOrigins.includes('*');
+        const trustedOrigin = Boolean(origin && (allowAnyOrigin || options.allowedOrigins.includes(origin)));
         if (!trustedOrigin && ((origin && origin !== 'http://' + host && origin !== 'https://' + host && origin !== publicUrl) || req.headers['sec-fetch-site'] === 'cross-site')) {
           return json(res, 403, { error: '拒绝跨站请求' });
         }
         if (trustedOrigin) {
-          res.setHeader('Access-Control-Allow-Origin', origin);
+          res.setHeader('Access-Control-Allow-Origin', allowAnyOrigin ? '*' : origin);
           res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
           res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-SubGraft-Management, X-SubGraft-Browser');
-          res.setHeader('Vary', 'Origin');
+          if (!allowAnyOrigin) res.setHeader('Vary', 'Origin');
           if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
         }
         if (req.method === 'GET' && url.pathname === '/api/health') {
+          const userStorage = options.allowUserStorage
+            ? ['s3', ...(options.allowPostgresStorage === false ? [] : ['postgres'])]
+            : [];
           return json(res, 200, {
-            ok: true, name: 'SubGraft', version: 2, publicUrl,
+            ok: true, name: 'SubGraft', mode: options.serveStatic ? 'full' : 'backend', version: 2, publicUrl,
             database: options.driver, refreshSeconds: options.refreshMs / 1000,
             unusedDays: options.unusedMs / 86400000, neverPulledDays: options.unbuiltMs / 86400000,
             maxSources: options.maxSources, maxPublicationsPerBrowser: options.maxPerOwner,
             requestsPerLinkMinute: options.protection?.requestsPerLinkMinute ?? null,
-            storage: ['default', ...(options.allowUserStorage ? ['s3', 'postgres'] : [])],
+            storage: ['default', ...userStorage],
             defaultStorage: options.defaultStorage.type === 'default' ? options.driver : options.defaultStorage.type,
             separateDefaultDatabase: options.defaultStorage.type === 'postgres',
             turnstileSiteKey: options.protection?.turnstileSiteKey || '',
@@ -182,6 +186,22 @@ export function createHandler(options) {
 
       if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: '不支持该请求' });
       if (options.serveStatic) return await options.serveStatic(req, res, url);
+      if (url.pathname === '/') {
+        const payload = JSON.stringify({
+          ok: true,
+          name: 'SubGraft',
+          mode: 'backend',
+          version: 2,
+          health: '/api/health',
+        });
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+        });
+        return res.end(req.method === 'HEAD' ? undefined : payload);
+      }
       return json(res, 404, { error: '文件不存在' });
     } catch (error) {
       const status = error.status || (error.code === 'ENOENT' ? 404 : error.code === 'ERR_INVALID_URL' ? 400 : error.code ? 503 : 400);

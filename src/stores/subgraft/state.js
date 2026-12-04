@@ -1,5 +1,6 @@
 import { computed, reactive } from "vue";
-import { CLIENTS, newBuiltinBackend, newProject, validateProject } from "../../shared/model.js";
+import { CLIENTS, hasBuiltinBackendDefault, newBuiltinBackend, newProject, validateProject } from "../../shared/model.js";
+import { parseBackendQueryParam } from "../../utils/api.js";
 import { availableNavItems } from "../../utils/nav.js";
 
 export const STORAGE_KEY = "subgraft-v1";
@@ -7,7 +8,23 @@ export const UNHYDRATED_STORAGE_KEY = "subgraft-unhydrated-v1";
 const NAV_STORAGE_KEY = "subgraft-nav-v1";
 const BACKEND_PROMPT_KEY = "subgraft-backend-prompt-v1";
 
-export function shouldShowBackendPrompt() {
+function hasConfiguredBackend(project) {
+  if (project?.preferences?.backends?.some((b) => Boolean(b?.url))) return true;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed?.preferences?.backends?.some((b) => Boolean(b?.url)));
+  } catch {
+    return false;
+  }
+}
+
+export function shouldShowBackendPrompt(project) {
+  if (!hasBuiltinBackendDefault()) {
+    if (parseBackendQueryParam()) return true;
+    return !hasConfiguredBackend(project);
+  }
   try {
     const status = localStorage.getItem(BACKEND_PROMPT_KEY);
     if (status) return status === "pending";
@@ -102,7 +119,7 @@ export const defaultPreferences = () => ({
   defaultClient: "mihomo",
   defaultBackend: "",
   theme: "system",
-  backends: [newBuiltinBackend()],
+  backends: hasBuiltinBackendDefault() ? [newBuiltinBackend()] : [],
 });
 
 export function createSubGraftState() {

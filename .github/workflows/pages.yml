@@ -1,0 +1,94 @@
+name: Deploy Static Frontend to GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_path:
+        description: "部署子路径（留空自动识别：*.github.io 为 /，否则为 /<repo>/）"
+        required: false
+        type: string
+        default: ""
+      backend_url:
+        description: "可选：预设纯后端地址（例如 https://api.example.com）"
+        required: false
+        type: string
+        default: ""
+      backend_name:
+        description: "可选：预设后端显示名称"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve base path
+        id: base
+        shell: bash
+        env:
+          INPUT_BASE_PATH: ${{ inputs.base_path }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_BASE_PATH" ]; then
+            BASE_PATH="$INPUT_BASE_PATH"
+          elif [[ "${REPO_NAME,,}" == *.github.io ]]; then
+            BASE_PATH="/"
+          else
+            BASE_PATH="/${REPO_NAME}/"
+          fi
+          BASE_PATH="${BASE_PATH//$'\r'/}"
+          BASE_PATH="${BASE_PATH//$'\n'/}"
+          echo "path=$BASE_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Build static frontend
+        env:
+          VITE_SUBGRAFT_FRONTEND_ONLY: "1"
+          VITE_BASE_PATH: ${{ steps.base.outputs.path }}
+          VITE_SUBGRAFT_BACKEND_URL: ${{ inputs.backend_url }}
+          VITE_SUBGRAFT_BACKEND_NAME: ${{ inputs.backend_name }}
+        run: pnpm build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

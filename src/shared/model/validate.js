@@ -6,6 +6,7 @@ import {
 } from "./clients.js";
 import {
   defaultClient,
+  hasBuiltinBackendDefault,
   newBuiltinBackend,
   newMihomoListener,
   newProject,
@@ -45,6 +46,7 @@ export function validateProject(p) {
     clean.publicationScope = p.publicationScope;
   }
   if (p.preferences) {
+    const includeBuiltin = hasBuiltinBackendDefault();
     const builtin = newBuiltinBackend();
     const savedBackends = Array.isArray(p.preferences.backends)
       ? p.preferences.backends
@@ -69,7 +71,7 @@ export function validateProject(p) {
         url: b.url,
         storage: ["s3", "postgres"].includes(b.storage) ? b.storage : "default",
       }));
-    const backends = [builtin, ...customBackends];
+    const backends = includeBuiltin ? [builtin, ...customBackends] : customBackends;
     const editorTheme = p.preferences.editorTheme;
     clean.preferences = {
       defaultClient: Object.hasOwn(CLIENTS, p.preferences.defaultClient)
@@ -79,7 +81,7 @@ export function validateProject(p) {
         (b) => b.url === p.preferences.defaultBackend,
       )
         ? p.preferences.defaultBackend
-        : backends[0].url,
+        : backends[0]?.url || "",
       theme: ["system", "light", "dark"].includes(p.preferences.theme)
         ? p.preferences.theme
         : "system",

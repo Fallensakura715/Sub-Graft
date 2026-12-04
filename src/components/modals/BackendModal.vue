@@ -16,12 +16,12 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
-const existing = props.index >= 0 ? store.prefs.value.backends[props.index] : null;
-const builtin = existing?.url === "";
+const existing = props.index >= 0 ? store.prefs.value.backends[props.index] ?? null : null;
+const builtin = Boolean(existing && existing.url === "");
 const name = ref(existing?.name || "");
 const url = ref(existing?.url || "");
 const storage = ref(existing?.storage || "default");
-const storageFields = ref(store.getBackendStorageDraft(existing));
+const storageFields = ref(existing ? store.getBackendStorageDraft(existing) : {});
 const testing = ref(false);
 const challenge = ref("");
 const challengeSite = ref("");
@@ -31,7 +31,7 @@ const urlId = useId();
 
 function selectStorage(mode) {
   const originalAddress = url.value.trim().replace(/\/$/, "") === existing?.url;
-  storageFields.value = originalAddress ? store.getBackendStorageDraft(existing, mode) : {};
+  storageFields.value = existing && originalAddress ? store.getBackendStorageDraft(existing, mode) : {};
 }
 
 watch(() => url.value.trim().replace(/\/$/, ""), () => {
@@ -59,6 +59,9 @@ function saveBackend(backend, fields) {
     list[props.index] = backend;
   } else {
     list.push(backend);
+    if (!list.some((b) => b.url === store.prefs.value.defaultBackend)) {
+      store.prefs.value.defaultBackend = backend.url;
+    }
   }
   store.setBackendStorageDraft(backend, fields);
   store.state.project.backend = backend.url;

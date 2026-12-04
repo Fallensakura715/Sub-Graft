@@ -23,29 +23,69 @@ function integer(env, key, defaultValue, min = 1) {
   return value;
 }
 
-export function publicationOptions(env = process.env, { openDatabase, createProtection } = {}) {
-  const publicMode = Boolean(openDatabase) || env.SUBGRAFT_PUBLIC === '1' || env.VERCEL === '1';
-  const databaseUrl = env.SUBGRAFT_DATABASE_URL?.trim();
+function parseAllowedOrigins(raw) {
+  const list = [];
+  for (const item of String(raw || '').split(',')) {
+    const value = item.trim();
+    if (!value) continue;
+    if (value === '*') {
+      list.push('*');
+      continue;
+    }
+    let parsed;
+    try { parsed = new URL(value); } catch {}
+    if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      throw Error('SUBGRAFT_ALLOWED_ORIGINS 包含无效的源地址');
+    }
+    list.push(parsed.origin);
+  }
+  return [...new Set(list)];
+}
+
+function normalizePlatformOrigin(value) {
+  const trimmed = String(value || '').trim().replace(/\/$/, '');
+  if (!trimmed) return '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : 'https://' + trimmed;
+}
+
+export function publicationOptions(env = process.env, { openDatabase, createProtection, allowPostgresStorage } = {}) {
+  const isCloudRuntime = Boolean(openDatabase) || env.VERCEL === '1';
+  const publicMode = env.SUBGRAFT_PUBLIC === '0'
+    ? false
+    : isCloudRuntime || env.SUBGRAFT_PUBLIC === '1';
+  const databaseUrl = (env.SUBGRAFT_DATABASE_URL || env.POSTGRES_URL || env.DATABASE_URL || '').trim();
   const driver = openDatabase ? 'd1' : env.SUBGRAFT_DB_DRIVER || (databaseUrl ? 'postgres' : 'sqlite');
   if (env.VERCEL === '1' && driver !== 'postgres') throw Error('Vercel 需要配置 PostgreSQL 主库');
   if (!openDatabase && !['sqlite', 'postgres'].includes(driver)) throw Error('SUBGRAFT_DB_DRIVER 须为 sqlite 或 postgres');
+  const rawPublicUrl = (env.SUBGRAFT_PUBLIC_URL || '').trim()
+    || normalizePlatformOrigin(env.VERCEL_PROJECT_PRODUCTION_URL)
+    || normalizePlatformOrigin(env.VERCEL_URL)
+    || normalizePlatformOrigin(env.RAILWAY_PUBLIC_DOMAIN);
   let publicUrl = '';
-  if (env.SUBGRAFT_PUBLIC_URL) {
-    const url = new URL(env.SUBGRAFT_PUBLIC_URL);
-    if (url.origin !== env.SUBGRAFT_PUBLIC_URL.replace(/\/$/, '') ||
-      (url.protocol !== 'https:' && (publicMode || url.protocol !== 'http:'))) throw Error('公开站点地址无效');
+  if (rawPublicUrl) {
+    const url = new URL(rawPublicUrl);
+    if (url.origin !== rawPublicUrl.replace(/\/$/, '') ||
+      (url.protocol !== 'https:' && (publicMode || isCloudRuntime || url.protocol !== 'http:'))) throw Error('公开站点地址无效');
     publicUrl = url.origin;
   }
-  if (publicMode && (!publicUrl || !env.SUBGRAFT_STORAGE_KEY)) {
+  if ((publicMode || isCloudRuntime) && !env.SUBGRAFT_STORAGE_KEY?.trim()) {
+    throw Error('公共模式或云端部署需要配置存储密钥 SUBGRAFT_STORAGE_KEY');
+  }
+  if (publicMode && !isCloudRuntime && !publicUrl) {
     throw Error('公共模式需要配置公开站点地址和存储密钥');
   }
+  const postgresStorageEnabled = allowPostgresStorage ?? env.SUBGRAFT_ALLOW_POSTGRES_STORAGE !== '0';
   const options = {
     publicMode, driver, publicUrl, openDatabase,
     sqlitePath: path.resolve(env.SUBGRAFT_SQLITE_PATH || '.runtime/subgraft.sqlite'),
     databaseUrl, key: env.SUBGRAFT_STORAGE_KEY,
-    allowedOrigins: (env.SUBGRAFT_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean),
-    policy: { publicMode, allowHosts: (env.SUBGRAFT_TRUSTED_UPSTREAM_HOSTS || '').split(',').map((value) => value.trim()).filter(Boolean) },
+    allowedOrigins: parseAllowedOrigins(env.SUBGRAFT_ALLOWED_ORIGINS),
+    policy: {
+      publicMode: publicMode || isCloudRuntime,
+      allowHosts: (env.SUBGRAFT_TRUSTED_UPSTREAM_HOSTS || '').split(',').map((value) => value.trim()).filter(Boolean),
+    },
     allowUserStorage: env.SUBGRAFT_ALLOW_USER_STORAGE !== '0',
+    allowPostgresStorage: postgresStorageEnabled,
     postgresStorageHosts: (env.SUBGRAFT_POSTGRES_STORAGE_HOSTS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean),
     refreshMs: integer(env, 'SUBGRAFT_REFRESH_SECONDS', publicMode ? 60 : 0, publicMode ? 15 : 0) * 1000,
     unusedMs: integer(env, 'SUBGRAFT_UNUSED_DAYS', 30) * day,
@@ -80,6 +120,7 @@ export function publicationOptions(env = process.env, { openDatabase, createProt
         !/^\/[^/]+$/.test(url.pathname) || url.hash) {
       throw Error('SUBGRAFT_DEFAULT_DATABASE_URL 须为包含数据库名的 PostgreSQL 连接地址');
     }
+    if (!options.allowPostgresStorage) throw Error('此后端未启用 PostgreSQL 存储');
     options.defaultStorage = { type: 'postgres', databaseUrl: defaultDatabaseUrl, defaultStorage: true };
   }
   if (protectionRequested(env)) {

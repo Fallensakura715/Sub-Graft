@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { provideSubGraft } from "@/stores";
 import { shouldShowBackendPrompt } from "@/stores/subgraft/state.js";
+import { builtinBackendAddress, hasBuiltinBackend, parseBackendQueryParam } from "@/utils/api.js";
 import { useDragSort } from "@/composables/use-drag-sort.js";
 import { useScrollReveal } from "@/composables/use-scroll-reveal.js";
 import AppTopbar from "@/components/layout/AppTopbar.vue";
@@ -89,7 +90,15 @@ const confirmBeforeUnload = (event) => {
 onMounted(() => {
   store.applyTheme();
   void store.hydrateInitialPreset(store.state.project.client);
-  if (shouldShowBackendPrompt()) store.openModal("backend-welcome", "选择后端");
+  const queryBackend = parseBackendQueryParam();
+  const activeBackendOrigin =
+    store.state.project.backend || (hasBuiltinBackend ? builtinBackendAddress : "");
+  const welcomeTitle = hasBuiltinBackend ? "选择后端" : "连接发布后端";
+  if (queryBackend && queryBackend !== activeBackendOrigin) {
+    store.openModal("backend-welcome", welcomeTitle, { prefillUrl: queryBackend });
+  } else if (!queryBackend && shouldShowBackendPrompt(store.state.project)) {
+    store.openModal("backend-welcome", welcomeTitle);
+  }
   watch(
     () => [store.state.project.publicationScope, store.state.project.backend, store.state.project.client],
     () => {

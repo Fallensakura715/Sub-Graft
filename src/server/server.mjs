@@ -1,18 +1,11 @@
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { access, readFile } from 'node:fs/promises';
-import { createHandler as createRequestHandler } from './handler.mjs';
+import { readFile } from 'node:fs/promises';
+import { createApiHandler, createProtection, challengeOrigin } from './api-handler.mjs';
 import { publicationOptions, serviceError } from './publications.mjs';
-import { openDatabase } from './storage/database.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const protectionUrl = new URL('../../deploy/private-protection/index.mjs', import.meta.url);
-const hasProtection = await access(protectionUrl).then(() => true, (error) => {
-  if (error.code === 'ENOENT') return false;
-  throw error;
-});
-const { createProtection, challengeOrigin } = hasProtection ? await import(protectionUrl.href) : {};
 
 const staticTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -64,13 +57,9 @@ async function serveStatic(req, res, url, staticRoot = path.join(root, 'dist')) 
 
 export function createHandler(options = publicationOptions(process.env, { createProtection })) {
   const staticDir = options.staticDir;
-  return createRequestHandler({
+  return createApiHandler({
     serveStatic: (req, res, url) => serveStatic(req, res, url, staticDir),
-    clientIp: process.env.VERCEL === '1'
-      ? (req) => String(req.headers['x-vercel-forwarded-for'] || '').split(',')[0].trim()
-      : undefined,
     ...options,
-    openDatabase: options.openDatabase || openDatabase,
   });
 }
 

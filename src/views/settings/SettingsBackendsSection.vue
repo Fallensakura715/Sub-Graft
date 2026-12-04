@@ -32,7 +32,7 @@ function deleteBackend(idx) {
   const [removed] = list.splice(idx, 1);
   store.setBackendStorageDraft(removed);
   if (store.prefs.value.defaultBackend === removed.url) {
-    store.prefs.value.defaultBackend = list[0].url;
+    store.prefs.value.defaultBackend = list[0]?.url || "";
   }
   if (store.state.project.backend === removed.url) {
     store.state.project.backend = store.prefs.value.defaultBackend;
@@ -122,5 +122,13 @@ function deleteBackend(idx) {
         </UiButton>
       </div>
     </UiEntryList>
+    <Transition name="subgraft-fade">
+      <p
+        v-if="!store.prefs.value.backends.length"
+        class="text-xs leading-relaxed text-muted"
+      >
+        尚未配置发布后端。点击右上角「添加后端」连接自建后端后，即可拉取订阅、解析节点并发布链接。
+      </p>
+    </Transition>
   </section>
 </template>
