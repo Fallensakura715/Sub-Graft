@@ -118,13 +118,17 @@ pnpm start:backend  # 仅启动纯后端 API
 
 密钥应存入部署平台的 Secrets，并在重部署时保留。
 
-## Cloudflare Workers + D1
+## Cloudflare Workers（D1 / Turso libSQL / PostgreSQL）
 
 - **一键部署（推荐）**：直接点击上方 **Workers 仅后端** 或 **Workers 合并全栈** 按钮。Cloudflare 会自动创建并绑定名为 `DB` 的 D1 数据库；**首次收到请求时自动完成建表，无需手动执行 SQL**；`SUBGRAFT_PUBLIC_URL` 可留空（默认自动取 Worker 访问域名）。部署完成后只需在 Worker 的 Secrets 中设置 `SUBGRAFT_STORAGE_KEY` 即可使用。
 - **本地 CLI 部署**：
   - 合并版：`pnpm dlx wrangler deploy`（使用 `wrangler.toml`，自动执行 `pnpm build && node src/scripts/prepare-worker.mjs`）
   - 仅后端：`pnpm dlx wrangler deploy -c wrangler.backend.toml`（使用 `workers.backend.js`，不含前端静态资源和 `postgres` 依赖）
-  - 如需手动初始化或查看 SQL：主表位于 `src/server/storage/schema.sql`，D1 分块对象表位于 `deploy/d1-objects.sql`。
+  - **可选其他 SQL 主库（可替代 D1）**：
+    - **Turso / libSQL**（全栈版和精简纯后端均支持，零额外依赖）：设置 `SUBGRAFT_DATABASE_URL=libsql://...`（或 `TURSO_DATABASE_URL`）和 `SUBGRAFT_DATABASE_AUTH_TOKEN`（或 `TURSO_AUTH_TOKEN`），可省略 `DB` 绑定（若同时存在 `DB` 绑定，配置外部 SQL URL 时优先使用外部主库，也可通过 `SUBGRAFT_DB_DRIVER=d1|libsql|postgres` 显式指定）。
+    - **Neon PostgreSQL**（全栈版和精简纯后端均支持，走 HTTPS `/sql`，零 TCP 依赖）：设置 `SUBGRAFT_DATABASE_URL=postgresql://...@*.neon.tech/...`。
+    - **任意 PostgreSQL / Cloudflare Hyperdrive**（全栈版 `workers.js` 支持）：设置 `SUBGRAFT_DATABASE_URL=postgresql://...` 或绑定 `HYPERDRIVE`。
+  - 如需手动初始化或查看 SQL：5 张主表位于 `src/server/storage/schema.sql`，D1 通用分块表 `subgraft_blob` 位于 `deploy/d1-objects.sql`。
 
 ## Vercel + PostgreSQL
 

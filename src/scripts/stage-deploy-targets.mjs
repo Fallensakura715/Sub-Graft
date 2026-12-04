@@ -35,6 +35,7 @@ const WORKERS_BACKEND_SERVER_FILES = Object.freeze([
   "subscriptions.mjs",
   "upstream.mjs",
   "worker-core.mjs",
+  "storage/http-sql.mjs",
   "storage/objects.mjs",
   "storage/source-snapshots.mjs",
   "storage/schema.sql",
@@ -256,7 +257,7 @@ async function stageWorkersBackend(rootDir, targetDir, rootPkg) {
       "",
       "## D1 数据库",
       "",
-      "部署时会自动绑定名为 `DB` 的 D1 数据库，首次收到请求时自动初始化表结构，无需手动执行建表 SQL。",
+      "默认使用绑定的 D1 数据库 `DB`（首次请求自动建表）；也可不绑 D1 或覆盖主库，通过设置 `SUBGRAFT_DATABASE_URL`（支持 Turso/libSQL `libsql://...` + `SUBGRAFT_DATABASE_AUTH_TOKEN`，或 Neon PostgreSQL `postgresql://...@*.neon.tech/...`）切换到其他 SQL 数据库，并可叠加 S3 兼容存储（`SUBGRAFT_DEFAULT_STORAGE=s3`）。",
       "",
     ].join("\n"),
   );
@@ -335,7 +336,7 @@ async function stageWorkersFull(rootDir, targetDir) {
       "",
       "## D1 数据库",
       "",
-      "部署时会自动绑定名为 `DB` 的 D1 数据库，首次收到请求时自动初始化表结构。",
+      "默认使用绑定的 D1 数据库 `DB`（首次请求自动建表）；也可通过设置 `SUBGRAFT_DATABASE_URL`（Turso/libSQL 或任意 PostgreSQL）或绑定 `HYPERDRIVE` 切换到其他 SQL 数据库，并可叠加 S3 兼容存储或独立 PostgreSQL。",
       "",
     ].join("\n"),
   );

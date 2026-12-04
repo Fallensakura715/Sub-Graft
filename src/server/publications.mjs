@@ -48,15 +48,34 @@ function normalizePlatformOrigin(value) {
   return /^https?:\/\//i.test(trimmed) ? trimmed : 'https://' + trimmed;
 }
 
-export function publicationOptions(env = process.env, { openDatabase, createProtection, allowPostgresStorage } = {}) {
-  const isCloudRuntime = Boolean(openDatabase) || env.VERCEL === '1';
+function detectDatabaseDriver(databaseUrl) {
+  if (!databaseUrl) return '';
+  if (/^(?:libsql|https?):\/\//i.test(databaseUrl)) return 'libsql';
+  if (/^(?:postgres|postgresql):\/\//i.test(databaseUrl)) return 'postgres';
+  return '';
+}
+
+export function publicationOptions(env = process.env, { openDatabase, driver: forcedDriver, createProtection, allowPostgresStorage } = {}) {
+  const isCloudRuntime = Boolean(openDatabase) || Boolean(forcedDriver) || env.VERCEL === '1';
   const publicMode = env.SUBGRAFT_PUBLIC === '0'
     ? false
     : isCloudRuntime || env.SUBGRAFT_PUBLIC === '1';
-  const databaseUrl = (env.SUBGRAFT_DATABASE_URL || env.POSTGRES_URL || env.DATABASE_URL || '').trim();
-  const driver = openDatabase ? 'd1' : env.SUBGRAFT_DB_DRIVER || (databaseUrl ? 'postgres' : 'sqlite');
-  if (env.VERCEL === '1' && driver !== 'postgres') throw Error('Vercel 需要配置 PostgreSQL 主库');
-  if (!openDatabase && !['sqlite', 'postgres'].includes(driver)) throw Error('SUBGRAFT_DB_DRIVER 须为 sqlite 或 postgres');
+  const hyperdriveUrl = typeof env.HYPERDRIVE?.connectionString === 'string' ? env.HYPERDRIVE.connectionString.trim() : '';
+  const databaseUrl = (
+    env.SUBGRAFT_DATABASE_URL ||
+    env.POSTGRES_URL ||
+    env.DATABASE_URL ||
+    env.TURSO_DATABASE_URL ||
+    hyperdriveUrl ||
+    ''
+  ).trim();
+  const databaseAuthToken = (env.SUBGRAFT_DATABASE_AUTH_TOKEN || env.TURSO_AUTH_TOKEN || '').trim();
+  const requestedDriver = String(env.SUBGRAFT_DB_DRIVER || '').trim().toLowerCase();
+  const driver = forcedDriver || (openDatabase ? 'd1' : requestedDriver || detectDatabaseDriver(databaseUrl) || (databaseUrl ? 'postgres' : 'sqlite'));
+  if (env.VERCEL === '1' && !['postgres', 'libsql'].includes(driver)) throw Error('Vercel 需要配置 PostgreSQL 或 libSQL 主库');
+  if (!forcedDriver && !openDatabase && !['sqlite', 'postgres', 'libsql'].includes(driver)) {
+    throw Error('SUBGRAFT_DB_DRIVER 须为 sqlite、postgres 或 libsql');
+  }
   const rawPublicUrl = (env.SUBGRAFT_PUBLIC_URL || '').trim()
     || normalizePlatformOrigin(env.VERCEL_PROJECT_PRODUCTION_URL)
     || normalizePlatformOrigin(env.VERCEL_URL)
@@ -78,7 +97,7 @@ export function publicationOptions(env = process.env, { openDatabase, createProt
   const options = {
     publicMode, driver, publicUrl, openDatabase,
     sqlitePath: path.resolve(env.SUBGRAFT_SQLITE_PATH || '.runtime/subgraft.sqlite'),
-    databaseUrl, key: env.SUBGRAFT_STORAGE_KEY,
+    databaseUrl, databaseAuthToken, key: env.SUBGRAFT_STORAGE_KEY,
     allowedOrigins: parseAllowedOrigins(env.SUBGRAFT_ALLOWED_ORIGINS),
     policy: {
       publicMode: publicMode || isCloudRuntime,

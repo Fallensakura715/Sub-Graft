@@ -27,9 +27,15 @@ const EXACT_TRANSLATIONS = new Map([
   ["D1 发布数据库尚未初始化", "D1 publication database is not initialized yet"],
   ["发布存储繁忙，请稍后重试", "Publication storage is busy; please retry shortly"],
   ["D1 发布对象不存在", "D1 publication object does not exist"],
+  ["Workers 后端缺少数据库配置：请绑定 D1（DB）或配置 SUBGRAFT_DATABASE_URL（Turso libSQL / PostgreSQL）", "Workers backend is missing database configuration: bind D1 (DB) or set SUBGRAFT_DATABASE_URL (Turso libSQL / PostgreSQL)"],
   ["Workers 后端缺少 D1 数据库绑定 DB", "Workers backend is missing the D1 database binding (DB)"],
+  ["Workers 后端的 SUBGRAFT_DB_DRIVER 须为 d1、libsql 或 postgres", "Workers backend SUBGRAFT_DB_DRIVER must be d1, libsql, or postgres"],
+  ["Workers 后端缺少有效的 libSQL 连接地址（SUBGRAFT_DATABASE_URL 或 TURSO_DATABASE_URL）", "Workers backend is missing a valid libSQL database URL (SUBGRAFT_DATABASE_URL or TURSO_DATABASE_URL)"],
+  ["Workers 后端缺少有效的 PostgreSQL 连接地址（SUBGRAFT_DATABASE_URL 或 HYPERDRIVE 绑定）", "Workers backend is missing a valid PostgreSQL connection URL (SUBGRAFT_DATABASE_URL or HYPERDRIVE binding)"],
+  ["精简版 Workers 后端不含 PostgreSQL TCP 驱动，请改用 D1、Turso (libSQL)、Neon PostgreSQL 或全栈版 Workers", "Slim Workers backend does not include the PostgreSQL TCP driver; use D1, Turso (libSQL), Neon PostgreSQL, or the full Workers build"],
+  ["Workers 后端的数据库连接地址协议无效，仅支持 libsql://、https:// 或 postgresql://", "Invalid Workers database URL protocol; only libsql://, https://, or postgresql:// is supported"],
   ["Workers 后端缺少存储密钥 SUBGRAFT_STORAGE_KEY", "Workers backend is missing the storage key SUBGRAFT_STORAGE_KEY"],
-  ["Workers 后端配置无效，请检查环境变量和 D1 绑定", "Invalid Workers backend configuration; check environment variables and D1 bindings"],
+  ["Workers 后端配置无效，请检查环境变量和数据库绑定", "Invalid Workers backend configuration; check environment variables and database bindings"],
 
   // upstream.mjs & worker-core.mjs
   ["上游地址无效", "Invalid upstream URL"],
@@ -53,8 +59,8 @@ const EXACT_TRANSLATIONS = new Map([
 
   // publications.mjs
   ["SUBGRAFT_ALLOWED_ORIGINS 包含无效的源地址", "SUBGRAFT_ALLOWED_ORIGINS contains an invalid origin"],
-  ["Vercel 需要配置 PostgreSQL 主库", "Vercel requires a PostgreSQL primary database"],
-  ["SUBGRAFT_DB_DRIVER 须为 sqlite 或 postgres", "SUBGRAFT_DB_DRIVER must be sqlite or postgres"],
+  ["Vercel 需要配置 PostgreSQL 或 libSQL 主库", "Vercel requires a PostgreSQL or libSQL primary database"],
+  ["SUBGRAFT_DB_DRIVER 须为 sqlite、postgres 或 libsql", "SUBGRAFT_DB_DRIVER must be sqlite, postgres, or libsql"],
   ["公开站点地址无效", "Invalid public site URL"],
   ["公共模式或云端部署需要配置存储密钥 SUBGRAFT_STORAGE_KEY", "Public mode or cloud deployment requires SUBGRAFT_STORAGE_KEY"],
   ["公共模式需要配置公开站点地址和存储密钥", "Public mode requires both a public site URL and a storage key"],
@@ -108,6 +114,17 @@ const EXACT_TRANSLATIONS = new Map([
 
   // storage/*.mjs
   ["缺少 PostgreSQL 连接地址", "Missing PostgreSQL connection URL"],
+  ["缺少 libSQL 数据库连接地址", "Missing libSQL database URL"],
+  ["libSQL 数据库连接地址无效", "Invalid libSQL database URL"],
+  ["libSQL 数据库请求失败", "libSQL database request failed"],
+  ["libSQL 数据库返回格式无效", "Invalid libSQL database response"],
+  ["libSQL 查询执行失败", "libSQL query execution failed"],
+  ["libSQL 事务执行失败", "libSQL transaction failed"],
+  ["libSQL 事务步骤执行失败", "libSQL transaction step failed"],
+  ["libSQL 发布数据库尚未初始化", "libSQL publication database is not initialized yet"],
+  ["Neon PostgreSQL 连接地址无效", "Invalid Neon PostgreSQL connection URL"],
+  ["Neon PostgreSQL 请求失败", "Neon PostgreSQL request failed"],
+  ["PostgreSQL 发布数据库尚未初始化", "PostgreSQL publication database is not initialized yet"],
   ["SUBGRAFT_STORAGE_KEY 须为 32 字节 Base64/Hex 密钥，或至少 32 个字符的随机密钥", "SUBGRAFT_STORAGE_KEY must be a 32-byte Base64/Hex key or a random key of at least 32 characters"],
   ["数据库 URL 仅支持 sslmode 连接参数", "Database URL only supports the sslmode connection parameter"],
   ["请填写含数据库名、角色和密码的 PostgreSQL URL。端口须为 5432 或 6543，连接参数仅支持 sslmode", "Enter a PostgreSQL URL with database name, user, and password. Port must be 5432 or 6543, and only the sslmode parameter is supported"],

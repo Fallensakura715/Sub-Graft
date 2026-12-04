@@ -37,13 +37,15 @@ const [mainSchema, d1ObjectsSchema] = await Promise.all([
   readFile(new URL('../server/storage/schema.sql', import.meta.url), 'utf8'),
   readFile(new URL('../../deploy/d1-objects.sql', import.meta.url), 'utf8'),
 ]);
-const statements = [
-  ...parseSqlStatements(mainSchema),
+const mainStatements = parseSqlStatements(mainSchema);
+const d1Statements = [
+  ...mainStatements,
   ...parseSqlStatements(d1ObjectsSchema),
 ];
 await writeFile(
   new URL('d1-schema.mjs', output),
-  `export const D1_SCHEMA_STATEMENTS = ${JSON.stringify(statements, null, 2)};\n`,
+  `export const MAIN_SCHEMA_STATEMENTS = ${JSON.stringify(mainStatements, null, 2)};\n` +
+  `export const D1_SCHEMA_STATEMENTS = ${JSON.stringify(d1Statements, null, 2)};\n`,
 );
 
 const protection = new URL('../../deploy/private-protection/index.mjs', import.meta.url);
