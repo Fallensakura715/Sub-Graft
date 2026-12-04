@@ -165,8 +165,11 @@ export function validateProject(p) {
     } else {
       delete saved.inlineNodes;
     }
-    if (supportsOptionalSubscriptionNodes(id) && saved.excludeSubscriptionNodes === true) {
-      saved.excludeSubscriptionNodes = true;
+    if (supportsOptionalSubscriptionNodes(id)) {
+      saved.excludeSubscriptionNodes =
+        saved.excludeSubscriptionNodes !== undefined
+          ? Boolean(saved.excludeSubscriptionNodes)
+          : true;
     } else {
       delete saved.excludeSubscriptionNodes;
     }

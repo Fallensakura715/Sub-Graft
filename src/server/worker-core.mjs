@@ -47,7 +47,8 @@ function openD1(database, schemaStatements = []) {
     async transaction(run) {
       await ensureReady();
       // D1 batches commit atomically. The guard rolls back the batch if any write raced with its reads.
-      for (let attempt = 0; attempt < 4; attempt++) {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 15 * attempt));
         const prior = await revision();
         const writes = [];
         try {

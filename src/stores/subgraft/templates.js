@@ -74,8 +74,8 @@ export function createTemplateController({
         config.remoteProviders = clone(previous.remoteProviders);
       }
     }
-    if (supportsOptionalSubscriptionNodes(client) && previous?.excludeSubscriptionNodes === true) {
-      config.excludeSubscriptionNodes = true;
+    if (supportsOptionalSubscriptionNodes(client) && typeof previous?.excludeSubscriptionNodes === "boolean") {
+      config.excludeSubscriptionNodes = previous.excludeSubscriptionNodes;
     }
     if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, id)) {
       config.templateName = BUILTIN_TEMPLATE_NAMES[id];
@@ -101,8 +101,8 @@ export function createTemplateController({
             config.remoteProviders = clone(previous.remoteProviders);
           }
         }
-        if (supportsOptionalSubscriptionNodes(client) && previous?.excludeSubscriptionNodes === true) {
-          config.excludeSubscriptionNodes = true;
+        if (supportsOptionalSubscriptionNodes(client) && typeof previous?.excludeSubscriptionNodes === "boolean") {
+          config.excludeSubscriptionNodes = previous.excludeSubscriptionNodes;
         }
         state.project.clients[client] = config;
         state.configRevision++;

@@ -14,6 +14,7 @@ import {
 } from "@/utils/editor-helpers.js";
 import { tokenizeCode } from "@/utils/editor-highlight.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
+import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 
 const EDITOR_LINE_HEIGHT = 20; // Matches the fixed line height in editor-themes.css.
 const SCROLL_OVERSCAN_LINES = 12;
@@ -44,6 +45,7 @@ const emit = defineEmits(["update:modelValue", "typing", "save"]);
 const store = useSubGraft();
 const editorId = useId();
 const textareaRef = ref(null);
+const completionListRef = ref(null);
 const gutterInnerRef = ref(null);
 const highlightRef = ref(null);
 
@@ -607,7 +609,7 @@ defineExpose({
           wrap="off"
           spellcheck="false"
           :class="[
-            'subgraft-editor-layer subgraft-editor-textarea subgraft-code-scroll is-highlighted',
+            'subgraft-editor-layer subgraft-editor-textarea is-highlighted',
             tall ? 'h-full min-h-0 flex-1 resize-none' : 'min-h-36 resize-y',
             readonly ? 'cursor-text' : '',
           ]"
@@ -618,16 +620,21 @@ defineExpose({
           @blur="cancelCompletions()"
           @pointerdown="cancelCompletions()"
         />
+        <UiScrollbar :target="textareaRef" axis="both" :watch-key="modelValue.length" />
       </div>
 
       <div
         v-if="completionOpen && completionItems.length"
-        role="listbox"
         :style="{ top: `${completionPos.top}px`, left: `${completionPos.left}px` }"
-        class="animate-subgraft-completion absolute z-30 flex max-h-56 w-[min(280px,calc(100%-12px))] flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1 shadow-popover"
+        class="animate-subgraft-completion absolute z-30 flex max-h-56 w-[min(280px,calc(100%-12px))] flex-col overflow-hidden rounded-xl border border-line bg-popover shadow-popover"
         @mousedown.prevent
       >
-        <button
+        <div
+          ref="completionListRef"
+          role="listbox"
+          class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
+        >
+          <button
           v-for="(field, idx) in completionItems"
           :key="field"
           type="button"
@@ -644,7 +651,9 @@ defineExpose({
           >
             {{ completionKinds[field] }}
           </span>
-        </button>
+          </button>
+        </div>
+        <UiScrollbar :target="completionListRef" :inset="4" :watch-key="completionItems.length" />
       </div>
     </div>
 

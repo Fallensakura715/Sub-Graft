@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import UiButton from "./UiButton.vue";
 import UiIcon from "./UiIcon.vue";
+import UiScrollbar from "./UiScrollbar.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -119,16 +120,25 @@ function onKeydown(event) {
     </header>
 
     <div
+      v-if="editor"
       ref="bodyRef"
       data-drag-scroll
-      :class="[
-        'overscroll-contain',
-        editor
-          ? 'flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2'
-          : 'min-h-0 flex-auto space-y-3.5 overflow-y-auto p-5 max-md:p-4',
-      ]"
+      class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden overscroll-contain p-2"
     >
       <slot />
+    </div>
+    <div
+      v-else
+      class="relative flex min-h-0 flex-auto flex-col overflow-hidden"
+    >
+      <div
+        ref="bodyRef"
+        data-drag-scroll
+        class="min-h-0 flex-auto space-y-3.5 overflow-y-auto overscroll-contain p-5 max-md:p-4"
+      >
+        <slot />
+      </div>
+      <UiScrollbar :target="bodyRef" />
     </div>
 
     <footer

@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import { provideSubGraft, shouldShowBackendPrompt } from "@/stores";
 import { builtinBackendAddress, hasBuiltinBackend, parseBackendQueryParam } from "@/utils/api.js";
 import { useDragSort } from "@/composables/use-drag-sort.js";
-import { useScrollReveal } from "@/composables/use-scroll-reveal.js";
+import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 import AppTopbar from "@/components/layout/AppTopbar.vue";
 import AppSidebar from "@/components/layout/AppSidebar.vue";
 import SubscriptionsView from "@/views/SubscriptionsView.vue";
@@ -36,7 +36,6 @@ useDragSort((zone, from, to, meta) => {
     store.reorderZone(zone, from, to, { commit: true });
   }
 });
-useScrollReveal();
 
 const configComponents = {
   general: GeneralView,
@@ -99,14 +98,12 @@ onMounted(() => {
     store.openModal("backend-welcome", welcomeTitle);
   }
   watch(
-    () => [store.state.project.publicationScope, store.state.project.backend, store.state.project.client],
-    (_next, prev) => {
-      const backendChanged = prev !== undefined && prev[1] !== store.state.project.backend;
+    () => [store.state.project.publicationScope, store.state.project.backend],
+    () => {
       void store
-        .syncPublication({
-          refresh: true,
+        .syncWorkspace({
           auto: true,
-          force: prev === undefined || backendChanged,
+          force: true,
         })
         .catch((err) => {
           if (err.code !== "PUBLICATION_NOT_FOUND") store.toast(err.message);
@@ -148,20 +145,21 @@ onBeforeUnmount(() => {
       <div class="flex h-0 min-h-0 flex-1 flex-col overflow-hidden bg-window md:flex-row">
         <AppSidebar v-if="store.state.appView === 'config'" />
 
-        <main
-          ref="mainRef"
-          id="main-content"
-          :class="[
-            'min-h-0 min-w-0 flex-1 overscroll-contain [overflow-anchor:none]',
-            isPreviewPage
-              ? 'flex flex-col overflow-hidden px-6 pt-5 pb-3 max-md:px-3.5 max-md:pt-3'
-              : store.state.appView === 'convert'
-                ? 'flex flex-col overflow-y-auto md:overflow-hidden'
-                : store.state.appView === 'settings'
-                  ? 'overflow-y-auto px-8 pt-6 pb-14 max-[1050px]:px-6 max-md:px-3.5 max-md:py-3'
-                  : 'overflow-y-auto px-6 pt-5 pb-14 max-md:px-3.5 max-md:py-3',
-          ]"
-        >
+        <div class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <main
+            ref="mainRef"
+            id="main-content"
+            :class="[
+              'min-h-0 min-w-0 flex-1 overscroll-contain [overflow-anchor:none]',
+              isPreviewPage
+                ? 'flex flex-col overflow-hidden px-6 pt-5 pb-3 max-md:px-3.5 max-md:pt-3'
+                : store.state.appView === 'convert'
+                  ? 'flex flex-col overflow-y-auto md:overflow-hidden'
+                  : store.state.appView === 'settings'
+                    ? 'overflow-y-auto px-8 pt-6 pb-14 max-[1050px]:px-6 max-md:px-3.5 max-md:py-3'
+                    : 'overflow-y-auto px-6 pt-5 pb-14 max-md:px-3.5 max-md:py-3',
+            ]"
+          >
           <KeepAlive>
             <SubscriptionsView
               v-if="store.state.appView === 'convert'"
@@ -187,7 +185,12 @@ onBeforeUnmount(() => {
             <ValidationBanner />
             <component :is="activeConfigView" />
           </div>
-        </main>
+          </main>
+          <UiScrollbar
+            :target="mainRef"
+            :watch-key="`${store.state.appView}:${configRouteKey}:${store.state.tabVersion}`"
+          />
+        </div>
       </div>
     </div>
 

@@ -523,6 +523,7 @@ test('Shadowrocket preview and publish resolve source-scoped regex to local grou
   try {
     const client = 'shadowrocket';
     const config = createPreset(client, 'simple');
+    config.excludeSubscriptionNodes = false;
     Object.assign(config.groups[0], {
       includeSubscriptions: ['asia'], filter: '^HK', excludeFilter: 'Expire',
     });
@@ -551,7 +552,7 @@ test('Shadowrocket preview and publish resolve source-scoped regex to local grou
   } finally { await close(app); }
 });
 
-test('opening a managed publication refreshes once and shares the encrypted snapshot with client pulls', async () => {
+test('managed publication drafts read cached snapshots with zero upstream fetches even if legacy refresh is passed', async () => {
   let requests = 0;
   const app = createServer({
     sqlitePath: ':memory:', refreshMs: 60000, request: async () => { requests++; return good(); },
@@ -560,13 +561,21 @@ test('opening a managed publication refreshes once and shares the encrypted snap
   try {
     const body = { client: 'clash', config: createPreset('clash', 'simple'), sources: [source('one', 'First')] };
     const pub = await (await post(url + '/api/publish', body)).json();
-    const getDraft = (token) => post(url + '/api/publish/draft', { refresh: true }, token);
+    const getDraft = (token, extra = {}) => post(url + '/api/publish/draft', extra, token);
     assert.equal((await getDraft(pub.readToken)).status, 404);
+    // Draft read before any source fetch makes 0 upstream hits (even if older frontend sends refresh: true)
+    const coldDraft = await (await getDraft(pub.managementToken, { refresh: true })).json();
     assert.equal(requests, 0);
+    assert.deepEqual(coldDraft.sourceNodes, []);
+    // Explicit /api/source populates the encrypted snapshot once
+    assert.equal((await post(url + '/api/source', { client: 'clash', sources: body.sources })).status, 200);
+    assert.equal(requests, 1);
+    // Draft read now returns cached stats & nodes with 0 additional upstream hits, and knownVersion short-circuits
     const draft = await (await getDraft(pub.managementToken)).json();
     assert.equal(draft.sourceStats[0].info.download, 5);
     assert.equal(draft.sourceNodes[0].nodes[0].name, 'One');
-    assert.equal((await (await getDraft(pub.managementToken)).json()).sourceStats[0].updatedAt, draft.sourceStats[0].updatedAt);
+    const unchanged = await (await getDraft(pub.managementToken, { knownVersion: draft.version, refresh: true })).json();
+    assert.equal(unchanged.unchanged, true);
     assert.equal((await fetch(pub.url)).status, 200);
     assert.equal(requests, 1);
   } finally { await close(app); }
@@ -1293,11 +1302,12 @@ test("frontend-compiled publish skips backend compilation on publish/draft and c
     assert.match(await freshPull.text(), /ServerNode-v1/);
     assert.equal(hits, 2);
 
-    // Opening draft with refresh: true refreshes snapshot only without breaking/compiling
-    const draftRes = await post(selfUrl + "/api/publish/draft", { refresh: true }, dynPub.managementToken);
+    // Opening draft reads cached snapshot with zero extra upstream hits
+    const draftRes = await post(selfUrl + "/api/publish/draft", {}, dynPub.managementToken);
     assert.equal(draftRes.status, 200);
     const draft = await draftRes.json();
     assert.equal(draft.sourceNodes[0].nodes[0].tag, "ServerNode-v1");
+    assert.equal(hits, 2);
   } finally {
     await close(selfHosted);
   }
@@ -1440,7 +1450,7 @@ test("Shadowrocket excludeSubscriptionNodes publishes statically with zero upstr
   const origin = await listen(app);
   try {
     const config = createPreset("shadowrocket", "routing");
-    config.excludeSubscriptionNodes = true;
+    assert.equal(config.excludeSubscriptionNodes, true);
     config.nodes = [
       {
         name: "Manual-VPS",
@@ -2065,5 +2075,91 @@ test('[M-5] Workers D1 deferred-write publish deducts expired rows, cancels over
     assert.equal(protectionBuilds, 2);
   } finally {
     rawDb.close();
+  }
+});
+
+test("publish stages config and artifact in parallel and workspace drafts load concurrently without upstream fetches", async () => {
+  const store = new Map();
+  let inFlightPuts = 0;
+  let maxConcurrentPuts = 0;
+  let inFlightGets = 0;
+  let maxConcurrentGets = 0;
+  const objects = {
+    async put(_binding, key, value) {
+      inFlightPuts++;
+      maxConcurrentPuts = Math.max(maxConcurrentPuts, inFlightPuts);
+      await new Promise((r) => setTimeout(r, 15));
+      store.set(key, value);
+      inFlightPuts--;
+    },
+    async get(_binding, key) {
+      inFlightGets++;
+      maxConcurrentGets = Math.max(maxConcurrentGets, inFlightGets);
+      await new Promise((r) => setTimeout(r, 15));
+      inFlightGets--;
+      if (!store.has(key)) throw Error("missing");
+      return store.get(key);
+    },
+    async remove(_binding, key) {
+      store.delete(key);
+    },
+  };
+  let upstreamHits = 0;
+  const app = createServer({
+    sqlitePath: ":memory:",
+    objects,
+    defaultStorage: { type: "s3", endpoint: "https://storage.example", bucket: "b", region: "auto", accessKeyId: "k", secretAccessKey: "s", defaultStorage: true },
+    embeddedStorageType: "s3",
+    request: async () => { upstreamHits++; return good(); },
+  });
+  const origin = await listen(app);
+  try {
+    const token = "w".repeat(32);
+    const clashCfg = createPreset("clash", "simple");
+    const loonCfg = createPreset("loon", "simple");
+    const clashText = compile(clashCfg, "clash", { mode: "full" }).text;
+    const loonText = compile(loonCfg, "loon", { mode: "full" }).text;
+    const r1 = await post(origin + "/api/publish", {
+      client: "clash",
+      config: clashCfg,
+      sources: [source("s1", "One")],
+      artifact: { text: clashText },
+      newManagementToken: token,
+    });
+    assert.equal(r1.status, 201);
+    // Config + artifact put ran concurrently in stageBatch
+    assert.ok(maxConcurrentPuts >= 2, "expected config and artifact puts to run in parallel");
+
+    const r2 = await post(origin + "/api/publish", {
+      client: "loon",
+      config: loonCfg,
+      sources: [source("s1", "One")],
+      artifact: { text: loonText },
+    }, token);
+    assert.equal(r2.status, 201);
+
+    inFlightGets = 0;
+    maxConcurrentGets = 0;
+    const wsRes = await post(origin + "/api/publish/workspace", {
+      includeDrafts: true,
+      refresh: true, // ignored by server
+    }, token);
+    assert.equal(wsRes.status, 200);
+    const ws = await wsRes.json();
+    assert.deepEqual(ws.clients.sort(), ["clash", "loon"]);
+    assert.ok(maxConcurrentGets >= 2, "expected workspace drafts to read objects concurrently");
+    assert.equal(upstreamHits, 0);
+
+    // Passing matching knownVersions short-circuits all drafts even if legacy refresh: true is present
+    const unchangedRes = await post(origin + "/api/publish/workspace", {
+      includeDrafts: true,
+      refresh: true,
+      knownVersions: { clash: ws.drafts.clash.version, loon: ws.drafts.loon.version },
+    }, token);
+    const unchanged = await unchangedRes.json();
+    assert.equal(unchanged.drafts.clash.unchanged, true);
+    assert.equal(unchanged.drafts.loon.unchanged, true);
+  } finally {
+    await close(app);
   }
 });

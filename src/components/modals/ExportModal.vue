@@ -145,6 +145,15 @@ async function exportKind(mode) {
       </label>
       <div class="flex flex-wrap gap-2">
         <UiButton v-if="pullUrl" size="sm" @click="perform(store.copyPullLink)">复制链接</UiButton>
+        <UiButton
+          v-if="publishedClients.length > 1"
+          size="sm"
+          variant="soft-primary"
+          :disabled="busy || store.batchPublishing.value || !store.updatablePublishedClients.value.length"
+          @click="perform(() => store.publishAllPublished())"
+        >
+          {{ store.batchPublishing.value ? "正在更新全部" : store.updatablePublishedClients.value.length ? `更新全部链接 (${store.updatablePublishedClients.value.length})` : "全部链接已是最新" }}
+        </UiButton>
         <UiButton size="sm" :disabled="busy" @click="store.openModal('export', '更新配置')">更换发布存储</UiButton>
         <UiButton size="sm" variant="danger-tint" :disabled="busy"
           @click="perform(async () => { await store.manage('revoke'); store.closeModal(); })">撤销发布</UiButton>

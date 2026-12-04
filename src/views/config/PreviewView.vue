@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useSubGraft } from "@/stores";
 import { CLIENTS, supportsRemoteSubscriptions } from "@/shared/model.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
@@ -8,8 +8,10 @@ import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import CodeEditor from "@/components/subgraft/CodeEditor.vue";
+import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 
 const store = useSubGraft();
+const diagListRef = ref(null);
 
 const clientMeta = computed(() => CLIENTS[store.state.project.client]);
 const supportsRemote = computed(() => supportsRemoteSubscriptions(store.state.project.client));
@@ -162,11 +164,15 @@ function onDownload() {
 
       <!-- Compile Errors & Warnings -->
       <Transition name="subgraft-fade">
-        <ul
+        <div
           v-if="errorIssues.length || warnings.length"
-          aria-label="配置提示"
-          class="m-0 grid max-h-28 flex-none list-none gap-px overflow-auto overscroll-contain border-b border-line bg-line-subtle p-0"
+          class="relative flex-none border-b border-line"
         >
+          <ul
+            ref="diagListRef"
+            aria-label="配置提示"
+            class="m-0 grid max-h-28 list-none gap-px overflow-auto overscroll-contain bg-line-subtle p-0"
+          >
           <li
             v-for="(issue, i) in errorIssues"
             :key="'e' + i"
@@ -197,7 +203,9 @@ function onDownload() {
             </strong>
             <span class="min-w-0 flex-1">{{ msg }}</span>
           </li>
-        </ul>
+          </ul>
+          <UiScrollbar :target="diagListRef" :watch-key="errorIssues.length + warnings.length" />
+        </div>
       </Transition>
 
       <CodeEditor
