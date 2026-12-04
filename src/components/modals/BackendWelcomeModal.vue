@@ -4,8 +4,10 @@ import { dismissBackendPrompt, useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { backendDisplayName, uid } from "@/shared/model.js";
 import { builtinBackendAddress, parseBackendAddress } from "@/utils/api.js";
+import { APP_README_URL } from "@/utils/app-info.js";
 import StorageFields from "@/components/subgraft/StorageFields.vue";
 import UiButton from "@/components/ui/UiButton.vue";
+import UiIcon from "@/components/ui/UiIcon.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import { TurnstileModal } from "./turnstile-component.js";
@@ -143,6 +145,18 @@ async function selectCustom() {
       <div v-else class="space-y-2">
         <h3 class="text-xl font-semibold text-ink-strong">{{ t("连接发布后端", "Connect a Publishing Backend") }}</h3>
         <p class="text-sm leading-relaxed text-muted">{{ t("当前站点为纯前端部署，本地配置编辑、校验与预览可直接使用；拉取订阅、解析节点和发布链接需连接自建后端（Cloudflare Workers、Vercel 或 Docker）。", "This site is a frontend-only deployment. Local editing, validation, and preview work offline; fetching subscriptions, parsing nodes, and publishing links require a self-hosted backend (Cloudflare Workers, Vercel, or Docker).") }}</p>
+      </div>
+      <div>
+        <a
+          :href="APP_README_URL"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-transparent bg-accent/[0.11] px-2.5 py-1 text-sm font-semibold text-accent-ink ring-1 ring-inset ring-accent/[0.16] shadow-[0_1px_2px_rgb(15_23_42/0.04)] transition-[background-color,border-color,color,box-shadow] duration-150 ease-subgraft hover:bg-accent/[0.16] hover:ring-accent/[0.24] hover:shadow-[0_2px_5px_rgb(15_23_42/0.06)] dark:bg-accent/20 dark:ring-accent/30 dark:shadow-none dark:hover:bg-accent/28 dark:hover:ring-accent/40"
+        >
+          <UiIcon name="github" :size="15" />
+          <span>{{ t("一键部署教程", "One-Click Deploy Guide") }}</span>
+          <UiIcon name="external" :size="13" />
+        </a>
       </div>
       <p v-if="initialPrefill" class="text-sm leading-relaxed text-muted">{{ t("检测到链接附带的后端地址，请确认无误后再连接使用。", "A backend URL was provided in the link. Verify it before connecting.") }}</p>
       <fieldset class="space-y-2" :disabled="busy">
