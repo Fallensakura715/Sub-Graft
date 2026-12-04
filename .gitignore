@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.runtime/
+.wrangler/
+.vite/
+.dev.vars
+.dev.vars*

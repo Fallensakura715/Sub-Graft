@@ -1,0 +1,675 @@
+import {
+  configSchemas,
+  editorRootSchema,
+  iniLineKeywords,
+  iniOptions,
+  iniRuleTypes,
+  iniSectionName,
+  clashRuleTypes,
+  schemaAt,
+  schemaChoices,
+  schemaNode,
+  schemaType,
+} from "../shared/config-schema.js";
+
+const tokenPattern =
+  /"(?:[^"\\\r\n]|\\.)*"?|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|[{}\[\]:,]|(?:[^\s{}\[\]:,"\/]|\/(?![\/\*]))+/g;
+const at = (root, path) =>
+  path.reduce(
+    (value, key) =>
+      value != null && Object.hasOwn(value, key) ? value[key] : undefined,
+    root,
+  );
+const words = (text) => (text ? text.split(" ") : []);
+const matches = (re, text) => re.exec(text)?.[0] || "";
+const values = (schema) =>
+  schemaChoices(schema).length
+    ? schemaChoices(schema).map(String)
+    : schemaType(schema) === "boolean"
+      ? ["true", "false"]
+      : [];
+
+const shortKind = (client, schema) => {
+  const node = schemaNode(client, schema);
+  if (schemaChoices(node).length) return "enum";
+  const type = schemaType(node);
+  return (
+    {
+      boolean: "bool",
+      integer: "int",
+      number: "num",
+      string: "str",
+      array: "list",
+      object: "obj",
+    }[type] || ""
+  );
+};
+
+const propKinds = (client, properties = {}) =>
+  Object.fromEntries(
+    Object.entries(properties).map(([key, schema]) => [
+      key,
+      shortKind(client, schema),
+    ]),
+  );
+
+// Single-pass JSONC scanner: simultaneously checks comment state at `position`,
+// captures the parser frame at `start`, and builds full `data` for schema resolution.
+function scanJsonAt(text, start, position) {
+  const stack = [];
+  let data;
+  let captured = false;
+  let targetFrame;
+  const snapshotFrame = () => {
+    const top = stack.at(-1);
+    if (!top) return undefined;
+    return {
+      state: top.state,
+      path: top.path,
+      key: top.key,
+      isArray: Array.isArray(top.data),
+      arrayLength: Array.isArray(top.data) ? top.data.length : 0,
+    };
+  };
+  const add = (value) => {
+    const frame = stack.at(-1);
+    if (!frame) {
+      data = value;
+      return [];
+    }
+    if (frame.state !== "value") return null;
+    const key = Array.isArray(frame.data) ? frame.data.length : frame.key;
+    frame.data[key] = value;
+    frame.state = "comma";
+    return [...frame.path, key];
+  };
+
+  for (const match of text.matchAll(tokenPattern)) {
+    const token = match[0];
+    const tokStart = match.index;
+    const tokEnd = tokStart + token.length;
+    if (token.startsWith("//")) {
+      if (tokStart < position && position <= tokEnd) {
+        return { insideComment: true, frame: undefined, data: undefined };
+      }
+      continue;
+    }
+    if (token.startsWith("/*")) {
+      if (
+        tokStart < position &&
+        (position < tokEnd || (position === tokEnd && !token.endsWith("*/")))
+      ) {
+        return { insideComment: true, frame: undefined, data: undefined };
+      }
+      continue;
+    }
+    if (!captured && tokStart >= start) {
+      captured = true;
+      targetFrame = snapshotFrame();
+      if (!targetFrame || !["key", "value"].includes(targetFrame.state)) {
+        return { insideComment: false, frame: targetFrame, data };
+      }
+    } else if (!captured && tokStart < start && tokEnd > start) {
+      captured = true;
+      const top = stack.at(-1);
+      if (top?.state === "value") {
+        return {
+          insideComment: false,
+          frame: { ...snapshotFrame(), state: "comma" },
+          data,
+        };
+      }
+      targetFrame = snapshotFrame();
+      if (!targetFrame || !["key", "value"].includes(targetFrame.state)) {
+        return { insideComment: false, frame: targetFrame, data };
+      }
+    }
+
+    const frame = stack.at(-1);
+    if (token === "{" || token === "[") {
+      const value = token === "{" ? Object.create(null) : [];
+      const path = add(value);
+      if (path)
+        stack.push({
+          data: value,
+          path,
+          state: token === "{" ? "key" : "value",
+        });
+    } else if (token === "}" || token === "]") {
+      if (frame && Array.isArray(frame.data) === (token === "]")) stack.pop();
+    } else if (token === ",") {
+      if (frame) frame.state = Array.isArray(frame.data) ? "value" : "key";
+    } else if (token === ":") {
+      if (frame?.state === "colon") frame.state = "value";
+    } else if (frame?.state === "key") {
+      if (!token.startsWith("\"") || !token.endsWith("\"")) continue;
+      try {
+        frame.key = JSON.parse(token);
+      } catch {
+        continue;
+      }
+      frame.state = "colon";
+    } else if (frame?.state === "value") {
+      try {
+        add(JSON.parse(token));
+      } catch {
+        add(token);
+      }
+    }
+  }
+  if (!captured) targetFrame = snapshotFrame();
+  return { insideComment: false, frame: targetFrame, data };
+}
+
+function jsonRoot(client, scope, section, data) {
+  const schema = editorRootSchema(client, scope, section);
+  if (scope === "node-import") {
+    const items =
+      schema.properties.outbounds?.items ||
+      schemaNode(client, schema.properties.outbounds).items;
+    if (Array.isArray(data)) return { type: "array", items };
+    const outbound = schemaNode(client, items, data, true);
+    if (!Object.hasOwn(data || {}, "outbounds"))
+      return {
+        ...schema,
+        properties: {
+          ...outbound.properties,
+          outbounds: schema.properties.outbounds,
+        },
+      };
+  }
+  if (Array.isArray(data) && ["rule", "dns-rule"].includes(scope))
+    return { type: "array", items: schema };
+  return schema;
+}
+
+function jsonCompletion(text, position, { client, scope, section }) {
+  const partial = matches(/"?[\w$./-]*$/, text.slice(0, position));
+  const start = position - partial.length,
+    prefix = partial.replace(/^"/, "");
+  const { insideComment, frame, data } = scanJsonAt(text, start, position);
+  if (insideComment || !frame || !["key", "value"].includes(frame.state))
+    return null;
+  const isKey = frame.state === "key";
+  const tail = isKey
+    ? matches(/^[\w$./-]*"?[ \t]*(?::[ \t]*)?/, text.slice(position))
+    : matches(/^[\w$./-]*"?/, text.slice(position));
+  const root = jsonRoot(client, scope, section, data);
+  const path = isKey
+    ? frame.path
+    : [...frame.path, frame.isArray ? frame.arrayLength : frame.key];
+  const shape = schemaAt(client, path, data, root, true);
+  const existing = at(data, path);
+  const fields = isKey
+    ? Object.keys(shape.properties || {}).filter(
+        (name) => !Object.hasOwn(existing || {}, name) || name === prefix,
+      )
+    : values(shape);
+  const kinds = isKey
+    ? propKinds(client, shape.properties)
+    : Object.fromEntries(fields.map((name) => [name, "val"]));
+  const numeric = ["number", "integer", "boolean"].includes(schemaType(shape));
+  return {
+    start,
+    end: position + tail.length,
+    prefix,
+    fields,
+    kinds,
+    insert: (name) =>
+      isKey ? JSON.stringify(name) + ": " : numeric ? name : JSON.stringify(name),
+  };
+}
+
+function indentWidth(str) {
+  let width = 0;
+  for (let i = 0; i < str.length; i++) {
+    width += str.charCodeAt(i) === 9 ? 2 : 1;
+  }
+  return width;
+}
+
+function measureLineStart(text, from, to) {
+  let indent = 0;
+  let pos = from;
+  while (pos < to) {
+    const ch = text.charCodeAt(pos);
+    if (ch === 32) {
+      indent += 1;
+      pos += 1;
+    } else if (ch === 9) {
+      indent += 2;
+      pos += 1;
+    } else {
+      break;
+    }
+  }
+  return { indent, pos };
+}
+
+function parseYamlScalar(raw) {
+  if (raw == null) return undefined;
+  const trimmed = raw.replace(/[ \t]+#.*$/, "").trim();
+  if (!trimmed) return undefined;
+  if (
+    (trimmed.startsWith("\"") && trimmed.endsWith("\"") && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (trimmed === "null" || trimmed === "~") return null;
+  if (/^-?\d+$/.test(trimmed)) return Number(trimmed);
+  return trimmed;
+}
+
+function parseYamlMappingFragment(fragment) {
+  const m =
+    /^(?:"([^"]+)"|'([^']+)'|([^:#\s][^:#]*?)):(?:[ \t]+(.*)|[ \t]*)$/.exec(
+      fragment,
+    );
+  if (!m) return null;
+  const key = (m[1] ?? m[2] ?? m[3]).trim();
+  const rawVal = m[4];
+  const cleanRaw = rawVal ? rawVal.replace(/[ \t]+#.*$/, "").trim() : "";
+  const isBlockScalar = /^[|>][+-]?$/.test(cleanRaw);
+  return {
+    key,
+    hasVal: Boolean(cleanRaw),
+    val: isBlockScalar ? "" : parseYamlScalar(rawVal),
+    isBlockScalar,
+  };
+}
+
+function parseYamlLineContent(content, indent) {
+  if (content === "---" || content === "..." || content.startsWith("#")) {
+    return null;
+  }
+  if (
+    content.charCodeAt(0) === 45 &&
+    (content.length === 1 || content.charCodeAt(1) === 32 || content.charCodeAt(1) === 9)
+  ) {
+    const afterDash = content.slice(1);
+    const trimmedAfter = afterDash.replace(/^[ \t]+/, "");
+    if (!trimmedAfter || trimmedAfter.startsWith("#")) {
+      return { isDash: true, indent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
+    }
+    const kv = parseYamlMappingFragment(trimmedAfter);
+    if (kv) return { isDash: true, indent, ...kv };
+    return { isDash: true, indent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
+  }
+  const kv = parseYamlMappingFragment(content);
+  if (kv) return { isDash: false, indent, ...kv };
+  return { isDash: false, indent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
+}
+
+function scanYamlContext(text, lineStart, before, keyMatch, valueMatch) {
+  let isDashLine = false;
+  let dashIndent = -1;
+  let cursorIndent = 0;
+  let currentKey = null;
+
+  if (keyMatch) {
+    const lead = keyMatch[1];
+    const dashPrefix = /^([ \t]*)-[ \t]+$/.exec(lead);
+    if (dashPrefix) {
+      isDashLine = true;
+      dashIndent = indentWidth(dashPrefix[1]);
+      cursorIndent = indentWidth(lead);
+    } else {
+      cursorIndent = indentWidth(lead);
+    }
+  } else if (valueMatch) {
+    const parts = /^([ \t]*)(-[ \t]+)?([\w$.-]+):[ \t]*$/.exec(valueMatch[1]);
+    if (!parts) return null;
+    isDashLine = Boolean(parts[2]);
+    dashIndent = isDashLine ? indentWidth(parts[1]) : -1;
+    cursorIndent = indentWidth(parts[1]) + (parts[2] ? indentWidth(parts[2]) : 0);
+    currentKey = parts[3];
+  } else {
+    return null;
+  }
+
+  const currentObj = Object.create(null);
+
+  // Collect sibling keys immediately below the cursor within the same mapping object
+  let nextNl = text.indexOf("\n", lineStart);
+  while (nextNl !== -1) {
+    const startIdx = nextNl + 1;
+    const endIdx = text.indexOf("\n", startIdx);
+    const lineEnd = endIdx === -1 ? text.length : endIdx;
+    const trimEnd = lineEnd > startIdx && text.charCodeAt(lineEnd - 1) === 13 ? lineEnd - 1 : lineEnd;
+    const { indent, pos } = measureLineStart(text, startIdx, trimEnd);
+    if (pos < trimEnd && text.charCodeAt(pos) !== 35) {
+      if (indent < cursorIndent) break;
+      if (isDashLine && indent === dashIndent) break;
+      if (indent === cursorIndent) {
+        const parsed = parseYamlLineContent(text.slice(pos, trimEnd), indent);
+        if (parsed) {
+          if (parsed.isDash) break;
+          if (parsed.key && !Object.hasOwn(currentObj, parsed.key)) {
+            currentObj[parsed.key] = parsed.val;
+          }
+        }
+      }
+    }
+    nextNl = endIdx;
+  }
+
+  // Walk upward from the current line using an indentation stack
+  const reversedPath = [];
+  let activeNode = currentObj;
+  let mode = isDashLine ? "seq" : "map";
+  let targetIndent = isDashLine ? dashIndent : cursorIndent;
+  if (isDashLine) {
+    reversedPath.push(0);
+    activeNode = [activeNode];
+  }
+
+  let prevEnd = lineStart - 1;
+  while (prevEnd >= 0) {
+    const prevStart = prevEnd > 0 ? text.lastIndexOf("\n", prevEnd - 1) + 1 : 0;
+    const trimEnd = prevEnd > prevStart && text.charCodeAt(prevEnd - 1) === 13 ? prevEnd - 1 : prevEnd;
+    const { indent, pos } = measureLineStart(text, prevStart, trimEnd);
+    if (pos < trimEnd) {
+      const firstCh = text.charCodeAt(pos);
+      if (firstCh !== 35) {
+        if (indent > targetIndent) {
+          prevEnd = prevStart - 1;
+          continue;
+        }
+        if (
+          mode === "seq" &&
+          indent === targetIndent &&
+          firstCh === 45 &&
+          (pos + 1 === trimEnd ||
+            text.charCodeAt(pos + 1) === 32 ||
+            text.charCodeAt(pos + 1) === 9)
+        ) {
+          prevEnd = prevStart - 1;
+          continue;
+        }
+        const parsed = parseYamlLineContent(text.slice(pos, trimEnd), indent);
+        if (parsed) {
+          if (mode === "map") {
+            if (parsed.indent === targetIndent) {
+              if (!parsed.isDash && parsed.key) {
+                if (!Object.hasOwn(activeNode, parsed.key)) {
+                  activeNode[parsed.key] = parsed.val;
+                }
+              } else if (parsed.isDash) {
+                reversedPath.push(0);
+                activeNode = [activeNode];
+                mode = "seq";
+                targetIndent = parsed.indent;
+              }
+            } else if (parsed.indent < targetIndent) {
+              if (parsed.isDash) {
+                if (parsed.key && !Object.hasOwn(activeNode, parsed.key)) {
+                  activeNode[parsed.key] = parsed.val;
+                }
+                reversedPath.push(0);
+                activeNode = [activeNode];
+                mode = "seq";
+                targetIndent = parsed.indent;
+              } else if (parsed.key) {
+                if (parsed.isBlockScalar && reversedPath.length === 0) {
+                  return null;
+                }
+                reversedPath.push(parsed.key);
+                const parentObj = Object.create(null);
+                parentObj[parsed.key] = activeNode;
+                activeNode = parentObj;
+                targetIndent = parsed.indent;
+                mode = "map";
+              } else {
+                break;
+              }
+            }
+          } else {
+            // mode === "seq"
+            if (parsed.indent < targetIndent) {
+              if (parsed.isDash) {
+                reversedPath.push(0);
+                activeNode = [activeNode];
+                targetIndent = parsed.indent;
+              } else if (parsed.key) {
+                reversedPath.push(parsed.key);
+                const parentObj = Object.create(null);
+                parentObj[parsed.key] = activeNode;
+                activeNode = parentObj;
+                targetIndent = parsed.indent;
+                mode = "map";
+              } else {
+                break;
+              }
+            } else if (
+              parsed.indent === targetIndent &&
+              !parsed.isDash &&
+              parsed.key &&
+              !parsed.hasVal
+            ) {
+              reversedPath.push(parsed.key);
+              const parentObj = Object.create(null);
+              parentObj[parsed.key] = activeNode;
+              activeNode = parentObj;
+              targetIndent = parsed.indent;
+              mode = "map";
+            }
+          }
+        }
+      }
+    }
+    prevEnd = prevStart - 1;
+  }
+
+  const path = reversedPath.reverse();
+  if (valueMatch && currentKey) {
+    path.push(currentKey);
+  }
+  return { data: activeNode, path };
+}
+
+function yamlCompletion(
+  text,
+  position,
+  { client, scope, section },
+  lineStart,
+  before,
+) {
+  const keyMatch = /^([ \t]*(?:-[ \t]+)?)([\w$.-]*)$/.exec(before);
+  const valueMatch = keyMatch
+    ? null
+    : /^([ \t]*(?:-[ \t]+)?[\w$.-]+:[ \t]*)(["']?[\w./-]*)$/.exec(before);
+  const match = keyMatch || valueMatch;
+  if (!match || /^[ \t]*#/.test(text.slice(lineStart))) return null;
+  const [, lead, partial] = match;
+  const start = lineStart + lead.length;
+  const tailText = text.slice(position);
+  const rule = scope === "rule";
+  const tail = matches(
+    rule
+      ? /^[\w-]*(?:,[ \t]*)?/
+      : keyMatch
+        ? /^[\w$.-]*[ \t]*(?::[ \t]*)?/
+        : /^[\w./-]*["']?/,
+    tailText,
+  );
+  if (rule) {
+    const list = words(clashRuleTypes);
+    return {
+      start,
+      end: position + matches(/^[\w-]*(?:,[ \t]*)?/, tailText).length,
+      prefix: partial,
+      fields: list,
+      kinds: Object.fromEntries(list.map((name) => [name, "rule"])),
+      insert: (name) => name + ",",
+    };
+  }
+  const ctx = scanYamlContext(text, lineStart, before, keyMatch, valueMatch);
+  if (!ctx) return null;
+  const { data, path } = ctx;
+  const listRule = path?.some(
+    (part) => part === "rules" || part === "sub-rules",
+  );
+  if (listRule) {
+    const list = words(clashRuleTypes);
+    return {
+      start,
+      end: position + matches(/^[\w-]*(?:,[ \t]*)?/, tailText).length,
+      prefix: partial,
+      fields: list,
+      kinds: Object.fromEntries(list.map((name) => [name, "rule"])),
+      insert: (name) => name + ",",
+    };
+  }
+  if (!path) return null;
+  let root = editorRootSchema(client, scope, section);
+  if (scope === "node-import" && Array.isArray(data))
+    root = configSchemas.clash.properties.proxies;
+  const shape = schemaAt(client, path, data, root, true);
+  const existing = at(data, path);
+  const fields = keyMatch
+    ? Object.keys(shape.properties || {}).filter(
+        (name) => !Object.hasOwn(existing || {}, name) || name === partial,
+      )
+    : values(shape);
+  const kinds = keyMatch
+    ? propKinds(client, shape.properties)
+    : Object.fromEntries(fields.map((name) => [name, "val"]));
+  return {
+    start,
+    end: position + tail.length,
+    prefix: partial.replace(/^["']/, ""),
+    fields,
+    kinds,
+    insert: (name) =>
+      keyMatch
+        ? name + ": "
+        : /^["']/.test(partial) || name === ""
+          ? JSON.stringify(name)
+          : name,
+  };
+}
+
+function confCompletion(
+  text,
+  position,
+  { client, scope, section },
+  lineStart,
+  before,
+) {
+  const schema = editorRootSchema(client, scope, section);
+  const heading = /^[ \t]*\[([\w -]*)$/.exec(before);
+  if (heading) {
+    const fields = Object.keys(schema.properties);
+    return {
+      start: position - heading[1].length,
+      end: position + matches(/^[\w -]*\]?/, text.slice(position)).length,
+      prefix: heading[1],
+      fields,
+      kinds: Object.fromEntries(fields.map((name) => [name, "section"])),
+      insert: (name) => name + "]",
+    };
+  }
+  const title =
+    [...text.slice(0, lineStart).matchAll(/^\s*\[([^\]\r\n]+)\]\s*$/gm)]
+      .at(-1)?.[1]
+      .trim() || "";
+  const name = iniSectionName(client, title);
+  const shape = configSchemas[client].properties[name];
+  const isRule =
+    scope === "rule" || ["rule", "filter_local"].includes(name.toLowerCase());
+  const optionVal = /,(\s*[\w-]+)\s*=\s*([\w.-]*)$/.exec(before);
+  if (optionVal && !isRule && shape?.ini === "rows") {
+    const optKey = optionVal[1].trim();
+    const options = /remote|plugin/i.test(name)
+      ? iniOptions.remote
+      : /group|policy/i.test(name)
+        ? iniOptions.group
+        : /proxy|server_local/i.test(name)
+          ? iniOptions.node
+          : {};
+    const vals = values(options[optKey] || {});
+    if (vals.length) {
+      return {
+        start: position - optionVal[2].length,
+        end: position + matches(/^[\w.-]*/, text.slice(position)).length,
+        prefix: optionVal[2],
+        fields: vals,
+        kinds: Object.fromEntries(vals.map((v) => [v, "val"])),
+        insert: (key) => key,
+      };
+    }
+  }
+  const value = /^\s*([\w-]+)\s*=\s*([\w.-]*)$/.exec(before);
+  if (value && !isRule) {
+    const prefix = value[2],
+      options = values(shape?.properties?.[value[1]] || {});
+    if (name === "Proxy Group") options.push(...words(iniOptions.groupTypes));
+    return {
+      start: position - prefix.length,
+      end: position + matches(/^[\w.-]*/, text.slice(position)).length,
+      prefix,
+      fields: options,
+      kinds: Object.fromEntries(options.map((v) => [v, "val"])),
+      insert: (key) => key,
+    };
+  }
+  const option = /,(\s*[\w-]*)$/.exec(before);
+  if (option && !isRule && shape?.ini === "rows") {
+    const prefix = option[1].trimStart();
+    const options = /remote|plugin/i.test(name)
+      ? iniOptions.remote
+      : /group|policy/i.test(name)
+        ? iniOptions.group
+        : /proxy|server_local/i.test(name)
+          ? iniOptions.node
+          : {};
+    return {
+      start: position - prefix.length,
+      end:
+        position + matches(/^[\w-]*[ \t]*(?:=[ \t]*)?/, text.slice(position)).length,
+      prefix,
+      fields: Object.keys(options),
+      kinds: propKinds(client, options),
+      insert: (key) => key + "=",
+    };
+  }
+  const prefix = /^[ \t]*([\w-]*)$/.exec(before)?.[1];
+  if (prefix === undefined) return null;
+  const fields = isRule
+    ? words(iniRuleTypes[client])
+    : shape?.ini === "directives"
+      ? Object.keys(shape.properties)
+      : words(iniLineKeywords[client]?.[name]);
+  const kinds = isRule
+    ? Object.fromEntries(fields.map((k) => [k, "rule"]))
+    : shape?.ini === "directives"
+      ? propKinds(client, shape.properties)
+      : Object.fromEntries(fields.map((k) => [k, "kw"]));
+  return {
+    start: position - prefix.length,
+    end:
+      position +
+      matches(/^[\w-]*[ \t]*(?:[=,][ \t]*)?/, text.slice(position)).length,
+    prefix,
+    fields,
+    kinds,
+    insert: (key) =>
+      key +
+      (isRule ? "," : shape?.properties?.[key]?.ini === "flag" ? "" : " = "),
+  };
+}
+
+export function editorCompletion(text, position, options) {
+  const { format } = options;
+  if (format === "json") return jsonCompletion(text, position, options);
+  const lineStart = position ? text.lastIndexOf("\n", position - 1) + 1 : 0;
+  const before = text.slice(lineStart, position);
+  if (format === "yaml")
+    return yamlCompletion(text, position, options, lineStart, before);
+  if (format === "conf")
+    return confCompletion(text, position, options, lineStart, before);
+  return null;
+}

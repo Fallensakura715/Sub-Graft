@@ -1,0 +1,777 @@
+{
+  "templateId": "routing",
+  "templateName": "完整分流+去广告",
+  "rules": [
+    {
+      "name": "AND",
+      "enabled": true,
+      "type": "custom",
+      "values": "AND,((PROTOCOL,UDP),(DEST-PORT,443)),REJECT",
+      "sources": [],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "Lan",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Lan",
+          "name": "Lan",
+          "path": "Repcz/Tool/X/Loon/Rules/Lan.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Lan.list"
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "DirectList",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "DirectList",
+          "name": "DirectList",
+          "path": "Repcz/Tool/X/Loon/Rules/Direct.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Direct.list"
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "Ads",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Ads",
+          "name": "Ads",
+          "path": "fmz200/wool_scripts/main/Loon/rule/rejectAd.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/fmz200/wool_scripts/main/Loon/rule/rejectAd.list"
+        }
+      ],
+      "policy": "REJECT"
+    },
+    {
+      "name": "GoogleCN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GoogleCN",
+          "name": "GoogleCN",
+          "path": "ACL4SSR/ACL4SSR/master/Clash/Ruleset/GoogleCN.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Ruleset/GoogleCN.list"
+        }
+      ],
+      "policy": "🅶 GoogleCN"
+    },
+    {
+      "name": "屏蔽iOS系统更新",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "屏蔽iOS系统更新",
+          "name": "屏蔽iOS系统更新",
+          "path": "fmz200/wool_scripts/main/Loon/rule/apple_update.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/fmz200/wool_scripts/main/Loon/rule/apple_update.list"
+        }
+      ],
+      "policy": "REJECT"
+    },
+    {
+      "name": "Bilibili",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Bilibili",
+          "name": "Bilibili",
+          "path": "Repcz/Tool/X/Loon/Rules/Bilibili.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Bilibili.list"
+        }
+      ],
+      "policy": "📺 Bilibili"
+    },
+    {
+      "name": "ChinaDomain",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "ChinaDomain",
+          "name": "ChinaDomain",
+          "path": "Repcz/Tool/X/Loon/Rules/ChinaDomain.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/ChinaDomain.list"
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "AI",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "AI",
+          "name": "AI",
+          "path": "Repcz/Tool/X/Loon/Rules/AI.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/AI.list"
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "Apple Intelligence",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Apple Intelligence",
+          "name": "Apple Intelligence",
+          "path": "ddgksf2013/Filter/master/AppleIntelligence.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/ddgksf2013/Filter/master/AppleIntelligence.list"
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "GitHub",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GitHub",
+          "name": "GitHub",
+          "path": "Repcz/Tool/X/Loon/Rules/Github.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Github.list"
+        }
+      ],
+      "policy": "🟣 Default"
+    },
+    {
+      "name": "Spotify",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Spotify",
+          "name": "Spotify",
+          "path": "Repcz/Tool/X/Loon/Rules/Spotify.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Spotify.list"
+        }
+      ],
+      "policy": "🎵 Spotify"
+    },
+    {
+      "name": "Telegram",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Telegram",
+          "name": "Telegram",
+          "path": "Repcz/Tool/X/Loon/Rules/Telegram.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Telegram.list"
+        }
+      ],
+      "policy": "💬 Telegram"
+    },
+    {
+      "name": "Twitter/X",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Twitter/X",
+          "name": "Twitter/X",
+          "path": "Repcz/Tool/X/Loon/Rules/Twitter.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Twitter.list"
+        }
+      ],
+      "policy": "👥 Social Media"
+    },
+    {
+      "name": "Facebook/Meta",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Facebook/Meta",
+          "name": "Facebook/Meta",
+          "path": "Repcz/Tool/X/Loon/Rules/Facebook.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Facebook.list"
+        }
+      ],
+      "policy": "👥 Social Media"
+    },
+    {
+      "name": "Microsoft",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Microsoft",
+          "name": "Microsoft",
+          "path": "Repcz/Tool/X/Loon/Rules/Microsoft.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Microsoft.list"
+        }
+      ],
+      "policy": "Ⓜ️ Microsoft"
+    },
+    {
+      "name": "Apple",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Apple",
+          "name": "Apple",
+          "path": "Repcz/Tool/X/Loon/Rules/Apple.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Apple.list"
+        }
+      ],
+      "policy": "🍎 Apple"
+    },
+    {
+      "name": "Global",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Global",
+          "name": "Global",
+          "path": "Repcz/Tool/X/Loon/Rules/Proxy.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Proxy.list"
+        }
+      ],
+      "policy": "🟣 Default"
+    },
+    {
+      "name": "GEOIP_CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GEOIP_CN",
+          "name": "GEOIP_CN",
+          "path": "Repcz/Tool/X/Loon/Rules/FILTER_REGION.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/FILTER_REGION.list"
+        }
+      ],
+      "policy": "DIRECT"
+    }
+  ],
+  "entryEnabled": {},
+  "sectionOverrides": {},
+  "groups": [
+    {
+      "name": "🟣 Default",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [
+        "PROXY",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US",
+        "🟡 AUTO"
+      ],
+      "filter": ".",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "filterTag": "All",
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Global.png"
+      ]
+    },
+    {
+      "name": "🟡 AUTO",
+      "type": "url-test",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "^(?!.*(?:官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅)).*$",
+      "excludeFilter": "",
+      "url": "http://www.gstatic.com/generate_204",
+      "interval": 300,
+      "tolerance": 80,
+      "filterTag": "AutoFilter",
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Auto.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🪩 AI",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY",
+        "🇺🇸 US",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇹🇼 TW"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/ddgksf2013/Icon@master/qx/ai.png"
+      ]
+    },
+    {
+      "name": "💬 Telegram",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "🇸🇬 SG",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇺🇸 US",
+        "PROXY",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Telegram.png"
+      ]
+    },
+    {
+      "name": "👥 Social Media",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Twitter.png"
+      ]
+    },
+    {
+      "name": "📺 Bilibili",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🟣 Default",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/bilibili.png"
+      ]
+    },
+    {
+      "name": "🎵 Spotify",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US",
+        "DIRECT"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Spotify.png"
+      ]
+    },
+    {
+      "name": "🅶 GoogleCN",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🟣 Default",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Google.png"
+      ]
+    },
+    {
+      "name": "Ⓜ️ Microsoft",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Microsoft.png"
+      ]
+    },
+    {
+      "name": "🍎 Apple",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Apple.png"
+      ]
+    },
+    {
+      "name": "🐟 Final",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "DIRECT",
+        "PROXY",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Final.png"
+      ]
+    },
+    {
+      "name": "🇭🇰 HK",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇭🇰|香港|港|hong\\s?kong|(^|[^a-z])hkg?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "filterTag": "HK_Filter",
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/HK.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇹🇼 TW",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇹🇼|台|taiwan|taipei|(^|[^a-z])tw([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "filterTag": "TW_Filter",
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/TW.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇯🇵 JP",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇯🇵|日本|japan|tokyo|osaka|(^|[^a-z])jpn?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "filterTag": "JP_Filter",
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/JP.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇸🇬 SG",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇸🇬|新加坡|狮城|獅城|singapore|(^|[^a-z])sgp?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "filterTag": "SG_Filter",
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/SG.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇺🇸 US",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇺🇸|美国|美國|united\\s?states|america|(^|[^a-z])usa?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "filterTag": "US_Filter",
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/US.png"
+      ],
+      "omitWhenEmpty": true
+    }
+  ],
+  "final": "🐟 Final",
+  "logLevel": "info",
+  "ipv6": false,
+  "nativeExtensionEntries": {
+    "dns": [],
+    "rules": [],
+    "groups": [],
+    "inbounds": [],
+    "panel": [],
+    "mitm": [
+      {
+        "name": "流媒体-解锁查询",
+        "values": "[Script]\ngeneric script-path=https://raw.githubusercontent.com/Loon0x00/LoonScript/main/MediaCheck/check.js, timeout=300, tag=流媒体-解锁查询, img-url=checkmark.seal.system"
+      },
+      {
+        "name": "Env代理链路检测",
+        "values": "[Script]\ngeneric script-path=https://raw.githubusercontent.com/I-am-R-E/Functional-Store-Hub/Master/NodeLinkCheck/Script/NodeLinkCheck.js, timeout=30, tag=Env代理链路检测, img-url=https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Stack.png"
+      },
+      {
+        "name": "节点详情查询",
+        "values": "[Script]\ngeneric script-path=https://raw.githubusercontent.com/fmz200/wool_scripts/main/Scripts/tools/LocationDetection.js, timeout=10, tag=节点详情查询, img-url=https://raw.githubusercontent.com/fmz200/wool_scripts/main/icons/apps/ipInfo.png"
+      },
+      {
+        "name": "⚡️节点速度测试",
+        "values": "[Script]\ngeneric script-path=https://raw.githubusercontent.com/getsomecat/Loon/main/Net_Speedlite.js, timeout=10, tag=⚡️节点速度测试, img-url=bolt.square.fill.system"
+      },
+      {
+        "name": "节点信息查询",
+        "values": "[Script]\ngeneric script-path=https://raw.githubusercontent.com/Loon0x00/LoonExampleConfig/master/Script/generic_example.js, timeout=10, tag=节点信息查询, img-url=tag.circle.system"
+      },
+      {
+        "name": "墨鱼手记ScriptHub转换器",
+        "values": "[Plugin]\nhttps://ddgksf2013.top/module/ScriptHub.Loon.plugin, tag=墨鱼手记ScriptHub转换器, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "广告拦截合集@奶思",
+        "values": "[Plugin]\nhttps://raw.githubusercontent.com/fmz200/wool_scripts/main/Loon/plugin/blockAds.plugin, tag=广告拦截合集@奶思, enabled=false",
+        "remote": true
+      },
+      {
+        "name": "墨鱼去开屏2.0@ddgksf2013",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://ddgksf2013.top/rewrite/StartUpAds.conf/_end_/StartUpAds.plugin?type=qx-rewrite&n=%E5%A2%A8%E9%B1%BC%E5%8E%BB%E5%BC%80%E5%B1%8F2.0%40ddgksf2013+%E5%B7%B2%E6%8A%93%E5%8C%85400%E4%BD%99%E5%BA%94%E7%94%A8%E5%8E%BB%E5%BC%80%E5%B1%8F&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=ddgksf2013, tag=墨鱼去开屏2.0@ddgksf2013, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "Google重定向功能增强@DivineEngine",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://raw.githubusercontent.com/ddgksf2013/Rewrite/master/Html/General.conf/_end_/General.plugin?type=qx-rewrite&n=Google%E9%87%8D%E5%AE%9A%E5%90%91%E5%8A%9F%E8%83%BD%E5%A2%9E%E5%BC%BA%40DivineEngine+%E5%B0%86.cn%E9%87%8D%E5%AE%9A%E5%90%91%E8%87%B3.com&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=DivineEngine, tag=Google重定向功能增强@DivineEngine, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "WLOC虚拟定位@xepes0",
+        "values": "[Plugin]\nhttps://raw.githubusercontent.com/xepes0/wloc/main/modules/wloc.lpx, tag=WLOC虚拟定位@xepes0, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "BOXJS@chavyleung",
+        "values": "[Plugin]\nhttps://raw.githubusercontent.com/chavyleung/scripts/master/box/rewrite/boxjs.rewrite.loon.plugin, policy=🟣 Default, tag=BOXJS@chavyleung, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "哔哩广告净化Lite@ddgksf2013",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://ddgksf2013.top/rewrite/BiliBiliAdsLite.conf/_end_/BiliBiliAdsLite.plugin?type=qx-rewrite&n=%E5%93%94%E5%93%A9%E5%B9%BF%E5%91%8A%E5%87%80%E5%8C%96Lite%40ddgksf2013+%E8%BD%BB%E9%87%8F%E7%89%88%E5%8E%BB%E5%B9%BF%E5%91%8A&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=ddgksf2013, tag=哔哩广告净化Lite@ddgksf2013, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "Youtube去广告@Maasea",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://raw.githubusercontent.com/ddgksf2013/Rewrite/master/AdBlock/YoutubeAds.conf/_end_/YoutubeAds.plugin?type=qx-rewrite&n=Youtube%E5%8E%BB%E5%B9%BF%E5%91%8A%40Maasea+%E8%A7%86%E9%A2%91%E8%87%AA%E5%8A%A8PIP%EF%BC%8C%E8%83%8C%E6%99%AF%E6%92%AD%E6%94%BE&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=Maasea, tag=Youtube去广告@Maasea, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "Spotify音乐VIP[音质≤高]@app2smile",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://raw.githubusercontent.com/app2smile/rules/master/module/spotify.conf/_end_/spotify.plugin?type=qx-rewrite&n=Spotify%E9%9F%B3%E4%B9%90VIP%5B%E9%9F%B3%E8%B4%A8%E2%89%A4%E9%AB%98%5D%40app2smile+%E8%A7%A3%E9%94%81Premium%E4%BC%9A%E5%91%98&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=app2smile, tag=Spotify音乐VIP[音质≤高]@app2smile, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "网易云音乐去广告@ddgksf2013",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://raw.githubusercontent.com/ddgksf2013/Rewrite/master/AdBlock/NeteaseAds.conf/_end_/NeteaseAds.plugin?type=qx-rewrite&n=%E7%BD%91%E6%98%93%E4%BA%91%E9%9F%B3%E4%B9%90%E5%8E%BB%E5%B9%BF%E5%91%8A%40ddgksf2013+%E5%BA%94%E7%94%A8%E5%87%80%E5%8C%96&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=ddgksf2013, tag=网易云音乐去广告@ddgksf2013, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "闲鱼去广告@ddgksf2013",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://raw.githubusercontent.com/ddgksf2013/Rewrite/master/AdBlock/GoofishAds.conf/_end_/GoofishAds.plugin?type=qx-rewrite&n=%E9%97%B2%E9%B1%BC%E5%8E%BB%E5%B9%BF%E5%91%8A%40ddgksf2013+%E5%BA%94%E7%94%A8%E5%87%80%E5%8C%96&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=ddgksf2013, tag=闲鱼去广告@ddgksf2013, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "美团去广告@ZenmoFeiShi",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://raw.githubusercontent.com/ZenmoFeiShi/Qx/main/MT.snippet/_end_/MT.plugin?type=qx-rewrite&n=%E7%BE%8E%E5%9B%A2%E5%8E%BB%E5%B9%BF%E5%91%8A%40ZenmoFeiShi+%E5%BA%94%E7%94%A8%E5%87%80%E5%8C%96&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=ZenmoFeiShi, tag=美团去广告@ZenmoFeiShi, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "高德地图去广告@ddgksf2013",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://raw.githubusercontent.com/ddgksf2013/Rewrite/master/AdBlock/AmapAds.conf/_end_/AmapAds.plugin?type=qx-rewrite&n=%E9%AB%98%E5%BE%B7%E5%9C%B0%E5%9B%BE%E5%8E%BB%E5%B9%BF%E5%91%8A%40ddgksf2013+%E5%BA%94%E7%94%A8%E5%87%80%E5%8C%96&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=ddgksf2013, tag=高德地图去广告@ddgksf2013, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "航旅纵横去广告@ddgksf2013",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://ddgksf2013.top/rewrite/UmetripAds.conf/_end_/UmetripAds.plugin?type=qx-rewrite&n=%E8%88%AA%E6%97%85%E7%BA%B5%E6%A8%AA%E5%8E%BB%E5%B9%BF%E5%91%8A%40ddgksf2013+%E5%8E%BB%E5%BC%80%E5%B1%8F%E3%80%81%E5%BA%94%E7%94%A8%E5%87%80%E5%8C%96&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=ddgksf2013, tag=航旅纵横去广告@ddgksf2013, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "12306去广告@ddgksf2013",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://raw.githubusercontent.com/ddgksf2013/Scripts/master/12306.js/_end_/12306.plugin?type=qx-rewrite&n=12306%E5%8E%BB%E5%B9%BF%E5%91%8A%40ddgksf2013+%E5%BA%94%E7%94%A8%E5%87%80%E5%8C%96&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=ddgksf2013, tag=12306去广告@ddgksf2013, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "WeatherKit功能增强@NSRingo",
+        "values": "[Plugin]\nhttps://github.com/NSRingo/WeatherKit/releases/latest/download/iRingo.WeatherKit.lpx, tag=WeatherKit功能增强@NSRingo, enabled=false",
+        "remote": true
+      },
+      {
+        "name": "毒奶网页去广告@limbopro",
+        "values": "[Plugin]\nhttp://script.hub/file/_start_/https://raw.githubusercontent.com/limbopro/Adblock4limbo/main/Adblock4limbo.conf/_end_/Adblock4limbo.plugin?type=qx-rewrite&n=%E6%AF%92%E5%A5%B6%E7%BD%91%E9%A1%B5%E5%8E%BB%E5%B9%BF%E5%91%8A%40limbopro+%E5%8E%BB%E7%BD%91%E9%A1%B5%E5%B9%BF%E5%91%8A&headers=User-Agent:surge&del=true&jqEnabled=true&target=loon-plugin&category=limbopro, tag=毒奶网页去广告@limbopro, enabled=true",
+        "remote": true
+      }
+    ],
+    "general": []
+  },
+  "nodes": [],
+  "nodeWarnings": [],
+  "general": {
+    "allowWifiAccess": false,
+    "wifiHttpPort": 7222,
+    "wifiSocksPort": 7221,
+    "allowUdpProxy": true,
+    "interfaceMode": "auto",
+    "sniSniffing": true,
+    "disconnectOnPolicyChange": true,
+    "domainRejectMode": "DNS",
+    "dnsRejectMode": "LoopbackIP",
+    "udpFallbackMode": "REJECT",
+    "disableStun": true,
+    "enableDnsHijack": false,
+    "hijackDns": "*:53",
+    "proxyTestUrl": "http://www.gstatic.com/generate_204",
+    "internetTestUrl": "http://wifi.vivo.com.cn/generate_204",
+    "testTimeout": 3,
+    "resourceParser": "",
+    "ssidTrigger": "",
+    "geoipUrl": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/Country-without-asn.mmdb",
+    "ipasnUrl": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/GeoLite2-ASN.mmdb",
+    "skipProxy": "192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, localhost, *.local",
+    "bypassTun": "10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 239.255.255.250/32, 255.255.255.255/32",
+    "realIp": "*.10099.com.cn, *.cmpassport.com, *.jegotrip.com.cn, *.icitymobile.mobi, id6.me, *.pingan.com.cn, *.lan, *.local, *.home.arpa, *.msftconnecttest.com, *.msftncsi.com"
+  },
+  "dns": {
+    "ipMode": "prefer-v4",
+    "servers": "223.5.5.5, 1.12.12.12",
+    "doh": "https://223.5.5.5/dns-query, https://1.12.12.12/dns-query",
+    "doq": "",
+    "hosts": ""
+  },
+  "inbound": {},
+  "panel": {},
+  "mitm": {
+    "enabled": true,
+    "hostname": "",
+    "p12": "",
+    "passphrase": "",
+    "skipCertVerify": false,
+    "h2": false
+  }
+}

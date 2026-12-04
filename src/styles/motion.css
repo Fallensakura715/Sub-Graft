@@ -1,0 +1,228 @@
+/* Interactive motion primitives (Dialog, Collapse, Popover, Drag, List & View transitions) */
+dialog.subgraft-modal {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition:
+    opacity var(--dur-normal) var(--ease-subgraft),
+    transform var(--dur-normal) var(--ease-subgraft),
+    display var(--dur-normal) allow-discrete,
+    overlay var(--dur-normal) allow-discrete;
+}
+
+dialog.subgraft-modal[open] {
+  opacity: 1;
+  transform: none;
+}
+
+dialog.subgraft-modal::backdrop {
+  opacity: 0;
+  background: var(--backdrop);
+  backdrop-filter: blur(5px);
+  transition:
+    opacity var(--dur-normal) ease,
+    display var(--dur-normal) allow-discrete,
+    overlay var(--dur-normal) allow-discrete;
+}
+
+dialog.subgraft-modal[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.subgraft-modal[open] {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  dialog.subgraft-modal[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.subgraft-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-slow) var(--ease-collapse),
+    opacity var(--dur-normal) var(--ease-collapse),
+    margin-top var(--dur-slow) var(--ease-collapse),
+    margin-bottom var(--dur-slow) var(--ease-collapse);
+}
+
+.subgraft-collapse[data-open="false"] {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+.subgraft-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.subgraft-collapse > .subgraft-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.subgraft-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 90;
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+  transition:
+    opacity var(--dur-fast) var(--ease-subgraft),
+    transform var(--dur-normal) var(--ease-subgraft);
+  will-change: opacity, transform;
+}
+
+.subgraft-popover[data-placement="top"] {
+  transform: translateY(6px) scale(0.97);
+}
+
+.subgraft-popover[data-open="true"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@keyframes subgraft-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes subgraft-completion-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-subgraft-view {
+  animation: subgraft-fade-in var(--dur-fast) var(--ease-subgraft) both;
+}
+
+.animate-subgraft-completion {
+  animation: subgraft-completion-reveal var(--dur-fast) var(--ease-subgraft) both;
+}
+
+/* Vue <TransitionGroup> sibling FLIP glide (suppressed during drag-drop commit) */
+.subgraft-list-move {
+  transition: transform 220ms var(--ease-subgraft);
+}
+
+body.is-drag-committing .subgraft-list-move {
+  transition: none !important;
+}
+
+/* Sub-tab transition (fast 110ms leave / 170ms enter) */
+.subgraft-tab-enter-active {
+  transition:
+    opacity 170ms var(--ease-subgraft),
+    transform 170ms var(--ease-subgraft);
+}
+
+.subgraft-tab-leave-active {
+  transition:
+    opacity 110ms var(--ease-subgraft),
+    transform 110ms var(--ease-subgraft);
+}
+
+.subgraft-tab-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.subgraft-tab-leave-to {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+
+.subgraft-fade-enter-active,
+.subgraft-fade-leave-active {
+  transition: opacity 150ms var(--ease-subgraft);
+}
+
+.subgraft-fade-enter-from,
+.subgraft-fade-leave-to {
+  opacity: 0;
+}
+
+/* Subtle opacity-only crossfade with zero vertical jump */
+.subgraft-subtle-fade-enter-active,
+.subgraft-subtle-fade-leave-active {
+  transition: opacity 100ms var(--ease-subgraft);
+}
+
+.subgraft-subtle-fade-enter-from,
+.subgraft-subtle-fade-leave-to {
+  opacity: 0;
+}
+
+/* Lift a copy of the dragged item while its source keeps a place in the list. */
+[data-sort-zone] {
+  -webkit-touch-callout: none;
+}
+
+[data-sort-zone] :is(input, textarea, [contenteditable], a) {
+  -webkit-touch-callout: default;
+}
+
+@media (any-pointer: coarse) {
+  [data-sort-zone] {
+    user-select: none;
+  }
+
+  [data-sort-zone] :is(input, textarea, [contenteditable]) {
+    user-select: text;
+  }
+}
+
+body.is-drag-grabbing,
+body.is-drag-grabbing * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+.is-drag-source {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.is-dragging-floating {
+  position: fixed !important;
+  margin: 0 !important;
+  z-index: 9999;
+  box-sizing: border-box;
+  transition: none !important;
+  box-shadow: var(--shadow-drag-val) !important;
+  opacity: 0.98;
+  will-change: transform;
+  pointer-events: none !important;
+}
+
+@media (width < 48rem) {
+  dialog.subgraft-modal {
+    inset: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+    max-width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 16px);
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+  }
+
+  .subgraft-client-pill button[role="combobox"] {
+    height: 40px;
+    padding-inline: 14px;
+    border-radius: 9999px;
+  }
+}

@@ -1,0 +1,135 @@
+<script setup>
+import { computed } from "vue";
+import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
+import { CLIENTS, compatible, configuredRuleSources, fileTag } from "@/shared/model.js";
+import UiButton from "@/components/ui/UiButton.vue";
+import UiIcon from "@/components/ui/UiIcon.vue";
+import UiTagListEditor from "@/components/ui/UiTagListEditor.vue";
+
+const props = defineProps({
+  rule: { type: Object, required: true },
+});
+const store = useSubGraft();
+const { t, isEn } = useI18n();
+const client = computed(() => store.state.project.client);
+const canRename = computed(() => CLIENTS[client.value].ruleSetNames);
+const files = computed(() => props.rule.sources);
+let textFiles = new Map();
+const configured = computed(() => new Map(configuredRuleSources(store.cfg.value)
+  .filter((file) => /^https?:\/\//i.test(file.url) && compatible(file, client.value))
+  .map((file) => [file.url, file])));
+const text = computed(() => files.value.map((file) =>
+  canRename.value ? `${file.url} ${sourceLabel(file)}` : file.url,
+).join("\n"));
+
+const items = computed(() => {
+  const occurrences = new Map();
+  return files.value.map((file) => {
+    const occurrence = occurrences.get(file.url) || 0;
+    occurrences.set(file.url, occurrence + 1);
+    return {
+      key: `${file.url}:${occurrence}`,
+      label: sourceLabel(file),
+      title: file.path || file.url,
+    };
+  });
+});
+
+function sourceLabel(file) {
+  return (canRename.value ? file.tag : "") || file.name || file.path || fileTag(file);
+}
+
+function filesByUrl(sources) {
+  const byUrl = new Map();
+  for (const file of sources) {
+    if (!byUrl.has(file.url)) byUrl.set(file.url, []);
+    byUrl.get(file.url).push(file);
+  }
+  return byUrl;
+}
+
+function rememberTextFiles() {
+  textFiles = filesByUrl(files.value);
+}
+
+function parseText(value) {
+  const byUrl = filesByUrl(files.value);
+  const counts = new Map();
+  const next = [];
+  for (const [index, raw] of value.split(/\r?\n/).entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    const [, url, tag] = line.match(/^(\S+)(?:\s+(.*))?$/s);
+    const originals = textFiles.get(url) || [];
+    const count = counts.get(url) || 0;
+    if (count >= Math.max(originals.length, 1)) {
+      throw Error(
+        isEn.value
+          ? `Duplicate ruleset URL on line ${index + 1}.`
+          : `第 ${index + 1} 行的规则集地址重复。`,
+      );
+    }
+    counts.set(url, count + 1);
+    const current = byUrl.get(url);
+    const match = current?.findIndex((file) => sourceLabel(file) === tag) ?? -1;
+    const file = match >= 0
+      ? current.splice(match, 1)[0]
+      : current?.shift() || originals[count] || configured.value.get(url);
+    if (!file) {
+      throw Error(
+        isEn.value
+          ? `URL on line ${index + 1} is not in the added rulesets.`
+          : `第 ${index + 1} 行的地址不在已添加的规则集中。`,
+      );
+    }
+    if (!canRename.value && tag) {
+      throw Error(
+        isEn.value
+          ? `Line ${index + 1} must contain only the ruleset URL.`
+          : `第 ${index + 1} 行只填写规则集地址。`,
+      );
+    }
+    next.push(canRename.value && tag && tag !== sourceLabel(file) ? { ...file, tag } : file);
+  }
+  return next;
+}
+
+function editFiles(next) {
+  if (next.length === files.value.length && next.every((file, index) => file === files.value[index])) return;
+  props.rule.sources = next;
+  store.saveTyping(`rule-sources:${props.rule.id}`, { markCustom: true });
+}
+
+function removeFile(index) {
+  files.value.splice(index, 1);
+  store.save({ markCustom: true });
+}
+</script>
+
+<template>
+  <UiTagListEditor
+    :label="t('已选规则集', 'Selected Rulesets')"
+    :items="items"
+    :sort-zone="`rule-sources:${rule.id}`"
+    :empty-label="t('尚未选择规则集。', 'No rulesets selected yet.')"
+    :text="text"
+    :text-hint="canRename ? t('每行一个已添加的规则集地址，地址后用空格分隔标签。', 'One added ruleset URL per line, followed by a space and optional tag.') : t('每行一个已添加的规则集地址。', 'One added ruleset URL per line.')"
+    :parse-text="parseText"
+    @text-open="rememberTextFiles"
+    @edit="editFiles"
+    @commit="store.endEditGroup()"
+    @remove="removeFile"
+  >
+    <template #actions>
+      <UiButton
+        variant="soft-primary"
+        size="xs"
+        @click="store.openRulePicker(rule.id)"
+      >
+        <UiIcon name="plus" :size="13" />
+        <span>{{ t("选择规则集", "Select Rulesets") }}</span>
+      </UiButton>
+    </template>
+  </UiTagListEditor>
+</template>

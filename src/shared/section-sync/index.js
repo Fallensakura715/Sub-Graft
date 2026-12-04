@@ -1,0 +1,366 @@
+import YAML from "yaml";
+import { getLocale } from "../i18n.js";
+import { excludesSubscriptionNodes, usesRemoteSubscriptions } from "../model.js";
+import {
+  configSectionHasKey,
+  isObjectConfig,
+  sharedSectionSubkeys,
+} from "../section-meta.js";
+import {
+  compile,
+  extractConfigSection,
+  fullConfigSections,
+  parseConfigSection,
+  parseIni,
+} from "../compiler.js";
+import { canonicalEqual, iniSectionLookup } from "./helpers.js";
+import { syncClash } from "./clash.js";
+import { syncSingbox } from "./singbox.js";
+import { syncXray } from "./xray.js";
+import { syncIni } from "./ini.js";
+
+const OBJECT_SECTIONS = ["general", "dns", "inbounds", "panel", "groups", "rules"];
+const INI_SECTIONS = ["general", "dns", "groups", "rules", "mitm"];
+
+function sliceParsedSection(client, parsed, sec) {
+  if (isObjectConfig(client)) {
+    const out = {};
+    for (const [key, value] of Object.entries(parsed || {})) {
+      if (!configSectionHasKey(client, sec, key)) continue;
+      const subkeys = sharedSectionSubkeys[client]?.[key]?.[sec];
+      if (subkeys && value && typeof value === "object" && !Array.isArray(value)) {
+        const filtered = Object.fromEntries(
+          Object.entries(value).filter(([sub]) => subkeys.includes(sub)),
+        );
+        if (Object.keys(filtered).length) out[key] = filtered;
+      } else {
+        out[key] = value;
+      }
+    }
+    return out;
+  }
+  const out = {};
+  for (const [name, values] of Object.entries(parsed || {})) {
+    if (configSectionHasKey(client, sec, name)) out[name] = values;
+  }
+  return out;
+}
+
+function iniProxyLineName(client, line) {
+  const s = String(line || "").trim();
+  if (!s || /^[#;]/.test(s)) return "";
+  if (client === "quantumultx") {
+    const m = /(?:^|,)\s*tag\s*=\s*([^,]+)/i.exec(s);
+    return m ? m[1].trim() : "";
+  }
+  const eq = s.indexOf("=");
+  return eq > 0 ? s.slice(0, eq).trim() : "";
+}
+
+function extractExtraNodes(client, baselineParsed, currentConfig) {
+  const extra = new Set();
+  if (!baselineParsed || typeof baselineParsed !== "object") return extra;
+  const localNodes = new Set((currentConfig.nodes || []).map((n) => n.tag || n.name).filter(Boolean));
+  if (client === "singbox") {
+    const knownGroups = new Set(
+      (currentConfig.groups || []).flatMap((g) => [g.name, g.nativeTag].filter(Boolean)),
+    );
+    for (const o of baselineParsed.outbounds || []) {
+      if (!o || typeof o !== "object" || !o.tag) continue;
+      if (["selector", "urltest", "direct", "block", "dns"].includes(o.type)) continue;
+      if (!knownGroups.has(o.tag) && !localNodes.has(o.tag)) extra.add(String(o.tag));
+    }
+    return extra;
+  }
+  if (client === "clash") {
+    for (const p of baselineParsed.proxies || []) {
+      if (p?.name && !localNodes.has(p.name)) extra.add(String(p.name));
+    }
+    return extra;
+  }
+  if (!isObjectConfig(client)) {
+    const lines =
+      client === "quantumultx"
+        ? iniSectionLookup(baselineParsed, "server_local") || []
+        : iniSectionLookup(baselineParsed, "Proxy") || [];
+    for (const raw of lines) {
+      const name = iniProxyLineName(client, raw);
+      if (name && !localNodes.has(name)) extra.add(name);
+    }
+  }
+  return extra;
+}
+
+function extractBaselineGroupNames(client, baselineParsed) {
+  if (!baselineParsed || typeof baselineParsed !== "object") return null;
+  if (client === "clash") {
+    if (!Array.isArray(baselineParsed["proxy-groups"])) return null;
+    return new Set(baselineParsed["proxy-groups"].map((g) => g?.name).filter(Boolean));
+  }
+  if (client === "singbox") {
+    if (!Array.isArray(baselineParsed.outbounds)) return null;
+    return new Set(baselineParsed.outbounds.map((o) => o?.tag).filter(Boolean));
+  }
+  if (!isObjectConfig(client)) {
+    const lines =
+      client === "quantumultx"
+        ? iniSectionLookup(baselineParsed, "policy")
+        : iniSectionLookup(baselineParsed, "Proxy Group");
+    if (!lines) return null;
+    const names = new Set();
+    for (const raw of lines) {
+      const s = String(raw || "").trim();
+      if (!s || /^[#;]/.test(s)) continue;
+      const eq = s.indexOf("=");
+      if (eq < 0) continue;
+      const name =
+        client === "quantumultx"
+          ? s.slice(eq + 1).split(",")[0]?.trim()
+          : s.slice(0, eq).trim();
+      if (name) names.add(name);
+    }
+    return names;
+  }
+  return null;
+}
+
+function normalizeGroupsForCompare(client, slice, extraNodeNames, omittedGroupNames) {
+  if (!slice || typeof slice !== "object") return slice;
+  const ignore = new Set([...(extraNodeNames || []), ...(omittedGroupNames || [])]);
+  if (!ignore.size) return slice;
+  if (client === "singbox" && Array.isArray(slice.outbounds)) {
+    const placeholders = new Set(["PROXY"]);
+    return {
+      ...slice,
+      outbounds: slice.outbounds
+        .filter((o) => o && !ignore.has(o.tag))
+        .map((o) =>
+          Array.isArray(o.outbounds)
+            ? { ...o, outbounds: o.outbounds.filter((t) => !ignore.has(t) && !placeholders.has(t)) }
+            : o,
+        ),
+    };
+  }
+  if (client === "clash") {
+    return {
+      ...slice,
+      ...(Array.isArray(slice.proxies)
+        ? { proxies: slice.proxies.filter((p) => p && !extraNodeNames.has(p.name)) }
+        : {}),
+      ...(Array.isArray(slice["proxy-groups"])
+        ? {
+            "proxy-groups": slice["proxy-groups"]
+              .filter((g) => g && !omittedGroupNames.has(g.name))
+              .map((g) =>
+                Array.isArray(g.proxies)
+                  ? { ...g, proxies: g.proxies.filter((p) => !ignore.has(p) && p !== "PROXY_NODE") }
+                  : g,
+              ),
+          }
+        : {}),
+    };
+  }
+  if (!isObjectConfig(client)) {
+    const out = {};
+    for (const [k, v] of Object.entries(slice)) {
+      const low = k.toLowerCase();
+      if (low === "proxy" || low === "server_local") {
+        out[k] = (v || []).filter((line) => !extraNodeNames.has(iniProxyLineName(client, line)));
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+  return slice;
+}
+
+function serializeSectionSlice(client, slice) {
+  if (client === "clash") {
+    return YAML.stringify(slice, { lineWidth: 0 }).trimEnd() + "\n";
+  }
+  if (isObjectConfig(client)) {
+    return JSON.stringify(slice, null, 2) + "\n";
+  }
+  return (
+    Object.entries(slice)
+      .map(([k, v]) => (k ? "[" + k + "]\n" : "") + (v || []).join("\n"))
+      .join("\n\n") + "\n"
+  );
+}
+
+function syncOneSection(client, sec, parsed, next, remoteSubscriptions, groupOptions, compiledBalancers) {
+  if (client === "clash") syncClash(sec, parsed, next, remoteSubscriptions, groupOptions);
+  else if (client === "singbox") syncSingbox(sec, parsed, next, groupOptions);
+  else if (client === "xray") syncXray(sec, parsed, next, compiledBalancers);
+  else syncIni(client, sec, parsed, next, remoteSubscriptions, groupOptions);
+}
+
+function xrayBaselineBalancers(parsed, next) {
+  const hasSourceBalancers = next.balancers?.some(
+    (balancer) => balancer.includeSubscriptions?.length || balancer.includeNodes,
+  );
+  if (!parsed.routing?.balancers || !hasSourceBalancers) return undefined;
+  return compile({ ...next, templateId: next.templateId || "custom" }, "xray", {
+    mode: next.nodes?.length ? "full" : "template",
+  }).config?.routing?.balancers;
+}
+
+export function syncSectionToConfig(
+  client,
+  section,
+  text,
+  currentConfig,
+  remoteSubscriptions = [],
+  options = {},
+) {
+  const locale = options.locale ?? getLocale();
+  let parsed;
+  try {
+    parsed = parseConfigSection(client, section, text, locale);
+  } catch (error) {
+    return { errors: [error.message], config: currentConfig, exactMatch: false };
+  }
+
+  const next = structuredClone(currentConfig);
+  const effectiveRemote = usesRemoteSubscriptions(client, next) ? remoteSubscriptions : [];
+  const explicitMode = options.mode === "template" || options.mode === "full" ? options.mode : undefined;
+
+  if (fullConfigSections.has(section)) {
+    let baselineParsed = null;
+    if (typeof options.baselineText === "string" && options.baselineText.trim()) {
+      try {
+        baselineParsed = parseConfigSection(client, section, options.baselineText, locale);
+      } catch {
+        baselineParsed = null;
+      }
+    }
+
+    const sections = isObjectConfig(client) ? OBJECT_SECTIONS : INI_SECTIONS;
+    const changedSections = baselineParsed
+      ? sections.filter(
+          (sec) =>
+            !canonicalEqual(
+              sliceParsedSection(client, parsed, sec),
+              sliceParsedSection(client, baselineParsed, sec),
+            ),
+        )
+      : [...sections];
+
+    if (!changedSections.length) {
+      return { errors: [], config: next, exactMatch: true, changedSections: [] };
+    }
+
+    const extraNodeNames = extractExtraNodes(client, baselineParsed, currentConfig);
+    const baselineGroupNames = extractBaselineGroupNames(client, baselineParsed);
+    const omittedGroupNames = new Set(
+      baselineGroupNames
+        ? (currentConfig.groups || [])
+            .filter((g) => g?.omitWhenEmpty && g.name && !baselineGroupNames.has(g.name))
+            .map((g) => g.name)
+        : [],
+    );
+    const groupOptions = { extraNodeNames, baselineGroupNames, mode: explicitMode };
+    const compiledBalancers = client === "xray" ? xrayBaselineBalancers(parsed, next) : undefined;
+
+    for (const sec of changedSections) {
+      if (next.sectionOverrides) delete next.sectionOverrides[sec];
+      syncOneSection(client, sec, parsed, next, effectiveRemote, groupOptions, compiledBalancers);
+    }
+
+    let compiled = null;
+    const probeMode =
+      explicitMode === "template"
+        ? "template"
+        : client === "singbox" && !next.nodes?.length && extraNodeNames.size > 0
+          ? "template"
+          : explicitMode || (next.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, next) ? "full" : "template");
+    try {
+      const probe = structuredClone(next);
+      if (!probe.templateId) probe.templateId = "custom";
+      compiled = compile(probe, client, { mode: probeMode, remoteSubscriptions: effectiveRemote, locale });
+    } catch {
+      compiled = null;
+    }
+
+    let allExact = true;
+    const hasSharedIniGeneral = client === "loon" || client === "shadowrocket";
+    for (const sec of changedSections) {
+      const parsedSlice = sliceParsedSection(client, parsed, sec);
+      let secExact = false;
+      if (compiled && !compiled.errors.length) {
+        const extracted = extractConfigSection(compiled, client, sec);
+        const expected = isObjectConfig(client)
+          ? extracted.config || {}
+          : parseIni(extracted.text || "");
+        if (sec === "groups" && (extraNodeNames.size || omittedGroupNames.size)) {
+          secExact = canonicalEqual(
+            normalizeGroupsForCompare(client, expected, extraNodeNames, omittedGroupNames),
+            normalizeGroupsForCompare(client, parsedSlice, extraNodeNames, omittedGroupNames),
+          );
+        } else {
+          secExact = canonicalEqual(expected, parsedSlice);
+        }
+      }
+      if (secExact) {
+        if (next.sectionOverrides) delete next.sectionOverrides[sec];
+        continue;
+      }
+      allExact = false;
+      // Avoid writing shared [General] into both general and dns overrides for Loon / Shadowrocket.
+      if (hasSharedIniGeneral && sec === "dns" && changedSections.includes("general")) {
+        const hostOnly = {};
+        for (const [k, v] of Object.entries(parsedSlice)) {
+          if (k.toLowerCase() !== "general") hostOnly[k] = v;
+        }
+        const compiledHost = {};
+        if (compiled && !compiled.errors.length) {
+          for (const [k, v] of Object.entries(parseIni(extractConfigSection(compiled, client, "dns").text || ""))) {
+            if (k.toLowerCase() !== "general") compiledHost[k] = v;
+          }
+        }
+        if (canonicalEqual(compiledHost, hostOnly)) continue;
+        if (Object.keys(hostOnly).length) {
+          (next.sectionOverrides ??= {})[sec] = serializeSectionSlice(client, hostOnly);
+        }
+        continue;
+      }
+      const sliceForOverride =
+        sec === "groups" && extraNodeNames.size
+          ? normalizeGroupsForCompare(client, parsedSlice, extraNodeNames, new Set())
+          : parsedSlice;
+      if (Object.keys(sliceForOverride).length) {
+        (next.sectionOverrides ??= {})[sec] = serializeSectionSlice(client, sliceForOverride);
+      }
+    }
+
+    return { errors: [], config: next, exactMatch: allExact, changedSections };
+  }
+
+  if (next.sectionOverrides) delete next.sectionOverrides[section];
+
+  const compiledBalancers = client === "xray" ? xrayBaselineBalancers(parsed, next) : undefined;
+  syncOneSection(client, section, parsed, next, effectiveRemote, { mode: explicitMode }, compiledBalancers);
+
+  let exactMatch = false;
+  try {
+    const probe = structuredClone(next);
+    if (!probe.templateId) probe.templateId = "custom";
+    const mode =
+      explicitMode || (probe.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, probe) ? "full" : "template");
+    const compiled = compile(probe, client, { mode, remoteSubscriptions: effectiveRemote, locale });
+    if (!compiled.errors.length) {
+      const extracted = extractConfigSection(compiled, client, section);
+      if (isObjectConfig(client)) {
+        exactMatch = canonicalEqual(extracted.config || {}, parsed);
+      } else {
+        const expected = parseIni(extracted.text || "");
+        exactMatch = canonicalEqual(expected, parsed);
+      }
+    }
+  } catch {
+    exactMatch = false;
+  }
+
+  return { errors: [], config: next, exactMatch };
+}

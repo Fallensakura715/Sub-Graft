@@ -1,0 +1,299 @@
+import YAML from "yaml";
+import { getLocale, tx } from "../i18n.js";
+import {
+  CLIENTS,
+  excludesSubscriptionNodes,
+  onlyManualNodes,
+  stripNodeMeta,
+  usesRemoteSubscriptions,
+} from "../model.js";
+import { parseXrayNodes } from "../xray.js";
+import { clashSubscriptions } from "./clash.js";
+import { formatIniRemoteProxyLine, iniRemoteSubscriptions } from "./ios.js";
+import { SINGBOX_REMOVED_OUTBOUND_TYPES, parseIni } from "./shared.js";
+
+export function parseNodes(text, client, locale = getLocale()) {
+  if (client === "xray") return parseXrayNodes(text, locale);
+  if (client === "clash") {
+    const v = YAML.parse(text);
+    const nodes = Array.isArray(v)
+      ? v
+      : v?.proxies ?? (v && typeof v === "object" && v.name && v.type && v.server ? [v] : null);
+    if (!Array.isArray(nodes) || !nodes.length)
+      throw Error(tx("未返回有效的 Clash proxies 节点", "No valid Clash proxies nodes returned", locale));
+    return nodes.map((n) => {
+      if (!n.name || !n.type || !n.server)
+        throw Error(tx("节点缺少 name/type/server", "Node is missing name, type, or server", locale));
+      return n;
+    });
+  }
+  if (client === "singbox") {
+    const v = JSON.parse(text);
+    const list = Array.isArray(v)
+      ? v
+      : v?.outbounds ?? (v && typeof v === "object" && v.type && v.tag ? [v] : null);
+    const nodes = list?.filter(
+      (n) => !SINGBOX_REMOVED_OUTBOUND_TYPES.has(n?.type) && !["direct", "selector", "urltest"].includes(n?.type),
+    );
+    if (!nodes?.length)
+      throw Error(tx("未返回有效的 sing-box 出站", "No valid sing-box outbounds returned", locale));
+    return nodes.map((n) => {
+      if (!n.tag || !n.type)
+        throw Error(tx("节点缺少 tag/type", "Node is missing tag or type", locale));
+      return n;
+    });
+  }
+  const trimmed = String(text || "").trim();
+  const noNodesMsg = tx("没有解析到节点", "No nodes could be parsed", locale);
+  if (!trimmed) throw Error(noNodesMsg);
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    let isJson = false;
+    try {
+      JSON.parse(trimmed);
+      isJson = true;
+    } catch {}
+    if (isJson) throw Error(noNodesMsg);
+  }
+  const ini = parseIni(trimmed, locale),
+    q = client === "quantumultx";
+  const sectionKey = Object.keys(ini).find(
+    (k) => k.toLowerCase() === (q ? "server_local" : "proxy"),
+  );
+  const hasOtherSections = Object.keys(ini).some((k) => k !== "");
+  if (!sectionKey && hasOtherSections) throw Error(noNodesMsg);
+  const entries = sectionKey ? ini[sectionKey] : ini[""] || [];
+  if (!entries.length) throw Error(noNodesMsg);
+  const invalidFormatMsg = tx("节点格式无效", "Invalid node format", locale);
+  const result = entries.map((s) => {
+    const eq = s.indexOf("=");
+    if (eq <= 0) throw Error(invalidFormatMsg);
+    if (q) {
+      const m = s.match(
+        /^[a-zA-Z][a-zA-Z0-9_-]*\s*=\s*[^,]+,.*(?:^|,)\s*tag\s*=\s*([^,]+)/,
+      );
+      const name = m?.[1]?.trim();
+      if (!name) throw Error(tx("无法识别节点名称", "Unable to identify node name", locale));
+      return { name, _native: s };
+    }
+    const name = s.slice(0, eq).trim();
+    const rhs = s.slice(eq + 1).trim();
+    if (
+      !name ||
+      /^[a-z][\w+.-]*:\/\//i.test(name) ||
+      /:\s*https?:\/\//i.test(name) ||
+      !/^(?:[a-zA-Z][a-zA-Z0-9_-]*\s*,\s*\S+|direct|reject(?:-[\w-]+)?)$/i.test(rhs)
+    ) {
+      throw Error(invalidFormatMsg);
+    }
+    return { name, _native: s };
+  });
+  if (!result.length) throw Error(noNodesMsg);
+  return result;
+}
+
+const nodeIdentityCache = new WeakMap();
+
+function stableStringify(value, skipMeta = false) {
+  if (value && typeof value === "object" && typeof value.toJSON === "function") {
+    value = value.toJSON();
+  }
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    let out = "[";
+    for (let i = 0; i < value.length; i++) {
+      if (i > 0) out += ",";
+      const elem = value[i];
+      out +=
+        elem === undefined || typeof elem === "function" || typeof elem === "symbol"
+          ? "null"
+          : stableStringify(elem, false);
+    }
+    return out + "]";
+  }
+  const keys = Object.keys(value).sort();
+  let out = "{";
+  let first = true;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (skipMeta && (k === "_subId" || k === "_subIds")) continue;
+    const v = value[k];
+    if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
+    if (!first) out += ",";
+    first = false;
+    out += JSON.stringify(k) + ":" + stableStringify(v, false);
+  }
+  return out + "}";
+}
+
+function nodeIdentity(node) {
+  if (!node || typeof node !== "object") return JSON.stringify(node);
+  const cached = nodeIdentityCache.get(node);
+  if (cached !== undefined) return cached;
+  const fingerprint = stableStringify(node, true);
+  nodeIdentityCache.set(node, fingerprint);
+  return fingerprint;
+}
+
+function renameNode(node, name, client) {
+  const renamed = node.tag === undefined ? { ...node, name } : { ...node, tag: name };
+  if (node._native) {
+    renamed._native = client === "quantumultx"
+      ? node._native.replace(/((?:^|,)\s*tag\s*=\s*)[^,]+/, (_part, prefix) => prefix + name)
+      : node._native.replace(/^[^=]+/, () => name);
+  }
+  return renamed;
+}
+
+export function mergeNodes(client, entries, reserved = []) {
+  const nodes = new Map();
+  const sourceNames = new Map(entries.map(({ id, name }) => [id, name]));
+  for (const { id, nodes: values } of entries) {
+    for (const value of values || []) {
+      const key = nodeIdentity(value);
+      const existing = nodes.get(key);
+      const ids = new Set([...(existing?._subIds || []), ...(value._subIds || []), id].filter(Boolean));
+      nodes.set(key, { ...(existing || value), _subIds: [...ids] });
+    }
+  }
+  const counts = new Map();
+  const occupied = new Set(reserved);
+  for (const { tag, name } of nodes.values()) {
+    const label = tag || name;
+    counts.set(label, 1 + (counts.get(label) || 0));
+  }
+  const used = new Set(occupied);
+  for (const [name, count] of counts) if (count === 1 && !occupied.has(name)) used.add(name);
+  return [...nodes.values()].map((node) => {
+    const name = node.tag || node.name;
+    if (counts.get(name) === 1 && !occupied.has(name)) return node;
+    const source = sourceNames.get(node._subIds[0]) || "手工节点";
+    const base = name + " " + source.replace(/[=,\r\n]/g, " ").trim();
+    let label = base;
+    for (let suffix = 2; used.has(label); suffix++) label = base + " " + suffix;
+    used.add(label);
+    return renameNode(node, label, client);
+  });
+}
+
+function iniNodeLines(list) {
+  return (list || [])
+    .map((n) => (typeof n === "string" ? n : n._native || n.raw || n.line || ""))
+    .filter(Boolean);
+}
+
+export function formatNodeFile(
+  client,
+  config,
+  subscriptions = [],
+  { nodes = [], manualNodes = [], index, locale = getLocale() } = {},
+) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error(tx("未知客户端", "Unknown client", locale));
+  const hasIndex = index !== undefined && index !== null;
+  if (usesRemoteSubscriptions(client, config)) {
+    const allSubs = (subscriptions || [])
+      .filter((sub) => sub?.url)
+      .map(({ id, name, url }) => ({
+        id,
+        name,
+        url: String(url).replaceAll(",", "%2C"),
+      }));
+    const targetSub = hasIndex ? subscriptions?.[index] : null;
+    const targetId = targetSub?.url ? targetSub.id : null;
+    const localNodes = hasIndex ? [] : (manualNodes || []).map(stripNodeMeta);
+
+    if (client === "clash") {
+      const allProviders = clashSubscriptions(
+        allSubs,
+        config?.groups || [],
+        config?.remoteProviders,
+      );
+      const providers = hasIndex
+        ? allProviders.filter((entry) => entry.id === targetId)
+        : allProviders.filter((entry) => entry.enabled);
+      const doc = {};
+      if (localNodes.length) doc.proxies = localNodes;
+      if (providers.length) {
+        doc["proxy-providers"] = Object.fromEntries(
+          providers.map(({ tag, provider }) => [tag, provider]),
+        );
+      }
+      return {
+        mode: "remote",
+        text: Object.keys(doc).length ? YAML.stringify(doc) : "",
+        remoteCount: providers.length,
+        localCount: localNodes.length,
+      };
+    }
+
+    const { remoteProxies: allRemote } = iniRemoteSubscriptions(
+      allSubs,
+      client,
+      config?.groups || [],
+      localNodes,
+      config?.remoteProviders,
+      locale,
+    );
+    const remoteProxies = hasIndex
+      ? allRemote.filter((entry) => entry.id === targetId)
+      : allRemote;
+    const localLines = iniNodeLines(localNodes);
+    const parts = [];
+    if (client === "quantumultx") {
+      if (localLines.length) parts.push("[server_local]\n" + localLines.join("\n"));
+      if (remoteProxies.length) {
+        parts.push(
+          "[server_remote]\n" +
+            remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client, locale)).join("\n"),
+        );
+      }
+    } else {
+      if (localLines.length) parts.push("[Proxy]\n" + localLines.join("\n"));
+      if (remoteProxies.length) {
+        parts.push(
+          "[Remote Proxy]\n" +
+            remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client, locale)).join("\n"),
+        );
+      }
+    }
+    return {
+      mode: "remote",
+      text: parts.join("\n\n"),
+      remoteCount: remoteProxies.length,
+      localCount: localLines.length,
+    };
+  }
+
+  if (!hasIndex && excludesSubscriptionNodes(client, config)) {
+    const manualList = (manualNodes?.length ? manualNodes : onlyManualNodes(nodes)).map(stripNodeMeta);
+    const linesList = iniNodeLines(manualList);
+    return {
+      mode: "manual",
+      text: linesList.length ? "[Proxy]\n" + linesList.join("\n") : "",
+      remoteCount: 0,
+      localCount: manualList.length,
+    };
+  }
+
+  const cleanNodes = (nodes || []).map(stripNodeMeta);
+  let text = "";
+  if (client === "clash") {
+    text = YAML.stringify({ proxies: cleanNodes });
+  } else if (client === "singbox" || client === "xray") {
+    text = JSON.stringify({ outbounds: cleanNodes }, null, 2);
+  } else {
+    const linesList = iniNodeLines(cleanNodes);
+    if (linesList.length) {
+      text =
+        (client === "quantumultx" ? "[server_local]\n" : "[Proxy]\n") +
+        linesList.join("\n");
+    }
+  }
+  return {
+    mode: "inline",
+    text,
+    remoteCount: 0,
+    localCount: cleanNodes.length,
+  };
+}

@@ -1,0 +1,953 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import YAML from 'yaml';
+import {
+  CLIENTS,
+  SUBSCRIPTION_MANUAL_ID,
+  embedsSubscriptionNodes,
+  excludesSubscriptionNodes,
+  onlyManualNodes,
+  withoutRemoteNodes,
+} from '../shared/model.js';
+import { isObjectConfig } from '../shared/section-meta.js';
+import { mergeNodes, parseNodes } from '../shared/compiler.js';
+import { clashToXray } from '../shared/xray.js';
+import { upstreamRequest, upstreamUrl } from './upstream.mjs';
+
+const targets = { clash: 'ClashMeta', singbox: 'sing-box', loon: 'Loon', quantumultx: 'QX', shadowrocket: 'Surge' };
+const statKeys = ['upload', 'download', 'total', 'expire'];
+const digest = '02bf720da79b1840fa5fcef2ad7d2ef5ebaeb9e9712f7f5ccfb6d6c0e85e1a69';
+let utilityPromise;
+
+async function loadUtilities() {
+  const code = await readFile(new URL('./vendor/proxy-utils.esm.mjs', import.meta.url));
+  if (createHash('sha256').update(code).digest('hex') !== digest) throw Error('节点转换模块校验失败');
+  // Disable the upstream host runtime and its input logging in this embedded instance.
+  const prelude = 'const process = undefined; const Promise = class extends globalThis.Promise {}; const console = {log(){},info(){},warn(){},error(){},debug(){}};\n';
+  return import('data:text/javascript;base64,' + Buffer.from(prelude + code.toString('utf8')).toString('base64'));
+}
+
+const NODE_INPUT_FORMATS = new Set(["auto", "uri", "base64", ...Object.keys(CLIENTS)]);
+
+const MAX_STAT_VALUE = 1e20;
+const MAX_EXPIRE_SECONDS = 253402300799; // 9999-12-31T23:59:59Z
+const BYTE_UNITS = {
+  b: 1,
+  k: 1024,
+  kb: 1024,
+  kib: 1024,
+  m: 1024 ** 2,
+  mb: 1024 ** 2,
+  mib: 1024 ** 2,
+  g: 1024 ** 3,
+  gb: 1024 ** 3,
+  gib: 1024 ** 3,
+  t: 1024 ** 4,
+  tb: 1024 ** 4,
+  tib: 1024 ** 4,
+  p: 1024 ** 5,
+  pb: 1024 ** 5,
+  pib: 1024 ** 5,
+};
+
+function parseStatNumber(raw, key) {
+  let text = String(raw ?? '').trim();
+  if (!text) return null;
+  if (text.includes('%')) {
+    try { text = decodeURIComponent(text).trim(); } catch {}
+  }
+  if (/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text)) {
+    const num = Number(text);
+    if (!Number.isFinite(num) || num < 0 || num > MAX_STAT_VALUE) return null;
+    if (key === 'expire') {
+      const sec = num >= 1e12 ? Math.floor(num / 1000) : Math.floor(num);
+      return sec <= MAX_EXPIRE_SECONDS ? sec : null;
+    }
+    return Math.round(num);
+  }
+  if (key === 'expire') {
+    const parsed = Date.parse(text);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      const sec = Math.floor(parsed / 1000);
+      return sec <= MAX_EXPIRE_SECONDS ? sec : null;
+    }
+  }
+  return null;
+}
+
+function findHeader(headers, targetName) {
+  if (!headers || typeof headers !== 'object') return undefined;
+  if (Object.hasOwn(headers, targetName)) return headers[targetName];
+  const lower = targetName.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return undefined;
+}
+
+function parseSizeLiteral(amount, unit) {
+  const value = Number(amount);
+  const mult = BYTE_UNITS[String(unit || 'b').toLowerCase()];
+  if (!Number.isFinite(value) || value < 0 || !mult) return null;
+  const bytes = Math.round(value * mult);
+  return bytes <= MAX_STAT_VALUE ? bytes : null;
+}
+
+function parseBodyUserinfo(text) {
+  const raw = String(text || '').trimStart();
+  if (!raw) return null;
+  const head = raw.slice(0, 768);
+  const candidates = [head];
+  const compact = head.replace(/\s+/g, '');
+  if (compact.length >= 16 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) {
+    const chunk = compact.length % 4 === 0 ? compact : compact.slice(0, compact.length - (compact.length % 4));
+    if (chunk.length >= 16) {
+      try {
+        candidates.push(Buffer.from(chunk, 'base64').toString('utf8'));
+      } catch {}
+    }
+  }
+  for (const content of candidates) {
+    const firstLine = content.split(/\r?\n/, 1)[0]?.trim() || '';
+    if (!firstLine) continue;
+    const commentMatch = firstLine.match(/^#\s*subscription[-_]userinfo\s*:\s*(.+)$/i);
+    if (commentMatch) {
+      const parsed = parseUserinfo(commentMatch[1]);
+      if (parsed) return parsed;
+    }
+    const statusMatch = firstLine.match(/^STATUS\s*=(.+)$/i);
+    if (statusMatch) {
+      const line = statusMatch[1];
+      const info = {};
+      const up = line.match(/↑\s*:?\s*(\d+(?:\.\d+)?)\s*([kmgtp]?i?b?)/i);
+      const down = line.match(/↓\s*:?\s*(\d+(?:\.\d+)?)\s*([kmgtp]?i?b?)/i);
+      const tot = line.match(/(?:TOT(?:AL)?)\s*:?\s*(\d+(?:\.\d+)?)\s*([kmgtp]?i?b?)/i);
+      const exp = line.match(/(?:EXPIRES?|EXP)\s*:?\s*([^,;|💡\r\n]+)/i);
+      if (up) {
+        const val = parseSizeLiteral(up[1], up[2] || 'b');
+        if (val !== null) info.upload = val;
+      }
+      if (down) {
+        const val = parseSizeLiteral(down[1], down[2] || 'b');
+        if (val !== null) info.download = val;
+      }
+      if (tot) {
+        const val = parseSizeLiteral(tot[1], tot[2] || 'b');
+        if (val !== null) info.total = val;
+      }
+      if (exp) {
+        const val = parseStatNumber(exp[1], 'expire');
+        if (val !== null) info.expire = val;
+      }
+      if (Object.keys(info).length) return info;
+    }
+  }
+  return null;
+}
+
+export function parseUserinfo(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const parsed = parseUserinfo(item);
+      if (parsed) return parsed;
+    }
+    return null;
+  }
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const result = {};
+  const parts = /[;,\r\n]/.test(raw)
+    ? raw.split(/[;,\r\n]+/)
+    : raw.split(/\s+(?=[a-z_]+\s*=)/i);
+  for (const field of parts) {
+    const part = field.trim().match(/^([a-z_]+)\s*=\s*(.+)$/i);
+    if (!part) continue;
+    const key = part[1].toLowerCase();
+    if (!statKeys.includes(key)) continue;
+    if (Object.hasOwn(result, key)) return null;
+    const parsed = parseStatNumber(part[2], key);
+    if (parsed === null) continue;
+    result[key] = parsed;
+  }
+  return Object.keys(result).length ? result : null;
+}
+
+export function userinfoHeader(info) {
+  if (!info || typeof info !== 'object') return info ? '' : info;
+  const fields = [];
+  for (const key of statKeys) {
+    if (!Object.hasOwn(info, key)) continue;
+    const num = Number(info[key]);
+    if (!Number.isFinite(num) || num < 0 || num > MAX_STAT_VALUE) continue;
+    fields.push(key + '=' + Math.round(num).toFixed(0));
+  }
+  return fields.join('; ');
+}
+
+export function normalizeSources(sources, options, { allowInvalidUrls = false, keepNodes = false } = {}) {
+  if (!Array.isArray(sources) || sources.length > options.maxSources) throw Error('订阅来源超过配置上限');
+  const names = new Set();
+  const ids = new Set();
+  return sources.map((source) => {
+    const id = String(source?.id || '').trim();
+    const name = String(source?.name || id).trim().normalize('NFC');
+    if (!id || id.length > 100 || id === SUBSCRIPTION_MANUAL_ID || !name || name.length > 100 ||
+        /[\r\n]/.test(name) || ids.has(id) || names.has(name.toLowerCase())) throw Error('订阅名称和来源标识必须唯一');
+    ids.add(id);
+    names.add(name.toLowerCase());
+    try {
+      const { url } = upstreamUrl(source?.url, { ...options.policy, ignoreFragment: true });
+      const normalized = { id, name, url: url.href.replaceAll(',', '%2C') };
+      if (keepNodes && source.info && typeof source.info === 'object') {
+        normalized.info = parseUserinfo(userinfoHeader(source.info));
+      }
+      if (keepNodes && Number.isFinite(Date.parse(source.updatedAt))) {
+        normalized.updatedAt = new Date(source.updatedAt).toISOString();
+      }
+      if (keepNodes && source.nodes !== undefined) {
+        if (!Array.isArray(source.nodes) || source.nodes.length > 4000 ||
+            source.nodes.some((node) => !node || typeof node !== 'object' || Array.isArray(node))) {
+          throw Error('保存的节点格式无效或数量过多');
+        }
+        normalized.nodes = source.nodes;
+      }
+      return normalized;
+    } catch (error) {
+      if (!allowInvalidUrls) throw Error('订阅「' + name + '」：' + error.message);
+      return { id, name, error: error.message };
+    }
+  });
+}
+
+function decodeSubscription(text) {
+  const encoded = text.replace(/\s/g, '');
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) return text;
+  const bytes = Buffer.from(encoded, 'base64');
+  if (!bytes.length || ![bytes.toString('base64').replace(/=+$/, ''), bytes.toString('base64url')]
+    .includes(encoded.replace(/=+$/, '')) || (encoded.includes('=') && encoded.length % 4 !== 0)) {
+    throw Error('订阅 Base64 编码无效');
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim();
+  } catch {
+    throw Error('订阅 Base64 内容不是有效的 UTF-8 文本');
+  }
+}
+
+function decodeStrictBase64(text) {
+  const encoded = String(text || "").replace(/\s/g, "");
+  if (!encoded || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
+    throw Error("内容不是有效的 Base64 编码");
+  }
+  const bytes = Buffer.from(encoded, "base64");
+  if (!bytes.length || ![bytes.toString("base64").replace(/=+$/, ""), bytes.toString("base64url")]
+    .includes(encoded.replace(/=+$/, "")) || (encoded.includes("=") && encoded.length % 4 !== 0)) {
+    throw Error("内容不是有效的 Base64 编码");
+  }
+  try {
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim();
+    if (!decoded) throw Error("Base64 解码结果为空");
+    return decoded;
+  } catch (error) {
+    if (error.message === "Base64 解码结果为空") throw error;
+    throw Error("Base64 内容不是有效的 UTF-8 文本");
+  }
+}
+
+function applySingboxTls(proxy, tls, { useSni = false } = {}) {
+  if (!tls || typeof tls !== 'object') return;
+  if (!useSni && tls.enabled) proxy.tls = true;
+  if (tls.server_name) {
+    if (useSni) proxy.sni = tls.server_name;
+    else proxy.servername = tls.server_name;
+  }
+  if (tls.insecure) proxy['skip-cert-verify'] = true;
+  if (tls.alpn) proxy.alpn = Array.isArray(tls.alpn) ? tls.alpn : [tls.alpn];
+  if (tls.utls?.fingerprint) proxy['client-fingerprint'] = tls.utls.fingerprint;
+  if (tls.reality?.enabled && tls.reality.public_key) {
+    proxy['reality-opts'] = {
+      'public-key': tls.reality.public_key,
+      ...(tls.reality.short_id ? { 'short-id': tls.reality.short_id } : {}),
+    };
+  }
+  if (tls.ech?.enabled) {
+    const ech = { enable: true };
+    if (tls.ech.query_server_name) ech['query-server-name'] = tls.ech.query_server_name;
+    const rawConfig = Array.isArray(tls.ech.config)
+      ? tls.ech.config.filter((item) => !/^-----/.test(String(item).trim())).join('').trim()
+      : typeof tls.ech.config === 'string'
+        ? tls.ech.config.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '').trim()
+        : '';
+    if (rawConfig) ech.config = rawConfig;
+    proxy['ech-opts'] = ech;
+  }
+}
+
+function applySingboxTransport(proxy, transport) {
+  if (!transport || typeof transport !== 'object' || !transport.type) return true;
+  if (transport.type === 'ws') {
+    proxy.network = 'ws';
+    proxy['ws-opts'] = {
+      ...(transport.path ? { path: transport.path } : {}),
+      ...(transport.headers ? { headers: transport.headers } : {}),
+      ...(transport.max_early_data ? { 'max-early-data': transport.max_early_data } : {}),
+      ...(transport.early_data_header_name ? { 'early-data-header-name': transport.early_data_header_name } : {}),
+    };
+    return true;
+  }
+  if (transport.type === 'grpc') {
+    proxy.network = 'grpc';
+    proxy['grpc-opts'] = { 'grpc-service-name': transport.service_name || '' };
+    return true;
+  }
+  if (transport.type === 'http') {
+    proxy.network = proxy.tls ? 'h2' : 'http';
+    proxy[proxy.tls ? 'h2-opts' : 'http-opts'] = {
+      ...(transport.host ? { host: Array.isArray(transport.host) ? transport.host : [transport.host] } : {}),
+      ...(transport.path ? { path: proxy.tls ? transport.path : [transport.path] } : {}),
+    };
+    return true;
+  }
+  if (transport.type === 'httpupgrade') {
+    proxy.network = 'ws';
+    proxy['ws-opts'] = {
+      ...(transport.path ? { path: transport.path } : {}),
+      ...(transport.host ? { headers: { Host: transport.host } } : {}),
+      'v2ray-http-upgrade': true,
+    };
+    return true;
+  }
+  return false;
+}
+
+function singboxJsonToClash(decoded) {
+  const nodes = parseNodes(decoded, 'singbox');
+  const proxies = [];
+  for (const n of nodes) {
+    const port = Number(n.server_port);
+    if (!n.tag || !n.server || !Number.isInteger(port) || port < 1 || port > 65535) continue;
+    let proxy = null;
+    if (n.type === 'shadowsocks') {
+      if (!n.method || !n.password) continue;
+      proxy = {
+        name: n.tag,
+        type: 'ss',
+        server: n.server,
+        port,
+        cipher: n.method,
+        password: n.password,
+        ...(n.udp_over_tcp ? { 'udp-over-tcp': true } : {}),
+      };
+    } else if (n.type === 'vmess') {
+      if (!n.uuid) continue;
+      proxy = {
+        name: n.tag,
+        type: 'vmess',
+        server: n.server,
+        port,
+        uuid: n.uuid,
+        alterId: n.alter_id ?? 0,
+        cipher: n.security || 'auto',
+        udp: true,
+      };
+      applySingboxTls(proxy, n.tls);
+      if (!applySingboxTransport(proxy, n.transport)) continue;
+    } else if (n.type === 'vless') {
+      if (!n.uuid) continue;
+      proxy = {
+        name: n.tag,
+        type: 'vless',
+        server: n.server,
+        port,
+        uuid: n.uuid,
+        ...(n.flow ? { flow: n.flow } : {}),
+        udp: true,
+      };
+      applySingboxTls(proxy, n.tls);
+      if (!applySingboxTransport(proxy, n.transport)) continue;
+    } else if (n.type === 'trojan') {
+      if (!n.password) continue;
+      proxy = { name: n.tag, type: 'trojan', server: n.server, port, password: n.password, udp: true };
+      applySingboxTls(proxy, n.tls, { useSni: true });
+      if (!applySingboxTransport(proxy, n.transport)) continue;
+    } else if (n.type === 'hysteria2') {
+      if (!n.password) continue;
+      proxy = {
+        name: n.tag,
+        type: 'hysteria2',
+        server: n.server,
+        port,
+        password: n.password,
+        ...(n.up_mbps ? { up: n.up_mbps + ' Mbps' } : {}),
+        ...(n.down_mbps ? { down: n.down_mbps + ' Mbps' } : {}),
+        ...(n.obfs?.type ? { obfs: n.obfs.type, ...(n.obfs.password ? { 'obfs-password': n.obfs.password } : {}) } : {}),
+      };
+      applySingboxTls(proxy, n.tls, { useSni: true });
+    } else if (n.type === 'tuic') {
+      if (!n.uuid || !n.password) continue;
+      proxy = {
+        name: n.tag,
+        type: 'tuic',
+        server: n.server,
+        port,
+        uuid: n.uuid,
+        password: n.password,
+        ...(n.congestion_control ? { 'congestion-controller': n.congestion_control } : {}),
+        ...(n.udp_relay_mode ? { 'udp-relay-mode': n.udp_relay_mode } : {}),
+      };
+      applySingboxTls(proxy, n.tls, { useSni: true });
+    } else if (n.type === 'anytls') {
+      if (!n.password) continue;
+      proxy = { name: n.tag, type: 'anytls', server: n.server, port, password: n.password, udp: true };
+      applySingboxTls(proxy, n.tls, { useSni: true });
+    } else if (n.type === 'socks') {
+      proxy = {
+        name: n.tag,
+        type: 'socks5',
+        server: n.server,
+        port,
+        ...(n.username ? { username: n.username } : {}),
+        ...(n.password ? { password: n.password } : {}),
+        udp: true,
+      };
+    } else if (n.type === 'http') {
+      proxy = {
+        name: n.tag,
+        type: 'http',
+        server: n.server,
+        port,
+        ...(n.username ? { username: n.username } : {}),
+        ...(n.password ? { password: n.password } : {}),
+      };
+      applySingboxTls(proxy, n.tls);
+    }
+    if (proxy) proxies.push(proxy);
+  }
+  return { proxies, sourceCount: nodes.length };
+}
+
+function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false } = {}) {
+  if (!stream || typeof stream !== 'object') return true;
+  if (stream.security === 'tls') {
+    const tls = stream.tlsSettings || {};
+    if (!useSni) proxy.tls = true;
+    if (tls.serverName) {
+      if (useSni) proxy.sni = tls.serverName;
+      else proxy.servername = tls.serverName;
+    }
+    if (tls.allowInsecure) proxy['skip-cert-verify'] = true;
+    if (tls.alpn) proxy.alpn = Array.isArray(tls.alpn) ? tls.alpn : [tls.alpn];
+    if (tls.fingerprint) proxy['client-fingerprint'] = tls.fingerprint;
+    if (tls.echConfigList) {
+      const raw = String(tls.echConfigList).trim();
+      if (raw) {
+        const ech = { enable: true };
+        if (!raw.includes('://')) {
+          ech.config = raw;
+        } else {
+          const parts = raw.split('+');
+          if (parts.length === 2 && parts[0].trim() && parts[1].trim()) {
+            ech['query-server-name'] = parts[0].trim();
+            ech._dns = parts[1].trim();
+          } else {
+            ech._dns = raw;
+          }
+        }
+        if (['none', 'half', 'full'].includes(tls.echForceQuery)) ech['_force-query'] = tls.echForceQuery;
+        if (tls.echSockopt && typeof tls.echSockopt === 'object' && !Array.isArray(tls.echSockopt)) ech._sockopt = tls.echSockopt;
+        proxy['ech-opts'] = ech;
+      }
+    }
+  } else if (stream.security === 'reality') {
+    const reality = stream.realitySettings || {};
+    if (!useSni) proxy.tls = true;
+    if (reality.serverName) {
+      if (useSni) proxy.sni = reality.serverName;
+      else proxy.servername = reality.serverName;
+    }
+    if (reality.fingerprint) proxy['client-fingerprint'] = reality.fingerprint;
+    const pubKey = reality.password || reality.publicKey;
+    if (pubKey) {
+      proxy['reality-opts'] = {
+        'public-key': pubKey,
+        ...(reality.shortId ? { 'short-id': reality.shortId } : {}),
+      };
+    }
+  }
+  const network = stream.network || 'tcp';
+  if (network === 'tcp' || network === 'raw') return true;
+  if (allowHysteria && network === 'hysteria') return true;
+  if (network === 'ws') {
+    const ws = stream.wsSettings || {};
+    proxy.network = 'ws';
+    proxy['ws-opts'] = {
+      ...(ws.path ? { path: ws.path } : {}),
+      ...(ws.headers ? { headers: ws.headers } : {}),
+    };
+    return true;
+  }
+  if (network === 'httpupgrade') {
+    const hu = stream.httpupgradeSettings || {};
+    proxy.network = 'ws';
+    proxy['ws-opts'] = {
+      ...(hu.path ? { path: hu.path } : {}),
+      ...(hu.host ? { headers: { Host: hu.host } } : hu.headers ? { headers: hu.headers } : {}),
+      'v2ray-http-upgrade': true,
+    };
+    return true;
+  }
+  if (network === 'grpc') {
+    const grpc = stream.grpcSettings || {};
+    proxy.network = 'grpc';
+    proxy['grpc-opts'] = { 'grpc-service-name': grpc.serviceName || '' };
+    return true;
+  }
+  if (network === 'xhttp' || network === 'splithttp') {
+    proxy.network = 'xhttp';
+    proxy['xhttp-opts'] = stream.xhttpSettings || stream.splithttpSettings || {};
+    return true;
+  }
+  return false;
+}
+
+function xrayJsonToClash(decoded) {
+  const nodes = parseNodes(decoded, 'xray');
+  const proxies = [];
+  for (const n of nodes) {
+    const proto = n.protocol;
+    let proxy = null;
+    if (proto === 'shadowsocks') {
+      const s = n.settings?.servers?.[0];
+      const port = Number(s?.port);
+      if (!s?.address || !Number.isInteger(port) || !s.method || !s.password) continue;
+      proxy = { name: n.tag, type: 'ss', server: s.address, port, cipher: s.method, password: s.password };
+    } else if (proto === 'vmess') {
+      const v = n.settings?.vnext?.[0];
+      const u = v?.users?.[0];
+      const port = Number(v?.port);
+      if (!v?.address || !Number.isInteger(port) || !u?.id) continue;
+      proxy = {
+        name: n.tag,
+        type: 'vmess',
+        server: v.address,
+        port,
+        uuid: u.id,
+        alterId: u.alterId ?? 0,
+        cipher: u.security || 'auto',
+        udp: true,
+      };
+      if (!applyXrayStream(proxy, n.streamSettings)) continue;
+    } else if (proto === 'vless') {
+      const v = n.settings?.vnext?.[0];
+      const u = v?.users?.[0];
+      const port = Number(v?.port);
+      if (!v?.address || !Number.isInteger(port) || !u?.id) continue;
+      proxy = {
+        name: n.tag,
+        type: 'vless',
+        server: v.address,
+        port,
+        uuid: u.id,
+        ...(u.flow ? { flow: u.flow } : {}),
+        ...(u.encryption && u.encryption !== 'none' ? { encryption: u.encryption } : {}),
+        udp: true,
+      };
+      if (!applyXrayStream(proxy, n.streamSettings)) continue;
+    } else if (proto === 'trojan') {
+      const s = n.settings?.servers?.[0];
+      const port = Number(s?.port);
+      if (!s?.address || !Number.isInteger(port) || !s.password) continue;
+      proxy = { name: n.tag, type: 'trojan', server: s.address, port, password: s.password, udp: true };
+      if (!applyXrayStream(proxy, n.streamSettings, { useSni: true })) continue;
+    } else if (proto === 'socks') {
+      const s = n.settings?.servers?.[0];
+      const u = s?.users?.[0];
+      const port = Number(s?.port);
+      if (!s?.address || !Number.isInteger(port)) continue;
+      proxy = {
+        name: n.tag,
+        type: 'socks5',
+        server: s.address,
+        port,
+        ...(u?.user ? { username: u.user, password: u.pass || '' } : {}),
+        udp: true,
+      };
+    } else if (proto === 'http') {
+      const s = n.settings?.servers?.[0];
+      const u = s?.users?.[0];
+      const port = Number(s?.port);
+      if (!s?.address || !Number.isInteger(port)) continue;
+      proxy = {
+        name: n.tag,
+        type: 'http',
+        server: s.address,
+        port,
+        ...(u?.user ? { username: u.user, password: u.pass || '' } : {}),
+      };
+      if (!applyXrayStream(proxy, n.streamSettings)) continue;
+    } else if (proto === 'hysteria' && n.settings?.version === 2) {
+      const port = Number(n.settings?.port);
+      const auth = n.streamSettings?.hysteriaSettings?.auth;
+      if (!n.settings?.address || !Number.isInteger(port) || !auth) continue;
+      proxy = { name: n.tag, type: 'hysteria2', server: n.settings.address, port, password: auth };
+      if (!applyXrayStream(proxy, n.streamSettings, { useSni: true, allowHysteria: true })) continue;
+    }
+    if (proxy) proxies.push(proxy);
+  }
+  return { proxies, sourceCount: nodes.length };
+}
+
+function parseSubStoreInput(decoded, parse) {
+  const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
+  if (!hasUri) {
+    // Wrap bare Clash proxy YAML arrays or single proxy objects under `proxies:`
+    // so Sub-Store does not misparse them with its line-based fallback parser.
+    try {
+      const yaml = YAML.parse(decoded);
+      const bare = Array.isArray(yaml)
+        ? yaml
+        : yaml && typeof yaml === 'object' && !yaml.proxies && yaml.name && yaml.type && yaml.server
+          ? [yaml]
+          : null;
+      if (bare?.length && bare.every((n) => n && typeof n === 'object' && n.name && n.type && n.server)) {
+        const parsed = parse(YAML.stringify({ proxies: bare }));
+        if (parsed?.length) return { parsed, sourceCount: bare.length };
+      }
+    } catch {}
+  }
+  try {
+    const parsed = parse(decoded);
+    if (parsed?.length) return { parsed, sourceCount: parsed.length };
+  } catch {}
+  if (!hasUri) {
+    for (const toClash of [singboxJsonToClash, xrayJsonToClash]) {
+      try {
+        const { proxies, sourceCount } = toClash(decoded);
+        if (proxies.length) {
+          const parsed = parse(YAML.stringify({ proxies }));
+          if (parsed?.length) return { parsed, sourceCount };
+        }
+      } catch {}
+    }
+  }
+  return { parsed: null, sourceCount: 0 };
+}
+
+function isInlineEchConfig(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (trimmed.length < 16 || /^(?:true|false)$/i.test(trimmed)) return false;
+  const match = /^([A-Za-z0-9+/]+|[A-Za-z0-9_-]+)(={0,2})$/.exec(trimmed);
+  if (!match) return false;
+  const [, body, pad] = match;
+  const rem = (4 - (body.length % 4)) % 4;
+  return rem !== 3 && (!pad || pad.length === rem);
+}
+
+function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback = true, sourceCount = parsed?.length || 0, skipDirectObjectParse = false, clashNodes = null } = {}) {
+  const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
+  if (!skipDirectObjectParse && !hasUri && isObjectConfig(client)) {
+    try {
+      return { nodes: parseNodes(decoded, client), warnings: [] };
+    } catch {}
+  }
+  try {
+    let produced;
+    let strippedDynamicEch = 0;
+    if (client === 'xray' && Array.isArray(clashNodes) && clashNodes.length) {
+      produced = clashNodes;
+    } else {
+      if (!parsed?.length || parsed.length > 4000) throw Error();
+      const target = Object.hasOwn(targets, client) ? targets[client] : null;
+      const produceTarget = client === 'xray' ? 'ClashMeta' : target;
+      const input = structuredClone(parsed);
+      if (client === 'shadowrocket') {
+        for (const item of input) {
+          if (!item || typeof item !== 'object' || item['reality-opts']) continue;
+          const echOpts = item['ech-opts'] && typeof item['ech-opts'] === 'object' ? item['ech-opts'] : null;
+          const hasEch = echOpts ? Boolean(echOpts.enable) : Boolean(String(item._echConfigList || '').trim());
+          if (!hasEch) continue;
+          const inlineCandidate = echOpts ? echOpts.config : item._echConfigList;
+          if (!isInlineEchConfig(inlineCandidate)) {
+            delete item['ech-opts'];
+            delete item._echConfigList;
+            strippedDynamicEch++;
+          }
+        }
+      }
+      produced = parseNodes(
+        produce(input, produceTarget),
+        client === 'xray' ? 'clash' : client,
+      );
+    }
+    let nodes = produced;
+    if (client === 'xray') {
+      nodes = [];
+      let rejected;
+      for (const node of produced) {
+        try {
+          nodes.push(...clashToXray([node]));
+        } catch (error) {
+          rejected ??= error;
+        }
+      }
+      if (!nodes.length) throw rejected;
+    }
+    const baseCount = Math.max(parsed?.length || 0, sourceCount, produced.length);
+    const skipped = baseCount - nodes.length;
+    if (skipped < 0) throw Error();
+    const warnings = [];
+    if (skipped) warnings.push(`已跳过 ${skipped} 个无法转换为 ${CLIENTS[client].name} 格式的节点。`);
+    if (strippedDynamicEch) warnings.push(`Shadowrocket 配置行暂不支持动态 DNS ECH，已保留 ${strippedDynamicEch} 个节点并省略动态 ECH（如需 ECH 请提供 Base64 ECHConfigList）。`);
+    return { nodes, warnings };
+  } catch (error) {
+    if (allowRawIniFallback && !isObjectConfig(client) && (!parsed || !parsed.length) && !hasUri) {
+      try {
+        return { nodes: parseNodes(decoded, client), warnings: [] };
+      } catch {}
+    }
+    const types = error?.message?.match(/未适配的 Xray 参数 ([\w.-]+)/)?.[1];
+    throw Error(types ? 'Xray 暂不支持参数或协议 ' + types : '无法解析订阅节点，或来源含目标客户端不支持的协议');
+  }
+}
+
+export async function parseUpstream(text, client, utilities = () => (utilityPromise ??= loadUtilities())) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error('未知客户端');
+  const decoded = decodeSubscription(text.trim());
+  const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
+  if (!hasUri && isObjectConfig(client)) {
+    try {
+      return { nodes: parseNodes(decoded, client), warnings: [] };
+    } catch {}
+  }
+  const { parse, produce } = await utilities();
+  const { parsed, sourceCount } = parseSubStoreInput(decoded, parse);
+  return convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback: true, sourceCount });
+}
+
+function parseByInputFormat(trimmed, inputFormat, parse) {
+  if (inputFormat === "auto") {
+    const decoded = decodeSubscription(trimmed);
+    const { parsed, sourceCount } = parseSubStoreInput(decoded, parse);
+    return { decoded, parsed, sourceCount, nativeByClient: null };
+  }
+  if (inputFormat === "base64") {
+    const decoded = decodeStrictBase64(trimmed);
+    const { parsed, sourceCount } = parseSubStoreInput(decoded, parse);
+    if (!parsed?.length) throw Error("Base64 内容未解析到有效节点");
+    return { decoded, parsed, sourceCount, nativeByClient: null };
+  }
+  if (inputFormat === "uri") {
+    if (!/^[a-z][\w+.-]*:\/\//im.test(trimmed)) {
+      throw Error("未识别到有效的节点链接（如 vless://、vmess://、ss://、trojan:// 等）");
+    }
+    let parsed = null;
+    try {
+      parsed = parse(trimmed);
+    } catch {}
+    if (!parsed?.length) throw Error("无法解析节点链接，请检查链接格式或协议是否受支持");
+    return { decoded: trimmed, parsed, sourceCount: parsed.length, nativeByClient: null };
+  }
+  // Specific client native format
+  const nativeNodes = parseNodes(trimmed, inputFormat);
+  let parsed = null;
+  let sourceCount = nativeNodes.length;
+  if (inputFormat === "clash") {
+    try {
+      parsed = parse(YAML.stringify({ proxies: nativeNodes }));
+    } catch {}
+  } else if (inputFormat === "singbox") {
+    try {
+      const converted = singboxJsonToClash(trimmed);
+      sourceCount = converted.sourceCount || nativeNodes.length;
+      if (converted.proxies.length) {
+        parsed = parse(YAML.stringify({ proxies: converted.proxies }));
+      }
+    } catch {}
+  } else if (inputFormat === "xray") {
+    try {
+      const converted = xrayJsonToClash(trimmed);
+      sourceCount = converted.sourceCount || nativeNodes.length;
+      if (converted.proxies.length) {
+        parsed = parse(YAML.stringify({ proxies: converted.proxies }));
+      }
+    } catch {}
+  } else {
+    const iniSection = inputFormat === "quantumultx" ? "[server_local]" : "[Proxy]";
+    const extracted = iniSection + "\n" + nativeNodes.map((n) => n._native).join("\n");
+    try {
+      parsed = parse(extracted);
+    } catch {}
+    if (!parsed?.length) {
+      try {
+        parsed = parse(trimmed);
+      } catch {}
+    }
+  }
+  return {
+    decoded: trimmed,
+    parsed: parsed?.length ? parsed : null,
+    sourceCount,
+    nativeByClient: { [inputFormat]: { nodes: nativeNodes, warnings: [] } },
+  };
+}
+
+export async function parseUpstreamAll(
+  text,
+  client,
+  utilities = () => (utilityPromise ??= loadUtilities()),
+  { inputFormat = "auto", compact = false, throwOnPrimaryError = true } = {},
+) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  if (!NODE_INPUT_FORMATS.has(inputFormat)) throw Error("未知节点输入格式");
+  const trimmed = String(text || "").trim();
+  if (!trimmed) throw Error("节点内容不能为空");
+  const { parse, produce } = await utilities();
+  const { decoded, parsed, sourceCount, nativeByClient } = parseByInputFormat(
+    trimmed,
+    inputFormat,
+    parse,
+  );
+  const conversions = {};
+  for (const id of Object.keys(CLIENTS)) {
+    if (nativeByClient?.[id]) {
+      conversions[id] = nativeByClient[id];
+      continue;
+    }
+    try {
+      conversions[id] = convertParsedForClient(decoded, id, parsed, produce, {
+        allowRawIniFallback: inputFormat === "auto" && (id === client || !throwOnPrimaryError),
+        sourceCount,
+        skipDirectObjectParse: inputFormat !== "auto" && inputFormat !== id,
+        clashNodes: id === "xray" && !conversions.clash?.error ? conversions.clash?.nodes : null,
+      });
+    } catch (error) {
+      conversions[id] = { error: error.message };
+    }
+  }
+  if (inputFormat === "auto") {
+    if (throwOnPrimaryError && conversions[client]?.error) throw Error(conversions[client].error);
+    const active = conversions[client];
+    const base = {
+      inputFormat,
+      importedCount: active?.error ? 0 : (active?.nodes?.length || 0),
+      convertible: Boolean(parsed?.length),
+      conversions,
+    };
+    if (compact) return base;
+    return {
+      nodes: active?.error ? [] : active.nodes,
+      warnings: active?.error ? [] : active.warnings,
+      ...(active?.error && { error: active.error }),
+      ...base,
+    };
+  }
+  if (Object.hasOwn(CLIENTS, inputFormat) && conversions[inputFormat]?.error) {
+    throw Error(conversions[inputFormat].error);
+  }
+  const succeeded = Object.keys(CLIENTS).filter(
+    (id) => !conversions[id]?.error && Array.isArray(conversions[id]?.nodes),
+  );
+  if (!succeeded.length) {
+    throw Error(conversions[client]?.error || "无法解析订阅节点，或来源含目标客户端不支持的协议");
+  }
+  const primary = Object.hasOwn(CLIENTS, inputFormat)
+    ? conversions[inputFormat]
+    : !conversions[client]?.error
+      ? conversions[client]
+      : conversions[succeeded[0]];
+  const base = {
+    inputFormat,
+    importedCount: primary?.nodes?.length || 0,
+    convertible: Boolean(parsed?.length),
+    conversions,
+  };
+  if (compact) return base;
+  return {
+    nodes: conversions[client]?.error ? [] : conversions[client].nodes,
+    warnings: conversions[client]?.error ? [] : conversions[client].warnings,
+    ...base,
+  };
+}
+
+export async function fetchSource(url, options) {
+  const request = options.request || upstreamRequest;
+  const params = {
+    method: 'GET', maxBytes: options.upstreamBytes, signal: AbortSignal.timeout(options.upstreamTimeout),
+    // Some providers only send subscription-userinfo to recognized clients.
+    policy: options.policy, headers: { 'Accept-Encoding': 'identity', 'User-Agent': 'clash.meta/v1.19.34' },
+  };
+  let response;
+  try {
+    response = await request(url, params);
+  } catch {}
+  if (!response || response.status < 200 || response.status >= 300) {
+    const status = response ? '（上游 HTTP ' + response.status + '）' : '';
+    throw Error('拉取失败' + status);
+  }
+  const rawUserinfo =
+    findHeader(response.headers, 'subscription-userinfo') ??
+    findHeader(response.headers, 'subscription_userinfo');
+  return {
+    text: response.text,
+    info: parseUserinfo(rawUserinfo) || parseBodyUserinfo(response.text),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function mapSources(sources, concurrency, process) {
+  const results = [];
+  for (let i = 0; i < sources.length; i += concurrency) {
+    results.push(...await Promise.all(sources.slice(i, i + concurrency).map(process)));
+  }
+  return results;
+}
+
+async function compileStatic(data, compileRequest) {
+  if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
+  const manual = excludesSubscriptionNodes(data.client, data.config)
+    ? onlyManualNodes(data.config.nodes || [])
+    : withoutRemoteNodes(data.config.nodes || [], data.sources || []);
+  const config = {
+    ...data.config,
+    nodes: mergeNodes(
+      data.client,
+      [{ id: SUBSCRIPTION_MANUAL_ID, name: '手工节点', nodes: manual }],
+      ['DIRECT', 'REJECT', ...(data.config.groups || []).map(({ name }) => name)],
+    ),
+  };
+  return compileRequest({ ...data, config, mode: 'full', sources: data.sources || [] });
+}
+
+export async function compilePublished(data, options, compileRequest, getSnapshot) {
+  if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
+  if (!embedsSubscriptionNodes(data.client, data.config)) {
+    const result = await compileStatic(data, compileRequest);
+    return { ...result, info: null, sourceStats: [], sourceVersions: new Map(), isStatic: true };
+  }
+  const fetched = await mapSources(data.sources, options.concurrency, async (source) => {
+    try {
+      const snapshot = await getSnapshot(source);
+      const converted = await parseUpstream(snapshot.text, data.client, options.loadUtilities);
+      return { ...source, ...converted, info: snapshot.info, updatedAt: snapshot.updatedAt, version: snapshot.version };
+    } catch (error) {
+      if (error.status) throw error;
+      throw Error('订阅「' + source.name + '」' + error.message);
+    }
+  });
+  const manual = withoutRemoteNodes(data.config.nodes || [], data.sources);
+  const config = {
+    ...data.config,
+    nodeWarnings: [
+      ...(data.config.nodeWarnings || []),
+      ...fetched.flatMap(({ name, warnings }) => warnings.map((warning) => name + '：' + warning)),
+    ],
+    nodes: mergeNodes(data.client, [{ id: SUBSCRIPTION_MANUAL_ID, name: '手工节点', nodes: manual }, ...fetched],
+      ['DIRECT', 'REJECT', ...(data.config.groups || []).map(({ name }) => name)]),
+  };
+  const result = await compileRequest({ ...data, config, mode: 'full', sources: [] });
+  const sourceStats = fetched.filter(({ updatedAt }) => updatedAt)
+    .map(({ id, info, nodes, updatedAt }) => ({ id, info, updatedAt, nodeCount: nodes.length }));
+  const sourceVersions = new Map(fetched.map(({ url, version }) => [url, version]));
+  return { ...result, info: data.sources.length === 1 ? fetched[0]?.info : null, sourceStats, sourceVersions, isStatic: data.sources.length === 0 };
+}

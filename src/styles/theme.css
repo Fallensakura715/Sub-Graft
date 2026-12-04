@@ -1,0 +1,143 @@
+/* WCAG AA Verified Light & Dark Palettes */
+:root {
+  --blue: #225ad4;
+  --accent-ink: var(--blue);
+  --blue-solid: #225ad4;
+  --blue-solid-hover: #1b4bb8;
+  --blue-soft: #e6efff;
+  --blue-border: #6f98ea;
+
+  --ink: #243247;
+  --ink-strong: #0f172a;
+  --muted: #56657c;
+  --line: #dfe6f0;
+  --line-subtle: #e9eff7;
+  --line-control: #cbd6e6;
+  --hover-bg: #e7eef7;
+  --surface: #ffffff;
+  --control-bg: #ffffff;
+  --popover-bg: #ffffff;
+  --modal-bg: #ffffff;
+  --input-bg: #f8fafd;
+  --window-bg: #f3f6fb;
+  --canvas: #eef2f8;
+  --sidebar-bg: #ffffff;
+  --page-bg: #e4ebf5;
+
+  --danger: #bf2f3c;
+  --danger-solid: #bf2f3c;
+  --danger-bg: #fff1f2;
+  --success: #1f6e43;
+  --success-bg: #e9f5f0;
+  --warning: #475569;
+  --warning-bg: #e9eef6;
+
+  --segment-bg: #e5ecf5;
+  --segment-thumb: #ffffff;
+  --segment-thumb-shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 1px 1px rgb(15 23 42 / 0.04);
+  --segment-active-ink: #0f172a;
+
+  --glass-bg: rgb(255 255 255 / 0.86);
+  --glass-border: rgb(15 23 42 / 0.08);
+  --glass-pill: #ffffff;
+  --frame-border: rgb(255 255 255 / 0.88);
+
+  --switch-track: #cfd9e7;
+
+  --shadow-card-val: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.025);
+  --shadow-frame-val: 0 24px 64px rgb(47 73 107 / 0.09), 0 5px 18px rgb(47 73 107 / 0.04);
+  --shadow-elevated-val: 0 6px 20px rgb(38 60 101 / 0.08);
+  --shadow-capsule-val: 0 6px 20px rgb(15 23 42 / 0.07), 0 2px 6px rgb(15 23 42 / 0.04);
+  --shadow-sidebar-val: 4px 0 18px -4px rgb(30 50 84 / 0.08), 1px 0 4px -1px rgb(30 50 84 / 0.04);
+  --shadow-popover-val: 0 12px 36px rgb(41 60 92 / 0.14), 0 2px 8px rgb(41 60 92 / 0.05);
+  --shadow-modal-val: 0 24px 80px rgb(26 47 84 / 0.22);
+  --shadow-drag-val: 0 16px 36px rgb(30 50 84 / 0.18), 0 4px 12px rgb(30 50 84 / 0.08);
+  --backdrop: rgb(28 48 84 / 0.28);
+
+  --badge-bg: #e6effc;
+  --badge-ink: #2a5396;
+  --generated-bg: #ebf2ff;
+  --generated-border: rgb(34 90 212 / 0.14);
+
+  --scrollbar-thumb: rgb(81 96 117 / 0.34);
+  --scrollbar-thumb-hover: rgb(81 96 117 / 0.56);
+  --scrollbar-thumb-active: rgb(34 90 212 / 0.62);
+
+  --dur-fast: 150ms;
+  --dur-normal: 200ms;
+  --dur-slow: 260ms;
+
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  font-synthesis: none;
+  color-scheme: light;
+  color: var(--ink);
+  background: var(--page-bg);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --blue: #8cb8fc;
+  --accent-ink: #a6c8ff;
+  --blue-solid: #225ad4;
+  --blue-solid-hover: #2f6be8;
+  --blue-soft: #243a5e;
+  --blue-border: #5c84c4;
+
+  --ink: #e2eaf6;
+  --ink-strong: #f8fafc;
+  --muted: #9eb0c9;
+  --line: rgb(255 255 255 / 0.08);
+  --line-subtle: rgb(255 255 255 / 0.055);
+  --line-control: rgb(255 255 255 / 0.15);
+  --hover-bg: #26354d;
+  --surface: #1c2739;
+  --control-bg: #253349;
+  --popover-bg: #223045;
+  --modal-bg: #1c2739;
+  --input-bg: #141d2c;
+  --window-bg: #121a27;
+  --canvas: #151e2d;
+  --sidebar-bg: #182233;
+  --page-bg: #0c1320;
+
+  --danger: #f68e97;
+  --danger-solid: #c73542;
+  --danger-bg: #3b222a;
+  --success: #7cd9a1;
+  --success-bg: #1d3a2f;
+  --warning: #94a3b8;
+  --warning-bg: #222e40;
+
+  --segment-bg: #0f1724;
+  --segment-thumb: #28374f;
+  --segment-thumb-shadow: 0 2px 6px rgb(0 0 0 / 0.34), inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --segment-active-ink: #f8fafc;
+
+  --glass-bg: rgb(24 33 48 / 0.88);
+  --glass-border: rgb(255 255 255 / 0.1);
+  --glass-pill: #283a58;
+  --frame-border: rgb(255 255 255 / 0.08);
+
+  --switch-track: #2e3d55;
+
+  --shadow-card-val: 0 1px 2px rgb(0 0 0 / 0.24), 0 1px 3px rgb(0 0 0 / 0.14);
+  --shadow-frame-val: 0 25px 65px rgb(0 0 0 / 0.42);
+  --shadow-elevated-val: 0 8px 24px rgb(0 0 0 / 0.36);
+  --shadow-capsule-val: 0 8px 24px rgb(0 0 0 / 0.44), 0 2px 6px rgb(0 0 0 / 0.24);
+  --shadow-sidebar-val: 4px 0 22px -4px rgb(0 0 0 / 0.42), 1px 0 6px -1px rgb(0 0 0 / 0.24);
+  --shadow-popover-val: 0 14px 40px rgb(0 0 0 / 0.52), 0 2px 8px rgb(0 0 0 / 0.32);
+  --shadow-modal-val: 0 26px 90px rgb(0 0 0 / 0.6);
+  --shadow-drag-val: 0 18px 40px rgb(0 0 0 / 0.56), 0 4px 12px rgb(0 0 0 / 0.34);
+  --backdrop: rgb(8 14 24 / 0.62);
+
+  --badge-bg: #263956;
+  --badge-ink: #a8c9f8;
+  --generated-bg: #192842;
+  --generated-border: rgb(140 184 252 / 0.16);
+
+  --scrollbar-thumb: rgb(158 176 201 / 0.34);
+  --scrollbar-thumb-hover: rgb(158 176 201 / 0.54);
+  --scrollbar-thumb-active: rgb(140 184 252 / 0.65);
+}

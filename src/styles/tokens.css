@@ -1,0 +1,84 @@
+/* Tailwind CSS v4 @theme finite design tokens */
+@theme {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", Consolas, "SFMono-Regular", ui-monospace, monospace;
+
+  /* Finite Typography Scale (min 11px, badges & captions >= 12px) */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 16px;
+  --text-xl: 19px;
+
+  /* Finite Radii Scale */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-frame: 19px;
+
+  /* Unified Motion Curves & Defaults */
+  --ease-subgraft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-collapse: cubic-bezier(0.4, 0, 0.2, 1);
+  --default-transition-duration: 160ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Semantic Theme Colors */
+  --color-accent: var(--blue);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-solid: var(--blue-solid);
+  --color-accent-solid-hover: var(--blue-solid-hover);
+  --color-accent-soft: var(--blue-soft);
+  --color-accent-border: var(--blue-border);
+
+  --color-ink: var(--ink);
+  --color-ink-strong: var(--ink-strong);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-subtle: var(--line-subtle);
+  --color-line-control: var(--line-control);
+  --color-hover: var(--hover-bg);
+  --color-surface: var(--surface);
+  --color-control: var(--control-bg);
+  --color-popover: var(--popover-bg);
+  --color-modal: var(--modal-bg);
+  --color-input: var(--input-bg);
+  --color-window: var(--window-bg);
+  --color-canvas: var(--canvas);
+  --color-sidebar: var(--sidebar-bg);
+
+  --color-danger: var(--danger);
+  --color-danger-solid: var(--danger-solid);
+  --color-danger-soft: var(--danger-bg);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-bg);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-bg);
+
+  --color-segment-track: var(--segment-bg);
+  --color-segment-thumb: var(--segment-thumb);
+  --color-segment-ink: var(--segment-active-ink);
+  --color-glass: var(--glass-bg);
+  --color-glass-border: var(--glass-border);
+  --color-glass-pill: var(--glass-pill);
+  --color-frame-border: var(--frame-border);
+  --color-switch-track: var(--switch-track);
+  --color-badge-bg: var(--badge-bg);
+  --color-badge-ink: var(--badge-ink);
+  --color-generated: var(--generated-bg);
+  --color-generated-border: var(--generated-border);
+
+  /* Semantic Shadows */
+  --shadow-card: var(--shadow-card-val);
+  --shadow-frame: var(--shadow-frame-val);
+  --shadow-elevated: var(--shadow-elevated-val);
+  --shadow-capsule: var(--shadow-capsule-val);
+  --shadow-sidebar: var(--shadow-sidebar-val);
+  --shadow-popover: var(--shadow-popover-val);
+  --shadow-modal: var(--shadow-modal-val);
+  --shadow-drag: var(--shadow-drag-val);
+  --shadow-segment-thumb: var(--segment-thumb-shadow);
+}

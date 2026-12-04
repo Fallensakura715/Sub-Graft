@@ -1,0 +1,708 @@
+{
+  "templateId": "simple",
+  "templateName": "默认分流",
+  "rules": [
+    {
+      "name": "GeoSite-Private / GeoIP-Private",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "GeoSite-Private\nGeoIP-Private",
+      "sources": [
+        {
+          "tag": "GeoSite-Private",
+          "name": "GeoSite-Private",
+          "path": "MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs",
+          "ext": "srs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs"
+        },
+        {
+          "tag": "GeoIP-Private",
+          "name": "GeoIP-Private",
+          "path": "MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs",
+          "ext": "srs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs"
+        }
+      ],
+      "policy": "DIRECT",
+      "action": "",
+      "nativeRule": {
+        "rule_set": [
+          "GeoSite-Private",
+          "GeoIP-Private"
+        ],
+        "outbound": "🟢 DIRECT"
+      }
+    },
+    {
+      "name": "icmp",
+      "enabled": true,
+      "type": "network",
+      "values": "icmp",
+      "sources": [],
+      "policy": "DIRECT",
+      "action": "",
+      "nativeRule": {
+        "network": "icmp",
+        "outbound": "🟢 DIRECT"
+      }
+    },
+    {
+      "name": "direct",
+      "enabled": true,
+      "type": "clash_mode",
+      "values": "direct",
+      "sources": [],
+      "policy": "DIRECT",
+      "action": "",
+      "nativeRule": {
+        "clash_mode": "direct",
+        "outbound": "🟢 DIRECT"
+      }
+    },
+    {
+      "name": "global",
+      "enabled": true,
+      "type": "clash_mode",
+      "values": "global",
+      "sources": [],
+      "policy": "🟣 Default",
+      "action": "",
+      "nativeRule": {
+        "clash_mode": "global",
+        "outbound": "🟣 Default"
+      }
+    },
+    {
+      "name": "GeoSite-CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "GeoSite-CN",
+      "sources": [
+        {
+          "tag": "GeoSite-CN",
+          "name": "GeoSite-CN",
+          "path": "MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
+          "ext": "srs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs"
+        }
+      ],
+      "policy": "DIRECT",
+      "action": "",
+      "nativeRule": {
+        "rule_set": "GeoSite-CN",
+        "outbound": "🟢 DIRECT"
+      }
+    },
+    {
+      "name": "quic",
+      "enabled": true,
+      "type": "protocol",
+      "values": "quic",
+      "sources": [],
+      "policy": "REJECT",
+      "action": "reject",
+      "nativeRule": {
+        "protocol": "quic",
+        "action": "reject"
+      }
+    },
+    {
+      "name": "Category-AI-!CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "Category-AI-!CN",
+      "sources": [
+        {
+          "tag": "Category-AI-!CN",
+          "name": "Category-AI-!CN",
+          "path": "MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-!cn.srs",
+          "ext": "srs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-!cn.srs"
+        }
+      ],
+      "policy": "🪩 AI",
+      "action": "",
+      "nativeRule": {
+        "rule_set": "Category-AI-!CN",
+        "outbound": "🪩 AI"
+      }
+    },
+    {
+      "name": "GeoLocation-!CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "GeoLocation-!CN",
+      "sources": [
+        {
+          "tag": "GeoLocation-!CN",
+          "name": "GeoLocation-!CN",
+          "path": "MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs",
+          "ext": "srs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs"
+        }
+      ],
+      "policy": "🟣 Default",
+      "action": "",
+      "nativeRule": {
+        "rule_set": "GeoLocation-!CN",
+        "outbound": "🟣 Default"
+      }
+    },
+    {
+      "name": "GeoIP-Private",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "GeoIP-Private",
+      "sources": [
+        {
+          "tag": "GeoIP-Private",
+          "name": "GeoIP-Private",
+          "path": "MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs",
+          "ext": "srs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs"
+        }
+      ],
+      "policy": "DIRECT",
+      "action": "",
+      "nativeRule": {
+        "rule_set": "GeoIP-Private",
+        "outbound": "🟢 DIRECT"
+      }
+    },
+    {
+      "name": "GeoIP-CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "GeoIP-CN",
+      "sources": [
+        {
+          "tag": "GeoIP-CN",
+          "name": "GeoIP-CN",
+          "path": "MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
+          "ext": "srs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs"
+        }
+      ],
+      "policy": "DIRECT",
+      "action": "",
+      "nativeRule": {
+        "rule_set": "GeoIP-CN",
+        "outbound": "🟢 DIRECT"
+      }
+    }
+  ],
+  "entryEnabled": {},
+  "sectionOverrides": {},
+  "groups": [
+    {
+      "name": "🟣 Default",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🔵 SELECT",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "defaultMember": "",
+      "tolerance": "",
+      "idleTimeout": "",
+      "interruptExistConnections": true,
+      "nativeObject": {
+        "type": "selector",
+        "tag": "🟣 Default",
+        "outbounds": [
+          "🔵 SELECT",
+          "🟡 AUTO"
+        ],
+        "interrupt_exist_connections": true
+      },
+      "nativeTag": "🟣 Default"
+    },
+    {
+      "name": "🔵 SELECT",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "defaultMember": "",
+      "tolerance": "",
+      "idleTimeout": "",
+      "interruptExistConnections": true,
+      "nativeObject": {
+        "type": "selector",
+        "tag": "🔵 SELECT",
+        "outbounds": [],
+        "interrupt_exist_connections": true
+      },
+      "nativeTag": "🔵 SELECT",
+      "requireMembers": true
+    },
+    {
+      "name": "🟡 AUTO",
+      "type": "url-test",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "",
+      "excludeFilter": "官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": "5m0s",
+      "defaultMember": "",
+      "tolerance": 80,
+      "idleTimeout": "",
+      "interruptExistConnections": false,
+      "nativeObject": {
+        "type": "urltest",
+        "tag": "🟡 AUTO",
+        "outbounds": [],
+        "url": "https://www.gstatic.com/generate_204",
+        "interval": "5m0s",
+        "tolerance": 80,
+        "interrupt_exist_connections": false
+      },
+      "nativeTag": "🟡 AUTO",
+      "requireMembers": true
+    },
+    {
+      "name": "🪩 AI",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "🔵 SELECT"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "defaultMember": "",
+      "tolerance": "",
+      "idleTimeout": "",
+      "interruptExistConnections": true,
+      "nativeObject": {
+        "type": "selector",
+        "tag": "🪩 AI",
+        "outbounds": [
+          "🟣 Default",
+          "🔵 SELECT"
+        ],
+        "interrupt_exist_connections": true
+      },
+      "nativeTag": "🪩 AI"
+    },
+    {
+      "name": "🟢 DIRECT",
+      "type": "direct",
+      "includeSubscriptions": [],
+      "filter": "",
+      "excludeFilter": "",
+      "members": [],
+      "detour": "",
+      "connectTimeout": "",
+      "tcpFastOpen": false,
+      "udpFragment": false,
+      "domainResolver": "",
+      "networkStrategy": "",
+      "bindInterface": "",
+      "inet4BindAddress": "",
+      "inet6BindAddress": "",
+      "bindAddressNoPort": false,
+      "protectPath": "",
+      "routingMark": "",
+      "reuseAddr": false,
+      "netns": "",
+      "tcpMultiPath": false,
+      "disableTcpKeepAlive": false,
+      "tcpKeepAlive": "",
+      "tcpKeepAliveInterval": "",
+      "networkType": "",
+      "fallbackNetworkType": "",
+      "fallbackDelay": "",
+      "nativeObject": {
+        "type": "direct",
+        "tag": "🟢 DIRECT"
+      },
+      "nativeTag": "🟢 DIRECT"
+    }
+  ],
+  "final": "🟣 Default",
+  "logLevel": "info",
+  "ipv6": false,
+  "nativeExtensionEntries": {
+    "dns": [],
+    "rules": [],
+    "groups": [],
+    "inbounds": [],
+    "panel": [],
+    "mitm": [],
+    "general": []
+  },
+  "nodes": [],
+  "nodeWarnings": [],
+  "version": "1.15",
+  "ruleDownload": "🟣 Default",
+  "general": {
+    "logDisabled": false,
+    "logOutput": "",
+    "logTimestamp": true,
+    "cacheEnabled": true,
+    "cachePath": "cache.db",
+    "cacheId": "",
+    "storeDns": true,
+    "storeFakeIp": true,
+    "cacheBufferSize": "",
+    "cacheFlushInterval": "",
+    "certStore": "",
+    "ntpEnabled": false,
+    "ntpServer": "time.apple.com",
+    "ntpPort": 123,
+    "ntpInterval": "30m",
+    "ntpWriteToSystem": false,
+    "ntpDetour": "",
+    "ntpDomainResolver": ""
+  },
+  "route": {
+    "autoDetectInterface": true,
+    "findProcess": false,
+    "overrideAndroidVpn": false,
+    "defaultDomainResolver": "Alibaba-DoH",
+    "defaultNetworkStrategy": "",
+    "defaultInterface": ""
+  },
+  "dns": {
+    "servers": [
+      {
+        "tag": "System-DNS",
+        "type": "local",
+        "server": "",
+        "port": "",
+        "path": "/dns-query",
+        "detour": "",
+        "resolver": "",
+        "inet4": "",
+        "inet6": "",
+        "predefined": "",
+        "hostsPath": "",
+        "interfaceName": "",
+        "native": {
+          "type": "local",
+          "tag": "System-DNS"
+        }
+      },
+      {
+        "tag": "FakeIP-DNS",
+        "type": "fakeip",
+        "server": "",
+        "port": "",
+        "path": "/dns-query",
+        "detour": "",
+        "resolver": "",
+        "inet4": "198.18.0.0/15",
+        "inet6": "2001:2::/48",
+        "predefined": "",
+        "hostsPath": "",
+        "interfaceName": "",
+        "native": {
+          "type": "fakeip",
+          "tag": "FakeIP-DNS",
+          "inet4_range": "198.18.0.0/15",
+          "inet6_range": "2001:2::/48"
+        }
+      },
+      {
+        "tag": "Alibaba-DoH",
+        "type": "https",
+        "server": "223.5.5.5",
+        "port": 443,
+        "path": "/dns-query",
+        "detour": "",
+        "resolver": "",
+        "inet4": "",
+        "inet6": "",
+        "predefined": "",
+        "hostsPath": "",
+        "interfaceName": "",
+        "native": {
+          "type": "https",
+          "tag": "Alibaba-DoH",
+          "server": "223.5.5.5",
+          "server_port": 443,
+          "path": "/dns-query"
+        }
+      },
+      {
+        "tag": "Google-DoH",
+        "type": "https",
+        "server": "8.8.8.8",
+        "port": 443,
+        "path": "/dns-query",
+        "detour": "🟣 Default",
+        "resolver": "",
+        "inet4": "",
+        "inet6": "",
+        "predefined": "",
+        "hostsPath": "",
+        "interfaceName": "",
+        "native": {
+          "type": "https",
+          "tag": "Google-DoH",
+          "detour": "🟣 Default",
+          "server": "8.8.8.8",
+          "server_port": 443,
+          "path": "/dns-query"
+        }
+      }
+    ],
+    "rules": [
+      {
+        "type": "rule_set",
+        "values": "GeoSite-Private",
+        "server": "System-DNS",
+        "action": "",
+        "rejectMethod": "",
+        "noDrop": false,
+        "rcode": "",
+        "answer": "",
+        "disableCache": false,
+        "disableOptimisticCache": false,
+        "rewriteTtl": "",
+        "clientSubnet": "",
+        "nativeRule": {
+          "rule_set": "GeoSite-Private",
+          "server": "System-DNS"
+        }
+      },
+      {
+        "type": "clash_mode",
+        "values": "direct",
+        "server": "System-DNS",
+        "action": "",
+        "rejectMethod": "",
+        "noDrop": false,
+        "rcode": "",
+        "answer": "",
+        "disableCache": false,
+        "disableOptimisticCache": false,
+        "rewriteTtl": "",
+        "clientSubnet": "",
+        "nativeRule": {
+          "clash_mode": "direct",
+          "server": "System-DNS"
+        }
+      },
+      {
+        "type": "rule_set",
+        "values": "FakeIP-Filter",
+        "server": "Alibaba-DoH",
+        "action": "",
+        "rejectMethod": "",
+        "noDrop": false,
+        "rcode": "",
+        "answer": "",
+        "disableCache": false,
+        "disableOptimisticCache": false,
+        "rewriteTtl": "",
+        "clientSubnet": "",
+        "nativeRule": {
+          "rule_set": "FakeIP-Filter",
+          "server": "Alibaba-DoH"
+        }
+      },
+      {
+        "type": "clash_mode",
+        "values": "global",
+        "server": "Google-DoH",
+        "action": "",
+        "rejectMethod": "",
+        "noDrop": false,
+        "rcode": "",
+        "answer": "",
+        "disableCache": false,
+        "disableOptimisticCache": false,
+        "rewriteTtl": "",
+        "clientSubnet": "",
+        "nativeRule": {
+          "clash_mode": "global",
+          "server": "Google-DoH"
+        }
+      },
+      {
+        "type": "rule_set",
+        "values": "GeoSite-CN",
+        "server": "Alibaba-DoH",
+        "action": "",
+        "rejectMethod": "",
+        "noDrop": false,
+        "rcode": "",
+        "answer": "",
+        "disableCache": false,
+        "disableOptimisticCache": false,
+        "rewriteTtl": "",
+        "clientSubnet": "",
+        "nativeRule": {
+          "rule_set": "GeoSite-CN",
+          "server": "Alibaba-DoH"
+        }
+      },
+      {
+        "type": "query_type",
+        "values": "A\nAAAA",
+        "server": "FakeIP-DNS",
+        "action": "",
+        "rejectMethod": "",
+        "noDrop": false,
+        "rcode": "",
+        "answer": "",
+        "disableCache": false,
+        "disableOptimisticCache": false,
+        "rewriteTtl": "",
+        "clientSubnet": "",
+        "nativeRule": {
+          "query_type": [
+            "A",
+            "AAAA"
+          ],
+          "server": "FakeIP-DNS"
+        }
+      }
+    ],
+    "final": "Google-DoH",
+    "strategy": "prefer_ipv4",
+    "timeout": "",
+    "reverse": false,
+    "cache": true,
+    "disableExpire": false,
+    "optimistic": false,
+    "cacheCapacity": "",
+    "clientSubnet": ""
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "enabled": true,
+      "tag": "tun-in",
+      "device": "",
+      "address": "172.18.0.1/30\nfdfe:dcba:9876::1/126",
+      "mtu": 9000,
+      "autoRoute": true,
+      "strictRoute": true,
+      "autoRedirect": false,
+      "dnsMode": "hijack",
+      "dnsAddress": "",
+      "routeExclude": "",
+      "routeAddress": "",
+      "udpTimeout": "",
+      "udpMapping": false,
+      "native": {
+        "type": "tun",
+        "tag": "tun-in",
+        "mtu": 9000,
+        "address": [
+          "172.18.0.1/30",
+          "fdfe:dcba:9876::1/126"
+        ],
+        "auto_route": true,
+        "strict_route": true
+      }
+    }
+  ],
+  "panel": {
+    "enabled": true,
+    "listen": "127.0.0.1:9090",
+    "ui": "ui",
+    "url": "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip",
+    "downloadDetour": "🟣 Default",
+    "defaultMode": "rule",
+    "secret": "",
+    "corsOrigins": "",
+    "corsPrivateNetwork": false,
+    "v2rayApiEnabled": false,
+    "v2rayListen": "127.0.0.1:10085",
+    "v2rayStatsEnabled": true
+  },
+  "nativeBase": {
+    "http_clients": [
+      {
+        "tag": "🟣 Default",
+        "detour": "🟣 Default"
+      }
+    ],
+    "route": {
+      "rule_set": [
+        {
+          "type": "remote",
+          "tag": "FakeIP-Filter",
+          "url": "https://raw.githubusercontent.com/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs",
+          "update_interval": "24h0m0s"
+        },
+        {
+          "type": "remote",
+          "tag": "Category-AI-!CN",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-!cn.srs",
+          "update_interval": "24h0m0s"
+        },
+        {
+          "type": "remote",
+          "tag": "GeoSite-Private",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs",
+          "update_interval": "24h0m0s"
+        },
+        {
+          "type": "remote",
+          "tag": "GeoIP-Private",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs",
+          "update_interval": "24h0m0s"
+        },
+        {
+          "type": "remote",
+          "tag": "GeoIP-CN",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
+          "update_interval": "24h0m0s"
+        },
+        {
+          "type": "remote",
+          "tag": "GeoSite-CN",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
+          "update_interval": "24h0m0s"
+        },
+        {
+          "type": "remote",
+          "tag": "GeoLocation-!CN",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs",
+          "update_interval": "24h0m0s"
+        }
+      ],
+      "default_http_client": "🟣 Default"
+    }
+  },
+  "nativeRouteAnchors": [
+    {
+      "after": 0,
+      "rule": {
+        "action": "sniff"
+      }
+    },
+    {
+      "after": 0,
+      "rule": {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      }
+    },
+    {
+      "after": 8,
+      "rule": {
+        "action": "resolve"
+      }
+    }
+  ]
+}

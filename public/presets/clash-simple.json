@@ -1,0 +1,433 @@
+{
+  "templateId": "simple",
+  "templateName": "默认分流",
+  "rules": [
+    {
+      "name": "GeoSite-Private",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GeoSite-Private",
+          "name": "GeoSite-Private",
+          "path": "MetaCubeX/meta-rules-dat/meta/geo/geosite/private.mrs",
+          "ext": "mrs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.mrs",
+          "behavior": "domain",
+          "proxy": "🟣 Default",
+          "interval": 86400
+        }
+      ],
+      "policy": "🟢 DIRECT"
+    },
+    {
+      "name": "GeoIP-Private",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GeoIP-Private",
+          "name": "GeoIP-Private",
+          "path": "MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs",
+          "ext": "mrs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs",
+          "behavior": "ipcidr",
+          "proxy": "🟣 Default",
+          "interval": 86400
+        }
+      ],
+      "policy": "🟢 DIRECT",
+      "noResolve": true
+    },
+    {
+      "name": "GeoSite-CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GeoSite-CN",
+          "name": "GeoSite-CN",
+          "path": "MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs",
+          "ext": "mrs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs",
+          "behavior": "domain",
+          "proxy": "🟣 Default",
+          "interval": 86400
+        }
+      ],
+      "policy": "🟢 DIRECT"
+    },
+    {
+      "name": "AND",
+      "enabled": true,
+      "type": "custom",
+      "values": "AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
+      "sources": [],
+      "policy": "PROXY"
+    },
+    {
+      "name": "Category-AI-!CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Category-AI-!CN",
+          "name": "Category-AI-!CN",
+          "path": "MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs",
+          "ext": "mrs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs",
+          "behavior": "domain",
+          "proxy": "🟣 Default",
+          "interval": 86400
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "GeoLocation-!CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GeoLocation-!CN",
+          "name": "GeoLocation-!CN",
+          "path": "MetaCubeX/meta-rules-dat/meta/geo/geosite/geolocation-!cn.mrs",
+          "ext": "mrs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/geolocation-!cn.mrs",
+          "behavior": "domain",
+          "proxy": "🟣 Default",
+          "interval": 86400
+        }
+      ],
+      "policy": "🟣 Default"
+    },
+    {
+      "name": "GeoIP-Private",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GeoIP-Private",
+          "name": "GeoIP-Private",
+          "path": "MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs",
+          "ext": "mrs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs",
+          "behavior": "ipcidr",
+          "proxy": "🟣 Default",
+          "interval": 86400
+        }
+      ],
+      "policy": "🟢 DIRECT"
+    },
+    {
+      "name": "GeoIP-CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GeoIP-CN",
+          "name": "GeoIP-CN",
+          "path": "MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs",
+          "ext": "mrs",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs",
+          "behavior": "ipcidr",
+          "proxy": "🟣 Default",
+          "interval": 86400
+        }
+      ],
+      "policy": "🟢 DIRECT"
+    }
+  ],
+  "entryEnabled": {},
+  "sectionOverrides": {},
+  "groups": [
+    {
+      "name": "🟣 Default",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🔵 SELECT",
+        "🟡 AUTO"
+      ],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "tolerance": "",
+      "timeout": "",
+      "strategy": "",
+      "filter": "",
+      "excludeFilter": "",
+      "use": "",
+      "icon": "",
+      "lazy": true,
+      "hidden": false,
+      "disableUdp": false
+    },
+    {
+      "name": "🔵 SELECT",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "tolerance": "",
+      "timeout": "",
+      "strategy": "",
+      "filter": "",
+      "excludeFilter": "",
+      "use": "",
+      "icon": "",
+      "lazy": true,
+      "hidden": false,
+      "disableUdp": false
+    },
+    {
+      "name": "🟡 AUTO",
+      "type": "url-test",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "tolerance": 80,
+      "timeout": "",
+      "strategy": "",
+      "filter": "",
+      "excludeFilter": "官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅",
+      "use": "",
+      "icon": "",
+      "lazy": true,
+      "hidden": false,
+      "disableUdp": false,
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🪩 AI",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "🔵 SELECT"
+      ],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "tolerance": "",
+      "timeout": "",
+      "strategy": "",
+      "filter": "",
+      "excludeFilter": "",
+      "use": "",
+      "icon": "",
+      "lazy": true,
+      "hidden": false,
+      "disableUdp": false
+    },
+    {
+      "name": "🟢 DIRECT",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT"
+      ],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "tolerance": "",
+      "timeout": "",
+      "strategy": "",
+      "filter": "",
+      "excludeFilter": "",
+      "use": "",
+      "icon": "",
+      "lazy": true,
+      "hidden": true,
+      "disableUdp": false
+    }
+  ],
+  "final": "🟣 Default",
+  "logLevel": "info",
+  "ipv6": true,
+  "nativeExtensionEntries": {
+    "dns": [],
+    "rules": [],
+    "groups": [],
+    "inbounds": [],
+    "panel": [],
+    "mitm": [],
+    "general": []
+  },
+  "nodes": [],
+  "nodeWarnings": [],
+  "general": {
+    "mode": "rule",
+    "findProcessMode": "strict",
+    "unifiedDelay": false,
+    "tcpConcurrent": false,
+    "globalClientFingerprint": "",
+    "globalUa": "",
+    "interfaceName": "",
+    "routingMark": "",
+    "keepAliveIdle": "",
+    "keepAliveInterval": "",
+    "disableKeepAlive": false,
+    "etagSupport": true,
+    "storeSelected": true,
+    "storeFakeIp": true,
+    "geodataMode": false,
+    "geodataLoader": "standard",
+    "geositeMatcher": "succinct",
+    "geoAutoUpdate": false,
+    "geoUpdateInterval": 24,
+    "geoxGeoip": "",
+    "geoxGeosite": "",
+    "geoxMmdb": "",
+    "geoxAsn": "",
+    "snifferEnable": true,
+    "snifferParsePureIp": true,
+    "snifferOverrideDestination": false,
+    "snifferForceDnsMapping": true,
+    "snifferHttpPorts": "80, 8080-8880",
+    "snifferTlsPorts": "443, 8443",
+    "snifferQuicPorts": "443, 8443",
+    "snifferForceDomain": "",
+    "snifferSkipDomain": "",
+    "ntpEnable": false,
+    "ntpServer": "time.apple.com",
+    "ntpPort": 123,
+    "ntpInterval": 30,
+    "ntpWriteToSystem": false,
+    "ntpDialerProxy": "",
+    "snifferHttpOverrideDestination": true
+  },
+  "dns": {
+    "enabled": true,
+    "listen": "127.0.0.1:1053",
+    "mode": "fake-ip",
+    "ipv6": true,
+    "preferH3": false,
+    "useHosts": true,
+    "useSystemHosts": true,
+    "fakeip": "198.18.0.0/15",
+    "fakeip6": "2001:2::/48",
+    "fakeFilter": "rule-set:GeoSite-Private\nrule-set:FakeIP-Filter\nrule-set:GeoSite-CN",
+    "fakeFilterMode": "blacklist",
+    "fakeIpTtl": "",
+    "cacheAlgorithm": "lru",
+    "nameservers": "https://8.8.8.8/dns-query#🟣 Default\nhttps://1.1.1.1/dns-query#🟣 Default",
+    "defaultNameservers": "223.5.5.5\n1.12.12.12",
+    "proxyNameservers": "https://223.5.5.5/dns-query\nhttps://1.12.12.12/dns-query",
+    "directNameservers": "",
+    "directNameserverFollowPolicy": false,
+    "fallback": "",
+    "fallbackGeoip": true,
+    "fallbackGeoipCode": "CN",
+    "fallbackGeosite": "",
+    "fallbackIpcidr": "",
+    "fallbackDomain": "",
+    "respectRules": false,
+    "policies": [
+      {
+        "domains": "rule-set:GeoSite-Private",
+        "servers": "system"
+      },
+      {
+        "domains": "rule-set:FakeIP-Filter",
+        "servers": "https://223.5.5.5/dns-query"
+      },
+      {
+        "domains": "rule-set:GeoSite-CN",
+        "servers": "https://223.5.5.5/dns-query"
+      }
+    ],
+    "hosts": ""
+  },
+  "inbound": {
+    "mixed": false,
+    "listen": "127.0.0.1",
+    "port": 7890,
+    "httpPort": "",
+    "socksPort": "",
+    "redirPort": "",
+    "tproxyPort": "",
+    "allowLan": false,
+    "inboundTfo": false,
+    "inboundMptcp": false,
+    "lanAllowedIps": "",
+    "lanDisallowedIps": "",
+    "skipAuthPrefixes": "",
+    "username": "",
+    "password": "",
+    "tun": true,
+    "stack": "mixed",
+    "device": "",
+    "mtu": 9000,
+    "inet4Address": "172.18.0.1/30",
+    "inet6Address": "fdfe:dcba:9876::1/126",
+    "autoRoute": true,
+    "strictRoute": true,
+    "autoDetectInterface": true,
+    "autoRedirect": false,
+    "dnsHijack": "any:53\ntcp://any:53",
+    "endpointIndependentNat": false,
+    "gso": false,
+    "routeAddress": "",
+    "routeExclude": "",
+    "udpTimeout": ""
+  },
+  "listeners": [],
+  "panel": {
+    "enabled": true,
+    "listen": "127.0.0.1:9090",
+    "ui": "ui",
+    "uiName": "",
+    "url": "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip",
+    "secret": "",
+    "tlsListen": "",
+    "unix": "",
+    "dohServer": "",
+    "corsOrigins": "",
+    "corsPrivateNetwork": false
+  },
+  "nativeBase": {
+    "ruleProviders": [
+      {
+        "tag": "FakeIP-Filter",
+        "name": "FakeIP-Filter",
+        "path": "DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs",
+        "ext": "mrs",
+        "url": "https://raw.githubusercontent.com/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs",
+        "behavior": "domain",
+        "proxy": "🟣 Default",
+        "interval": 86400
+      },
+      {
+        "tag": "GeoSite-Private",
+        "name": "GeoSite-Private",
+        "path": "MetaCubeX/meta-rules-dat/meta/geo/geosite/private.mrs",
+        "ext": "mrs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.mrs",
+        "behavior": "domain",
+        "proxy": "🟣 Default",
+        "interval": 86400
+      },
+      {
+        "tag": "GeoSite-CN",
+        "name": "GeoSite-CN",
+        "path": "MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs",
+        "ext": "mrs",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs",
+        "behavior": "domain",
+        "proxy": "🟣 Default",
+        "interval": 86400
+      }
+    ]
+  }
+}

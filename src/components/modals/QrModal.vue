@@ -1,0 +1,80 @@
+<script setup>
+import { onMounted, ref } from "vue";
+import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
+import UiModal from "@/components/ui/UiModal.vue";
+import UiButton from "@/components/ui/UiButton.vue";
+
+const props = defineProps({
+  url: { type: String, required: true },
+});
+
+const store = useSubGraft();
+const { t } = useI18n();
+const count = ref(0);
+const qrPath = ref("");
+const qrError = ref(false);
+
+onMounted(async () => {
+  try {
+    const { default: qrcode } = await import("qrcode-generator");
+    const qr = qrcode(0, "M");
+    qr.addData(props.url);
+    qr.make();
+    const n = qr.getModuleCount();
+    const parts = [];
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (qr.isDark(r, c)) parts.push(`M${c} ${r}h1v1h-1z`);
+      }
+    }
+    count.value = n;
+    qrPath.value = parts.join("");
+  } catch {
+    qrError.value = true;
+  }
+});
+
+async function copy() {
+  try {
+    await store.copyPullLink();
+  } catch (err) {
+    store.toast(err.message);
+  }
+}
+</script>
+
+<template>
+  <UiModal open :title="t('订阅二维码', 'Subscription QR Code')" @close="store.closeModal()">
+    <div class="flex flex-col items-center gap-3 py-2 text-center">
+      <div
+        v-if="count"
+        class="rounded-xl border border-line bg-white p-4 shadow-xs"
+      >
+        <svg
+          :viewBox="`-2 -2 ${count + 4} ${count + 4}`"
+          class="size-56"
+          role="img"
+          :aria-label="t('订阅二维码', 'Subscription QR Code')"
+        >
+          <rect
+            :x="-2"
+            :y="-2"
+            :width="count + 4"
+            :height="count + 4"
+            fill="#ffffff"
+          />
+          <path :d="qrPath" fill="#111827" />
+        </svg>
+      </div>
+      <p v-else-if="qrError" class="text-sm text-danger">{{ t("链接太长，无法生成二维码，请直接复制链接。", "The link is too long to render as a QR code. Please copy the link instead.") }}</p>
+      <p v-else class="text-sm text-muted">{{ t("正在生成二维码…", "Generating QR code…") }}</p>
+      <p class="text-xs text-muted">{{ t("使用客户端扫描，导入当前订阅。", "Scan with your proxy client to import this subscription.") }}</p>
+    </div>
+
+    <template #footer>
+      <UiButton @click="store.closeModal()">{{ t("关闭", "Close") }}</UiButton>
+      <UiButton variant="primary" @click="copy">{{ t("复制链接", "Copy Link") }}</UiButton>
+    </template>
+  </UiModal>
+</template>

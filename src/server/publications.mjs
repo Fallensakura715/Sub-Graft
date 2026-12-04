@@ -1,0 +1,1153 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import path from 'node:path';
+import { CLIENTS, embedsSubscriptionNodes } from '../shared/model.js';
+import { validatePublishedArtifact } from '../shared/compiler.js';
+import { protectionRequested } from './protection-options.mjs';
+import { createObjectStorage, normalizeBinding, openVault, storageMode } from './storage/objects.mjs';
+import { compilePublished, mapSources, normalizeSources, parseUpstream, parseUpstreamAll, parseUserinfo, userinfoHeader } from './subscriptions.mjs';
+import { createSourceSnapshots } from './storage/source-snapshots.mjs';
+
+const day = 86400000;
+const token = () => randomBytes(24).toString('base64url');
+export const validToken = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{32}$/.test(value);
+const digest = (value) => createHash('sha256').update(value).digest('hex');
+
+export function serviceError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+function integer(env, key, defaultValue, min = 1) {
+  if (!env[key]) return defaultValue;
+  const value = Number(env[key]);
+  if (!Number.isSafeInteger(value) || value < min) throw Error(key + ' 设置无效');
+  return value;
+}
+
+function parseAllowedOrigins(raw) {
+  const list = [];
+  for (const item of String(raw || '').split(',')) {
+    const value = item.trim();
+    if (!value) continue;
+    if (value === '*') {
+      list.push('*');
+      continue;
+    }
+    let parsed;
+    try { parsed = new URL(value); } catch {}
+    if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      throw Error('SUBGRAFT_ALLOWED_ORIGINS 包含无效的源地址');
+    }
+    list.push(parsed.origin);
+  }
+  return [...new Set(list)];
+}
+
+function normalizePlatformOrigin(value) {
+  const trimmed = String(value || '').trim().replace(/\/$/, '');
+  if (!trimmed) return '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : 'https://' + trimmed;
+}
+
+function detectDatabaseDriver(databaseUrl) {
+  if (!databaseUrl) return '';
+  if (/^(?:libsql|https?):\/\//i.test(databaseUrl)) return 'libsql';
+  if (/^(?:postgres|postgresql):\/\//i.test(databaseUrl)) return 'postgres';
+  return '';
+}
+
+export function publicationOptions(env = process.env, { openDatabase, driver: forcedDriver, createProtection, allowPostgresStorage } = {}) {
+  const isCloudRuntime = Boolean(openDatabase) || Boolean(forcedDriver) || env.VERCEL === '1';
+  const publicMode = env.SUBGRAFT_PUBLIC === '0'
+    ? false
+    : isCloudRuntime || env.SUBGRAFT_PUBLIC === '1';
+  const hyperdriveUrl = typeof env.HYPERDRIVE?.connectionString === 'string' ? env.HYPERDRIVE.connectionString.trim() : '';
+  const databaseUrl = (
+    env.SUBGRAFT_DATABASE_URL ||
+    env.POSTGRES_URL ||
+    env.DATABASE_URL ||
+    env.TURSO_DATABASE_URL ||
+    hyperdriveUrl ||
+    ''
+  ).trim();
+  const databaseAuthToken = (env.SUBGRAFT_DATABASE_AUTH_TOKEN || env.TURSO_AUTH_TOKEN || '').trim();
+  const requestedDriver = String(env.SUBGRAFT_DB_DRIVER || '').trim().toLowerCase();
+  const driver = forcedDriver || (openDatabase ? 'd1' : requestedDriver || detectDatabaseDriver(databaseUrl) || (databaseUrl ? 'postgres' : 'sqlite'));
+  if (env.VERCEL === '1' && !['postgres', 'libsql'].includes(driver)) throw Error('Vercel 需要配置 PostgreSQL 或 libSQL 主库');
+  if (!forcedDriver && !openDatabase && !['sqlite', 'postgres', 'libsql'].includes(driver)) {
+    throw Error('SUBGRAFT_DB_DRIVER 须为 sqlite、postgres 或 libsql');
+  }
+  const rawPublicUrl = (env.SUBGRAFT_PUBLIC_URL || '').trim()
+    || normalizePlatformOrigin(env.VERCEL_PROJECT_PRODUCTION_URL)
+    || normalizePlatformOrigin(env.VERCEL_URL)
+    || normalizePlatformOrigin(env.RAILWAY_PUBLIC_DOMAIN);
+  let publicUrl = '';
+  if (rawPublicUrl) {
+    const url = new URL(rawPublicUrl);
+    if (url.origin !== rawPublicUrl.replace(/\/$/, '') ||
+      (url.protocol !== 'https:' && (publicMode || isCloudRuntime || url.protocol !== 'http:'))) throw Error('公开站点地址无效');
+    publicUrl = url.origin;
+  }
+  if ((publicMode || isCloudRuntime) && !env.SUBGRAFT_STORAGE_KEY?.trim()) {
+    throw Error('公共模式或云端部署需要配置存储密钥 SUBGRAFT_STORAGE_KEY');
+  }
+  if (publicMode && !isCloudRuntime && !publicUrl) {
+    throw Error('公共模式需要配置公开站点地址和存储密钥');
+  }
+  const postgresStorageEnabled = allowPostgresStorage ?? env.SUBGRAFT_ALLOW_POSTGRES_STORAGE !== '0';
+  const options = {
+    publicMode, driver, publicUrl, openDatabase,
+    sqlitePath: path.resolve(env.SUBGRAFT_SQLITE_PATH || '.runtime/subgraft.sqlite'),
+    databaseUrl, databaseAuthToken, key: env.SUBGRAFT_STORAGE_KEY,
+    allowedOrigins: parseAllowedOrigins(env.SUBGRAFT_ALLOWED_ORIGINS),
+    policy: {
+      publicMode: publicMode || isCloudRuntime,
+      allowHosts: (env.SUBGRAFT_TRUSTED_UPSTREAM_HOSTS || '').split(',').map((value) => value.trim()).filter(Boolean),
+    },
+    allowUserStorage: env.SUBGRAFT_ALLOW_USER_STORAGE !== '0',
+    allowPostgresStorage: postgresStorageEnabled,
+    postgresStorageHosts: (env.SUBGRAFT_POSTGRES_STORAGE_HOSTS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean),
+    refreshMs: integer(env, 'SUBGRAFT_REFRESH_SECONDS', publicMode ? 60 : 0, publicMode ? 15 : 0) * 1000,
+    unusedMs: integer(env, 'SUBGRAFT_UNUSED_DAYS', 30) * day,
+    unbuiltMs: integer(env, 'SUBGRAFT_NEVER_PULLED_DAYS', 7) * day,
+    maxSources: integer(env, 'SUBGRAFT_MAX_SOURCES', 8),
+    maxConfigBytes: integer(env, 'SUBGRAFT_MAX_CONFIG_BYTES', 512 * 1024),
+    maxArtifactBytes: integer(env, 'SUBGRAFT_MAX_ARTIFACT_BYTES', 1024 * 1024),
+    maxDbBytes: integer(env, 'SUBGRAFT_MAX_DB_BYTES', 128 * 1024 * 1024),
+    maxPublications: integer(env, 'SUBGRAFT_MAX_PUBLICATIONS', publicMode ? 500 : 1000),
+    maxPerOwner: integer(env, 'SUBGRAFT_MAX_PER_BROWSER', publicMode ? Object.keys(CLIENTS).length : 100),
+    upstreamBytes: integer(env, 'SUBGRAFT_MAX_UPSTREAM_BYTES', 1024 * 1024),
+    upstreamTimeout: integer(env, 'SUBGRAFT_UPSTREAM_TIMEOUT_MS', 15000),
+    concurrency: integer(env, 'SUBGRAFT_UPSTREAM_CONCURRENCY', 3),
+    cronSecret: env.CRON_SECRET,
+    githubToken: (env.GITHUB_TOKEN || '').trim(),
+  };
+  const defaultMode = env.SUBGRAFT_DEFAULT_STORAGE || 'database';
+  if (!['database', 's3'].includes(defaultMode)) throw Error('SUBGRAFT_DEFAULT_STORAGE 须为 database 或 s3');
+  if (env.SUBGRAFT_S3_ENDPOINT || defaultMode === 's3') {
+    options.environmentStorage = normalizeBinding({
+      mode: 's3', endpoint: env.SUBGRAFT_S3_ENDPOINT, bucket: env.SUBGRAFT_S3_BUCKET,
+      region: env.SUBGRAFT_S3_REGION, accessKeyId: env.SUBGRAFT_S3_ACCESS_KEY, secretAccessKey: env.SUBGRAFT_S3_SECRET_KEY,
+    }, { ...options, allowUserStorage: true });
+  }
+  options.defaultStorage = { type: 'default' };
+  if (defaultMode === 's3') {
+    options.defaultStorage = { ...options.environmentStorage, defaultStorage: true };
+  } else if (env.SUBGRAFT_DEFAULT_DATABASE_URL?.trim()) {
+    const defaultDatabaseUrl = env.SUBGRAFT_DEFAULT_DATABASE_URL.trim();
+    let url;
+    try { url = new URL(defaultDatabaseUrl); } catch {}
+    if (!url || !['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname ||
+        !/^\/[^/]+$/.test(url.pathname) || url.hash) {
+      throw Error('SUBGRAFT_DEFAULT_DATABASE_URL 须为包含数据库名的 PostgreSQL 连接地址');
+    }
+    if (!options.allowPostgresStorage) throw Error('此后端未启用 PostgreSQL 存储');
+    options.defaultStorage = { type: 'postgres', databaseUrl: defaultDatabaseUrl, defaultStorage: true };
+  }
+  if (protectionRequested(env)) {
+    if (typeof createProtection !== 'function') throw Error('已启用部署防护，但缺少私有防护模块');
+    options.protection = createProtection(options, env);
+  }
+  return options;
+}
+
+function expired(row, options, now) {
+  const lastUsed = Number(row.last_used);
+  return lastUsed > 0 ? lastUsed <= now - options.unusedMs : Number(row.created) <= now - options.unbuiltMs;
+}
+
+export function secretsEqual(a, b) {
+  return Boolean(a && b) && timingSafeEqual(Buffer.from(digest(a)), Buffer.from(digest(b)));
+}
+
+export function createPublications(options, compileRequest) {
+  const { protection } = options;
+  const objects = options.objects || createObjectStorage(options);
+  let resources;
+  const open = () => (resources ??= (async () => {
+    const vault = await openVault(options);
+    const db = await options.openDatabase(options);
+    try {
+      await protection?.initialize?.(db);
+    } catch (error) {
+      await db.close();
+      throw error;
+    }
+    return { vault, db };
+  })().catch((error) => { resources = undefined; throw error; }));
+  const active = new Map();
+  const storedBytes = (value) => options.objectBytes?.(value) ?? Buffer.byteLength(value);
+
+  const chargeApi = (ip, create) => protection?.chargeApi?.(open, ip, create);
+  const verifyChallenge = (data, browser) => protection?.verifyChallenge?.(data, browser);
+
+  async function verifyBrowser(data, ip, browser) {
+    await chargeApi(ip);
+    return { ok: true, verification: await verifyChallenge(data, browser) };
+  }
+
+  function normalizePublishedArtifact(client, rawArtifact, sourcesList) {
+    if (rawArtifact === undefined || rawArtifact === null) return null;
+    if (typeof rawArtifact !== "object" || Array.isArray(rawArtifact) || typeof rawArtifact.text !== "string") {
+      throw serviceError(400, "发布的配置产物格式无效");
+    }
+    if (Buffer.byteLength(rawArtifact.text) > options.maxArtifactBytes) {
+      throw serviceError(413, "配置产物超过大小限制");
+    }
+    let validated;
+    try {
+      validated = validatePublishedArtifact(client, rawArtifact.text, options.policy);
+    } catch (error) {
+      throw serviceError(400, error.message);
+    }
+    if (Buffer.byteLength(validated.text) > options.maxArtifactBytes) {
+      throw serviceError(413, "配置产物超过大小限制");
+    }
+    const info = rawArtifact.info && typeof rawArtifact.info === "object"
+      ? parseUserinfo(userinfoHeader(rawArtifact.info))
+      : null;
+    const validIds = new Set((sourcesList || []).map(({ id }) => id));
+    const sourceStats = [];
+    if (Array.isArray(rawArtifact.sourceStats)) {
+      const seen = new Set();
+      for (const entry of rawArtifact.sourceStats) {
+        if (!entry || typeof entry !== "object" || !validIds.has(entry.id) || seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        const statInfo = entry.info && typeof entry.info === "object"
+          ? parseUserinfo(userinfoHeader(entry.info))
+          : null;
+        const updatedAt = Number.isFinite(Date.parse(entry.updatedAt))
+          ? new Date(entry.updatedAt).toISOString()
+          : undefined;
+        const nodeCount = Number.isSafeInteger(entry.nodeCount) && entry.nodeCount >= 0
+          ? entry.nodeCount
+          : undefined;
+        sourceStats.push({
+          id: entry.id,
+          info: statInfo,
+          ...(updatedAt && { updatedAt }),
+          ...(nodeCount !== undefined && { nodeCount }),
+        });
+      }
+    }
+    return {
+      text: validated.text,
+      extension: validated.extension,
+      info,
+      sourceStats,
+    };
+  }
+
+  function validate(data, sourceOptions) {
+    if (!Object.hasOwn(CLIENTS, data.client) || !data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少有效的客户端配置');
+    if ((data.config.nodes?.length || 0) > 4000 || !Array.isArray(data.config.groups) || !Array.isArray(data.config.rules)) throw Error('客户端配置结构无效或节点过多');
+    const input = { client: data.client, sources: normalizeSources(data.sources || [], options, sourceOptions), config: data.config };
+    if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
+    return input;
+  }
+
+  const publicationMetaColumns = (alias = '') => {
+    const p = alias ? alias + '.' : '';
+    return `${p}id, ${p}workspace_id, ${p}read_digest, ${p}manage_digest, ${p}owner, ${p}client, ${p}version, ${p}created, ${p}last_used, ${p}built, ${p}built_version, ${p}lease_until, ${p}lease, ${p}binding, ${p}bytes, ${p}source_count, ` +
+      `CASE WHEN substr(${p}config, 1, 9) = 'subgraft/' THEN ${p}config ELSE '' END AS config_key, ` +
+      `CASE WHEN substr(${p}artifact, 1, 9) = 'subgraft/' THEN ${p}artifact ELSE '' END AS artifact_key, ` +
+      `CASE WHEN ${p}artifact <> '' THEN 1 ELSE 0 END AS has_artifact`;
+  };
+  const pullColumns = 'id, workspace_id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, artifact, bytes, source_count, source_versions';
+  const hasArtifact = (row) => Boolean(row && (row.artifact !== undefined ? row.artifact : Number(row.has_artifact)));
+
+  async function assertCapacity(tx, { change = 0, added = false, owner = '', removedIds = [] }) {
+    const uniqueRemoved = removedIds.length ? [...new Set(removedIds)] : [];
+    const exclude = uniqueRemoved.length ? `id NOT IN (${uniqueRemoved.map(() => '?').join(', ')})` : '';
+    const [usage] = exclude
+      ? await tx.all(`SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM subgraft_publication WHERE ${exclude}`, ...uniqueRemoved)
+      : await tx.all('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM subgraft_publication');
+    if (added && Number(usage.count) >= options.maxPublications) {
+      throw serviceError(503, '发布存储容量已达上限');
+    }
+    if (change > 0) {
+      const [snapshots] = await tx.all('SELECT COALESCE(SUM(bytes), 0) AS bytes FROM subgraft_source_snapshot');
+      if (Number(usage.bytes) + Number(snapshots.bytes) + change > options.maxDbBytes) {
+        throw serviceError(503, '发布存储容量已达上限');
+      }
+    }
+    if (added) {
+      const [current] = exclude
+        ? await tx.all(`SELECT COUNT(*) AS count FROM subgraft_publication WHERE owner = ? AND ${exclude}`, owner, ...uniqueRemoved)
+        : await tx.all('SELECT COUNT(*) AS count FROM subgraft_publication WHERE owner = ?', owner);
+      if (Number(current.count) >= options.maxPerOwner) throw serviceError(429, '当前浏览器的发布数量已达上限');
+    }
+  }
+
+  const snapshots = createSourceSnapshots(options, protection?.chargeUpstream, assertCapacity);
+
+  function snapshotReader(db, vault, mode) {
+    const pendingByUrl = new Map();
+    return (source) => {
+      if (!pendingByUrl.has(source.url)) {
+        pendingByUrl.set(source.url, snapshots.get(source, { db, vault, ...mode }));
+      }
+      return pendingByUrl.get(source.url);
+    };
+  }
+
+  async function snapshotNodes(snapshot, client) {
+    try {
+      return await parseUpstream(snapshot.text, client, options.loadUtilities);
+    } catch (error) {
+      return { nodes: [], warnings: [], error: error.message };
+    }
+  }
+
+  function publicationBinding(row, vault) {
+    const saved = vault.read(row.binding, row.id);
+    return saved.storage ? saved : { storage: saved };
+  }
+
+  async function payload(row, kind, vault, db) {
+    if (kind !== 'config' && kind !== 'artifact') throw Error('无效负载类型');
+    let value = row[kind];
+    if (value === undefined) {
+      if (kind === 'artifact' && row.has_artifact !== undefined && !Number(row.has_artifact)) return null;
+      const database = db || (await open()).db;
+      const [found] = await database.all(`SELECT ${kind} FROM subgraft_publication WHERE id = ?`, row.id);
+      value = found?.[kind] ?? '';
+      row[kind] = value;
+    }
+    if (!value) return null;
+    const { storage: binding } = publicationBinding(row, vault);
+    const stored = binding.type === 'default' ? value : await objects.get(binding, value);
+    return vault.read(stored, row.id + ':' + kind);
+  }
+
+  async function stageBatch(binding, bindingBlob, id, items, db, vault, { verifyRead = false } = {}) {
+    const entries = items.map(({ kind, value }) => {
+      const stored = vault.seal(value, id + ':' + kind);
+      if (binding.type === 'default') {
+        return { inline: true, result: { value: stored, bytes: Buffer.byteLength(stored) } };
+      }
+      const suffix = options.objectKeySuffix?.(binding, stored.length) || '';
+      const key = 'subgraft/' + id + '/' + kind + '-' + token() + suffix;
+      return { inline: false, key, stored, result: { value: key, bytes: storedBytes(key), staged: true } };
+    });
+    const remote = entries.filter((entry) => !entry.inline);
+    if (!remote.length) return entries.map((entry) => entry.result);
+    await db.transaction(async (tx) => {
+      const [cleanup] = await tx.all('SELECT COUNT(*) AS count FROM subgraft_cleanup');
+      if (Number(cleanup.count) + remote.length > options.maxPublications * 8) throw serviceError(503, '存储清理队列已达上限');
+      const due = Date.now() + 3600000;
+      for (const entry of remote) await enqueue(tx, bindingBlob, entry.key, due);
+    });
+    const settled = await Promise.allSettled(
+      remote.map((entry) => objects.put(binding, entry.key, entry.stored)),
+    );
+    let firstError = null;
+    for (let i = 0; i < settled.length; i++) {
+      if (settled[i].status === 'rejected') {
+        firstError ??= settled[i].reason;
+        await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', remote[i].key).catch(() => {});
+      }
+    }
+    if (firstError) throw firstError;
+    if (verifyRead) {
+      const reads = await Promise.all(remote.map((entry) => objects.get(binding, entry.key)));
+      if (reads.some((value, idx) => value !== remote[idx].stored)) {
+        throw Error('无法读回存储中的发布配置');
+      }
+    }
+    return entries.map((entry) => entry.result);
+  }
+
+  async function stage(binding, bindingBlob, id, kind, value, db, vault, opts) {
+    const [result] = await stageBatch(binding, bindingBlob, id, [{ kind, value }], db, vault, opts);
+    return result;
+  }
+
+  async function verifyRemoval(binding, bindingBlob, id, db, vault) {
+    const probe = await stage(binding, bindingBlob, id, 'config', { probe: true }, db, vault, { verifyRead: true });
+    await objects.remove(binding, probe.value);
+    await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', probe.value);
+  }
+
+  async function testStorage(data, ip, browser) {
+    await chargeApi(ip);
+    const verification = await verifyChallenge(data, browser);
+    const binding = normalizeBinding(data.storage, options);
+    const { db, vault } = await open();
+    if (binding.type === 'default') {
+      const [row] = await db.all('SELECT id FROM subgraft_lock WHERE id = 1');
+      if (!row) throw serviceError(503, '发布数据库尚未初始化');
+    } else {
+      const id = token();
+      await verifyRemoval(binding, vault.seal(binding, id), id, db, vault);
+    }
+    return { ok: true, verification };
+  }
+
+  async function enqueue(tx, binding, key, due = Date.now()) {
+    if (key.startsWith('subgraft/')) {
+      await tx.all('INSERT INTO subgraft_cleanup (id, binding, object_key, due, attempts) VALUES (?, ?, ?, ?, 0) ON CONFLICT (id) DO UPDATE SET due = EXCLUDED.due',
+        key, binding, key, due);
+    }
+  }
+
+  async function removeRow(tx, row) {
+    const configKey = row.config !== undefined ? row.config : (row.config_key || '');
+    const artifactKey = row.artifact !== undefined ? row.artifact : (row.artifact_key || '');
+    await enqueue(tx, row.binding, configKey);
+    await enqueue(tx, row.binding, artifactKey);
+    await tx.all('DELETE FROM subgraft_publication WHERE id = ?', row.id);
+  }
+
+  async function findWorkspace(db, managementDigest) {
+    return (await db.all('SELECT * FROM subgraft_workspace WHERE manage_digest = ?', managementDigest))[0];
+  }
+
+  async function workspacePublications(db, workspace) {
+    return db.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE workspace_id = ? ORDER BY created, client`, workspace.id);
+  }
+
+  async function legacyPublication(db, managementDigest) {
+    return (await db.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE manage_digest = ? AND workspace_id IS NULL`, managementDigest))[0];
+  }
+
+  async function attachPublication(tx, workspaceId, publicationId) {
+    await tx.all('UPDATE subgraft_publication SET workspace_id = ? WHERE id = ?', workspaceId, publicationId);
+  }
+
+  function missingPublication() {
+    return Object.assign(serviceError(404, '发布不存在或管理凭据无效'), { publicCode: 'PUBLICATION_NOT_FOUND' });
+  }
+
+  async function getAccess(db, management, now) {
+    if (validToken(management)) {
+      const managementDigest = digest(management);
+      const workspace = await findWorkspace(db, managementDigest);
+      if (workspace) return { id: workspace.id, workspace, rows: await workspacePublications(db, workspace) };
+      const row = await legacyPublication(db, managementDigest);
+      if (row && !expired(row, options, now)) return { id: row.id, rows: [row] };
+    }
+    throw missingPublication();
+  }
+
+  async function publish(data, { management, owner, ip, browser }) {
+    const hasManagement = management !== undefined;
+    const proposedToken = data.newManagementToken;
+    if (proposedToken !== undefined && (hasManagement || !validToken(proposedToken))) {
+      throw serviceError(400, '新管理令牌无效');
+    }
+    let verification;
+    if (!hasManagement) {
+      await chargeApi(ip, true);
+      verification = await verifyChallenge(data, browser);
+    }
+    const { db, vault } = await open();
+    const access = hasManagement ? await authorizeManagement(db, management, ip) : null;
+    const input = validate(data, { keepNodes: true });
+    const now = Date.now();
+    const workspace = access?.workspace;
+    const selected = access?.rows.find(({ client }) => client === input.client);
+    const current = selected && !expired(selected, options, now) ? selected : undefined;
+    if (access && !workspace && !current) throw Error('旧版令牌仅管理一个客户端，请先同步配置');
+    const proposedDigest = proposedToken && digest(proposedToken);
+    const workspaceId = workspace?.id || (proposedDigest && token());
+    const publicationOwner = workspace?.owner || owner;
+
+    async function findProposedPublication(database) {
+      if (!proposedDigest) return;
+      const found = await findWorkspace(database, proposedDigest);
+      const row = found
+        ? (await workspacePublications(database, found)).find(({ client }) => client === input.client)
+        : await legacyPublication(database, proposedDigest);
+      if (!found && !row) return;
+      if (!row || row.owner !== owner || row.client !== input.client || expired(row, options, Date.now())) {
+        throw serviceError(409, '管理令牌已关联配置，请先使用令牌同步');
+      }
+      return { row, workspace: Boolean(found) };
+    }
+
+    function reusePublication({ row, workspace }) {
+      const { storage, readToken } = publicationBinding(row, vault);
+      return { readToken, storage: storageMode(storage), version: Number(row.version), verification, reused: true, workspace };
+    }
+
+    const existing = await findProposedPublication(db);
+    if (existing) return reusePublication(existing);
+    const id = current?.id || token();
+    const previous = current && publicationBinding(current, vault);
+    const previousBinding = previous?.storage;
+    if (current) {
+      const savedConfig = await payload(current, 'config', vault, db);
+      const previousById = new Map(savedConfig.sources.map((source) => [source.id, source]));
+      for (const source of input.sources) {
+        const saved = previousById.get(source.id);
+        if (source.nodes === undefined && saved?.nodes !== undefined &&
+            source.url === saved.url) source.nodes = saved.nodes;
+        if (saved && source.url === saved.url) {
+          if (source.updatedAt === undefined) {
+            source.info ??= saved.info;
+            source.updatedAt = saved.updatedAt;
+          } else if (source.info == null && saved.info && source.updatedAt === saved.updatedAt) {
+            source.info = saved.info;
+          }
+        }
+        previousById.delete(source.id);
+      }
+      const retained = Array.isArray(data.sourceIds) ? new Set(data.sourceIds) : null;
+      const savedSources = [...previousById.values()].filter(({ id }) => !retained || retained.has(id));
+      input.sources = normalizeSources([...input.sources, ...savedSources], options, { keepNodes: true });
+      if (!input.config.nodes?.length && savedConfig.config.nodes?.length && !retained) input.config = { ...input.config, nodes: savedConfig.config.nodes };
+      if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
+    }
+    const needSnapshotMeta = input.sources.filter((source) => !source.info || !source.updatedAt);
+    if (needSnapshotMeta.length) {
+      const getCachedSnapshot = snapshotReader(db, vault, { cachedOnly: true });
+      await mapSources(needSnapshotMeta, options.concurrency, async (source) => {
+        try {
+          const snapshot = await getCachedSnapshot(source);
+          if (!snapshot) return;
+          const snapTs = Date.parse(snapshot.updatedAt);
+          const srcTs = Date.parse(source.updatedAt);
+          if (!source.updatedAt || (Number.isFinite(snapTs) && (!Number.isFinite(srcTs) || snapTs > srcTs))) {
+            source.info = snapshot.info ?? source.info;
+            source.updatedAt = snapshot.updatedAt || source.updatedAt;
+          } else if (source.info == null && snapshot.info && snapTs === srcTs) {
+            source.info = snapshot.info;
+          }
+        } catch {}
+      });
+      if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
+    }
+    const checked = await compileRequest({ ...input, mode: "template", structuralOnly: true });
+    if (checked.errors?.length) throw Error(checked.errors.join("；"));
+    const isStatic = !embedsSubscriptionNodes(input.client, input.config) || input.sources.length === 0;
+    const submittedArtifact = normalizePublishedArtifact(input.client, data.artifact, input.sources);
+    const binding = data.storage || !current ? normalizeBinding(data.storage, options) : previousBinding;
+    const changeStorage = current && JSON.stringify(binding) !== JSON.stringify(previousBinding);
+    const readToken = current ? undefined : token();
+    const bindingBlob = current && !changeStorage ? current.binding : vault.seal({ storage: binding, readToken: readToken || previous?.readToken }, id);
+    if (binding.type !== "default" && binding.type !== options.embeddedStorageType && (!current || changeStorage)) {
+      await verifyRemoval(binding, bindingBlob, id, db, vault);
+    }
+    const oldArtifact = !submittedArtifact && changeStorage && hasArtifact(current) ? await payload(current, "artifact", vault, db) : null;
+    const artifactPayload = submittedArtifact || oldArtifact;
+    const [config, artifact] = artifactPayload
+      ? await stageBatch(binding, bindingBlob, id, [
+          { kind: "config", value: input },
+          { kind: "artifact", value: artifactPayload },
+        ], db, vault)
+      : [await stage(binding, bindingBlob, id, "config", input, db, vault), null];
+    const managementToken = !current && !workspaceId ? token() : undefined;
+    const rowManagementDigest = !current && digest(managementToken || token());
+    const reused = await db.transaction(async (tx) => {
+      const removedIds = [];
+      const retry = await findProposedPublication(tx);
+      if (retry) return reusePublication(retry);
+      if (hasManagement) {
+        const checked = await getAccess(tx, management, Date.now());
+        const checkedRow = checked.rows.find(({ client }) => client === input.client);
+        if (checked.workspace?.id !== workspace?.id || checkedRow?.id !== selected?.id) throw serviceError(409, '发布已变化，请重试');
+        if (!current && checkedRow) {
+          if (!expired(checkedRow, options, Date.now())) throw serviceError(409, '发布已变化，请重试');
+          await removeRow(tx, checkedRow);
+          removedIds.push(checkedRow.id);
+        }
+      }
+      const latest = current && (await tx.all('SELECT * FROM subgraft_publication WHERE id = ?', id))[0];
+      const artifactChanged = Boolean(changeStorage && latest && (
+        current.artifact !== undefined
+          ? latest.artifact !== current.artifact
+          : Boolean(latest.artifact) !== hasArtifact(current)
+      ));
+      if (current && (!latest || latest.version !== current.version || latest.manage_digest !== current.manage_digest || latest.read_digest !== current.read_digest || latest.binding !== current.binding || artifactChanged)) {
+        throw serviceError(409, '发布已变化，请重试');
+      }
+      if (!latest && !workspace && validToken(browser)) {
+        const existing = await tx.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE owner = ? AND client = ?`, owner, input.client);
+        if (existing.some((row) => !expired(row, options, Date.now()))) {
+          throw serviceError(409, '当前浏览器已有该客户端的发布，请使用已保存的管理令牌或同步令牌');
+        }
+        for (const row of existing) {
+          await removeRow(tx, row);
+          removedIds.push(row.id);
+        }
+      }
+      const artifactValue = artifact ? artifact.value : latest?.artifact || '';
+      const bytes = Buffer.byteLength(bindingBlob) + storedBytes(artifactValue) + config.bytes;
+      await assertCapacity(tx, { change: bytes - Number(latest?.bytes || 0), added: !latest, owner: publicationOwner, removedIds });
+      const nextSourceCount = isStatic ? 0 : input.sources.length;
+      const hasSubmittedArtifact = Boolean(submittedArtifact);
+      let nextSourceVersions = null;
+      if (isStatic) {
+        nextSourceVersions = "{}";
+      } else if (hasSubmittedArtifact) {
+        const uniqueKeys = [...new Set(input.sources.map((source) => vault.sourceKey(source.url)))];
+        const versions = {};
+        if (uniqueKeys.length) {
+          const placeholders = uniqueKeys.map(() => "?").join(", ");
+          const snaps = await tx.all(`SELECT id, version FROM subgraft_source_snapshot WHERE id IN (${placeholders})`, ...uniqueKeys);
+          const snapById = new Map(snaps.map((snap) => [snap.id, snap.version]));
+          for (const sourceKey of uniqueKeys) {
+            versions[sourceKey] = String(snapById.get(sourceKey) || "");
+          }
+        }
+        nextSourceVersions = JSON.stringify(versions);
+      }
+      if (latest) {
+        const storedSourceVersions = nextSourceVersions ?? latest.source_versions ?? "{}";
+        await enqueue(tx, latest.binding, latest.config);
+        if (changeStorage || hasSubmittedArtifact) await enqueue(tx, latest.binding, latest.artifact);
+        if (hasSubmittedArtifact) {
+          await tx.all("UPDATE subgraft_publication SET version = version + 1, source_count = ?, source_versions = ?, binding = ?, config = ?, artifact = ?, built = ?, built_version = version + 1, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?",
+            nextSourceCount, storedSourceVersions, bindingBlob, config.value, artifactValue, now, bytes, "", id);
+        } else {
+          await tx.all("UPDATE subgraft_publication SET version = version + 1, source_count = ?, source_versions = ?, binding = ?, config = ?, artifact = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?",
+            nextSourceCount, storedSourceVersions, bindingBlob, config.value, artifactValue, bytes, "", id);
+        }
+      } else {
+        if (proposedDigest) await tx.all("INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)", workspaceId, proposedDigest, publicationOwner, now);
+        await tx.all("INSERT INTO subgraft_publication (id, workspace_id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count, source_versions) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
+          id, workspaceId || null, digest(readToken), rowManagementDigest, publicationOwner, input.client, now, hasSubmittedArtifact ? now : 0, hasSubmittedArtifact ? 1 : 0, "", bindingBlob, config.value, hasSubmittedArtifact ? artifactValue : "", bytes, nextSourceCount, nextSourceVersions ?? "{}");
+      }
+      if (config.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', config.value);
+      if (artifact?.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', artifact.value);
+    });
+    return reused || { readToken, managementToken, storage: storageMode(binding), version: Number(current?.version || 0) + 1, verification, workspace: Boolean(workspaceId) };
+  }
+
+  async function authorizeManagement(db, management, ip) {
+    await chargeApi(ip);
+    const now = Date.now();
+    const lookup = (tx) => getAccess(tx, management, now);
+    return protection?.authorizeManagement
+      ? protection.authorizeManagement(db, ip, now, lookup)
+      : lookup(db);
+  }
+
+  async function enrollReadToken(db, vault, management, row, saved, readToken) {
+    let savedReadToken = saved.readToken;
+    const matches = validToken(readToken) && secretsEqual(digest(readToken), row.read_digest);
+    if (!savedReadToken && matches) {
+      await db.transaction(async (tx) => {
+        const current = selectPublication(await getAccess(tx, management, Date.now()), row.client, Date.now());
+        if (current.read_digest !== row.read_digest || current.binding !== row.binding) throw serviceError(409, '发布已变化，请重试');
+        await saveReadToken(tx, current, saved.storage, readToken, vault);
+      });
+      savedReadToken = readToken;
+    }
+    return { matches, savedReadToken };
+  }
+
+  async function loadWorkspaceDrafts(db, vault, management, activeRows, clients, { readTokens = null, knownVersions = null } = {}) {
+    const drafts = {};
+    const toLoad = [];
+    for (const row of activeRows) {
+      const saved = publicationBinding(row, vault);
+      const storage = storageMode(saved.storage);
+      const version = Number(row.version);
+      const readToken = readTokens && Object.hasOwn(readTokens, row.client) ? readTokens[row.client] : undefined;
+      const { matches, savedReadToken } = await enrollReadToken(db, vault, management, row, saved, readToken);
+      const knownVersion = knownVersions && Object.hasOwn(knownVersions, row.client) ? knownVersions[row.client] : undefined;
+      if (knownVersion !== undefined && Number(knownVersion) === version) {
+        drafts[row.client] = {
+          unchanged: true,
+          client: row.client,
+          version,
+          matches,
+          storage,
+          readToken: savedReadToken,
+          workspaceClients: clients,
+        };
+        continue;
+      }
+      toLoad.push({ row, version, matches, storage, savedReadToken });
+    }
+    const pending = await Promise.all(
+      toLoad.map(async (item) => {
+        const { row, version } = item;
+        const [draft, artifact] = await Promise.all([
+          payload(row, 'config', vault, db),
+          hasArtifact(row) && Number(row.built_version) === version
+            ? payload(row, 'artifact', vault, db).catch(() => undefined)
+            : undefined,
+        ]);
+        const sources = draft.sources.map(({ remote, ...source }) => source);
+        return { ...item, draft, artifact, sources };
+      }),
+    );
+    const urlToClients = new Map();
+    for (const item of pending) {
+      for (const source of item.sources) {
+        let clientSet = urlToClients.get(source.url);
+        if (!clientSet) {
+          clientSet = new Set();
+          urlToClients.set(source.url, clientSet);
+        }
+        clientSet.add(item.draft.client);
+      }
+    }
+    const convertedByUrl = new Map();
+    const uniqueSources = [...urlToClients.keys()].map((url) => ({ url }));
+    if (uniqueSources.length) {
+      const getSnapshot = snapshotReader(db, vault, { cachedOnly: true });
+      await mapSources(uniqueSources, options.concurrency, async (source) => {
+        try {
+          const snapshot = await getSnapshot(source);
+          if (!snapshot) return;
+          const needed = [...urlToClients.get(source.url)];
+          if (needed.length === 1) {
+            let converted = null;
+            try {
+              converted = await snapshotNodes(snapshot, needed[0]);
+            } catch {}
+            convertedByUrl.set(source.url, { snapshot, byClient: converted ? { [needed[0]]: converted } : {} });
+          } else {
+            let conversions;
+            try {
+              ({ conversions } = await parseUpstreamAll(snapshot.text, needed[0], options.loadUtilities, {
+                throwOnPrimaryError: false,
+              }));
+            } catch {
+              conversions = {};
+            }
+            convertedByUrl.set(source.url, { snapshot, byClient: conversions });
+          }
+        } catch {}
+      });
+    }
+    for (const item of pending) {
+      const { row, draft, artifact, sources, version, matches, storage, savedReadToken } = item;
+      const sourceStats = new Map((artifact?.sourceStats || []).map((entry) => [entry.id, entry]));
+      const sourceNodes = new Map();
+      for (const source of sources) {
+        const converted = convertedByUrl.get(source.url);
+        if (!converted) continue;
+        const entry = converted.byClient[draft.client];
+        const nodes = Array.isArray(entry?.nodes) ? entry.nodes : null;
+        const existingStat = sourceStats.get(source.id);
+        const snapTs = Date.parse(converted.snapshot.updatedAt);
+        const existTs = Date.parse(existingStat?.updatedAt);
+        const srcTs = Date.parse(source.updatedAt);
+        const existingNewer = Number.isFinite(existTs) && Number.isFinite(snapTs) && existTs > snapTs;
+        if (!existingNewer) {
+          const fallbackInfo =
+            (snapTs === existTs ? existingStat?.info : null) ??
+            (snapTs === srcTs ? source.info : null) ??
+            null;
+          sourceStats.set(source.id, {
+            id: source.id,
+            info: converted.snapshot.info ?? fallbackInfo,
+            updatedAt: converted.snapshot.updatedAt,
+            ...(nodes !== null
+              ? { nodeCount: nodes.length }
+              : existingStat?.nodeCount !== undefined
+                ? { nodeCount: existingStat.nodeCount }
+                : {}),
+          });
+        } else if (existingStat.info == null && converted.snapshot.info) {
+          sourceStats.set(source.id, { ...existingStat, info: converted.snapshot.info });
+        }
+        if (nodes !== null) sourceNodes.set(source.id, { id: source.id, nodes });
+      }
+      drafts[row.client] = {
+        ...draft,
+        version,
+        sources,
+        matches,
+        storage,
+        readToken: savedReadToken,
+        workspaceClients: clients,
+        sourceStats: [...sourceStats.values()],
+        sourceNodes: [...sourceNodes.values()],
+      };
+    }
+    return drafts;
+  }
+
+  async function manageWorkspace(db, vault, management, data = {}) {
+    const { legacyTokens = [], includeDrafts = false, readTokens, knownVersions } = data;
+    if (!Array.isArray(legacyTokens) || legacyTokens.length > Object.keys(CLIENTS).length || !legacyTokens.every(validToken)) {
+      throw serviceError(400, '旧版管理令牌无效');
+    }
+    const result = await db.transaction(async (tx) => {
+      const now = Date.now();
+      const { workspace, rows } = await getAccess(tx, management, now);
+      const activeRows = rows.filter((row) => !expired(row, options, now));
+      if (workspace && !legacyTokens.length) return { activeRows, clients: activeRows.map(({ client }) => client) };
+      const workspaceId = workspace?.id || token();
+      const occupied = new Set(rows.map(({ client }) => client));
+      if (!workspace) {
+        const [first] = activeRows;
+        await tx.all('INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, digest(management), first.owner, now);
+        await attachPublication(tx, workspaceId, first.id);
+      }
+      const imported = [];
+      for (const [index, candidate] of legacyTokens.entries()) {
+        const row = await legacyPublication(tx, digest(candidate));
+        if (!row || occupied.has(row.client) || expired(row, options, now)) continue;
+        await attachPublication(tx, workspaceId, row.id);
+        occupied.add(row.client);
+        activeRows.push(row);
+        imported.push(index);
+      }
+      return { activeRows, clients: activeRows.map(({ client }) => client), imported };
+    });
+    if (includeDrafts !== true) {
+      return result.imported !== undefined
+        ? { clients: result.clients, imported: result.imported }
+        : { clients: result.clients };
+    }
+    const drafts = await loadWorkspaceDrafts(db, vault, management, result.activeRows, result.clients, {
+      readTokens: readTokens && typeof readTokens === 'object' && !Array.isArray(readTokens) ? readTokens : null,
+      knownVersions: knownVersions && typeof knownVersions === 'object' && !Array.isArray(knownVersions) ? knownVersions : null,
+    });
+    return {
+      clients: result.clients,
+      ...(result.imported !== undefined && { imported: result.imported }),
+      drafts,
+    };
+  }
+
+  function selectPublication({ rows }, client, now) {
+    if (client !== undefined && !Object.hasOwn(CLIENTS, client)) throw serviceError(400, '未知客户端');
+    const row = rows.find((row) => (!client || row.client === client) && !expired(row, options, now));
+    if (!row) throw missingPublication();
+    return row;
+  }
+
+  async function manage(action, management, ip, data = {}) {
+    const { db, vault } = await open();
+    const access = await authorizeManagement(db, management, ip);
+    if (action === 'workspace') return manageWorkspace(db, vault, management, data);
+    const { client, readToken, knownVersion } = data;
+    if (action === 'status' || action === 'draft') {
+      const row = selectPublication(access, client, Date.now());
+      const saved = publicationBinding(row, vault);
+      const storage = storageMode(saved.storage);
+      const version = Number(row.version);
+      if (action === 'status') {
+        const matches = validToken(readToken) && secretsEqual(digest(readToken), row.read_digest);
+        return { matches, client: row.client, storage, version };
+      }
+      const { matches, savedReadToken } = await enrollReadToken(db, vault, management, row, saved, readToken);
+      const workspaceClients = access.workspace
+        ? access.rows.filter((item) => !expired(item, options, Date.now())).map(({ client }) => client)
+        : null;
+      if (knownVersion !== undefined && Number(knownVersion) === version) {
+        return {
+          unchanged: true,
+          client: row.client,
+          version,
+          matches,
+          storage,
+          readToken: savedReadToken,
+          workspaceClients,
+        };
+      }
+      const [draft, artifact] = await Promise.all([
+        payload(row, 'config', vault, db),
+        hasArtifact(row) && Number(row.built_version) === version
+          ? payload(row, "artifact", vault, db).catch(() => undefined)
+          : undefined,
+      ]);
+      const sources = draft.sources.map(({ remote, ...source }) => source);
+      const getSnapshot = snapshotReader(db, vault, { cachedOnly: true });
+      const current = await mapSources(sources, options.concurrency, async (source) => {
+        try {
+          const snapshot = await getSnapshot(source);
+          if (!snapshot) return null;
+          let nodes = null;
+          try {
+            ({ nodes } = await snapshotNodes(snapshot, draft.client));
+          } catch {}
+          return { id: source.id, source, info: snapshot.info, updatedAt: snapshot.updatedAt, nodes };
+        } catch {
+          return null;
+        }
+      });
+      const sourceStats = new Map((artifact?.sourceStats || []).map((entry) => [entry.id, entry]));
+      const sourceNodes = new Map();
+      for (const entry of current.filter(Boolean)) {
+        const { id, source, info, updatedAt, nodes } = entry;
+        const existingStat = sourceStats.get(id);
+        const snapTs = Date.parse(updatedAt);
+        const existTs = Date.parse(existingStat?.updatedAt);
+        const srcTs = Date.parse(source.updatedAt);
+        const existingNewer = Number.isFinite(existTs) && Number.isFinite(snapTs) && existTs > snapTs;
+        if (!existingNewer) {
+          const fallbackInfo =
+            (snapTs === existTs ? existingStat?.info : null) ??
+            (snapTs === srcTs ? source.info : null) ??
+            null;
+          sourceStats.set(id, {
+            id,
+            info: info ?? fallbackInfo,
+            updatedAt,
+            ...(Array.isArray(nodes)
+              ? { nodeCount: nodes.length }
+              : existingStat?.nodeCount !== undefined
+                ? { nodeCount: existingStat.nodeCount }
+                : {}),
+          });
+        } else if (existingStat.info == null && info) {
+          sourceStats.set(id, { ...existingStat, info });
+        }
+        if (Array.isArray(nodes)) sourceNodes.set(id, { id, nodes });
+      }
+      return { ...draft, version, sources, matches, storage, readToken: savedReadToken,
+        workspaceClients,
+        sourceStats: [...sourceStats.values()], sourceNodes: [...sourceNodes.values()] };
+    }
+    return db.transaction(async (tx) => {
+      const now = Date.now();
+      const access = await getAccess(tx, management, now);
+      if (action === 'rotate-management') {
+        const id = access.workspace?.id || access.rows[0].id;
+        const current = client === undefined ? null : selectPublication(access, client, now);
+        await protection?.chargeRotation?.(tx, id, now);
+        const managementToken = token();
+        const nextReadToken = current ? token() : undefined;
+        if (current) await saveReadToken(tx, current, publicationBinding(current, vault).storage, nextReadToken, vault);
+        if (access.workspace) await tx.all('UPDATE subgraft_workspace SET manage_digest = ?, touched = ? WHERE id = ?', digest(managementToken), now, id);
+        else await tx.all('UPDATE subgraft_publication SET manage_digest = ? WHERE id = ?', digest(managementToken), id);
+        return { managementToken, ...(nextReadToken && { readToken: nextReadToken }) };
+      }
+      const current = selectPublication(access, client, now);
+      if (action === 'rotate') {
+        const nextReadToken = token();
+        await saveReadToken(tx, current, publicationBinding(current, vault).storage, nextReadToken, vault);
+        return { readToken: nextReadToken };
+      }
+      await removeRow(tx, current);
+      if (access.workspace) await tx.all('UPDATE subgraft_workspace SET touched = ? WHERE id = ?', now, access.workspace.id);
+      return { revoked: true };
+    });
+  }
+
+  async function saveReadToken(tx, row, storage, readToken, vault) {
+    const binding = vault.seal({ storage, readToken }, row.id);
+    const change = Buffer.byteLength(binding) - Buffer.byteLength(row.binding);
+    await assertCapacity(tx, { change });
+    await tx.all('UPDATE subgraft_publication SET read_digest = ?, binding = ?, bytes = bytes + ? WHERE id = ?',
+      digest(readToken), binding, change, row.id);
+  }
+
+  async function finish(row, lease, db, vault) {
+    const input = await payload(row, 'config', vault, db);
+    const result = await compilePublished(input, options, compileRequest, snapshotReader(db, vault));
+    if (result.errors.length || !result.text) throw Error('配置生成失败');
+    const rawText = result.extension === 'json' ? JSON.stringify(result.config, null, 2) + '\n' : result.text;
+    if (Buffer.byteLength(rawText) > options.maxArtifactBytes) throw Error('配置产物超过大小限制');
+    const validated = validatePublishedArtifact(input.client, rawText, options.policy);
+    const text = validated.text;
+    if (Buffer.byteLength(text) > options.maxArtifactBytes) throw Error('配置产物超过大小限制');
+    const value = { text, extension: result.extension, info: result.info, sourceStats: result.sourceStats };
+    const { storage: binding } = publicationBinding(row, vault);
+    const artifact = await stage(binding, row.binding, row.id, 'artifact', value, db, vault);
+    return db.transaction(async (tx) => {
+      const [latest] = await tx.all('SELECT * FROM subgraft_publication WHERE id = ?', row.id);
+      if (!latest || latest.version !== row.version || latest.lease !== lease) return null;
+      const bytes = storedBytes(latest.config) + Buffer.byteLength(latest.binding) + artifact.bytes;
+      await assertCapacity(tx, { change: bytes - Number(latest.bytes) });
+      await enqueue(tx, latest.binding, latest.artifact);
+      const sourceVersions = result.isStatic
+        ? '{}'
+        : JSON.stringify(Object.fromEntries([...result.sourceVersions].map(([url, version]) => [vault.sourceKey(url), version])));
+      await tx.all('UPDATE subgraft_publication SET artifact = ?, bytes = ?, built = ?, built_version = version, source_count = ?, source_versions = ?, lease = ?, lease_until = 0 WHERE id = ?',
+        artifact.value, bytes, Date.now(), result.isStatic ? 0 : latest.source_count, sourceVersions, '', row.id);
+      if (artifact.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', artifact.value);
+      return value;
+    });
+  }
+
+  async function pull(readToken, ip) {
+    const { db, vault } = await open();
+    const key = digest(readToken);
+    await chargeApi(ip);
+    const lookup = async (tx) => (await tx.all(`SELECT ${pullColumns} FROM subgraft_publication WHERE read_digest = ?`, key))[0];
+    return refreshArtifact(db, vault, lookup, { pull: true });
+  }
+
+  async function isDynamicCacheFresh(tx, row, now, minAge) {
+    const maxAge = Math.max(options.refreshMs, minAge);
+    if (row.built_version !== row.version || maxAge <= 0 || now - Number(row.built) >= maxAge) {
+      return false;
+    }
+    let tracked;
+    try {
+      tracked = JSON.parse(row.source_versions || '{}');
+    } catch {
+      return false;
+    }
+    if (!tracked || typeof tracked !== 'object' || Array.isArray(tracked)) return false;
+    const entries = Object.entries(tracked);
+    if (!entries.length || entries.some(([, version]) => typeof version !== 'string' || !version)) {
+      return false;
+    }
+    const placeholders = entries.map(() => '?').join(', ');
+    const snapshots = await tx.all(
+      `SELECT id, version FROM subgraft_source_snapshot WHERE id IN (${placeholders})`,
+      ...entries.map(([id]) => id),
+    );
+    if (snapshots.length !== entries.length) return false;
+    const currentById = new Map(snapshots.map((item) => [item.id, item.version]));
+    return entries.every(([id, version]) => {
+      const current = currentById.get(id);
+      return Boolean(current) && current === version;
+    });
+  }
+
+  async function finalizePullResult(db, latest, result, vault, { pull, version, now }) {
+    if (!latest || expired(latest, options, Date.now())) throw serviceError(404, '订阅链接不存在或已撤销');
+    if (version !== undefined && latest.built_version !== version) return null;
+    let resolved = result;
+    if (!resolved) {
+      try { resolved = await payload(latest, 'artifact', vault, db); } catch { resolved = null; }
+    }
+    if (!resolved) throw serviceError(503, '订阅暂不可用，请稍后重试');
+    const lastUsed = Number(latest.last_used);
+    if (pull && (lastUsed === 0 || now - lastUsed >= Math.min(3600000, options.unusedMs / 4))) {
+      await db.all('UPDATE subgraft_publication SET last_used = ? WHERE id = ? AND last_used < ?', now, latest.id, now);
+    }
+    return resolved;
+  }
+
+  async function refreshArtifact(db, vault, lookup, { pull = false, version, minAge = 0 }) {
+    const now = Date.now();
+    if (!protection?.chargePull) {
+      const fastRow = await lookup(db);
+      if (!fastRow || expired(fastRow, options, now)) throw serviceError(404, '订阅链接不存在或已撤销');
+      const staticHit = fastRow.built_version === fastRow.version && !Number(fastRow.source_count) && hasArtifact(fastRow);
+      if (staticHit || await isDynamicCacheFresh(db, fastRow, now, minAge)) {
+        return finalizePullResult(db, fastRow, null, vault, { pull, version, now });
+      }
+    }
+    const slot = await db.transaction(async (tx) => {
+      const row = await lookup(tx);
+      if (!row || expired(row, options, now)) throw serviceError(404, '订阅链接不存在或已撤销');
+      if (pull) await protection?.chargePull?.(tx, row.id, now);
+      if (row.built_version === row.version && !Number(row.source_count) && hasArtifact(row)) {
+        return { row };
+      }
+      if (await isDynamicCacheFresh(tx, row, now, minAge)) {
+        return { row };
+      }
+      if (Number(row.lease_until) > now) return { row, waiting: true };
+      const lease = token();
+      await tx.all('UPDATE subgraft_publication SET lease = ?, lease_until = ? WHERE id = ?', lease, now + Math.max(45000, options.upstreamTimeout + 33000), row.id);
+      return { row, lease };
+    });
+    const { row, lease } = slot;
+    let result;
+    if (lease) {
+      const job = finish(row, lease, db, vault).catch(() => null).finally(async () => {
+        active.delete(lease);
+        await db.transaction((tx) => tx.all('UPDATE subgraft_publication SET lease = ?, lease_until = 0 WHERE id = ? AND lease = ?', '', row.id, lease)).catch(() => {});
+      });
+      active.set(lease, job);
+      result = await job;
+    } else if (slot.waiting) {
+      const job = active.get(row.lease);
+      if (job) result = await job;
+      else {
+        const waitUntil = Date.now() + (hasArtifact(row) ? 1000 : Math.min(30000, options.upstreamTimeout + 10000));
+        while (Date.now() < waitUntil) {
+          await new Promise((resolve) => setTimeout(resolve, options.leasePollInterval || 125));
+          const [pollRow] = await db.all('SELECT version, lease FROM subgraft_publication WHERE id = ?', row.id);
+          if (!pollRow || Number(pollRow.version) !== Number(row.version) || pollRow.lease !== row.lease) break;
+        }
+      }
+    }
+    const latest = !lease && !slot.waiting ? row : await lookup(db);
+    return finalizePullResult(db, latest, latest && latest.version === row.version ? result : null, vault, { pull, version, now });
+  }
+
+  async function fetchSources(data, ip, browser) {
+    await chargeApi(ip);
+    const verification = await verifyChallenge(data, browser);
+    const input = validate({ ...data, config: { groups: [], rules: [] } }, { allowInvalidUrls: true });
+    const { db, vault } = await open();
+    const getSnapshot = snapshotReader(db, vault, { force: data.force !== false });
+    const compact = data.allClients === true && data.compact === true;
+    const entries = await mapSources(input.sources, options.concurrency, async (source) => {
+      const { id } = source;
+      if (source.error) return { id, error: source.error };
+      try {
+        const snapshot = await getSnapshot(source);
+        if (data.allClients === true) {
+          let conversions;
+          try {
+            ({ conversions } = await parseUpstreamAll(snapshot.text, input.client, options.loadUtilities, {
+              throwOnPrimaryError: false,
+            }));
+          } catch (error) {
+            conversions = Object.fromEntries(
+              Object.keys(CLIENTS).map((client) => [client, { nodes: [], warnings: [], error: error.message }]),
+            );
+          }
+          if (compact) {
+            return { id, info: snapshot.info, updatedAt: snapshot.updatedAt, conversions };
+          }
+          const primary = conversions[input.client] || { nodes: [], warnings: [] };
+          return {
+            id,
+            info: snapshot.info,
+            updatedAt: snapshot.updatedAt,
+            nodes: primary.error ? [] : primary.nodes,
+            warnings: primary.error ? [] : primary.warnings,
+            ...(primary.error && { error: primary.error }),
+            conversions,
+          };
+        }
+        const converted = await snapshotNodes(snapshot, input.client);
+        return { id, info: snapshot.info, updatedAt: snapshot.updatedAt, ...converted };
+      } catch (error) {
+        return { id, error: error.message, ...(error.status && { status: error.status }) };
+      }
+    });
+    if (entries.length && entries.every(({ status }) => status === 429)) {
+      throw serviceError(429, '今日刷新次数已达上限');
+    }
+    return { entries, verification };
+  }
+
+  async function cleanup() {
+    const { db, vault } = await open();
+    const now = Date.now();
+    await db.transaction(async (tx) => {
+      await protection?.cleanup?.(tx, now);
+      await snapshots.cleanup(tx, now);
+      const rows = await tx.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE (last_used = 0 AND created <= ?) OR (last_used > 0 AND last_used <= ?) LIMIT 50`,
+        now - options.unbuiltMs, now - options.unusedMs);
+      for (const row of rows) await removeRow(tx, row);
+      await tx.all('DELETE FROM subgraft_workspace WHERE touched <= ? AND NOT EXISTS (SELECT 1 FROM subgraft_publication AS p WHERE p.workspace_id = subgraft_workspace.id)', now - options.unusedMs);
+    });
+    const jobs = await db.transaction(async (tx) => {
+      const jobs = await tx.all('SELECT * FROM subgraft_cleanup WHERE due <= ? ORDER BY due ASC LIMIT 12', now);
+      for (const job of jobs) await tx.all('UPDATE subgraft_cleanup SET due = ? WHERE id = ?', now + 3600000, job.id);
+      return jobs;
+    });
+    let failed = 0;
+    for (const job of jobs) {
+      try {
+        const id = job.object_key.split('/')[1];
+        await objects.remove(publicationBinding({ binding: job.binding, id }, vault).storage, job.object_key);
+        await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', job.id);
+      } catch {
+        failed++;
+        const attempts = Number(job.attempts) + 1;
+        if (attempts >= 12) {
+          await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', job.id);
+        } else {
+          await db.all('UPDATE subgraft_cleanup SET due = ?, attempts = ? WHERE id = ?',
+            now + Math.min(day * 7, 3600000 * 2 ** Math.min(attempts, 8)), attempts, job.id);
+        }
+      }
+    }
+    return { processed: jobs.length, failed };
+  }
+
+  return { publish, manage, pull, fetchSources, verifyBrowser, testStorage, cleanup, chargeApi, close: async () => {
+    if (resources) await (await resources).db.close();
+    await options.postgresRequest?.close?.();
+  } };
+}

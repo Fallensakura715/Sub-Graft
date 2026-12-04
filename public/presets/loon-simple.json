@@ -1,0 +1,236 @@
+{
+  "templateId": "simple",
+  "templateName": "默认分流",
+  "rules": [
+    {
+      "name": "AND",
+      "enabled": true,
+      "type": "custom",
+      "values": "AND,((PROTOCOL,UDP),(DEST-PORT,443)),REJECT",
+      "sources": [],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "Lan",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Lan",
+          "name": "Lan",
+          "path": "Repcz/Tool/X/Loon/Rules/Lan.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Lan.list"
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "DirectList",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "DirectList",
+          "name": "DirectList",
+          "path": "Repcz/Tool/X/Loon/Rules/Direct.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Direct.list"
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "ChinaDomain",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "ChinaDomain",
+          "name": "ChinaDomain",
+          "path": "Repcz/Tool/X/Loon/Rules/ChinaDomain.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/ChinaDomain.list"
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "AI",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "AI",
+          "name": "AI",
+          "path": "Repcz/Tool/X/Loon/Rules/AI.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/AI.list"
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "Apple Intelligence",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Apple Intelligence",
+          "name": "Apple Intelligence",
+          "path": "ddgksf2013/Filter/master/AppleIntelligence.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/ddgksf2013/Filter/master/AppleIntelligence.list"
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "Global",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Global",
+          "name": "Global",
+          "path": "Repcz/Tool/X/Loon/Rules/Proxy.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/Proxy.list"
+        }
+      ],
+      "policy": "🟣 Default"
+    },
+    {
+      "name": "GEOIP_CN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GEOIP_CN",
+          "name": "GEOIP_CN",
+          "path": "Repcz/Tool/X/Loon/Rules/FILTER_REGION.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Loon/Rules/FILTER_REGION.list"
+        }
+      ],
+      "policy": "DIRECT"
+    }
+  ],
+  "entryEnabled": {},
+  "sectionOverrides": {},
+  "groups": [
+    {
+      "name": "🟣 Default",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Global.png"
+      ]
+    },
+    {
+      "name": "🪩 AI",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/ddgksf2013/Icon@master/qx/ai.png"
+      ]
+    },
+    {
+      "name": "🐟 Final",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "DIRECT",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Final.png"
+      ]
+    }
+  ],
+  "final": "🐟 Final",
+  "logLevel": "info",
+  "ipv6": false,
+  "nativeExtensionEntries": {
+    "dns": [],
+    "rules": [],
+    "groups": [],
+    "inbounds": [],
+    "panel": [],
+    "mitm": [],
+    "general": []
+  },
+  "nodes": [],
+  "nodeWarnings": [],
+  "general": {
+    "allowWifiAccess": false,
+    "wifiHttpPort": 7222,
+    "wifiSocksPort": 7221,
+    "allowUdpProxy": true,
+    "interfaceMode": "auto",
+    "sniSniffing": true,
+    "disconnectOnPolicyChange": true,
+    "domainRejectMode": "DNS",
+    "dnsRejectMode": "LoopbackIP",
+    "udpFallbackMode": "REJECT",
+    "disableStun": true,
+    "enableDnsHijack": false,
+    "hijackDns": "*:53",
+    "proxyTestUrl": "http://www.gstatic.com/generate_204",
+    "internetTestUrl": "http://wifi.vivo.com.cn/generate_204",
+    "testTimeout": 3,
+    "resourceParser": "",
+    "ssidTrigger": "",
+    "geoipUrl": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/Country-without-asn.mmdb",
+    "ipasnUrl": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/GeoLite2-ASN.mmdb",
+    "skipProxy": "192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, localhost, *.local",
+    "bypassTun": "10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 239.255.255.250/32, 255.255.255.255/32",
+    "realIp": "*.10099.com.cn, *.cmpassport.com, *.jegotrip.com.cn, *.icitymobile.mobi, id6.me, *.pingan.com.cn, *.lan, *.local, *.home.arpa, *.msftconnecttest.com, *.msftncsi.com"
+  },
+  "dns": {
+    "ipMode": "prefer-v4",
+    "servers": "223.5.5.5, 1.12.12.12",
+    "doh": "https://223.5.5.5/dns-query, https://1.12.12.12/dns-query",
+    "doq": "",
+    "hosts": ""
+  },
+  "inbound": {},
+  "panel": {},
+  "mitm": {
+    "enabled": false,
+    "hostname": "",
+    "p12": "",
+    "passphrase": "",
+    "skipCertVerify": false,
+    "h2": false
+  }
+}
