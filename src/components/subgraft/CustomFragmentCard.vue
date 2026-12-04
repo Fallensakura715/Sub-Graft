@@ -1,5 +1,7 @@
 <script setup>
+import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -7,7 +9,7 @@ import UiIcon from "@/components/ui/UiIcon.vue";
 import UiField from "@/components/ui/UiField.vue";
 import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
-defineProps({
+const props = defineProps({
   kind: { type: String, required: true },
   item: { type: Object, required: true },
   index: { type: Number, required: true },
@@ -19,14 +21,17 @@ defineProps({
   scope: { type: String, default: "fragment" },
   section: { type: String, required: true },
   typingPrefix: { type: String, required: true },
-  switchLabel: { type: String, default: "启用条目" },
-  deleteLabel: { type: String, default: "删除条目" },
+  switchLabel: { type: String, default: "" },
+  deleteLabel: { type: String, default: "" },
   showCodeLabel: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(["toggle", "delete"]);
 
 const store = useSubGraft();
+const { t } = useI18n();
+const resolvedSwitchLabel = computed(() => props.switchLabel || t("启用条目", "Enable entry"));
+const resolvedDeleteLabel = computed(() => props.deleteLabel || t("删除条目", "Delete entry"));
 </script>
 
 <template>
@@ -42,15 +47,15 @@ const store = useSubGraft();
     <template #controls>
       <UiSwitch
         :model-value="enabled"
-        :label="switchLabel"
+        :label="resolvedSwitchLabel"
         @update:model-value="emit('toggle', $event)"
       />
       <UiButton
         variant="danger"
         size="xs"
         icon-only
-        title="删除"
-        :aria-label="deleteLabel"
+        :title="t('删除', 'Delete')"
+        :aria-label="resolvedDeleteLabel"
         @click="emit('delete')"
       >
         <UiIcon name="trash" :size="14" />
@@ -58,14 +63,14 @@ const store = useSubGraft();
     </template>
 
     <UiField
-      label="条目名称（选填）"
+      :label="t('条目名称（选填）', 'Name (optional)')"
       :model-value="item.name"
       @update:model-value="item.name = $event"
       @typing="store.saveTyping(`${typingPrefix}-n:${item.id}`, { markCustom: true })"
       @commit="store.endEditGroup()"
     />
     <div class="space-y-1.5">
-      <span v-if="showCodeLabel" class="block text-sm font-medium text-ink">配置片段</span>
+      <span v-if="showCodeLabel" class="block text-sm font-medium text-ink">{{ t("配置片段", "Config Snippet") }}</span>
       <CodeEditor
         :model-value="item.values"
         :format="format"

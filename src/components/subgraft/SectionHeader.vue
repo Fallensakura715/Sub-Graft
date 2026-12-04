@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { sectionName } from "@/utils/nav.js";
 import { CLIENTS } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -11,6 +12,7 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
 
 const PREVIEW_SECTIONS = new Set([
   "rules",
@@ -28,7 +30,7 @@ const showSectionPreview = computed(() =>
 
 const headingTitle = computed(() =>
   showSectionPreview.value || store.state.page === "preview"
-    ? sectionName(store.state.page, store.state.project.client)
+    ? sectionName(store.state.page, store.state.project.client, locale.value)
     : props.title,
 );
 
@@ -43,7 +45,7 @@ async function openSectionPreview() {
     const clientName = CLIENTS[store.state.project.client].name;
     store.openModal(
       "section-preview",
-      `${clientName} · ${sectionName(sec, store.state.project.client)}`,
+      `${clientName} · ${sectionName(sec, store.state.project.client, locale.value)}`,
     );
   }
 }
@@ -63,10 +65,10 @@ async function openSectionPreview() {
         @click="openSectionPreview"
       >
         <UiIcon name="fileCode" :size="14" class="text-muted" />
-        <span>查看本部分配置</span>
+        <span>{{ t("查看本部分配置", "View Section Config") }}</span>
         <span
           v-if="hasOverride"
-          title="包含额外自定义字段"
+          :title="t('包含额外自定义字段', 'Contains custom fields')"
           class="size-1.5 flex-none rounded-full bg-accent"
         />
       </UiButton>

@@ -1,4 +1,5 @@
 import { createHandler } from './handler.mjs';
+import { parseAcceptLanguage, translateServerText } from './i18n.mjs';
 import { publicationOptions, serviceError } from './publications.mjs';
 import { createObjectStorage } from './storage/objects.mjs';
 import { resolvePublicDns, upstreamUrl } from './upstream.mjs';
@@ -11,12 +12,111 @@ const initializedD1 = new WeakMap();
 const handlerCache = new WeakMap();
 const utilitiesByLoader = new WeakMap();
 
+function groupSourceVersions(rows) {
+  const byPublication = new Map();
+  for (const row of rows) {
+    let versions = byPublication.get(row.publication_id);
+    if (!versions) {
+      versions = {};
+      byPublication.set(row.publication_id, versions);
+    }
+    versions[row.source_id] = String(row.version || '');
+  }
+  return byPublication;
+}
+
+async function initializeD1Schema(database, schemaStatements) {
+  const { results } = await database
+    .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name LIKE 'subgraft_%'")
+    .all();
+  const existingTables = new Map((results || []).map((row) => [row.name, String(row.sql || '')]));
+  const alterStatements = [];
+  if (existingTables.has('subgraft_publication')) {
+    if (!existingTables.has('subgraft_workspace')) {
+      alterStatements.push(`CREATE TABLE IF NOT EXISTS subgraft_workspace (
+        id TEXT PRIMARY KEY,
+        manage_digest TEXT UNIQUE NOT NULL,
+        owner TEXT NOT NULL,
+        touched BIGINT NOT NULL
+      )`);
+    }
+    const pubSql = existingTables.get('subgraft_publication');
+    if (!/\bworkspace_id\b/i.test(pubSql)) {
+      alterStatements.push('ALTER TABLE subgraft_publication ADD COLUMN workspace_id TEXT REFERENCES subgraft_workspace (id) ON DELETE CASCADE');
+    }
+    if (!/\bsource_versions\b/i.test(pubSql)) {
+      alterStatements.push("ALTER TABLE subgraft_publication ADD COLUMN source_versions TEXT NOT NULL DEFAULT '{}'");
+    }
+  }
+  if (existingTables.has('subgraft_source_snapshot') && !/\bpayload\b/i.test(existingTables.get('subgraft_source_snapshot'))) {
+    alterStatements.push("ALTER TABLE subgraft_source_snapshot ADD COLUMN payload TEXT NOT NULL DEFAULT ''");
+  }
+  await database.batch([...alterStatements, ...schemaStatements].map((sql) => database.prepare(sql)));
+
+  const hasLegacy = [
+    'subgraft_workspace_publication',
+    'subgraft_publication_source',
+    'subgraft_source_snapshot_part',
+    'subgraft_d1_object',
+  ].some((name) => existingTables.has(name));
+  if (!hasLegacy) return;
+
+  const migrationQueries = [];
+  if (existingTables.has('subgraft_workspace_publication')) {
+    migrationQueries.push(database.prepare(`UPDATE subgraft_publication
+      SET workspace_id = (
+        SELECT workspace_id FROM subgraft_workspace_publication WHERE publication_id = subgraft_publication.id
+      )
+      WHERE workspace_id IS NULL
+        AND EXISTS (SELECT 1 FROM subgraft_workspace_publication WHERE publication_id = subgraft_publication.id)`));
+    migrationQueries.push(database.prepare('DROP TABLE IF EXISTS subgraft_workspace_publication'));
+  }
+  if (existingTables.has('subgraft_publication_source')) {
+    const { results: sourceRows } = await database
+      .prepare('SELECT publication_id, source_id, version FROM subgraft_publication_source')
+      .all();
+    const entries = [...groupSourceVersions(sourceRows || [])];
+    for (let i = 0; i < entries.length; i += 100) {
+      await database.batch(entries.slice(i, i + 100).map(([publicationId, versions]) =>
+        database
+          .prepare("UPDATE subgraft_publication SET source_versions = ? WHERE id = ? AND source_versions = '{}'")
+          .bind(JSON.stringify(versions), publicationId)));
+    }
+    migrationQueries.push(database.prepare('DROP TABLE IF EXISTS subgraft_publication_source'));
+  }
+  if (existingTables.has('subgraft_d1_object')) {
+    migrationQueries.push(
+      database.prepare('INSERT OR IGNORE INTO subgraft_blob (object_key, part, payload) SELECT object_key, part, payload FROM subgraft_d1_object'),
+    );
+    migrationQueries.push(database.prepare('DROP TABLE IF EXISTS subgraft_d1_object'));
+  }
+  if (existingTables.has('subgraft_source_snapshot_part')) {
+    migrationQueries.push(
+      database.prepare("INSERT OR IGNORE INTO subgraft_blob (object_key, part, payload) SELECT 'snapshot:' || id, part, payload FROM subgraft_source_snapshot_part"),
+    );
+    migrationQueries.push(
+      database.prepare("UPDATE subgraft_source_snapshot SET payload = 'blob:snapshot:' || id WHERE payload = '' AND EXISTS (SELECT 1 FROM subgraft_source_snapshot_part WHERE id = subgraft_source_snapshot.id)"),
+    );
+    migrationQueries.push(database.prepare('DROP TABLE IF EXISTS subgraft_source_snapshot_part'));
+  }
+  if (migrationQueries.length) {
+    await database.batch(migrationQueries);
+  }
+}
+
 async function ensureD1Schema(database, schemaStatements = []) {
   if (!Array.isArray(schemaStatements) || !schemaStatements.length) return;
   let pending = initializedD1.get(database);
   if (!pending) {
     pending = Promise.resolve()
-      .then(() => database.batch(schemaStatements.map((sql) => database.prepare(sql))))
+      .then(async () => {
+        try {
+          await initializeD1Schema(database, schemaStatements);
+        } catch (error) {
+          if (!/duplicate column name|no such table/i.test(String(error?.message || ''))) throw error;
+          await initializeD1Schema(database, schemaStatements);
+        }
+      })
       .catch((error) => {
         initializedD1.delete(database);
         throw error;
@@ -80,7 +180,7 @@ function createD1Objects(database, remote, schemaStatements = []) {
       const chunkSize = 256 * 1024;
       const queries = [];
       for (let offset = 0; offset < payload.length; offset += chunkSize) {
-        queries.push(database.prepare('INSERT INTO subgraft_d1_object (object_key, part, payload) VALUES (?, ?, ?)')
+        queries.push(database.prepare('INSERT INTO subgraft_blob (object_key, part, payload) VALUES (?, ?, ?)')
           .bind(key, queries.length, payload.slice(offset, offset + chunkSize)));
       }
       await database.batch(queries);
@@ -88,14 +188,14 @@ function createD1Objects(database, remote, schemaStatements = []) {
     async get(binding, key) {
       if (binding.type !== 'd1') return remote.get(binding, key);
       await ensureReady();
-      const { results } = await database.prepare('SELECT payload FROM subgraft_d1_object WHERE object_key = ? ORDER BY part').bind(key).all();
+      const { results } = await database.prepare('SELECT payload FROM subgraft_blob WHERE object_key = ? ORDER BY part').bind(key).all();
       if (!results.length) throw Error('D1 发布对象不存在');
       return results.map(({ payload }) => payload).join('');
     },
     async remove(binding, key) {
       if (binding.type !== 'd1') return remote.remove(binding, key);
       await ensureReady();
-      await database.prepare('DELETE FROM subgraft_d1_object WHERE object_key = ?').bind(key).run();
+      await database.prepare('DELETE FROM subgraft_blob WHERE object_key = ?').bind(key).run();
     },
   };
 }
@@ -249,11 +349,12 @@ function workerConfigErrorMessage(error) {
 
 export async function handleWorkerApiRequest(request, env, runtimeOptions) {
   const url = new URL(request.url);
+  const locale = parseAcceptLanguage(request.headers.get('accept-language'));
   let handler;
   try {
     handler = createWorkerApiHandler(env, runtimeOptions);
   } catch (error) {
-    return Response.json({ error: workerConfigErrorMessage(error) }, {
+    return Response.json({ error: translateServerText(workerConfigErrorMessage(error), locale) }, {
       status: 503,
       headers: { 'Cache-Control': 'no-store' },
     });

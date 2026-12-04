@@ -1,3 +1,5 @@
+import { getLocale, isEnglish, tx } from "../i18n.js";
+
 export const CLIENTS = {
   clash: { name: "Clash", ext: "yaml", mitm: false, ruleSetNames: true, remoteSubscriptions: true },
   singbox: { name: "sing-box", ext: "json", mitm: false, ruleSetNames: true },
@@ -89,6 +91,27 @@ const RULE_TYPES = {
   custom: "自定义配置",
 };
 
+const RULE_TYPES_EN = {
+  ruleset: "Remote Ruleset",
+  domain_suffix: "Domain Suffix",
+  domain: "Exact Domain",
+  domain_keyword: "Domain Keyword",
+  domain_regex: "Domain Regex",
+  geosite: "GeoSite Category",
+  ip_cidr: "IP CIDR",
+  port: "Port",
+  process_name: "Process Name",
+  network: "Network",
+  protocol: "Protocol",
+  inbound_tag: "Inbound Tag",
+  clash_mode: "Client Mode",
+  geoip: "GeoIP Country Code",
+  user_agent: "User-Agent",
+  all: "All Traffic",
+  native: "Native Rule",
+  custom: "Custom Config",
+};
+
 export const SINGBOX_SNIFF_PROTOCOLS = [
   "http",
   "tls",
@@ -136,6 +159,33 @@ export const SINGBOX_OUTBOUND_TYPES = [
   ["custom", "自定义 JSON 出站"],
 ];
 
+const SINGBOX_OUTBOUND_TYPES_EN = [
+  ["select", "Manual Selector"],
+  ["url-test", "Auto Latency Test"],
+  ["direct", "Direct Outbound"],
+  ["socks", "SOCKS Proxy"],
+  ["http", "HTTP Proxy"],
+  ["shadowsocks", "Shadowsocks"],
+  ["vmess", "VMess"],
+  ["trojan", "Trojan"],
+  ["vless", "VLESS"],
+  ["hysteria2", "Hysteria2"],
+  ["tuic", "TUIC"],
+  ["anytls", "AnyTLS"],
+  ["shadowtls", "ShadowTLS"],
+  ["hysteria", "Hysteria"],
+  ["ssh", "SSH"],
+  ["tor", "Tor"],
+  ["naive", "Naive"],
+  ["bridge", "Bridge"],
+  ["tailcat", "Tailcat"],
+  ["custom", "Custom JSON Outbound"],
+];
+
+export function singboxOutboundTypes(locale = getLocale()) {
+  return isEnglish(locale) ? SINGBOX_OUTBOUND_TYPES_EN : SINGBOX_OUTBOUND_TYPES;
+}
+
 export const SINGBOX_GROUP_TYPES = new Set(["select", "url-test"]);
 
 export const SINGBOX_ROUTE_ACTIONS = [
@@ -148,12 +198,37 @@ export const SINGBOX_ROUTE_ACTIONS = [
   ["bypass", "bypass（绕过出站）"],
 ];
 
+const SINGBOX_ROUTE_ACTIONS_EN = [
+  ["route", "Route to Outbound"],
+  ["reject", "Reject Connection"],
+  ["hijack-dns", "Hijack DNS"],
+  ["sniff", "Protocol Sniff"],
+  ["resolve", "Resolve Domain"],
+  ["route-options", "Route Options"],
+  ["bypass", "Bypass Outbound"],
+];
+
+export function singboxRouteActions(locale = getLocale()) {
+  return isEnglish(locale) ? SINGBOX_ROUTE_ACTIONS_EN : SINGBOX_ROUTE_ACTIONS;
+}
+
 export const SINGBOX_DNS_ACTIONS = [
   ["route", "route（转发解析）"],
   ["reject", "reject（拒绝查询）"],
   ["route-options", "route-options（解析选项）"],
   ["predefined", "predefined（预定义应答）"],
 ];
+
+const SINGBOX_DNS_ACTIONS_EN = [
+  ["route", "Forward Query"],
+  ["reject", "Reject Query"],
+  ["route-options", "Query Options"],
+  ["predefined", "Predefined Answer"],
+];
+
+export function singboxDnsActions(locale = getLocale()) {
+  return isEnglish(locale) ? SINGBOX_DNS_ACTIONS_EN : SINGBOX_DNS_ACTIONS;
+}
 
 export function singboxRuleAction(rule) {
   if (rule?.action) return String(rule.action);
@@ -173,6 +248,20 @@ export const SINGBOX_INBOUND_TYPES = [
   ["tproxy", "TProxy（Linux）"],
 ];
 
+const SINGBOX_INBOUND_TYPES_EN = [
+  ["mixed", "Mixed (HTTP + SOCKS)"],
+  ["tun", "TUN Virtual Interface"],
+  ["socks", "SOCKS5"],
+  ["http", "HTTP"],
+  ["direct", "Direct Port Forward"],
+  ["redirect", "Redirect (Linux)"],
+  ["tproxy", "TProxy (Linux)"],
+];
+
+export function singboxInboundTypes(locale = getLocale()) {
+  return isEnglish(locale) ? SINGBOX_INBOUND_TYPES_EN : SINGBOX_INBOUND_TYPES;
+}
+
 export const CLASH_LISTENER_TYPES = [
   ["mixed", "Mixed（HTTP + SOCKS）"],
   ["socks", "SOCKS5"],
@@ -182,11 +271,34 @@ export const CLASH_LISTENER_TYPES = [
   ["tunnel", "Tunnel 端口转发"],
 ];
 
+const CLASH_LISTENER_TYPES_EN = [
+  ["mixed", "Mixed (HTTP + SOCKS)"],
+  ["socks", "SOCKS5"],
+  ["http", "HTTP"],
+  ["redir", "Redir (Linux)"],
+  ["tproxy", "TProxy (Linux)"],
+  ["tunnel", "Tunnel Port Forward"],
+];
+
+export function clashListenerTypes(locale = getLocale()) {
+  return isEnglish(locale) ? CLASH_LISTENER_TYPES_EN : CLASH_LISTENER_TYPES;
+}
+
 export const XRAY_EXTRA_INBOUND_TYPES = [
   ["socks", "SOCKS5"],
   ["http", "HTTP"],
   ["tunnel", "Tunnel / 端口转发"],
 ];
+
+const XRAY_EXTRA_INBOUND_TYPES_EN = [
+  ["socks", "SOCKS5"],
+  ["http", "HTTP"],
+  ["tunnel", "Tunnel / Port Forward"],
+];
+
+export function xrayExtraInboundTypes(locale = getLocale()) {
+  return isEnglish(locale) ? XRAY_EXTRA_INBOUND_TYPES_EN : XRAY_EXTRA_INBOUND_TYPES;
+}
 
 const ruleFields = {
   ruleset: "RULE-SET",
@@ -244,7 +356,12 @@ const normalizeRuleToken = (value) =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 
-export function ruleTypeLabel(type, client) {
+export function ruleTypeLabel(type, client, locale = getLocale()) {
+  if (isEnglish(locale)) {
+    if (type === "custom") return "Custom " + (Object.hasOwn(CLIENTS, client) ? CLIENTS[client].ext.toUpperCase() : "Config");
+    if (type === "all") return "All Traffic (Unconditional)";
+    return RULE_TYPES_EN[type] || type;
+  }
   if (type === "custom") return "自定义 " + (Object.hasOwn(CLIENTS, client) ? CLIENTS[client].ext.toUpperCase() : "CUSTOM");
   if (type === "all") return "全部流量（无匹配条件）";
   const field = ruleTypeField(type, client);
@@ -259,7 +376,7 @@ export function ruleTypeLabel(type, client) {
   return field + "（" + desc + "）";
 }
 
-export function ruleTypesFor(client) {
+export function ruleTypesFor(client, locale = getLocale()) {
   if (client === "xray") {
     return [
       "domain_suffix",
@@ -273,7 +390,7 @@ export function ruleTypesFor(client) {
       "network",
       "protocol",
       "inbound_tag",
-    ].map((type) => [type, ruleTypeLabel(type, client)]);
+    ].map((type) => [type, ruleTypeLabel(type, client, locale)]);
   }
   const supported = [
     "ruleset",
@@ -291,7 +408,7 @@ export function ruleTypesFor(client) {
   if (client !== "singbox") supported.push("geoip");
   if (["loon", "shadowrocket", "quantumultx"].includes(client))
     supported.push("user_agent");
-  return supported.map((type) => [type, ruleTypeLabel(type, client)]);
+  return supported.map((type) => [type, ruleTypeLabel(type, client, locale)]);
 }
 
 export const BUILTIN_TEMPLATE_NAMES = Object.freeze({
@@ -299,24 +416,71 @@ export const BUILTIN_TEMPLATE_NAMES = Object.freeze({
   simple: "默认分流",
 });
 
-export function templatesFor(client) {
+export const BUILTIN_TEMPLATE_NAMES_EN = Object.freeze({
+  routing: "Full Routing + AdBlock",
+  simple: "Default Routing",
+});
+
+export function templateDisplayName(templateId, fallbackName = "", locale = getLocale()) {
+  const en = isEnglish(locale);
+  if (templateId === "routing") return en ? BUILTIN_TEMPLATE_NAMES_EN.routing : BUILTIN_TEMPLATE_NAMES.routing;
+  if (templateId === "simple") return en ? BUILTIN_TEMPLATE_NAMES_EN.simple : BUILTIN_TEMPLATE_NAMES.simple;
+  if (!fallbackName || (templateId === "custom" && fallbackName === "自定义配置")) {
+    return tx("自定义配置", "Custom Config", locale);
+  }
+  return fallbackName;
+}
+
+export function backendDisplayName(backend, locale = getLocale()) {
+  if (!backend) return tx("内置后端", "Built-in Backend", locale);
+  const name = typeof backend === "string" ? backend : backend.name;
+  const isBuiltin = typeof backend === "object" && (backend.id === "local" || backend.id === "builtin" || backend.url === "");
+  if ((isBuiltin || !name) && (!name || name === "内置后端")) {
+    return tx("内置后端", "Built-in Backend", locale);
+  }
+  return name;
+}
+
+export function templatesFor(client, locale = getLocale()) {
   const hasNativePreset = client !== "xray";
-  const routingDescription = hasNativePreset
-    ? "按本地网络、域名和地理规则选择出口，并拦截广告。"
-    : "按本地网络、域名和地理规则选择出口。";
-  return [
-    { id: "routing", name: BUILTIN_TEMPLATE_NAMES.routing, description: routingDescription, icon: "route", tags: ["策略组", "分流规则"] },
-    { id: "simple", name: BUILTIN_TEMPLATE_NAMES.simple, description: hasNativePreset
+  const en = isEnglish(locale);
+  const routingDescription = en
+    ? hasNativePreset
+      ? "Routes traffic by local network, domain, and GeoIP rules with ad blocking."
+      : "Routes traffic by local network, domain, and GeoIP rules."
+    : hasNativePreset
+      ? "按本地网络、域名和地理规则选择出口，并拦截广告。"
+      : "按本地网络、域名和地理规则选择出口。";
+  const simpleDescription = en
+    ? hasNativePreset
+      ? "Streamlined local, domain, and GeoIP routing ready out of the box."
+      : "Keeps essential connectivity with a single proxy outbound."
+    : hasNativePreset
       ? "按本地网络、域名和地理规则精简分流，开箱即用。"
-      : "保留基础连接和一个代理入口。", icon: "globe", tags: ["基础配置"] },
+      : "保留基础连接和一个代理入口。";
+  return [
+    {
+      id: "routing",
+      name: en ? BUILTIN_TEMPLATE_NAMES_EN.routing : BUILTIN_TEMPLATE_NAMES.routing,
+      description: routingDescription,
+      icon: "route",
+      tags: en ? ["Policy Groups", "Routing Rules"] : ["策略组", "分流规则"],
+    },
+    {
+      id: "simple",
+      name: en ? BUILTIN_TEMPLATE_NAMES_EN.simple : BUILTIN_TEMPLATE_NAMES.simple,
+      description: simpleDescription,
+      icon: "globe",
+      tags: en ? ["Starter"] : ["基础配置"],
+    },
   ];
 }
 
-export function selectedTemplate(project) {
+export function selectedTemplate(project, locale = getLocale()) {
   const { client, clients, customTemplates } = project;
   const id = clients && Object.hasOwn(clients, client) ? clients[client]?.templateId : undefined;
   return (
-    templatesFor(client).find((template) => template.id === id) ??
+    templatesFor(client, locale).find((template) => template.id === id) ??
     customTemplates.find(
       (template) => template.id === id && template.client === client,
     )

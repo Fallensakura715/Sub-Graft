@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS } from "@/shared/model.js";
 import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -12,6 +13,7 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t } = useI18n();
 const modalRef = ref(null);
 const editorRef = ref(null);
 const modalTitle = ref(store.state.modal.title);
@@ -107,8 +109,8 @@ onBeforeUnmount(() => {
         size="sm"
         icon-only
         :disabled="!store.pullUrl.value"
-        title="复制链接"
-        aria-label="复制链接"
+        :title="t('复制链接', 'Copy Link')"
+        :aria-label="t('复制链接', 'Copy Link')"
         @click="copyLink"
       >
         <UiIcon name="copy" :size="15" />
@@ -123,7 +125,7 @@ onBeforeUnmount(() => {
         @click="beginEdit"
       >
         <UiIcon name="edit" :size="14" />
-        <span>编辑</span>
+        <span>{{ t("编辑", "Edit") }}</span>
       </UiButton>
     </template>
 
@@ -133,7 +135,7 @@ onBeforeUnmount(() => {
         :key="i"
         class="rounded-md border border-danger/25 bg-danger-soft px-3 py-1.5 text-xs text-danger"
       >
-        <strong class="mr-1.5 font-semibold">错误</strong>{{ msg }}
+        <strong class="mr-1.5 font-semibold">{{ t("错误", "Error") }}</strong>{{ msg }}
       </li>
     </ul>
 
@@ -145,7 +147,7 @@ onBeforeUnmount(() => {
       :readonly="!editing"
       :rows="20"
       tall
-      :placeholder="editing ? '在此编辑完整配置。' : '暂无生成配置。'"
+      :placeholder="editing ? t('在此编辑完整配置。', 'Edit the full config here.') : t('暂无生成配置。', 'No generated config yet.')"
       @typing="errors = []"
       @save="save({ closeAfter: false })"
     />

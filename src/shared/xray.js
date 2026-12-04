@@ -1,3 +1,4 @@
+import { getLocale, tx } from "./i18n.js";
 import { isEntryEnabled, lines } from "./model.js";
 import {
   addArrayComment,
@@ -29,7 +30,7 @@ function buildXrayBalancer(b, selector = lines(b.selector)) {
   };
 }
 
-function buildXrayBalancers(config, rawConfig, outbounds, { mode, comments }) {
+function buildXrayBalancers(config, rawConfig, outbounds, { mode, comments, locale = getLocale() }) {
   const balancers = [];
   const disabled = [];
   const nodes = (config.nodes || []).filter(isXrayNode);
@@ -67,9 +68,16 @@ function buildXrayBalancers(config, rawConfig, outbounds, { mode, comments }) {
     if (!String(b.tag || "").trim()) continue;
     const selector = lines(b.selector);
     const includesSources = groupIncludedSubscriptions(b).length > 0;
-    const matches = matchGroupNodes(b, nodes, (node) => node.tag);
+    const matches = matchGroupNodes(b, nodes, (node) => node.tag, locale);
     if (mode === "full" && includesSources && !matches.length && !selector.length && !String(b.fallbackTag || "").trim()) {
-      throw sectionError("groups", "负载均衡器 " + b.tag + " 没有匹配的出站");
+      throw sectionError(
+        "groups",
+        tx(
+          "负载均衡器 " + b.tag + " 没有匹配的出站",
+          "Balancer \"" + b.tag + "\" has no matching outbounds",
+          locale,
+        ),
+      );
     }
     for (const tag of matches) {
       if (!selector.some((prefix) => tag.startsWith(prefix))) selector.push(exactSelector(tag));
@@ -110,9 +118,9 @@ function buildXrayDnsServer(s) {
   };
 }
 
-function buildXrayExtraInbound(item, sniffing) {
+function buildXrayExtraInbound(item, sniffing, locale = getLocale()) {
   if (item.type === "custom") {
-    return parseJsonc(String(item.values || "").trim());
+    return parseJsonc(String(item.values || "").trim(), locale);
   }
   const tag = String(item.tag || item.type + "-in").trim();
   if (item.type === "socks") {
@@ -166,9 +174,9 @@ function buildXrayExtraInbound(item, sniffing) {
   return null;
 }
 
-function buildXrayRuleItems(r, { customRules, resolveTarget }) {
+function buildXrayRuleItems(r, { customRules, resolveTarget, locale = getLocale() }) {
   if (r.type === "custom" && customRules) {
-    return customRules(r, "xray");
+    return customRules(r, "xray", locale);
   }
   const vals = lines(r.values);
   if (!vals.length) return [];
@@ -206,7 +214,7 @@ function buildXrayRuleItems(r, { customRules, resolveTarget }) {
 
 export function xrayConfig(
   config,
-  { customRules, rawConfig = null, comments = null, mode = "template" } = {},
+  { customRules, rawConfig = null, comments = null, mode = "template", locale = getLocale() } = {},
 ) {
   const g = config.general || {};
   const d = config.dns || {};
@@ -255,7 +263,7 @@ export function xrayConfig(
   const needDnsOut = Boolean(i.dnsInbound) || (config.rules || []).some((r) => r.enabled && r.policy === "dns-out");
   if (needDnsOut) outbounds.push({ tag: "dns-out", protocol: "dns" });
   const { balancers, disabled: disabledBalancerBlocks, aliases } = buildXrayBalancers(
-    config, rawConfig, outbounds, { mode, comments },
+    config, rawConfig, outbounds, { mode, comments, locale },
   );
   const balancerTags = new Set(balancers.map((b) => b.tag));
 
@@ -412,12 +420,12 @@ export function xrayConfig(
       ? isEntryEnabled(rawConfig, "extraInbounds", item, idx)
       : true;
     if (active) {
-      const built = buildXrayExtraInbound(item, sniffing);
+      const built = buildXrayExtraInbound(item, sniffing, locale);
       if (built) inbounds.push(built);
     } else if (comments) {
       let block;
       try {
-        const built = buildXrayExtraInbound(item, sniffing);
+        const built = buildXrayExtraInbound(item, sniffing, locale);
         block = built ? JSON.stringify(built, null, 2) : "";
       } catch {
         block = String(item?.values || "").trim();
@@ -444,11 +452,11 @@ export function xrayConfig(
       ? isEntryEnabled(rawConfig, "rules", r, idx)
       : r.enabled !== false;
     if (active) {
-      rules.push(...buildXrayRuleItems(r, { customRules, resolveTarget }));
+      rules.push(...buildXrayRuleItems(r, { customRules, resolveTarget, locale }));
     } else if (comments) {
       let blocks;
       try {
-        blocks = buildXrayRuleItems(r, { customRules, resolveTarget }).map(
+        blocks = buildXrayRuleItems(r, { customRules, resolveTarget, locale }).map(
           (item) => JSON.stringify(item, null, 2),
         );
       } catch {
@@ -584,13 +592,22 @@ export function isXrayNode(node) {
     !XRAY_NON_PROXY_PROTOCOLS.has(node.protocol);
 }
 
-export function parseXrayNodes(text) {
-  const config = parseJsonc(text);
+export function parseXrayNodes(text, locale = getLocale()) {
+  const config = parseJsonc(text, locale);
   const outbounds = Array.isArray(config) ? config : config?.outbounds ?? (config?.protocol ? [config] : []);
-  if (!Array.isArray(outbounds)) throw Error("Xray outbounds 须为数组");
+  if (!Array.isArray(outbounds))
+    throw Error(tx("Xray outbounds 须为数组", "Xray outbounds must be an array", locale));
   const nodes = outbounds.filter(node => !XRAY_NON_PROXY_PROTOCOLS.has(node?.protocol));
-  if (!nodes.length || !nodes.every(isXrayNode)) throw Error("Xray 代理出站须填写 protocol 和唯一的 tag");
-  if (new Set(nodes.map(node => node.tag)).size !== nodes.length) throw Error("Xray 出站标签重复");
+  if (!nodes.length || !nodes.every(isXrayNode))
+    throw Error(
+      tx(
+        "Xray 代理出站须填写 protocol 和唯一的 tag",
+        "Xray proxy outbounds must specify protocol and a unique tag",
+        locale,
+      ),
+    );
+  if (new Set(nodes.map(node => node.tag)).size !== nodes.length)
+    throw Error(tx("Xray 出站标签重复", "Duplicate Xray outbound tags", locale));
   return nodes;
 }
 
@@ -645,9 +662,17 @@ function resolveXrayEch(node) {
   return { echConfigList: DEFAULT_XRAY_ECH_DOH };
 }
 
-export function clashToXray(nodes) {
+export function clashToXray(nodes, locale = getLocale()) {
   return nodes.map(node => {
-    const unsupported = parameter => { throw Error("节点「" + node.name + "」包含未适配的 Xray 参数 " + parameter + "，请导入原生出站 JSON"); };
+    const unsupported = parameter => {
+      throw Error(
+        tx(
+          "节点「" + node.name + "」包含未适配的 Xray 参数 " + parameter + "，请导入原生出站 JSON",
+          "Node \"" + node.name + "\" uses unsupported Xray parameter \"" + parameter + "\"; please import native outbound JSON",
+          locale,
+        ),
+      );
+    };
     const { name: tag, type, server: address } = node;
     const port = +node.port;
     const endpoint = { address, port };

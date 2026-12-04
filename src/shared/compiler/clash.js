@@ -1,4 +1,5 @@
 import YAML from "yaml";
+import { getLocale, tx } from "../i18n.js";
 import {
   lines,
   fileTag,
@@ -148,10 +149,10 @@ export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProvi
   });
 }
 
-export function clashExcludeFilter(group) {
+export function clashExcludeFilter(group, locale = getLocale()) {
   const pattern = String(group.excludeFilter || "").trim();
   if (!pattern || !group.members?.length) return pattern;
-  const regex = compileNodeRegex(pattern);
+  const regex = compileNodeRegex(pattern, locale);
   const explicit = group.members.filter((name) => regex.test(name));
   if (!explicit.length) return pattern;
   const alternatives = explicit.map((name) =>
@@ -161,14 +162,14 @@ export function clashExcludeFilter(group) {
   return "^(?!(?:" + alternatives.join("|") + ")$).*(?:" + pattern + ")";
 }
 
-function buildClashGroup(grp, c, remoteSubscriptions, mode = "template") {
+function buildClashGroup(grp, c, remoteSubscriptions, mode = "template", locale = getLocale()) {
   const providerNames = groupSources(grp, remoteSubscriptions).map(({ tag }) => tag);
   const use = [...new Set([...providerNames, ...lines(grp.use)])];
-  const proxies = members(grp, c);
+  const proxies = members(grp, c, locale);
   const includeAll =
     mode === "template" && !use.length && groupIncludedSubscriptions(grp).length > 0;
   const nativeFilters = use.length > 0 || includeAll;
-  const excludeFilter = nativeFilters ? clashExcludeFilter(grp) : "";
+  const excludeFilter = nativeFilters ? clashExcludeFilter(grp, locale) : "";
   return {
     name: grp.name,
     type: grp.type,
@@ -232,10 +233,10 @@ function buildClashListener(item) {
   return entry;
 }
 
-function buildClashRuleItems(r) {
+function buildClashRuleItems(r, locale = getLocale()) {
   const out = [];
   if (r.type === "custom") {
-    out.push(...customRules(r, "clash"));
+    out.push(...customRules(r, "clash", locale));
     return out;
   }
   if (r.type === "ruleset") {
@@ -268,7 +269,11 @@ function buildClashRuleItems(r) {
         if (!key)
           throw sectionError(
             "rules",
-            "逻辑规则含有无法转换的条件：" + JSON.stringify(x),
+            tx(
+              "逻辑规则含有无法转换的条件：" + JSON.stringify(x),
+              "Logical rule contains an unsupported condition: " + JSON.stringify(x),
+              locale,
+            ),
           );
         return "(" + ruleMap[key] + "," + lines(x[key]).join(",") + ")";
       });
@@ -283,9 +288,15 @@ function buildClashRuleItems(r) {
     }
     throw sectionError(
       "rules",
-      "无法将 " +
-        r.name +
-        " 的 sing-box 原生规则转换为 Clash；请在分流规则中手动重建。",
+      tx(
+        "无法将 " +
+          r.name +
+          " 的 sing-box 原生规则转换为 Clash；请在分流规则中手动重建。",
+        "Cannot convert sing-box native rule \"" +
+          r.name +
+          "\" to Clash; please recreate it manually in Routing Rules.",
+        locale,
+      ),
     );
   }
   for (const value of lines(r.values)) {
@@ -293,7 +304,11 @@ function buildClashRuleItems(r) {
       r.type === "ip_cidr" && value.includes(":")
         ? "IP-CIDR6"
         : ruleMap[r.type];
-    if (!kind) throw sectionError("rules", "无法转换规则类型：" + r.type);
+    if (!kind)
+      throw sectionError(
+        "rules",
+        tx("无法转换规则类型：" + r.type, "Cannot convert rule type: " + r.type, locale),
+      );
     out.push(
       kind +
         "," +
@@ -306,7 +321,7 @@ function buildClashRuleItems(r) {
   return out;
 }
 
-function buildClashBase(c, remoteSubscriptions, mode = "template") {
+function buildClashBase(c, remoteSubscriptions, mode = "template", locale = getLocale()) {
   const d = c.dns,
     i = c.inbound,
     p = c.panel,
@@ -412,7 +427,7 @@ function buildClashBase(c, remoteSubscriptions, mode = "template") {
     ...(remoteSubscriptions.length ? {
       "proxy-providers": Object.fromEntries(remoteSubscriptions.map(({ tag, provider }) => [tag, provider])),
     } : {}),
-    "proxy-groups": c.groups.map((grp) => buildClashGroup(grp, c, remoteSubscriptions, mode)),
+    "proxy-groups": c.groups.map((grp) => buildClashGroup(grp, c, remoteSubscriptions, mode, locale)),
     "rule-providers": providers,
     rules: [],
   };
@@ -583,6 +598,7 @@ function collectClashDisabledComments(
   remoteSubscriptions,
   mode = "template",
   disabledProviders = [],
+  locale = getLocale(),
 ) {
   // Disabled proxy-providers
   if (disabledProviders.length) {
@@ -616,7 +632,7 @@ function collectClashDisabledComments(
       activeGroupIdx++;
     } else {
       try {
-        const block = YAML.stringify([buildClashGroup(grp, c, remoteSubscriptions, mode)], {
+        const block = YAML.stringify([buildClashGroup(grp, c, remoteSubscriptions, mode, locale)], {
           lineWidth: 0,
         }).trimEnd();
         addArrayComment(comments, "proxy-groups", activeGroupIdx, block);
@@ -625,7 +641,7 @@ function collectClashDisabledComments(
           comments,
           "proxy-groups",
           activeGroupIdx,
-          `- name: ${grp?.name || "未命名"}`,
+          `- name: ${grp?.name || tx("未命名", "Unnamed", locale)}`,
         );
       }
     }
@@ -731,7 +747,14 @@ function collectClashDisabledComments(
   }
 }
 
-export function clashConfig(c, rawConfig = null, comments = null, remote = [], mode = "template") {
+export function clashConfig(
+  c,
+  rawConfig = null,
+  comments = null,
+  remote = [],
+  mode = "template",
+  locale = getLocale(),
+) {
   const allRemoteSubscriptions = clashSubscriptions(
     remote,
     rawConfig?.groups || c.groups,
@@ -739,16 +762,16 @@ export function clashConfig(c, rawConfig = null, comments = null, remote = [], m
   );
   const remoteSubscriptions = allRemoteSubscriptions.filter((item) => item.enabled);
   const disabledProviders = allRemoteSubscriptions.filter((item) => !item.enabled);
-  const out = buildClashBase(c, remoteSubscriptions, mode),
+  const out = buildClashBase(c, remoteSubscriptions, mode, locale),
     rules = [];
   if (rawConfig && comments) {
     for (const [idx, r] of (rawConfig.rules || []).entries()) {
       if (isEntryEnabled(rawConfig, "rules", r, idx)) {
-        rules.push(...buildClashRuleItems(r));
+        rules.push(...buildClashRuleItems(r, locale));
       } else {
         let disabledLines;
         try {
-          disabledLines = buildClashRuleItems(r);
+          disabledLines = buildClashRuleItems(r, locale);
         } catch {
           const rawVal = String(r?.values || "").trim();
           disabledLines = rawVal
@@ -774,10 +797,11 @@ export function clashConfig(c, rawConfig = null, comments = null, remote = [], m
       remoteSubscriptions,
       mode,
       disabledProviders,
+      locale,
     );
   } else {
     for (const r of c.rules.filter((r) => r.enabled)) {
-      rules.push(...buildClashRuleItems(r));
+      rules.push(...buildClashRuleItems(r, locale));
     }
   }
   rules.push("MATCH," + c.final);

@@ -1,7 +1,8 @@
 <script setup>
 import { useId } from "vue";
 import { useSubGraft } from "@/stores";
-import { CLIENTS } from "@/shared/model.js";
+import { CLIENTS, templateDisplayName } from "@/shared/model.js";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
@@ -10,6 +11,7 @@ import ClientLogo from "@/components/ui/ClientLogo.vue";
 const CLIENT_ENTRIES = Object.entries(CLIENTS);
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
 const projectNameId = useId();
 
 function openClientConfig(clientId) {
@@ -30,7 +32,7 @@ async function useSavedTemplate(tpl) {
 
 function deleteSavedTemplate(id) {
   store.state.project.customTemplates =
-    store.state.project.customTemplates.filter((t) => t.id !== id);
+    store.state.project.customTemplates.filter((tpl) => tpl.id !== id);
   store.save({ immediatePersist: true });
 }
 </script>
@@ -39,7 +41,7 @@ function deleteSavedTemplate(id) {
   <section id="template-settings" class="subgraft-panel scroll-mt-4 p-5">
     <div class="mb-4 flex items-center gap-2">
       <UiIcon name="layers" :size="16" class="text-muted" />
-      <h2 class="text-md font-semibold text-ink-strong">配置列表</h2>
+      <h2 class="text-md font-semibold text-ink-strong">{{ t("配置列表", "Configurations") }}</h2>
       <span class="flex-1" />
       <UiButton
         variant="soft-primary"
@@ -47,12 +49,12 @@ function deleteSavedTemplate(id) {
         @click="store.newBlankTemplate()"
       >
         <UiIcon name="plus" :size="15" />
-        <span>新建空白模板</span>
+        <span>{{ t("新建空白模板", "New Blank Template") }}</span>
       </UiButton>
     </div>
 
     <label :for="projectNameId" class="mb-3 flex flex-col gap-1.5">
-      <span class="text-sm font-medium text-ink">当前项目名称</span>
+      <span class="text-sm font-medium text-ink">{{ t("当前项目名称", "Current Project Name") }}</span>
       <input
         :id="projectNameId"
         :name="projectNameId"
@@ -81,43 +83,47 @@ function deleteSavedTemplate(id) {
           <small class="mt-0.5 block truncate text-xs text-muted">
             {{
               store.state.project.clients[id].templateId
-                ? store.state.project.clients[id].templateName
-                : "尚未创建配置"
+                ? templateDisplayName(
+                    store.state.project.clients[id].templateId,
+                    store.state.project.clients[id].templateName,
+                    locale,
+                  )
+                : t("尚未创建配置", "Not configured yet")
             }}
           </small>
         </div>
         <UiButton variant="ghost" size="sm" @click="openClientConfig(id)">
-          编辑
+          {{ t("编辑", "Edit") }}
         </UiButton>
       </div>
     </div>
 
     <h3 class="mt-5 mb-2.5 text-xs font-semibold text-muted">
-      我的模板
+      {{ t("我的模板", "My Templates") }}
     </h3>
     <UiEntryList class="flex flex-col">
       <div
-        v-for="t in store.state.project.customTemplates"
-        :key="t.id"
+        v-for="tpl in store.state.project.customTemplates"
+        :key="tpl.id"
         class="flex items-center gap-2 border-t border-line-subtle py-2.5 transition-colors duration-150"
       >
         <span class="flex min-w-0 flex-1 items-center gap-2 text-sm text-ink-strong">
           <UiIcon name="file" :size="15" class="flex-none text-muted" />
-          <span class="truncate">{{ t.name }}</span>
+          <span class="truncate">{{ tpl.name }}</span>
           <small class="flex-none text-xs text-muted">
-            {{ CLIENTS[t.client]?.name || t.client }}
+            {{ CLIENTS[tpl.client]?.name || tpl.client }}
           </small>
         </span>
-        <UiButton variant="soft-primary" size="sm" @click="useSavedTemplate(t)">
-          使用
+        <UiButton variant="soft-primary" size="sm" @click="useSavedTemplate(tpl)">
+          {{ t("使用", "Use") }}
         </UiButton>
         <UiButton
           variant="danger"
           size="sm"
           icon-only
-          title="删除模板"
-          aria-label="删除模板"
-          @click="deleteSavedTemplate(t.id)"
+          :title="t('删除模板', 'Delete template')"
+          :aria-label="t('删除模板', 'Delete template')"
+          @click="deleteSavedTemplate(tpl.id)"
         >
           <UiIcon name="trash" :size="15" />
         </UiButton>
@@ -128,7 +134,7 @@ function deleteSavedTemplate(id) {
         v-if="!store.state.project.customTemplates.length"
         class="text-xs leading-relaxed text-muted"
       >
-        还没有个人模板。在配置页面编辑后，可以保存为模板。
+        {{ t("还没有个人模板。在配置页面编辑后，可以保存为模板。", "No custom templates yet. Edit a config and save it as a reusable template.") }}
       </p>
     </Transition>
   </section>

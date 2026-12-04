@@ -1,4 +1,5 @@
 import { markRaw } from "vue";
+import { resolveLocale, tx } from "../../shared/i18n.js";
 import {
   CLIENTS,
   clone,
@@ -13,6 +14,8 @@ const REPO_CACHE_TTL_MS = 5 * 60 * 1000;
 export function createRepositoryController({
   state,
   cfg,
+  locale,
+  t,
   api,
   backendApi,
   save,
@@ -20,6 +23,8 @@ export function createRepositoryController({
   openModal,
   closeModal,
 }) {
+  const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
+  const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   let repoSeq = 0;
   const repoCache = new Map();
   const repoInFlight = new Map();
@@ -39,7 +44,7 @@ export function createRepositoryController({
     if (state.modal.kind === "rule-picker" && !state.activeRuleId) {
       for (const file of state.repoFiles) state.selectionFiles.set(file.url, file);
     }
-    if (notify) toast("已读取 " + state.repoFiles.length + " 个仓库文件");
+    if (notify) toast(tr("已读取 " + state.repoFiles.length + " 个仓库文件", `Loaded ${state.repoFiles.length} repository file(s)`));
   }
 
   async function loadRepo({ force = false } = {}) {
@@ -69,7 +74,7 @@ export function createRepositoryController({
             : "");
         const request = backendApi
           ? backendApi(url, undefined, undefined, base)
-          : api(url, undefined, { base });
+          : api(url, undefined, { base, locale: currentLocale() });
         pending = request
           .then((data) => {
             const entry = { data, expiresAt: Date.now() + REPO_CACHE_TTL_MS };
@@ -108,14 +113,14 @@ export function createRepositoryController({
         ...(rule?.sources || []),
       ].map((f) => [f.url, f]),
     );
-    openModal("rule-picker", ruleId ? "选择规则集" : "在线规则仓库");
+    openModal("rule-picker", ruleId ? tr("选择规则集", "Select Rulesets") : tr("在线规则仓库", "Online Ruleset Repositories"));
     if (!rule && !state.repoLoaded && !state.repoBusy) void loadRepo();
   }
 
   function confirmRuleSources() {
     if (state.activeRuleId) {
       const rule = cfg.value.rules.find((r) => r.id === state.activeRuleId);
-      if (!rule) throw Error("规则已被删除");
+      if (!rule) throw Error(tr("规则已被删除", "Rule has been deleted"));
       rule.sources = [...state.selectedFiles]
         .map((url) => state.selectionFiles.get(url))
         .filter(Boolean)
@@ -127,7 +132,7 @@ export function createRepositoryController({
         }));
       closeModal();
       save({ markCustom: true });
-      toast("规则集已更新。");
+      toast(tr("规则集已更新。", "Rulesets updated."));
     } else {
       const files = [
         ...new Map(
@@ -142,7 +147,7 @@ export function createRepositoryController({
           state.selectedFiles.has(f.url) &&
           compatible(f, state.project.client),
       );
-      if (!files.length) throw Error("请先选择兼容的规则文件");
+      if (!files.length) throw Error(tr("请先选择兼容的规则文件", "Please select at least one compatible ruleset file"));
       const r = {
         ...newRule(),
         type: "ruleset",
@@ -156,7 +161,7 @@ export function createRepositoryController({
       cfg.value.rules.push(r);
       closeModal();
       save({ markCustom: true });
-      toast("已添加 " + files.length + " 个规则集。");
+      toast(tr("已添加 " + files.length + " 个规则集。", `Added ${files.length} ruleset(s).`));
     }
   }
 

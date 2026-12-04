@@ -1,5 +1,6 @@
 <script setup>
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps({
@@ -8,6 +9,7 @@ const props = defineProps({
   actions: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["dismiss"]);
+const { t } = useI18n();
 
 const toastRef = ref(null);
 const rendered = ref(false);
@@ -86,7 +88,7 @@ onBeforeUnmount(() => {
     </span>
     <button
       type="button"
-      aria-label="关闭提示"
+      :aria-label="t('关闭提示', 'Dismiss notification')"
       :tabindex="active ? 0 : -1"
       class="inline-flex size-8 flex-none items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-ink-strong"
       @click="emit('dismiss')"

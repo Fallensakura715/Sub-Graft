@@ -1,3 +1,4 @@
+import { tx } from "../i18n.js";
 import {
   CLASH_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
   fileTag, uid, newClashListener, newRule, lines, ruleTypesFor, withoutRemoteNodes,
@@ -318,7 +319,7 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
           return {
             ...newClashListener("custom", idx + 1),
             id: match?.id || uid(),
-            name: item?.name || "自定义监听",
+            name: item?.name || tx("自定义监听", "Custom Listener"),
             values: JSON.stringify(item, null, 2),
           };
         }
@@ -551,7 +552,7 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
         ...newRule(),
         id: matched?.id || uid(),
         type: "custom",
-        name: matched?.name || parts[0] || "自定义规则",
+        name: matched?.name || parts[0] || tx("自定义规则", "Custom Rule"),
         values: trimmed,
         policy: matched?.policy || "PROXY",
       });

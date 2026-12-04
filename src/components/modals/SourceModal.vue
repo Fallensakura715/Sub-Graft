@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
@@ -9,6 +10,7 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t } = useI18n();
 const sourceIndex = computed(() => store.state.project.subscriptions.findIndex(({ id }) => id === props.sourceId));
 const existing = computed(() => store.state.project.subscriptions[sourceIndex.value]);
 const saved = computed(() => ({
@@ -37,7 +39,7 @@ onBeforeUnmount(() => { store.state.editorDirty = false; });
 
 function submit() {
   try {
-    if (props.sourceId && sourceIndex.value < 0) throw Error("此订阅已删除");
+    if (props.sourceId && sourceIndex.value < 0) throw Error(t("此订阅已删除", "This subscription has been deleted"));
     const prevUrl = existing.value?.url || "";
     const nextUrl = String(url.value || "").trim();
     store.saveSource(sourceIndex.value, {
@@ -57,24 +59,24 @@ function submit() {
 <template>
   <UiModal
     open
-    :title="sourceId ? '编辑订阅链接' : '添加订阅'"
+    :title="sourceId ? t('编辑订阅链接', 'Edit Subscription') : t('添加订阅', 'Add Subscription')"
     @close="store.closeModal()"
     @submit="submit"
   >
     <label :for="nameId" class="flex flex-col gap-1.5">
-      <span class="text-sm font-medium text-ink">订阅名称</span>
+      <span class="text-sm font-medium text-ink">{{ t("订阅名称", "Subscription Name") }}</span>
       <input
         :id="nameId"
         :name="nameId"
         v-model="name"
         type="text"
         maxlength="80"
-        placeholder="例如：我的日常订阅"
+        :placeholder="t('例如：我的日常订阅', 'e.g. Daily Subscription')"
         class="subgraft-input"
       />
     </label>
     <label :for="urlId" class="flex flex-col gap-1.5">
-      <span class="text-sm font-medium text-ink">订阅链接</span>
+      <span class="text-sm font-medium text-ink">{{ t("订阅链接", "Subscription URL") }}</span>
       <input
         :id="urlId"
         :name="urlId"
@@ -85,13 +87,13 @@ function submit() {
         class="subgraft-input"
       />
       <span v-if="sourceId && !url && store.syncing.value" role="status" class="text-xs text-muted">
-        正在同步已保存的订阅链接
+        {{ t("正在同步已保存的订阅链接", "Syncing saved subscription link…") }}
       </span>
     </label>
     <template #footer>
-      <UiButton @click="store.closeModal()">取消</UiButton>
+      <UiButton @click="store.closeModal()">{{ t("取消", "Cancel") }}</UiButton>
       <UiButton variant="primary" @click="submit">
-        {{ sourceId ? "保存修改" : "添加订阅" }}
+        {{ sourceId ? t("保存修改", "Save Changes") : t("添加订阅", "Add Subscription") }}
       </UiButton>
     </template>
   </UiModal>

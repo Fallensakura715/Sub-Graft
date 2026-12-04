@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { subscriptionNodes, useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import {
   CLIENTS,
   excludesSubscriptionNodes,
@@ -20,22 +21,6 @@ const props = defineProps({
 });
 
 const CLIENT_ENTRIES = Object.entries(CLIENTS);
-const IMPORT_FORMAT_OPTIONS = [
-  ["uri", "节点链接 (URL / URI)"],
-  ["base64", "Base64"],
-  ...CLIENT_ENTRIES.map(([id, info]) => [id, `${info.name} (.${info.ext})`]),
-];
-
-const IMPORT_PLACEHOLDERS = {
-  uri: "每行粘贴一条节点分享链接（支持 vless://、vmess://、ss://、trojan://、hysteria2://、tuic:// 等）",
-  base64: "粘贴 Base64 编码的节点订阅内容",
-  clash: "粘贴 Clash 节点配置（包含 proxies: 或节点列表）",
-  singbox: "粘贴 sing-box 出站配置（包含 outbounds 数组或单节点 JSON）",
-  xray: "粘贴 Xray 出站配置（包含 outbounds 数组或单节点 JSON）",
-  loon: "粘贴 Loon [Proxy] 配置段或节点行",
-  quantumultx: "粘贴 Quantumult X [server_local] 配置段或节点行",
-  shadowrocket: "粘贴 Shadowrocket [Proxy] 配置段或节点行",
-};
 
 const IMPORT_ACCEPT = {
   uri: ".txt,.yaml,.yml,.json,.conf",
@@ -49,6 +34,27 @@ const IMPORT_ACCEPT = {
 };
 
 const store = useSubGraft();
+const { t } = useI18n();
+
+const importFormatOptions = computed(() => [
+  ["uri", t("节点链接 (URL / URI)", "Node Links (URL / URI)")],
+  ["base64", "Base64"],
+  ...CLIENT_ENTRIES.map(([id, info]) => [id, `${info.name} (.${info.ext})`]),
+]);
+
+const importPlaceholders = computed(() => ({
+  uri: t(
+    "每行粘贴一条节点分享链接（支持 vless://、vmess://、ss://、trojan://、hysteria2://、tuic:// 等）",
+    "Paste one node share link per line (supports vless://, vmess://, ss://, trojan://, hysteria2://, tuic://, etc.)",
+  ),
+  base64: t("粘贴 Base64 编码的节点订阅内容", "Paste Base64-encoded subscription content"),
+  clash: t("粘贴 Clash 节点配置（包含 proxies: 或节点列表）", "Paste Clash proxy definitions or a node list"),
+  singbox: t("粘贴 sing-box 出站配置（包含 outbounds 数组或单节点 JSON）", "Paste sing-box outbound JSON (list or single node)"),
+  xray: t("粘贴 Xray 出站配置（包含 outbounds 数组或单节点 JSON）", "Paste Xray outbound JSON (list or single node)"),
+  loon: t("粘贴 Loon [Proxy] 配置段或节点行", "Paste Loon proxy entries"),
+  quantumultx: t("粘贴 Quantumult X [server_local] 配置段或节点行", "Paste Quantumult X proxy entries"),
+  shadowrocket: t("粘贴 Shadowrocket [Proxy] 配置段或节点行", "Paste Shadowrocket proxy entries"),
+}));
 const modalRef = ref(null);
 const editorRef = ref(null);
 const baseline = ref("");
@@ -91,11 +97,11 @@ const editorFormat = computed(() => {
 
 const editorPlaceholder = computed(() => {
   if (props.mode === "import") {
-    return IMPORT_PLACEHOLDERS[inputFormat.value] || IMPORT_PLACEHOLDERS.uri;
+    return importPlaceholders.value[inputFormat.value] || importPlaceholders.value.uri;
   }
-  if (isRemoteMode.value) return "暂无远程订阅链接或手动导入节点";
-  if (isManualOnlyMode.value) return "暂无手动导入节点（订阅节点在客户端配置）";
-  return "暂无节点，可先添加订阅或点击「导入节点」";
+  if (isRemoteMode.value) return t("暂无远程订阅链接或手动导入节点", "No remote subscription links or manually imported nodes yet");
+  if (isManualOnlyMode.value) return t("暂无手动导入节点（订阅节点在客户端配置）", "No manually imported nodes yet (configure subscriptions in the client)");
+  return t("暂无节点，可先添加订阅或点击「导入节点」", "No nodes yet. Add a subscription or click Import Nodes.");
 });
 
 const dirty = computed(() => {
@@ -111,13 +117,13 @@ const dirty = computed(() => {
 
 const modalTitle = computed(() => {
   if (props.mode === "import") {
-    return "导入节点";
+    return t("导入节点", "Import Nodes");
   }
   const sourceName =
     props.index === undefined
-      ? "全部"
-      : store.state.project.subscriptions[props.index]?.name || "订阅";
-  return `${sourceName} · 节点文件`;
+      ? t("全部", "All")
+      : store.state.project.subscriptions[props.index]?.name || t("订阅", "Subscription");
+  return t(`${sourceName} · 节点文件`, `${sourceName} · Node File`);
 });
 
 const nodeFile = computed(() => {
@@ -166,10 +172,10 @@ const clientTabs = computed(() =>
           : store.state.project.subscriptions[props.index]?.url
             ? 1
             : 0;
-      badge = subCount ? `远程 · ${subCount}` : "远程";
+      badge = subCount ? t(`远程 · ${subCount}`, `Remote · ${subCount}`) : t("远程", "Remote");
     } else if (manualOnly) {
       const count = store.manualNodes(id).length;
-      badge = count ? `仅手动 · ${count}` : "仅手动";
+      badge = count ? t(`仅手动 · ${count}`, `Manual · ${count}`) : t("仅手动", "Manual");
     } else {
       const count =
         props.index === undefined
@@ -207,7 +213,7 @@ function openNodeFilesModal() {
     ? store.state.project.client
     : CLIENT_ENTRIES.find(([id]) => store.manualNodes(id).length > 0)?.[0] ||
       store.state.project.client;
-  store.openModal("nodes", "全部 · 节点文件", {
+  store.openModal("nodes", t("全部 · 节点文件", "All · Node File"), {
     mode: "view",
     initialClient: preferred,
   });
@@ -217,9 +223,9 @@ async function copyNodeFile() {
   if (!text.value.trim()) return;
   try {
     await navigator.clipboard.writeText(text.value);
-    store.toast("节点文件已复制。");
+    store.toast(t("节点文件已复制。", "Node file copied."));
   } catch (err) {
-    store.toast(err.message || "复制失败");
+    store.toast(err.message || t("复制失败", "Copy failed"));
   }
 }
 
@@ -409,14 +415,14 @@ onBeforeUnmount(() => {
     :busy="busy"
     track-dirty
     title-id="nodes-unsaved-title"
-    :save-title="mode === 'import' ? '解析并导入 (Ctrl+S)' : '保存节点 (Ctrl+S)'"
-    :save-aria-label="mode === 'import' ? '解析并导入' : '保存节点'"
+    :save-title="mode === 'import' ? t('解析并导入 (Ctrl+S)', 'Parse & Import (Ctrl+S)') : t('保存节点 (Ctrl+S)', 'Save Nodes (Ctrl+S)')"
+    :save-aria-label="mode === 'import' ? t('解析并导入', 'Parse & Import') : t('保存节点', 'Save Nodes')"
     :unsaved-message="
       mode === 'import'
-        ? '是否在退出前解析并导入当前节点内容？'
-        : '是否在退出前保存对节点文件的修改？'
+        ? t('是否在退出前解析并导入当前节点内容？', 'Parse and import the current nodes before closing?')
+        : t('是否在退出前保存对节点文件的修改？', 'Save changes to the node file before closing?')
     "
-    :save-and-exit-label="mode === 'import' ? '解析并退出' : '保存并退出'"
+    :save-and-exit-label="mode === 'import' ? t('解析并退出', 'Import & Close') : t('保存并退出', 'Save & Close')"
     @save="save"
     @discard="store.closeModal()"
   >
@@ -425,21 +431,21 @@ onBeforeUnmount(() => {
         <UiButton
           variant="ghost"
           size="sm"
-          title="从本地文件导入"
+          :title="t('从本地文件导入', 'Import from local file')"
           @click="uploadFile"
         >
           <UiIcon name="upload" :size="14" />
-          <span>选择文件</span>
+          <span>{{ t("选择文件", "Choose File") }}</span>
         </UiButton>
         <UiButton
           v-if="hasAnyManualNodes && !dirty"
           variant="ghost"
           size="sm"
-          title="在节点文件中查看各客户端源文件"
+          :title="t('在节点文件中查看各客户端源文件', 'View generated node files for each client')"
           @click="openNodeFilesModal"
         >
           <UiIcon name="code" :size="14" />
-          <span>节点文件</span>
+          <span>{{ t("节点文件", "Node Files") }}</span>
         </UiButton>
       </template>
 
@@ -449,8 +455,8 @@ onBeforeUnmount(() => {
           size="sm"
           icon-only
           :disabled="!canCopy"
-          title="复制节点文件"
-          aria-label="复制节点文件"
+          :title="t('复制节点文件', 'Copy node file')"
+          :aria-label="t('复制节点文件', 'Copy node file')"
           @click="copyNodeFile"
         >
           <UiIcon name="copy" :size="14" />
@@ -459,11 +465,11 @@ onBeforeUnmount(() => {
           variant="ghost"
           size="sm"
           :disabled="!canExport"
-          title="导出节点文件"
+          :title="t('导出节点文件', 'Export node file')"
           @click="doExport"
         >
           <UiIcon name="download" :size="14" />
-          <span>导出</span>
+          <span>{{ t("导出", "Export") }}</span>
         </UiButton>
       </template>
     </template>
@@ -472,18 +478,18 @@ onBeforeUnmount(() => {
     <template v-if="mode === 'import'">
       <div class="flex flex-none flex-wrap items-center gap-2.5">
         <label class="flex items-center gap-2 text-xs font-medium text-muted">
-          <span class="shrink-0">来源格式</span>
+          <span class="shrink-0">{{ t("来源格式", "Source Format") }}</span>
           <UiSelect
             v-model="inputFormat"
-            :options="IMPORT_FORMAT_OPTIONS"
+            :options="importFormatOptions"
             size="sm"
-            aria-label="导入节点来源格式"
+            :aria-label="t('导入节点来源格式', 'Node import source format')"
             class="w-48"
             :disabled="busy"
           />
         </label>
         <span class="text-xs text-muted">
-          解析后自动同步到各兼容客户端，可在左侧「节点文件」切换查看各端源文件。
+          {{ t("解析后自动同步到各兼容客户端，可在左侧「节点文件」切换查看各端源文件。", "Parsed nodes automatically sync across compatible clients. Switch to Node Files to inspect per-client output.") }}
         </span>
       </div>
 
@@ -499,10 +505,15 @@ onBeforeUnmount(() => {
       >
         <span>
           <template v-if="manualSyncSummary.synced.length === CLIENT_ENTRIES.length">
-            已同步至全部 {{ CLIENT_ENTRIES.length }} 个客户端。
+            {{ t(`已同步至全部 ${CLIENT_ENTRIES.length} 个客户端。`, `Synced to all ${CLIENT_ENTRIES.length} clients.`) }}
           </template>
           <template v-else>
-            已同步至 {{ manualSyncSummary.synced.join("、") || "无" }}<template v-if="manualSyncSummary.unsupported.length">（{{ manualSyncSummary.unsupported.join("、") }} 暂不支持）</template>。
+            {{
+              t(
+                `已同步至 ${manualSyncSummary.synced.join("、") || "无"}${manualSyncSummary.unsupported.length ? `（${manualSyncSummary.unsupported.join("、")} 暂不支持）` : ""}。`,
+                `Synced to ${manualSyncSummary.synced.join(", ") || "none"}${manualSyncSummary.unsupported.length ? ` (unsupported on ${manualSyncSummary.unsupported.join(", ")})` : ""}.`,
+              )
+            }}
           </template>
         </span>
         <UiButton
@@ -511,7 +522,7 @@ onBeforeUnmount(() => {
           class="shrink-0"
           @click="openNodeFilesModal"
         >
-          查看各端源文件
+          {{ t("查看各端源文件", "View Client Files") }}
         </UiButton>
       </div>
     </template>
@@ -520,7 +531,7 @@ onBeforeUnmount(() => {
     <template v-else>
       <div
         role="tablist"
-        aria-label="选择要查看的客户端源文件"
+        :aria-label="t('选择要查看的客户端源文件', 'Select client node file to view')"
         class="flex flex-none items-center gap-1 overflow-x-auto pb-0.5"
       >
         <button
@@ -550,8 +561,8 @@ onBeforeUnmount(() => {
           </span>
           <span
             v-if="tab.hasError"
-            aria-label="存在不支持的手动导入节点"
-            title="存在不支持的手动导入节点"
+            :aria-label="t('存在不支持的手动导入节点', 'Some manually imported nodes are unsupported')"
+            :title="t('存在不支持的手动导入节点', 'Some manually imported nodes are unsupported')"
             class="size-1.5 rounded-full bg-warning"
           />
         </button>
@@ -563,14 +574,19 @@ onBeforeUnmount(() => {
         class="flex flex-none flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-muted"
       >
         <span class="rounded-sm bg-accent-soft px-1.5 py-0.5 font-medium text-accent">
-          远程订阅 · 只读
+          {{ t("远程订阅 · 只读", "Remote · Read-only") }}
         </span>
         <span class="min-w-0 flex-1">
           <template v-if="index !== undefined">
-            {{ CLIENTS[viewClient].name }} 未开启「内嵌节点」，当前显示该订阅的远程配置段。
+            {{ t(`${CLIENTS[viewClient].name} 未开启「内嵌节点」，当前显示该订阅的远程配置段。`, `Inline Nodes is off for ${CLIENTS[viewClient].name}. Showing the remote subscription entry.`) }}
           </template>
           <template v-else>
-            {{ CLIENTS[viewClient].name }} 未开启「内嵌节点」，当前显示远程订阅配置段<template v-if="nodeFile.localCount">（含 {{ nodeFile.localCount }} 个手动导入节点）</template>；开启「内嵌节点」后可查看并编辑内联节点。
+            {{
+              t(
+                `${CLIENTS[viewClient].name} 未开启「内嵌节点」，当前显示远程订阅配置段${nodeFile.localCount ? `（含 ${nodeFile.localCount} 个手动导入节点）` : ""}；开启「内嵌节点」后可查看并编辑内联节点。`,
+                `Inline Nodes is off for ${CLIENTS[viewClient].name}. Showing remote subscription entries${nodeFile.localCount ? ` (plus ${nodeFile.localCount} manual node(s))` : ""}. Enable Inline Nodes to view and edit inline nodes.`,
+              )
+            }}
           </template>
         </span>
       </div>
@@ -581,10 +597,10 @@ onBeforeUnmount(() => {
         class="flex flex-none flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-muted"
       >
         <span class="rounded-sm bg-accent-soft px-1.5 py-0.5 font-medium text-accent">
-          仅含手动节点
+          {{ t("仅含手动节点", "Manual Nodes Only") }}
         </span>
         <span class="min-w-0 flex-1">
-          Shadowrocket 已关闭「包含订阅节点」，配置仅嵌入手动导入的单节点；订阅节点请在 Shadowrocket 客户端自行添加。
+          {{ t("Shadowrocket 已关闭「包含订阅节点」，配置仅嵌入手动导入的单节点；订阅节点请在 Shadowrocket 客户端自行添加。", "Include Subscription Nodes is off for Shadowrocket. Only manually imported nodes are embedded; add subscriptions directly in Shadowrocket.") }}
         </span>
       </div>
 
@@ -594,7 +610,7 @@ onBeforeUnmount(() => {
         class="flex flex-none items-center gap-2 rounded-lg border border-accent-border bg-accent-soft px-3 py-2 text-xs text-accent"
       >
         <UiIcon name="refresh" :size="13" class="animate-spin" />
-        <span>正在获取 {{ CLIENTS[viewClient].name }} 的订阅节点…</span>
+        <span>{{ t(`正在获取 ${CLIENTS[viewClient].name} 的订阅节点…`, `Fetching subscription nodes for ${CLIENTS[viewClient].name}…`) }}</span>
       </div>
 
       <div
@@ -603,7 +619,7 @@ onBeforeUnmount(() => {
         class="flex flex-none items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning"
       >
         <span>
-          {{ CLIENTS[viewClient].name }} 暂不支持当前手动导入节点：{{ viewManualError }}
+          {{ t(`${CLIENTS[viewClient].name} 暂不支持当前手动导入节点：${viewManualError}`, `Manually imported nodes are not supported on ${CLIENTS[viewClient].name}: ${viewManualError}`) }}
         </span>
       </div>
 
@@ -638,10 +654,10 @@ onBeforeUnmount(() => {
     >
       <div class="w-full max-w-sm rounded-2xl border border-line bg-modal p-5 shadow-modal">
         <h3 id="nodes-switch-client-title" class="text-md font-semibold text-ink-strong">
-          切换客户端前有未保存修改
+          {{ t("切换客户端前有未保存修改", "Unsaved Changes Before Switching Client") }}
         </h3>
         <p class="mt-1.5 text-sm leading-relaxed text-muted">
-          是否在切换到 {{ CLIENTS[pendingSwitchClient]?.name }} 前保存对 {{ CLIENTS[viewClient].name }} 节点文件的修改？
+          {{ t(`是否在切换到 ${CLIENTS[pendingSwitchClient]?.name} 前保存对 ${CLIENTS[viewClient].name} 节点文件的修改？`, `Save changes to the ${CLIENTS[viewClient].name} node file before switching to ${CLIENTS[pendingSwitchClient]?.name}?`) }}
         </p>
         <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
           <UiButton
@@ -650,7 +666,7 @@ onBeforeUnmount(() => {
             :disabled="busy"
             @click="pendingSwitchClient = ''"
           >
-            继续编辑
+            {{ t("继续编辑", "Keep Editing") }}
           </UiButton>
           <UiButton
             variant="danger-tint"
@@ -658,7 +674,7 @@ onBeforeUnmount(() => {
             :disabled="busy"
             @click="discardAndSwitchClient"
           >
-            放弃并切换
+            {{ t("放弃并切换", "Discard & Switch") }}
           </UiButton>
           <UiButton
             variant="primary"
@@ -666,7 +682,7 @@ onBeforeUnmount(() => {
             :disabled="busy"
             @click="saveAndSwitchClient"
           >
-            {{ busy ? "保存中…" : "保存并切换" }}
+            {{ busy ? t("保存中…", "Saving…") : t("保存并切换", "Save & Switch") }}
           </UiButton>
         </div>
       </div>

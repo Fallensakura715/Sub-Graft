@@ -1,4 +1,5 @@
 import YAML from "yaml";
+import { getLocale } from "../i18n.js";
 import { excludesSubscriptionNodes, usesRemoteSubscriptions } from "../model.js";
 import {
   configSectionHasKey,
@@ -213,9 +214,10 @@ export function syncSectionToConfig(
   remoteSubscriptions = [],
   options = {},
 ) {
+  const locale = options.locale ?? getLocale();
   let parsed;
   try {
-    parsed = parseConfigSection(client, section, text);
+    parsed = parseConfigSection(client, section, text, locale);
   } catch (error) {
     return { errors: [error.message], config: currentConfig, exactMatch: false };
   }
@@ -228,7 +230,7 @@ export function syncSectionToConfig(
     let baselineParsed = null;
     if (typeof options.baselineText === "string" && options.baselineText.trim()) {
       try {
-        baselineParsed = parseConfigSection(client, section, options.baselineText);
+        baselineParsed = parseConfigSection(client, section, options.baselineText, locale);
       } catch {
         baselineParsed = null;
       }
@@ -276,7 +278,7 @@ export function syncSectionToConfig(
     try {
       const probe = structuredClone(next);
       if (!probe.templateId) probe.templateId = "custom";
-      compiled = compile(probe, client, { mode: probeMode, remoteSubscriptions: effectiveRemote });
+      compiled = compile(probe, client, { mode: probeMode, remoteSubscriptions: effectiveRemote, locale });
     } catch {
       compiled = null;
     }
@@ -346,7 +348,7 @@ export function syncSectionToConfig(
     if (!probe.templateId) probe.templateId = "custom";
     const mode =
       explicitMode || (probe.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, probe) ? "full" : "template");
-    const compiled = compile(probe, client, { mode, remoteSubscriptions: effectiveRemote });
+    const compiled = compile(probe, client, { mode, remoteSubscriptions: effectiveRemote, locale });
     if (!compiled.errors.length) {
       const extracted = extractConfigSection(compiled, client, section);
       if (isObjectConfig(client)) {

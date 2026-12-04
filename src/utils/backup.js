@@ -1,3 +1,5 @@
+import { getLocale, tx } from "../shared/i18n.js";
+
 export function download(name, text, type = "text/plain") {
   const url = URL.createObjectURL(
     new Blob([text], { type: type + ";charset=utf-8" }),
@@ -31,11 +33,13 @@ export function encodeBase64Json(value) {
   return btoa(chunks.join(""));
 }
 
-export function decodeBase64Json(rawText) {
+export function decodeBase64Json(rawText, locale = getLocale()) {
   const cleaned = String(rawText ?? "").replace(/\s+/g, "");
-  if (!cleaned) throw Error("Base64 备份内容不能为空");
+  if (!cleaned) {
+    throw Error(tx("Base64 备份内容不能为空", "Base64 backup content cannot be empty", locale));
+  }
   if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(cleaned) || cleaned.length % 4 === 1) {
-    throw Error("不是有效的 Base64 备份内容");
+    throw Error(tx("不是有效的 Base64 备份内容", "Invalid Base64 backup content", locale));
   }
   const normalized = cleaned.replaceAll("-", "+").replaceAll("_", "/");
   const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
@@ -43,7 +47,7 @@ export function decodeBase64Json(rawText) {
   try {
     binary = atob(padded);
   } catch {
-    throw Error("不是有效的 Base64 备份内容");
+    throw Error(tx("不是有效的 Base64 备份内容", "Invalid Base64 backup content", locale));
   }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -53,34 +57,36 @@ export function decodeBase64Json(rawText) {
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    throw Error("Base64 备份不是有效的 UTF-8 文本");
+    throw Error(tx("Base64 备份不是有效的 UTF-8 文本", "Base64 backup is not valid UTF-8 text", locale));
   }
   let data;
   try {
     data = JSON.parse(text);
   } catch {
-    throw Error("Base64 解码后的内容不是有效的 JSON");
+    throw Error(tx("Base64 解码后的内容不是有效的 JSON", "Decoded Base64 content is not valid JSON", locale));
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) {
-    throw Error("不是有效的 SubGraft 备份内容");
+    throw Error(tx("不是有效的 SubGraft 备份内容", "Not a valid SubGraft backup", locale));
   }
   return data;
 }
 
-export function parseBackupText(rawText) {
+export function parseBackupText(rawText, locale = getLocale()) {
   const trimmed = String(rawText ?? "").trim();
-  if (!trimmed) throw Error("备份内容不能为空");
+  if (!trimmed) {
+    throw Error(tx("备份内容不能为空", "Backup content cannot be empty", locale));
+  }
   if (trimmed.startsWith("{")) {
     let data;
     try {
       data = JSON.parse(trimmed);
     } catch {
-      throw Error("备份 JSON 格式无效");
+      throw Error(tx("备份 JSON 格式无效", "Invalid backup JSON format", locale));
     }
     if (!data || typeof data !== "object" || Array.isArray(data)) {
-      throw Error("不是有效的 SubGraft 备份内容");
+      throw Error(tx("不是有效的 SubGraft 备份内容", "Not a valid SubGraft backup", locale));
     }
     return { data, format: "json" };
   }
-  return { data: decodeBase64Json(trimmed), format: "base64" };
+  return { data: decodeBase64Json(trimmed, locale), format: "base64" };
 }

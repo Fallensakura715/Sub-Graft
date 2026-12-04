@@ -1,6 +1,7 @@
 import { computed, markRaw, reactive } from "vue";
 import { CLIENTS, hasBuiltinBackendDefault, newBuiltinBackend, newProject, validateProject } from "../../shared/model.js";
 import { parseBackendQueryParam } from "../../utils/api.js";
+import { resolveLocale } from "../../shared/i18n.js";
 import { availableNavItems } from "../../utils/nav.js";
 
 export const STORAGE_KEY = "subgraft-v1";
@@ -220,7 +221,11 @@ export function createSubGraftState() {
   const fallbackPrefs = defaultPreferences();
   const prefs = computed(() => state.project.preferences || fallbackPrefs);
 
-  const navList = computed(() => availableNavItems(state.project));
+  const locale = computed(() => resolveLocale(prefs.value.locale));
+  const isEn = computed(() => locale.value === "en");
+  const t = (zh, en) => (locale.value === "en" ? en : zh);
+
+  const navList = computed(() => availableNavItems(state.project, locale.value));
 
   const validationIssues = computed(() => {
     const res = state.compileResult;
@@ -236,6 +241,9 @@ export function createSubGraftState() {
     state,
     cfg,
     prefs,
+    locale,
+    isEn,
+    t,
     navList,
     validationIssues,
     unhydratedClients,

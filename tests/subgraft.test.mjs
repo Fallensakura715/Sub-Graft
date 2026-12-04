@@ -2390,3 +2390,19 @@ test("reloading published workspace and Undo/Redo cache traffic info and expiry 
   assert.equal(reader.state.project.subscriptions[0].liveNodesByClient.clash.length, 1);
   assert.equal(reader.state.project.subscriptions[0].liveNodesByClient.clash[0].name, "Edge-HK");
 });
+
+test("app-info exposes package.json version, version tag formatting, and project links", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const appInfo = await import("../src/utils/app-info.js");
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const viteCfg = await readFile(new URL("../vite.config.js", import.meta.url), "utf8");
+
+  assert.equal(appInfo.APP_NAME, "SubGraft");
+  assert.equal(appInfo.APP_VERSION, pkg.version);
+  assert.equal(appInfo.APP_VERSION_TAG, `v${pkg.version}`);
+  assert.equal(appInfo.formatVersionTag("1.2.3"), "v1.2.3");
+  assert.equal(appInfo.formatVersionTag("v1.2.3"), "v1.2.3");
+  assert.equal(appInfo.formatVersionTag("  V2.0.0-beta.1 "), "v2.0.0-beta.1");
+  assert.equal(appInfo.APP_REPO_URL, "https://github.com/Fallensakura715/Sub-Graft");
+  assert.match(viteCfg, /__SUBGRAFT_VERSION__/);
+});

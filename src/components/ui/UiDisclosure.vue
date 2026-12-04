@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, ref } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { revealExpanded } from "@/utils/scroll.js";
 import UiIcon from "./UiIcon.vue";
 import FormattedLabel from "./FormattedLabel.vue";
@@ -11,6 +12,7 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t } = useI18n();
 const fullKey = computed(() => store.entryKey("more", props.disclosureKey));
 const open = computed(() => store.isExpanded(fullKey.value));
 const disclosureRef = ref(null);
@@ -58,7 +60,7 @@ async function toggle() {
           open ? 'text-accent' : 'text-muted group-hover:text-ink-strong',
         ]"
       >
-        <span>{{ open ? "收起" : "展开" }}</span>
+        <span>{{ open ? t("收起", "Collapse") : t("展开", "Expand") }}</span>
         <UiIcon
           name="chevron"
           :size="13"

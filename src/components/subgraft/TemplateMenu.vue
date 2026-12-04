@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { selectedTemplate, templatesFor } from "@/shared/model.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 
@@ -9,11 +10,12 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
 
-const currentTpl = computed(() => selectedTemplate(store.state.project));
+const currentTpl = computed(() => selectedTemplate(store.state.project, locale.value));
 
 const builtInTemplates = computed(() =>
-  templatesFor(store.state.project.client),
+  templatesFor(store.state.project.client, locale.value),
 );
 
 const customTemplates = computed(() =>
@@ -33,7 +35,7 @@ async function onChooseTemplate(id) {
 </script>
 
 <template>
-  <div class="subgraft-menu-heading">内置模板</div>
+  <div class="subgraft-menu-heading">{{ t("内置模板", "Built-in Templates") }}</div>
   <button
     v-for="tpl in builtInTemplates"
     :key="tpl.id"
@@ -58,7 +60,7 @@ async function onChooseTemplate(id) {
   </button>
 
   <template v-if="customTemplates.length">
-    <div class="subgraft-menu-heading mt-1">我的模板</div>
+    <div class="subgraft-menu-heading mt-1">{{ t("我的模板", "My Templates") }}</div>
     <button
       v-for="tpl in customTemplates"
       :key="tpl.id"
@@ -89,20 +91,20 @@ async function onChooseTemplate(id) {
       type="button"
       role="menuitem"
       class="subgraft-menu-item justify-start"
-      @click="close(); store.openModal('save-template', '保存为自定义模板')"
+      @click="close(); store.openModal('save-template', t('保存为自定义模板', 'Save as Custom Template'))"
     >
       <UiIcon name="save" :size="14" class="text-muted" />
-      <span>保存为新模板</span>
+      <span>{{ t("保存为新模板", "Save as New Template") }}</span>
     </button>
     <button
       v-if="currentTpl"
       type="button"
       role="menuitem"
       class="subgraft-menu-item justify-start"
-      @click="close(); store.openModal('reset-template', '恢复模板默认值')"
+      @click="close(); store.openModal('reset-template', t('恢复模板默认值', 'Reset Template to Defaults'))"
     >
       <UiIcon name="refresh" :size="14" class="text-muted" />
-      <span>恢复当前模板默认</span>
+      <span>{{ t("恢复当前模板默认", "Reset Current Template") }}</span>
     </button>
     <button
       type="button"
@@ -111,7 +113,7 @@ async function onChooseTemplate(id) {
       @click="close(); store.newBlankTemplate()"
     >
       <UiIcon name="plus" :size="14" class="text-muted" />
-      <span>新建空白配置</span>
+      <span>{{ t("新建空白配置", "New Blank Config") }}</span>
     </button>
     <button
       type="button"
@@ -120,7 +122,7 @@ async function onChooseTemplate(id) {
       @click="close(); store.navigate('settings')"
     >
       <UiIcon name="settings" :size="14" class="text-muted" />
-      <span>管理全部模板</span>
+      <span>{{ t("管理全部模板", "Manage All Templates") }}</span>
     </button>
   </div>
   </slot>

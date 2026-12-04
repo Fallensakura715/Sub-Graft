@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from "vue";
 import { CLIENTS } from "@/shared/model.js";
+import { useI18n } from "@/composables/use-i18n.js";
 import { usePopover } from "@/composables/use-popover.js";
 import UiIcon from "./UiIcon.vue";
 import UiScrollbar from "./UiScrollbar.vue";
@@ -14,11 +15,13 @@ const props = defineProps({
   bare: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
   clearable: { type: Boolean, default: false },
-  placeholder: { type: String, default: "请选择" },
+  placeholder: { type: String, default: "" },
   size: { type: String, default: "md" }, // sm | md
 });
 
 const emit = defineEmits(["update:modelValue", "change"]);
+const { t, isEn } = useI18n();
+const resolvedPlaceholder = computed(() => props.placeholder || t("请选择", "Select"));
 
 const activeIndex = ref(0);
 const triggerRef = ref(null);
@@ -58,10 +61,10 @@ const isPlaceholder = computed(() => props.clearable && !hasValue.value);
 const currentLabel = computed(() => {
   if (props.clearable && !hasValue.value) {
     const emptyOpt = normalized.value.find(([v]) => v === "");
-    return emptyOpt ? emptyOpt[1] : props.placeholder || "请选择";
+    return emptyOpt ? emptyOpt[1] : resolvedPlaceholder.value;
   }
   const found = normalized.value.find(([v]) => v === effective.value);
-  return found ? found[1] : effective.value || props.placeholder || "请选择";
+  return found ? found[1] : effective.value || resolvedPlaceholder.value;
 });
 
 const {
@@ -136,7 +139,7 @@ function handleKeydown(event) {
       type="button"
       role="combobox"
       :aria-expanded="open && visible"
-      :aria-label="ariaLabel ? `${ariaLabel}：${currentLabel}` : undefined"
+      :aria-label="ariaLabel ? (isEn ? `${ariaLabel}: ${currentLabel}` : `${ariaLabel}：${currentLabel}`) : undefined"
       :disabled="disabled"
       :class="[
         'flex w-full min-w-0 items-center justify-between gap-2 text-left whitespace-nowrap transition-colors duration-150 ease-subgraft disabled:opacity-45',
@@ -185,8 +188,8 @@ function handleKeydown(event) {
       v-if="showClear"
       ref="clearBtnRef"
       type="button"
-      aria-label="清除选择"
-      title="清除（不填写）"
+      :aria-label="t('清除选择', 'Clear selection')"
+      :title="t('清除（不填写）', 'Clear (omit)')"
       class="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong"
       @click.stop="clearValue"
     >

@@ -1,16 +1,23 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
-import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
+import { DEFAULT_EDITOR_THEME, editorThemes } from "@/shared/editor-themes.js";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 
-const THEMES = [
-  ["light", "浅色"],
-  ["dark", "深色"],
-  ["system", "跟随系统"],
+const LANGUAGES = [
+  ["zh-CN", "简体中文", "中"],
+  ["en", "English", "EN"],
 ];
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
+const themes = computed(() => [
+  ["light", t("浅色", "Light")],
+  ["dark", t("深色", "Dark")],
+  ["system", t("跟随系统", "System")],
+]);
+const editorThemeList = computed(() => editorThemes(locale.value));
 const currentEditorTheme = computed(
   () => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME,
 );
@@ -31,15 +38,15 @@ function setEditorTheme(id) {
   <section class="subgraft-panel p-5">
     <div class="mb-4 flex items-center gap-2">
       <UiIcon name="moon" :size="16" class="text-muted" />
-      <h2 class="text-md font-semibold text-ink-strong">外观主题</h2>
+      <h2 class="text-md font-semibold text-ink-strong">{{ t("外观与语言", "Appearance & Language") }}</h2>
     </div>
 
     <div class="space-y-4">
       <div>
-        <h3 class="mb-2 text-xs font-medium text-muted">色彩模式</h3>
-        <div role="group" aria-label="色彩模式" class="flex gap-3 max-md:gap-1.5">
+        <h3 class="mb-2 text-xs font-medium text-muted">{{ t("色彩模式", "Color Mode") }}</h3>
+        <div role="group" :aria-label="t('色彩模式', 'Color mode')" class="flex gap-3 max-md:gap-1.5">
           <button
-            v-for="[id, label] in THEMES"
+            v-for="[id, label] in themes"
             :key="id"
             type="button"
             :aria-pressed="store.prefs.value.theme === id"
@@ -87,14 +94,52 @@ function setEditorTheme(id) {
       </div>
 
       <div class="border-t border-line-subtle pt-4">
-        <h3 class="mb-2 text-xs font-medium text-muted">编辑器主题</h3>
+        <h3 class="mb-2 text-xs font-medium text-muted">{{ t("界面语言", "Language") }}</h3>
+        <div role="group" :aria-label="t('界面语言', 'Language')" class="flex gap-3 max-md:gap-1.5">
+          <button
+            v-for="[id, label, badge] in LANGUAGES"
+            :key="id"
+            type="button"
+            :aria-pressed="store.locale.value === id"
+            :class="[
+              'inline-flex min-w-36 items-center justify-start gap-2.5 rounded-lg border px-3 py-2 text-sm transition-[background-color,border-color,color] duration-150 ease-subgraft max-md:min-w-0 max-md:flex-1 max-md:justify-center max-md:px-2 max-md:py-2 max-md:text-xs',
+              store.locale.value === id
+                ? 'border-accent/55 bg-accent-soft font-semibold text-accent-ink shadow-card'
+                : 'subgraft-subcard font-normal text-ink hover:border-line-control hover:bg-hover/50',
+            ]"
+            @click="store.setLocale(id)"
+          >
+            <span
+              aria-hidden="true"
+              :class="[
+                'inline-flex h-6 min-w-7 items-center justify-center rounded-sm border px-1 text-xs font-semibold',
+                store.locale.value === id
+                  ? 'border-accent/35 bg-surface/80 text-accent-ink'
+                  : 'border-line bg-canvas text-muted',
+              ]"
+            >
+              {{ badge }}
+            </span>
+            <span>{{ label }}</span>
+            <UiIcon
+              v-if="store.locale.value === id"
+              name="check"
+              :size="14"
+              class="ml-auto text-accent max-md:hidden"
+            />
+          </button>
+        </div>
+      </div>
+
+      <div class="border-t border-line-subtle pt-4">
+        <h3 class="mb-2 text-xs font-medium text-muted">{{ t("编辑器主题", "Editor Theme") }}</h3>
         <div
           role="group"
-          aria-label="编辑器主题"
+          :aria-label="t('编辑器主题', 'Editor theme')"
           class="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
         >
           <button
-            v-for="[id, label, desc] in EDITOR_THEMES"
+            v-for="[id, label, desc] in editorThemeList"
             :key="id"
             type="button"
             :aria-pressed="currentEditorTheme === id"

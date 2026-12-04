@@ -1,12 +1,14 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { configuredRuleSources } from "@/shared/model.js";
 import { isRemoteFragment } from "@/utils/remote.js";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 
 const store = useSubGraft();
+const { t } = useI18n();
 const c = computed(() => store.cfg.value);
 
 const isRemote = (item) => isRemoteFragment(item, "rules");
@@ -69,14 +71,19 @@ const hasRemoteFragments = computed(() =>
           key="empty"
           class="subgraft-empty"
         >
-          还没有在线规则集。点击右上角的「添加」，从仓库选择文件。
+          {{
+            t(
+              '还没有在线规则集。点击右上角的「添加」，从仓库选择文件。',
+              'No online rulesets yet. Click "Add" at the top right to choose files from repositories.',
+            )
+          }}
         </li>
       </UiEntryList>
     </div>
 
     <NativeExtensionsPanel
       section-key="rules"
-      title="远程规则"
+      :title="t('远程规则', 'Remote Rules')"
       :filter-fn="isRemote"
       :class="onlineSources.length ? 'mt-3' : ''"
     />

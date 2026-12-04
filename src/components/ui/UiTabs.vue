@@ -1,15 +1,18 @@
 <script setup>
 import { computed, ref } from "vue";
+import { useI18n } from "@/composables/use-i18n.js";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
 import FormattedLabel from "./FormattedLabel.vue";
 
 const props = defineProps({
   modelValue: { type: String, required: true },
   tabs: { type: Array, required: true }, // Array<[id, label]>
-  ariaLabel: { type: String, default: "标签页" },
+  ariaLabel: { type: String, default: "" },
 });
 
 const emit = defineEmits(["update:modelValue"]);
+const { t } = useI18n();
+const resolvedAriaLabel = computed(() => props.ariaLabel || t("标签页", "Tabs"));
 
 const listRef = ref(null);
 const btnRefs = new Map();
@@ -37,7 +40,7 @@ const indicator = useSlidingIndicator(
     <div
       ref="listRef"
       role="tablist"
-      :aria-label="ariaLabel"
+      :aria-label="resolvedAriaLabel"
       class="relative isolate inline-flex min-w-0 flex-wrap items-center gap-0.5 rounded-[9px] bg-segment-track/85 p-[3px]"
     >
       <span

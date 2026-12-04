@@ -1,9 +1,11 @@
 import { markRaw } from "vue";
+import { resolveLocale } from "../../shared/i18n.js";
 import { CLIENTS } from "../../shared/model.js";
 import { availableNavItems } from "../../utils/nav.js";
 import { saveNavState } from "./state.js";
 
-export function createNavigationController({ state, getHandlers }) {
+export function createNavigationController({ state, locale, getHandlers }) {
+  const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
   function openModal(kind, title, props = {}) {
     state.modal.kind = kind;
     state.modal.title = title;
@@ -30,7 +32,7 @@ export function createNavigationController({ state, getHandlers }) {
     if (page) state.page = page;
     if (
       view === "config" &&
-      !availableNavItems(state.project).some(([id]) => id === state.page)
+      !availableNavItems(state.project, currentLocale()).some(([id]) => id === state.page)
     ) {
       state.page = "general";
     }
@@ -47,7 +49,7 @@ export function createNavigationController({ state, getHandlers }) {
     state.project.client = id;
     state.sectionEditMode = false;
     state.committedPreview = undefined;
-    if (!availableNavItems(state.project).some(([navId]) => navId === state.page)) {
+    if (!availableNavItems(state.project, currentLocale()).some(([navId]) => navId === state.page)) {
       state.page = "general";
     }
     state.repoError = "";

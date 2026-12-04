@@ -20,6 +20,9 @@ export function createSubGraftStore() {
     state,
     cfg,
     prefs,
+    locale,
+    isEn,
+    t,
     navList,
     validationIssues,
     unhydratedClients,
@@ -42,6 +45,9 @@ export function createSubGraftStore() {
     toastTimer = setTimeout(dismissToast, delay);
   }
 
+  const localizedApi = (path, data, opts = {}) =>
+    apiRequest(path, data, { locale: locale.value, ...opts });
+
   // Late-bound controller references break mutual dependencies cleanly
   let preview;
   let repository;
@@ -51,6 +57,8 @@ export function createSubGraftStore() {
 
   const navigation = createNavigationController({
     state,
+    locale,
+    t,
     getHandlers: () => ({
       clearRulePicker: () => repository.clearRulePicker(),
       generatePreview: (mode, notify) => preview.generatePreview(mode, notify),
@@ -64,6 +72,8 @@ export function createSubGraftStore() {
     state,
     cfg,
     prefs,
+    locale,
+    t,
     toast,
     scheduleCompile: () => preview.scheduleCompile(),
     unhydratedClients,
@@ -73,6 +83,8 @@ export function createSubGraftStore() {
   preview = createPreviewController({
     state,
     cfg,
+    locale,
+    t,
     ensureSubscriptionNodes: (opts) => subscriptions.ensureSubscriptionNodes(opts),
     hasUncachedSubscriptionSources: (client) => subscriptions.hasUncachedSubscriptionSources(client),
     toast,
@@ -83,6 +95,8 @@ export function createSubGraftStore() {
   templates = createTemplateController({
     state,
     cfg,
+    locale,
+    t,
     save: persistence.save,
     toast,
     navigate: navigation.navigate,
@@ -96,8 +110,10 @@ export function createSubGraftStore() {
     state,
     cfg,
     prefs,
+    locale,
+    t,
     toast,
-    api: apiRequest,
+    api: localizedApi,
     save: persistence.save,
     markClientHydrated: templates.markClientHydrated,
     isClientUnhydrated: (client) => unhydratedClients.has(client),
@@ -136,6 +152,8 @@ export function createSubGraftStore() {
   const mutations = createConfigMutations({
     state,
     cfg,
+    locale,
+    t,
     save: persistence.save,
     saveTyping: persistence.saveTyping,
     toast,
@@ -145,6 +163,8 @@ export function createSubGraftStore() {
 
   const backup = createBackupController({
     state,
+    locale,
+    t,
     save: persistence.save,
     toast,
     markAllHydrated: templates.markAllHydrated,
@@ -164,6 +184,9 @@ export function createSubGraftStore() {
     state,
     cfg,
     prefs,
+    locale,
+    isEn,
+    t,
     navList,
     validationIssues,
     toast,

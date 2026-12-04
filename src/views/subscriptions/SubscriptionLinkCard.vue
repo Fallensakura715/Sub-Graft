@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onDeactivated, ref, useId, watch } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import {
   CLIENTS,
   supportsOptionalSubscriptionNodes,
@@ -12,6 +13,7 @@ import UiSwitch from "@/components/ui/UiSwitch.vue";
 import { TurnstileModal } from "@/components/modals/turnstile-component.js";
 
 const store = useSubGraft();
+const { t, isEn } = useI18n();
 const previewBusy = ref(false);
 const publishBusy = ref(false);
 const challengeSiteKey = ref("");
@@ -27,7 +29,7 @@ const includeSubscriptionNodes = computed(
   () => !store.cfg.value?.excludeSubscriptionNodes,
 );
 const linkReady = computed(() => Boolean(store.pullUrl.value));
-const linkAction = computed(() => (linkReady.value ? "更新配置" : "生成链接"));
+const linkAction = computed(() => (linkReady.value ? t("更新配置", "Update Config") : t("生成链接", "Generate Link")));
 const showBatchUpdate = computed(() => store.publishedClients.value.length > 1);
 const updatableCount = computed(() => store.updatablePublishedClients.value.length);
 const publishTarget = computed(() =>
@@ -86,8 +88,8 @@ async function copyLink() {
 
 function openQr() {
   const url = store.pullUrl.value;
-  if (!url) return store.toast("请先生成订阅链接");
-  store.openModal("qr", "订阅二维码", { url });
+  if (!url) return store.toast(t("请先生成订阅链接", "Please generate a subscription link first"));
+  store.openModal("qr", t("订阅二维码", "Subscription QR Code"), { url });
 }
 
 async function openPreview() {
@@ -108,7 +110,7 @@ async function openPreview() {
       return;
     }
     const { name, ext } = CLIENTS[requestedClient];
-    store.openModal("preview-edit", `${name}.${ext} · 配置预览`, {
+    store.openModal("preview-edit", isEn.value ? `${name}.${ext} · Preview` : `${name}.${ext} · 配置预览`, {
       initialPreview: {
         client: requestedClient,
         mode: "full",
@@ -148,29 +150,29 @@ async function doImport() {
     <div class="mb-3 flex flex-wrap items-center justify-between gap-2 max-md:mb-2.5">
       <h2 class="flex items-center gap-1.5 text-base font-semibold text-ink-strong">
         <UiIcon name="link" :size="15" class="text-accent" />
-        <span>客户端拉取链接</span>
+        <span>{{ t("客户端拉取链接", "Client Subscription Link") }}</span>
       </h2>
       <div
         v-if="supportsRemote"
         class="flex items-center gap-2 text-xs text-muted"
-        title="关闭时写入远程订阅链接并静态分发；开启时将全部节点内嵌进配置并在拉取时更新订阅"
+        :title="t('关闭时写入远程订阅链接并静态分发；开启时将全部节点内嵌进配置并在拉取时更新订阅', 'When off, embeds remote subscription URLs with static delivery. When on, inlines all nodes and refreshes on pull.')"
       >
-        <span class="select-none">{{ inlineNodes ? "内嵌节点" : "远程订阅链接" }}</span>
+        <span class="select-none">{{ inlineNodes ? t("内嵌节点", "Inline Nodes") : t("远程订阅链接", "Remote Subscription") }}</span>
         <UiSwitch
           :model-value="inlineNodes"
-          label="内嵌节点"
+          :label="t('内嵌节点', 'Inline Nodes')"
           @update:model-value="store.setInlineNodes($event)"
         />
       </div>
       <div
         v-else-if="supportsOptionalSubNodes"
         class="flex items-center gap-2 text-xs text-muted"
-        title="开启时将订阅节点与手动节点一并内嵌并在拉取时更新；关闭时仅嵌入手动导入的单节点，订阅节点在 Shadowrocket 客户端自行添加并静态分发"
+        :title="t('开启时将订阅节点与手动节点一并内嵌并在拉取时更新；关闭时仅嵌入手动导入的单节点，订阅节点在 Shadowrocket 客户端自行添加并静态分发', 'When on, embeds subscription and manual nodes and refreshes on pull. When off, embeds manual nodes only with static delivery while subscriptions are added in Shadowrocket.')"
       >
-        <span class="select-none">{{ includeSubscriptionNodes ? "包含订阅节点" : "仅含手动节点" }}</span>
+        <span class="select-none">{{ includeSubscriptionNodes ? t("包含订阅节点", "Include Subscription Nodes") : t("仅含手动节点", "Manual Nodes Only") }}</span>
         <UiSwitch
           :model-value="includeSubscriptionNodes"
-          label="包含订阅节点"
+          :label="t('包含订阅节点', 'Include Subscription Nodes')"
           @update:model-value="store.setExcludeSubscriptionNodes(!$event)"
         />
       </div>
@@ -182,20 +184,20 @@ async function doImport() {
         :name="linkInputId"
         type="text"
         readonly
-        aria-label="客户端拉取链接"
+        :aria-label="t('客户端拉取链接', 'Client subscription link')"
         :value="store.pullUrl.value"
-        :placeholder="store.syncing.value ? '正在同步链接' : '生成后显示订阅链接'"
+        :placeholder="store.syncing.value ? t('正在同步链接', 'Syncing link...') : t('生成后显示订阅链接', 'Subscription link will appear here')"
         class="subgraft-input h-11 min-h-11 flex-1 truncate font-mono text-sm"
       />
       <div class="flex flex-none items-center gap-1.5 max-md:flex-wrap">
-        <UiButton size="lg" icon-only title="复制链接" aria-label="复制链接" :disabled="!linkReady" @click="copyLink">
+        <UiButton size="lg" icon-only :title="t('复制链接', 'Copy link')" :aria-label="t('复制链接', 'Copy link')" :disabled="!linkReady" @click="copyLink">
           <UiIcon name="copy" :size="15" />
         </UiButton>
         <UiButton
           size="lg"
           icon-only
-          title="二维码"
-          aria-label="显示订阅二维码"
+          :title="t('二维码', 'QR Code')"
+          :aria-label="t('显示订阅二维码', 'Show subscription QR code')"
           :disabled="!linkReady"
           @click="openQr"
         >
@@ -204,8 +206,8 @@ async function doImport() {
         <UiButton
           size="lg"
           icon-only
-          title="预览配置"
-          aria-label="预览配置"
+          :title="t('预览配置', 'Preview config')"
+          :aria-label="t('预览配置', 'Preview config')"
           :disabled="previewBusy"
           @click="openPreview"
         >
@@ -224,10 +226,10 @@ async function doImport() {
             >
               <template v-if="client === 'xray'">
                 <UiIcon name="download" :size="14" />
-                <span>下载 Xray 配置</span>
+                <span>{{ t("下载 Xray 配置", "Download Xray Config") }}</span>
               </template>
               <template v-else>
-                <span>导入 {{ CLIENTS[client].name }}</span>
+                <span>{{ isEn ? `Import to ${CLIENTS[client].name}` : `导入 ${CLIENTS[client].name}` }}</span>
                 <UiIcon name="external" :size="14" />
               </template>
             </span>
@@ -237,11 +239,11 @@ async function doImport() {
           v-if="showBatchUpdate"
           variant="soft-primary"
           size="lg"
-          :title="updatableCount ? `并行更新 ${updatableCount} 个有变更的已发布客户端配置` : '所有已发布客户端的配置均已是最新'"
+          :title="updatableCount ? (isEn ? `Update ${updatableCount} modified published ${updatableCount === 1 ? 'client' : 'clients'} in parallel` : `并行更新 ${updatableCount} 个有变更的已发布客户端配置`) : t('所有已发布客户端的配置均已是最新', 'All published client configs are up to date')"
           :disabled="store.batchPublishing.value || publishBusy || !!challengeSiteKey || store.syncing.value || !updatableCount"
           @click="updateAllLinks()"
         >
-          {{ store.batchPublishing.value ? "正在更新全部" : updatableCount ? `更新全部配置 (${updatableCount})` : "更新全部配置" }}
+          {{ store.batchPublishing.value ? t("正在更新全部", "Updating All...") : updatableCount ? (isEn ? `Update All (${updatableCount})` : `更新全部配置 (${updatableCount})`) : t("更新全部配置", "Update All") }}
         </UiButton>
         <UiButton
           variant="primary"
@@ -250,13 +252,13 @@ async function doImport() {
           :disabled="publishBusy || store.batchPublishing.value || !!challengeSiteKey || store.syncing.value || (linkReady && !store.hasUnpublishedChanges.value)"
           @click="publish()"
         >
-          {{ publishBusy ? "正在发布" : linkAction }}
+          {{ publishBusy ? t("正在发布", "Publishing...") : linkAction }}
         </UiButton>
       </div>
     </div>
     <div v-if="challengeSiteKey" class="mt-2 flex flex-wrap items-center gap-2">
       <TurnstileModal v-if="TurnstileModal" inline :site-key="challengeSiteKey" :complete="(proof) => proof && publish(proof)" />
-      <UiButton size="sm" @click="challengeSiteKey = ''">取消验证</UiButton>
+      <UiButton size="sm" @click="challengeSiteKey = ''">{{ t("取消验证", "Cancel Verification") }}</UiButton>
     </div>
   </section>
 </template>

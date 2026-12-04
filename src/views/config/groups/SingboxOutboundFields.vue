@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
@@ -13,7 +14,19 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t } = useI18n();
 const c = computed(() => store.cfg.value);
+
+const networkStrategyOptions = computed(() => [
+  ["default", t("default", "Default")],
+  ["fallback", t("fallback", "Fallback")],
+  ["hybrid", t("hybrid", "Hybrid")],
+]);
+
+const networkOptions = computed(() => [
+  ["tcp", t("tcp", "TCP")],
+  ["udp", t("udp", "UDP")],
+]);
 
 const isCustom = computed(() => props.item.type === "custom");
 const isDirect = computed(() => props.item.type === "direct");
@@ -70,7 +83,7 @@ const detourOptions = computed(() => {
   <!-- sing-box custom JSON outbound -->
   <div v-if="isCustom" class="space-y-1.5">
     <span class="block text-sm font-medium text-ink">
-      自定义出站 JSON 对象
+      {{ t('自定义出站 JSON 对象', 'Custom Outbound JSON Object') }}
     </span>
     <CodeEditor
       :model-value="item.values || ''"
@@ -87,39 +100,39 @@ const detourOptions = computed(() => {
   <template v-else-if="isDirect">
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <UiField
-        label="出站 · detour"
+        :label="t('出站 · detour', 'Outbound')"
         :model-value="item.detour || ''"
         :options="detourOptions"
         dropdown
         clearable
-        placeholder="不经代理直接拨号"
+        :placeholder="t('不经代理直接拨号', 'Dial directly without proxy')"
         @update:model-value="item.detour = $event"
         @commit="store.save({ markCustom: true })"
       />
       <UiField
-        label="域名解析器 · domain_resolver"
+        :label="t('域名解析器 · domain_resolver', 'Domain Resolver')"
         :model-value="item.domainResolver || ''"
         :options="dnsServerOptions"
         dropdown
         clearable
-        placeholder="跟随路由默认"
+        :placeholder="t('跟随路由默认', 'Follow route default')"
         @update:model-value="item.domainResolver = $event"
         @commit="store.save({ markCustom: true })"
       />
       <UiField
-        label="网络策略 · network_strategy"
+        :label="t('网络策略 · network_strategy', 'Network Strategy')"
         :model-value="item.networkStrategy || ''"
-        :options="['default', 'fallback', 'hybrid']"
+        :options="networkStrategyOptions"
         dropdown
         clearable
-        placeholder="默认 (default)"
+        :placeholder="t('默认 (default)', 'Default')"
         @update:model-value="item.networkStrategy = $event"
         @commit="store.save({ markCustom: true })"
       />
       <UiField
-        label="绑定网卡 · bind_interface"
+        :label="t('绑定网卡 · bind_interface', 'Bind Interface')"
         :model-value="item.bindInterface"
-        placeholder="留空自动选择"
+        :placeholder="t('留空自动选择', 'Auto-select if empty')"
         @update:model-value="item.bindInterface = $event"
         @typing="store.saveTyping(`group-bif:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
@@ -128,128 +141,128 @@ const detourOptions = computed(() => {
 
     <UiDisclosure
       :disclosure-key="`group-dial-${item.id}`"
-      title="更多拨号参数 · Dial Fields"
+      :title="t('更多拨号参数 · Dial Fields', 'More Dial Options')"
     >
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
-          label="IPv4 绑定地址 · inet4_bind_address"
+          :label="t('IPv4 绑定地址 · inet4_bind_address', 'IPv4 Bind Address')"
           :model-value="item.inet4BindAddress"
-          placeholder="例如 192.168.1.2"
+          :placeholder="t('例如 192.168.1.2', 'e.g. 192.168.1.2')"
           @update:model-value="item.inet4BindAddress = $event"
           @typing="store.saveTyping(`group-i4b:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="IPv6 绑定地址 · inet6_bind_address"
+          :label="t('IPv6 绑定地址 · inet6_bind_address', 'IPv6 Bind Address')"
           :model-value="item.inet6BindAddress"
-          placeholder="例如 ::1"
+          :placeholder="t('例如 ::1', 'e.g. ::1')"
           @update:model-value="item.inet6BindAddress = $event"
           @typing="store.saveTyping(`group-i6b:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="连接超时 · connect_timeout"
+          :label="t('连接超时 · connect_timeout', 'Connect Timeout')"
           :model-value="item.connectTimeout"
-          placeholder="例如 5s"
+          :placeholder="t('例如 5s', 'e.g. 5s')"
           @update:model-value="item.connectTimeout = $event"
           @typing="store.saveTyping(`group-ct:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="路由标记 · routing_mark"
+          :label="t('路由标记 · routing_mark', 'Routing Mark')"
           :model-value="item.routingMark"
-          placeholder="Linux 可选"
+          :placeholder="t('Linux 可选', 'Optional (Linux)')"
           @update:model-value="item.routingMark = $event"
           @typing="store.saveTyping(`group-rm:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="保护路径 · protect_path"
+          :label="t('保护路径 · protect_path', 'Protect Path')"
           :model-value="item.protectPath"
-          placeholder="Android 可选"
+          :placeholder="t('Android 可选', 'Optional (Android)')"
           @update:model-value="item.protectPath = $event"
           @typing="store.saveTyping(`group-pp:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="网络命名空间 · netns"
+          :label="t('网络命名空间 · netns', 'Network Namespace')"
           :model-value="item.netns"
-          placeholder="Linux 可选"
+          :placeholder="t('Linux 可选', 'Optional (Linux)')"
           @update:model-value="item.netns = $event"
           @typing="store.saveTyping(`group-ns:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="TCP 保活初始间隔 · tcp_keep_alive"
+          :label="t('TCP 保活初始间隔 · tcp_keep_alive', 'TCP Keep-Alive Idle')"
           :model-value="item.tcpKeepAlive"
-          placeholder="例如 5m"
+          :placeholder="t('例如 5m', 'e.g. 5m')"
           @update:model-value="item.tcpKeepAlive = $event"
           @typing="store.saveTyping(`group-tka:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="TCP 保活探测间隔 · tcp_keep_alive_interval"
+          :label="t('TCP 保活探测间隔 · tcp_keep_alive_interval', 'TCP Keep-Alive Interval')"
           :model-value="item.tcpKeepAliveInterval"
-          placeholder="例如 75s"
+          :placeholder="t('例如 75s', 'e.g. 75s')"
           @update:model-value="item.tcpKeepAliveInterval = $event"
           @typing="store.saveTyping(`group-tkai:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="首选网络类型 · network_type"
+          :label="t('首选网络类型 · network_type', 'Preferred Network Type')"
           :model-value="item.networkType"
-          placeholder="例如 wifi, cellular"
+          :placeholder="t('例如 wifi, cellular', 'e.g. wifi, cellular')"
           @update:model-value="item.networkType = $event"
           @typing="store.saveTyping(`group-nt:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="回退网络类型 · fallback_network_type"
+          :label="t('回退网络类型 · fallback_network_type', 'Fallback Network Type')"
           :model-value="item.fallbackNetworkType"
-          placeholder="例如 ethernet, other"
+          :placeholder="t('例如 ethernet, other', 'e.g. ethernet, other')"
           @update:model-value="item.fallbackNetworkType = $event"
           @typing="store.saveTyping(`group-fnt:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="回退延迟 · fallback_delay"
+          :label="t('回退延迟 · fallback_delay', 'Fallback Delay')"
           :model-value="item.fallbackDelay"
           inline
           wide
           narrow
-          placeholder="例如 300ms"
+          :placeholder="t('例如 300ms', 'e.g. 300ms')"
           @update:model-value="item.fallbackDelay = $event"
           @typing="store.saveTyping(`group-fd:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
       </div>
       <UiToggleRow
-        label="TCP Fast Open · tcp_fast_open"
+        :label="t('TCP Fast Open · tcp_fast_open', 'TCP Fast Open')"
         :model-value="Boolean(item.tcpFastOpen)"
         @update:model-value="item.tcpFastOpen = $event; store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="TCP MultiPath · tcp_multi_path"
+        :label="t('TCP MultiPath · tcp_multi_path', 'TCP MultiPath')"
         :model-value="Boolean(item.tcpMultiPath)"
         @update:model-value="item.tcpMultiPath = $event; store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="UDP 分片 · udp_fragment"
+        :label="t('UDP 分片 · udp_fragment', 'UDP Fragmentation')"
         :model-value="Boolean(item.udpFragment)"
         @update:model-value="item.udpFragment = $event; store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="复用地址 · reuse_addr"
+        :label="t('复用地址 · reuse_addr', 'Reuse Address')"
         :model-value="Boolean(item.reuseAddr)"
         @update:model-value="item.reuseAddr = $event; store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="无端口绑定 · bind_address_no_port"
+        :label="t('无端口绑定 · bind_address_no_port', 'Bind Address Without Port')"
         :model-value="Boolean(item.bindAddressNoPort)"
         @update:model-value="item.bindAddressNoPort = $event; store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="禁用 TCP Keep-Alive · disable_tcp_keep_alive"
+        :label="t('禁用 TCP Keep-Alive · disable_tcp_keep_alive', 'Disable TCP Keep-Alive')"
         :model-value="Boolean(item.disableTcpKeepAlive)"
         @update:model-value="item.disableTcpKeepAlive = $event; store.save({ markCustom: true })"
       />
@@ -264,15 +277,15 @@ const detourOptions = computed(() => {
     >
       <template v-if="needsServer">
         <UiField
-          label="服务器地址 · server"
+          :label="t('服务器地址 · server', 'Server Address')"
           :model-value="item.server"
-          placeholder="例如 example.com"
+          :placeholder="t('例如 example.com', 'e.g. example.com')"
           @update:model-value="item.server = $event"
           @typing="store.saveTyping(`group-srv:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="端口 · server_port"
+          :label="t('端口 · server_port', 'Server Port')"
           :model-value="item.serverPort"
           type="number"
           placeholder="443"
@@ -283,16 +296,16 @@ const detourOptions = computed(() => {
       </template>
       <UiField
         v-if="needsMethod"
-        label="加密方式 · method"
+        :label="t('加密方式 · method', 'Encryption Method')"
         :model-value="item.method"
-        placeholder="例如 2022-blake3-aes-128-gcm"
+        :placeholder="t('例如 2022-blake3-aes-128-gcm', 'e.g. 2022-blake3-aes-128-gcm')"
         @update:model-value="item.method = $event"
         @typing="store.saveTyping(`group-mth:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
       <UiField
         v-if="needsUuid"
-        label="UUID · uuid"
+        :label="t('UUID · uuid', 'UUID')"
         :model-value="item.uuid"
         sensitive
         placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
@@ -302,20 +315,20 @@ const detourOptions = computed(() => {
       />
       <template v-if="needsUserPass">
         <UiField
-          :label="item.type === 'ssh' ? '用户名 · user' : '用户名 · username'"
+          :label="item.type === 'ssh' ? t('用户名 · user', 'Username') : t('用户名 · username', 'Username')"
           :model-value="item.username"
           sensitive
-          placeholder="可选"
+          :placeholder="t('可选', 'Optional')"
           @update:model-value="item.username = $event"
           @typing="store.saveTyping(`group-usr:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="密码 · password"
+          :label="t('密码 · password', 'Password')"
           :model-value="item.password"
           type="password"
           sensitive
-          placeholder="可选"
+          :placeholder="t('可选', 'Optional')"
           @update:model-value="item.password = $event"
           @typing="store.saveTyping(`group-pw:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
@@ -323,23 +336,23 @@ const detourOptions = computed(() => {
       </template>
       <UiField
         v-else-if="needsPasswordOnly"
-        label="密码 · password"
+        :label="t('密码 · password', 'Password')"
         :model-value="item.password"
         type="password"
         sensitive
-        placeholder="填写连接密码"
+        :placeholder="t('填写连接密码', 'Enter password')"
         @update:model-value="item.password = $event"
         @typing="store.saveTyping(`group-pw:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
       <UiField
         v-if="needsNetwork"
-        label="传输网络 · network"
+        :label="t('传输网络 · network', 'Network')"
         :model-value="item.network || ''"
-        :options="['tcp', 'udp']"
+        :options="networkOptions"
         dropdown
         clearable
-        placeholder="默认 (tcp & udp)"
+        :placeholder="t('默认 (tcp & udp)', 'Default (TCP & UDP)')"
         @update:model-value="item.network = $event"
         @commit="store.save({ markCustom: true })"
       />
@@ -347,61 +360,61 @@ const detourOptions = computed(() => {
 
     <UiDisclosure
       :disclosure-key="`group-proto-${item.id}`"
-      title="拨号与高级 JSON 参数"
+      :title="t('拨号与高级 JSON 参数', 'Dial & Advanced JSON Options')"
     >
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
-          label="出站 · detour"
+          :label="t('出站 · detour', 'Outbound')"
           :model-value="item.detour || ''"
           :options="detourOptions"
           dropdown
           clearable
-          placeholder="不经代理直接拨号"
+          :placeholder="t('不经代理直接拨号', 'Dial directly without proxy')"
           @update:model-value="item.detour = $event"
           @commit="store.save({ markCustom: true })"
         />
         <UiField
-          label="域名解析器 · domain_resolver"
+          :label="t('域名解析器 · domain_resolver', 'Domain Resolver')"
           :model-value="item.domainResolver || ''"
           :options="dnsServerOptions"
           dropdown
           clearable
-          placeholder="跟随路由默认"
+          :placeholder="t('跟随路由默认', 'Follow route default')"
           @update:model-value="item.domainResolver = $event"
           @commit="store.save({ markCustom: true })"
         />
         <UiField
-          label="网络策略 · network_strategy"
+          :label="t('网络策略 · network_strategy', 'Network Strategy')"
           :model-value="item.networkStrategy || ''"
-          :options="['default', 'fallback', 'hybrid']"
+          :options="networkStrategyOptions"
           dropdown
           clearable
-          placeholder="默认 (default)"
+          :placeholder="t('默认 (default)', 'Default')"
           @update:model-value="item.networkStrategy = $event"
           @commit="store.save({ markCustom: true })"
         />
         <UiField
-          label="连接超时 · connect_timeout"
+          :label="t('连接超时 · connect_timeout', 'Connect Timeout')"
           :model-value="item.connectTimeout"
-          placeholder="例如 5s"
+          :placeholder="t('例如 5s', 'e.g. 5s')"
           @update:model-value="item.connectTimeout = $event"
           @typing="store.saveTyping(`group-ct:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
       </div>
       <UiToggleRow
-        label="TCP Fast Open · tcp_fast_open"
+        :label="t('TCP Fast Open · tcp_fast_open', 'TCP Fast Open')"
         :model-value="Boolean(item.tcpFastOpen)"
         @update:model-value="item.tcpFastOpen = $event; store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="UDP 分片 · udp_fragment"
+        :label="t('UDP 分片 · udp_fragment', 'UDP Fragmentation')"
         :model-value="Boolean(item.udpFragment)"
         @update:model-value="item.udpFragment = $event; store.save({ markCustom: true })"
       />
       <div class="space-y-1.5 pt-1">
         <span class="block text-sm font-medium text-ink">
-          附加协议 JSON 字段（合并到当前出站对象）
+          {{ t('附加协议 JSON 字段（合并到当前出站对象）', 'Extra Protocol JSON Fields (merged into this outbound)') }}
         </span>
         <CodeEditor
           :model-value="item.values || ''"

@@ -1,7 +1,8 @@
+import { getLocale, isEnglish } from "../shared/i18n.js";
 import { CLIENTS } from "../shared/model.js";
 import { isObjectConfig } from "../shared/section-meta.js";
 
-const navItems = [
+const navItemsZh = [
   ["general", "settings", "常规设置"],
   ["inbounds", "route", "入站"],
   ["groups", "network", "策略组"],
@@ -12,9 +13,22 @@ const navItems = [
   ["preview", "fileCode", "完整配置"],
 ];
 
-export function availableNavItems(project) {
+const navItemsEn = [
+  ["general", "settings", "General"],
+  ["inbounds", "route", "Inbounds"],
+  ["groups", "network", "Groups"],
+  ["rules", "listFilter", "Rules"],
+  ["dns", "globe", "DNS"],
+  ["panel", "panelTop", "Panel & API"],
+  ["mitm", "shield", "MITM & Rewrite"],
+  ["preview", "fileCode", "Full Config"],
+];
+
+export function availableNavItems(project, locale = getLocale()) {
   const client = project.client;
-  return navItems
+  const en = isEnglish(locale);
+  const items = en ? navItemsEn : navItemsZh;
+  return items
     .filter(
       ([id]) =>
         !(["inbounds", "panel"].includes(id) && !isObjectConfig(client)) &&
@@ -22,12 +36,26 @@ export function availableNavItems(project) {
     )
     .map((item) =>
       client === "xray" && item[0] === "groups"
-        ? ["groups", "network", "代理出站"]
+        ? ["groups", "network", en ? "Outbounds" : "代理出站"]
         : item,
     );
 }
 
-export function sectionName(section, client = "clash") {
+export function sectionName(section, client = "clash", locale = getLocale()) {
+  if (isEnglish(locale)) {
+    return (
+      {
+        rules: "Routing Rules",
+        dns: "DNS",
+        groups: client === "xray" ? "Outbounds" : "Policy Groups",
+        inbounds: "Inbounds",
+        panel: "Panel & API",
+        mitm: "MITM & Rewrite",
+        general: "General",
+        preview: "Full Config",
+      }[section] || "Current Section"
+    );
+  }
   return (
     {
       rules: "分流规则",

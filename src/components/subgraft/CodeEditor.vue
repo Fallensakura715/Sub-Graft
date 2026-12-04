@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { DEFAULT_EDITOR_THEME } from "@/shared/editor-themes.js";
 import { validateEditor } from "@/shared/compiler.js";
 import {
@@ -43,6 +44,7 @@ const props = defineProps({
 const emit = defineEmits(["update:modelValue", "typing", "save"]);
 
 const store = useSubGraft();
+const { t, locale, isEn } = useI18n();
 const editorId = useId();
 const textareaRef = ref(null);
 const completionListRef = ref(null);
@@ -51,8 +53,9 @@ const highlightRef = ref(null);
 
 const diagnostics = ref([]);
 const diagnosticIndex = ref(0);
+const activeDiagnosticIndex = ref(0);
 const statusState = ref("idle"); // idle | pending | valid | invalid
-const statusText = ref("自动检查");
+const validKind = ref("format"); // format | config
 
 const completionOpen = ref(false);
 const completionItems = ref([]);
@@ -132,36 +135,45 @@ const hasJumpableDiagnostic = computed(() =>
   diagnostics.value.some((d) => d.line),
 );
 
-function formatDiagnosticStatus(idx = diagnosticIndex.value) {
+function formatDiagnosticStatus(idx = activeDiagnosticIndex.value) {
   const item = diagnostics.value[idx];
   if (!item) return "";
   const count = diagnostics.value.length;
   const pos = item.line
-    ? `第 ${item.line} 行${item.column ? ` · 第 ${item.column} 列` : ""}  `
+    ? isEn.value
+      ? `Line ${item.line}${item.column ? `, Col ${item.column}` : ""}  `
+      : `第 ${item.line} 行${item.column ? ` · 第 ${item.column} 列` : ""}  `
     : "";
   return `${count > 1 ? `${idx + 1}/${count}  ` : ""}${pos}${item.message}`;
 }
 
-function setDiagnostics(errors, successLabel = "格式有效") {
+const statusText = computed(() => {
+  if (statusState.value === "pending") return t("检查中…", "Checking...");
+  if (statusState.value === "valid") {
+    return validKind.value === "config"
+      ? t("配置有效", "Valid config")
+      : t("格式有效", "Valid syntax");
+  }
+  if (statusState.value === "invalid") return formatDiagnosticStatus();
+  return t("自动检查", "Auto-check");
+});
+
+function setDiagnostics(errors, kind = "format") {
   const list = (errors || []).map((msg) =>
     editorDiagnostic(msg, props.modelValue || ""),
   );
   diagnostics.value = list;
   diagnosticIndex.value = 0;
-  if (list.length) {
-    statusState.value = "invalid";
-    statusText.value = formatDiagnosticStatus(0);
-  } else {
-    statusState.value = "valid";
-    statusText.value = successLabel;
-  }
+  activeDiagnosticIndex.value = 0;
+  validKind.value = kind;
+  statusState.value = list.length ? "invalid" : "valid";
 }
 
 function jumpToDiagnostic(advance = true) {
   const editor = textareaRef.value;
   if (!editor || !diagnostics.value.length) return;
   const diag = diagnostics.value[diagnosticIndex.value];
-  statusText.value = formatDiagnosticStatus(diagnosticIndex.value);
+  activeDiagnosticIndex.value = diagnosticIndex.value;
   editor.focus({ preventScroll: true });
   if (diag?.offset !== undefined) {
     editor.setSelectionRange(diag.offset, diag.offset);
@@ -185,7 +197,6 @@ function scheduleCheck(text) {
   }
   clearTimeout(validationTimer);
   statusState.value = "pending";
-  statusText.value = "检查中…";
   const seq = ++validationSeq;
   validationTimer = setTimeout(() => {
     if (seq !== validationSeq) return;
@@ -198,13 +209,10 @@ function scheduleCheck(text) {
         section: props.scope === "section-preview"
           ? props.section || store.state.previewSection
           : "",
+        locale: locale.value,
       });
       if (seq !== validationSeq) return;
-      if (props.scope === "preview") {
-        setDiagnostics(result.errors, "配置有效");
-      } else {
-        setDiagnostics(result.errors);
-      }
+      setDiagnostics(result.errors, props.scope === "preview" ? "config" : "format");
     } catch (error) {
       if (seq === validationSeq) setDiagnostics([error.message]);
     }
@@ -508,6 +516,12 @@ watch(
 
 watch(() => props.modelValue, syncScroll, { flush: "post" });
 
+watch(locale, () => {
+  if (!props.readonly && props.scope !== "node-import" && diagnostics.value.length) {
+    scheduleCheck(props.modelValue || "");
+  }
+});
+
 function updateViewportHeight() {
   const editor = textareaRef.value;
   if (editor && editor.clientHeight) {
@@ -604,7 +618,7 @@ defineExpose({
           :readonly="readonly"
           :rows="rows"
           :placeholder="placeholder || undefined"
-          :aria-label="format === 'text' ? '纯文本节点编辑器' : `${format.toUpperCase()} 配置编辑器`"
+          :aria-label="format === 'text' ? t('纯文本节点编辑器', 'Plain text node editor') : isEn ? `${format.toUpperCase()} config editor` : `${format.toUpperCase()} 配置编辑器`"
           :aria-invalid="statusState === 'invalid'"
           wrap="off"
           spellcheck="false"
@@ -695,7 +709,7 @@ defineExpose({
         @click="jumpToDiagnostic(true)"
       >
         <UiIcon name="arrow" :size="12" />
-        <span>定位</span>
+        <span>{{ t("定位", "Go to") }}</span>
       </button>
     </div>
   </div>

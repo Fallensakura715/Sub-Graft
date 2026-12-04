@@ -1,3 +1,4 @@
+import { tx } from "../i18n.js";
 import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
@@ -725,7 +726,7 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       } else {
         inlineRules.push({
           ...newRule(),
-          name: parts[0] || "自定义规则",
+          name: parts[0] || tx("自定义规则", "Custom Rule"),
           type: "custom",
           values: s,
           policy: "DIRECT",

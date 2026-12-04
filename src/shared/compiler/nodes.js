@@ -1,4 +1,5 @@
 import YAML from "yaml";
+import { getLocale, tx } from "../i18n.js";
 import {
   CLIENTS,
   excludesSubscriptionNodes,
@@ -11,18 +12,18 @@ import { clashSubscriptions } from "./clash.js";
 import { formatIniRemoteProxyLine, iniRemoteSubscriptions } from "./ios.js";
 import { SINGBOX_REMOVED_OUTBOUND_TYPES, parseIni } from "./shared.js";
 
-export function parseNodes(text, client) {
-  if (client === "xray") return parseXrayNodes(text);
+export function parseNodes(text, client, locale = getLocale()) {
+  if (client === "xray") return parseXrayNodes(text, locale);
   if (client === "clash") {
     const v = YAML.parse(text);
     const nodes = Array.isArray(v)
       ? v
       : v?.proxies ?? (v && typeof v === "object" && v.name && v.type && v.server ? [v] : null);
     if (!Array.isArray(nodes) || !nodes.length)
-      throw Error("未返回有效的 Clash proxies 节点");
+      throw Error(tx("未返回有效的 Clash proxies 节点", "No valid Clash proxies nodes returned", locale));
     return nodes.map((n) => {
       if (!n.name || !n.type || !n.server)
-        throw Error("节点缺少 name/type/server");
+        throw Error(tx("节点缺少 name/type/server", "Node is missing name, type, or server", locale));
       return n;
     });
   }
@@ -34,40 +35,44 @@ export function parseNodes(text, client) {
     const nodes = list?.filter(
       (n) => !SINGBOX_REMOVED_OUTBOUND_TYPES.has(n?.type) && !["direct", "selector", "urltest"].includes(n?.type),
     );
-    if (!nodes?.length) throw Error("未返回有效的 sing-box 出站");
+    if (!nodes?.length)
+      throw Error(tx("未返回有效的 sing-box 出站", "No valid sing-box outbounds returned", locale));
     return nodes.map((n) => {
-      if (!n.tag || !n.type) throw Error("节点缺少 tag/type");
+      if (!n.tag || !n.type)
+        throw Error(tx("节点缺少 tag/type", "Node is missing tag or type", locale));
       return n;
     });
   }
   const trimmed = String(text || "").trim();
-  if (!trimmed) throw Error("没有解析到节点");
+  const noNodesMsg = tx("没有解析到节点", "No nodes could be parsed", locale);
+  if (!trimmed) throw Error(noNodesMsg);
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     let isJson = false;
     try {
       JSON.parse(trimmed);
       isJson = true;
     } catch {}
-    if (isJson) throw Error("没有解析到节点");
+    if (isJson) throw Error(noNodesMsg);
   }
-  const ini = parseIni(trimmed),
+  const ini = parseIni(trimmed, locale),
     q = client === "quantumultx";
   const sectionKey = Object.keys(ini).find(
     (k) => k.toLowerCase() === (q ? "server_local" : "proxy"),
   );
   const hasOtherSections = Object.keys(ini).some((k) => k !== "");
-  if (!sectionKey && hasOtherSections) throw Error("没有解析到节点");
+  if (!sectionKey && hasOtherSections) throw Error(noNodesMsg);
   const entries = sectionKey ? ini[sectionKey] : ini[""] || [];
-  if (!entries.length) throw Error("没有解析到节点");
+  if (!entries.length) throw Error(noNodesMsg);
+  const invalidFormatMsg = tx("节点格式无效", "Invalid node format", locale);
   const result = entries.map((s) => {
     const eq = s.indexOf("=");
-    if (eq <= 0) throw Error("节点格式无效");
+    if (eq <= 0) throw Error(invalidFormatMsg);
     if (q) {
       const m = s.match(
         /^[a-zA-Z][a-zA-Z0-9_-]*\s*=\s*[^,]+,.*(?:^|,)\s*tag\s*=\s*([^,]+)/,
       );
       const name = m?.[1]?.trim();
-      if (!name) throw Error("无法识别节点名称");
+      if (!name) throw Error(tx("无法识别节点名称", "Unable to identify node name", locale));
       return { name, _native: s };
     }
     const name = s.slice(0, eq).trim();
@@ -78,11 +83,11 @@ export function parseNodes(text, client) {
       /:\s*https?:\/\//i.test(name) ||
       !/^(?:[a-zA-Z][a-zA-Z0-9_-]*\s*,\s*\S+|direct|reject(?:-[\w-]+)?)$/i.test(rhs)
     ) {
-      throw Error("节点格式无效");
+      throw Error(invalidFormatMsg);
     }
     return { name, _native: s };
   });
-  if (!result.length) throw Error("没有解析到节点");
+  if (!result.length) throw Error(noNodesMsg);
   return result;
 }
 
@@ -182,9 +187,9 @@ export function formatNodeFile(
   client,
   config,
   subscriptions = [],
-  { nodes = [], manualNodes = [], index } = {},
+  { nodes = [], manualNodes = [], index, locale = getLocale() } = {},
 ) {
-  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  if (!Object.hasOwn(CLIENTS, client)) throw Error(tx("未知客户端", "Unknown client", locale));
   const hasIndex = index !== undefined && index !== null;
   if (usesRemoteSubscriptions(client, config)) {
     const allSubs = (subscriptions || [])
@@ -228,6 +233,7 @@ export function formatNodeFile(
       config?.groups || [],
       localNodes,
       config?.remoteProviders,
+      locale,
     );
     const remoteProxies = hasIndex
       ? allRemote.filter((entry) => entry.id === targetId)
@@ -239,7 +245,7 @@ export function formatNodeFile(
       if (remoteProxies.length) {
         parts.push(
           "[server_remote]\n" +
-            remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client)).join("\n"),
+            remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client, locale)).join("\n"),
         );
       }
     } else {
@@ -247,7 +253,7 @@ export function formatNodeFile(
       if (remoteProxies.length) {
         parts.push(
           "[Remote Proxy]\n" +
-            remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client)).join("\n"),
+            remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client, locale)).join("\n"),
         );
       }
     }

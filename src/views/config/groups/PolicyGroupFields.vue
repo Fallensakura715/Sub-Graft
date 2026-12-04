@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { matchGroupNodes } from "@/shared/compiler.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -14,8 +15,15 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t } = useI18n();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
+
+const strategyOptions = computed(() => [
+  ["consistent-hashing", t("consistent-hashing", "Consistent Hashing")],
+  ["round-robin", t("round-robin", "Round Robin")],
+  ["sticky-sessions", t("sticky-sessions", "Sticky Sessions")],
+]);
 
 const defaultMemberOptions = computed(() => {
   const g = props.item;
@@ -80,14 +88,14 @@ function setMeta(key, value) {
   <div v-if="item.type !== 'select'" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
     <UiField
       v-if="client !== 'quantumultx'"
-      label="测速 URL"
+      :label="t('测速 URL', 'Test URL')"
       :model-value="item.url"
       @update:model-value="item.url = $event"
       @typing="store.saveTyping(`group-url:${item.id}`, { markCustom: true })"
       @commit="store.endEditGroup()"
     />
     <UiField
-      :label="client === 'singbox' ? '测速间隔（秒或时长）' : '测速间隔（秒）'"
+      :label="client === 'singbox' ? t('测速间隔（秒或时长）', 'Test Interval (seconds or duration)') : t('测速间隔（秒）', 'Test Interval (s)')"
       :model-value="item.interval"
       @update:model-value="item.interval = $event"
       @typing="store.saveTyping(`group-int:${item.id}`, { markCustom: true })"
@@ -99,19 +107,19 @@ function setMeta(key, value) {
   <template v-if="client === 'clash'">
     <UiField
       v-if="item.type === 'load-balance'"
-      label="负载均衡策略 · strategy"
+      :label="t('负载均衡策略 · strategy', 'Load Balance Strategy')"
       :model-value="item.strategy || 'consistent-hashing'"
-      :options="['consistent-hashing', 'round-robin', 'sticky-sessions']"
+      :options="strategyOptions"
       inline
       compact
       @update:model-value="item.strategy = $event"
       @commit="store.save({ markCustom: true })"
     />
-    <UiDisclosure :disclosure-key="`group-more-${item.id}`" title="更多策略组参数">
+    <UiDisclosure :disclosure-key="`group-more-${item.id}`" :title="t('更多策略组参数', 'More Group Settings')">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
           v-if="item.type === 'url-test'"
-          label="延迟容差（ms）· tolerance"
+          :label="t('延迟容差（ms）· tolerance', 'Latency Tolerance (ms)')"
           :model-value="item.tolerance"
           type="number"
           placeholder="150"
@@ -121,7 +129,7 @@ function setMeta(key, value) {
         />
         <UiField
           v-if="item.type !== 'select'"
-          label="测速超时（ms）· timeout"
+          :label="t('测速超时（ms）· timeout', 'Test Timeout (ms)')"
           :model-value="item.timeout"
           type="number"
           placeholder="5000"
@@ -130,22 +138,22 @@ function setMeta(key, value) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="策略组图标 · icon"
+          :label="t('策略组图标 · icon', 'Group Icon URL')"
           :model-value="item.icon"
           wide
-          placeholder="https://...（可选）"
+          :placeholder="t('https://...（可选）', 'https://... (optional)')"
           @update:model-value="item.icon = $event"
           @typing="store.saveTyping(`group-icon:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="引用远程代理集 · use（每行一个）"
+          :label="t('引用远程代理集 · use（每行一个）', 'Remote Proxy Providers (one per line)')"
           :model-value="item.use"
           area
           auto-grow
           :rows="2"
           wide
-          placeholder="填写额外自定义 proxy-providers 名称（已选订阅会自动引用）"
+          :placeholder="t('填写额外自定义 proxy-providers 名称（已选订阅会自动引用）', 'Extra custom provider names (selected subscriptions are referenced automatically)')"
           @update:model-value="item.use = $event"
           @typing="store.saveTyping(`group-use:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
@@ -153,17 +161,17 @@ function setMeta(key, value) {
       </div>
       <UiToggleRow
         v-if="item.type !== 'select'"
-        label="惰性测速 · lazy"
+        :label="t('惰性测速 · lazy', 'Lazy Testing')"
         :model-value="item.lazy !== false"
         @update:model-value="item.lazy = $event; store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="面板隐藏 · hidden"
+        :label="t('面板隐藏 · hidden', 'Hide from Panel')"
         :model-value="Boolean(item.hidden)"
         @update:model-value="item.hidden = $event; store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="禁用 UDP · disable-udp"
+        :label="t('禁用 UDP · disable-udp', 'Disable UDP')"
         :model-value="Boolean(item.disableUdp)"
         @update:model-value="item.disableUdp = $event; store.save({ markCustom: true })"
       />
@@ -174,25 +182,25 @@ function setMeta(key, value) {
   <UiDisclosure
     v-else-if="client === 'singbox'"
     :disclosure-key="`group-more-${item.id}`"
-    title="更多出站组参数"
+    :title="t('更多出站组参数', 'More Outbound Group Settings')"
   >
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <UiField
         v-if="item.type === 'select'"
-        label="默认选中成员 · default"
+        :label="t('默认选中成员 · default', 'Default Member')"
         :model-value="item.defaultMember || ''"
         :options="defaultMemberOptions"
         dropdown
         clearable
         inline
         wide
-        placeholder="默认首个成员"
+        :placeholder="t('默认首个成员', 'First member by default')"
         @update:model-value="item.defaultMember = $event"
         @commit="store.save({ markCustom: true })"
       />
       <template v-else>
         <UiField
-          label="延迟容差（ms）· tolerance"
+          :label="t('延迟容差（ms）· tolerance', 'Latency Tolerance (ms)')"
           :model-value="item.tolerance"
           type="number"
           placeholder="50"
@@ -201,7 +209,7 @@ function setMeta(key, value) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="空闲超时 · idle_timeout"
+          :label="t('空闲超时 · idle_timeout', 'Idle Timeout')"
           :model-value="item.idleTimeout"
           placeholder="30m"
           @update:model-value="item.idleTimeout = $event"
@@ -211,7 +219,7 @@ function setMeta(key, value) {
       </template>
     </div>
     <UiToggleRow
-      label="切换时断开已有连接 · interrupt_exist_connections"
+      :label="t('切换时断开已有连接 · interrupt_exist_connections', 'Interrupt Existing Connections on Switch')"
       :model-value="Boolean(item.interruptExistConnections)"
       @update:model-value="item.interruptExistConnections = $event; store.save({ markCustom: true })"
     />
@@ -221,12 +229,12 @@ function setMeta(key, value) {
   <UiDisclosure
     v-else-if="['loon', 'shadowrocket', 'quantumultx'].includes(client)"
     :disclosure-key="`group-more-${item.id}`"
-    title="更多策略组参数"
+    :title="t('更多策略组参数', 'More Group Settings')"
   >
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <UiField
         v-if="item.type === 'url-test'"
-        label="延迟容差（ms）· tolerance"
+        :label="t('延迟容差（ms）· tolerance', 'Latency Tolerance (ms)')"
         :model-value="item.tolerance"
         type="number"
         placeholder="100"
@@ -236,16 +244,16 @@ function setMeta(key, value) {
       />
       <UiField
         v-if="client === 'loon'"
-        label="远程过滤器名称 · Remote Filter"
+        :label="t('远程过滤器名称 · Remote Filter', 'Remote Filter Name')"
         :model-value="item.filterTag"
-        placeholder="留空自动生成"
+        :placeholder="t('留空自动生成', 'Auto-generated if empty')"
         @update:model-value="item.filterTag = $event"
         @typing="store.saveTyping(`group-ftag:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
       <template v-if="client === 'shadowrocket'">
         <UiField
-          label="测速超时（秒）· timeout"
+          :label="t('测速超时（秒）· timeout', 'Test Timeout (s)')"
           :model-value="getMeta('timeout')"
           type="number"
           placeholder="3"
@@ -254,7 +262,7 @@ function setMeta(key, value) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="默认选中索引 · select"
+          :label="t('默认选中索引 · select', 'Default Selected Index')"
           :model-value="getMeta('select')"
           type="number"
           placeholder="0"
@@ -264,10 +272,10 @@ function setMeta(key, value) {
         />
       </template>
       <UiField
-        label="策略组图标 · img-url"
+        :label="t('策略组图标 · img-url', 'Group Icon URL')"
         :model-value="getMeta('img-url')"
         wide
-        placeholder="https://...（可选）"
+        :placeholder="t('https://...（可选）', 'https://... (optional)')"
         @update:model-value="setMeta('img-url', $event)"
         @typing="store.saveTyping(`group-img:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"

@@ -228,12 +228,12 @@ export function createPublications(options, compileRequest) {
 
   const publicationMetaColumns = (alias = '') => {
     const p = alias ? alias + '.' : '';
-    return `${p}id, ${p}read_digest, ${p}manage_digest, ${p}owner, ${p}client, ${p}version, ${p}created, ${p}last_used, ${p}built, ${p}built_version, ${p}lease_until, ${p}lease, ${p}binding, ${p}bytes, ${p}source_count, ` +
+    return `${p}id, ${p}workspace_id, ${p}read_digest, ${p}manage_digest, ${p}owner, ${p}client, ${p}version, ${p}created, ${p}last_used, ${p}built, ${p}built_version, ${p}lease_until, ${p}lease, ${p}binding, ${p}bytes, ${p}source_count, ` +
       `CASE WHEN substr(${p}config, 1, 9) = 'subgraft/' THEN ${p}config ELSE '' END AS config_key, ` +
       `CASE WHEN substr(${p}artifact, 1, 9) = 'subgraft/' THEN ${p}artifact ELSE '' END AS artifact_key, ` +
       `CASE WHEN ${p}artifact <> '' THEN 1 ELSE 0 END AS has_artifact`;
   };
-  const pullColumns = 'id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, artifact, bytes, source_count';
+  const pullColumns = 'id, workspace_id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, artifact, bytes, source_count, source_versions';
   const hasArtifact = (row) => Boolean(row && (row.artifact !== undefined ? row.artifact : Number(row.has_artifact)));
 
   async function assertCapacity(tx, { change = 0, added = false, owner = '', removedIds = [] }) {
@@ -384,15 +384,15 @@ export function createPublications(options, compileRequest) {
   }
 
   async function workspacePublications(db, workspace) {
-    return db.all(`SELECT ${publicationMetaColumns('p')} FROM subgraft_workspace_publication AS w JOIN subgraft_publication AS p ON p.id = w.publication_id WHERE w.workspace_id = ? ORDER BY p.created, p.client`, workspace.id);
+    return db.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE workspace_id = ? ORDER BY created, client`, workspace.id);
   }
 
   async function legacyPublication(db, managementDigest) {
-    return (await db.all(`SELECT ${publicationMetaColumns('p')} FROM subgraft_publication AS p WHERE p.manage_digest = ? AND NOT EXISTS (SELECT 1 FROM subgraft_workspace_publication AS w WHERE w.publication_id = p.id)`, managementDigest))[0];
+    return (await db.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE manage_digest = ? AND workspace_id IS NULL`, managementDigest))[0];
   }
 
-  async function attachPublication(tx, workspaceId, client, publicationId) {
-    await tx.all('INSERT INTO subgraft_workspace_publication (workspace_id, client, publication_id) VALUES (?, ?, ?)', workspaceId, client, publicationId);
+  async function attachPublication(tx, workspaceId, publicationId) {
+    await tx.all('UPDATE subgraft_publication SET workspace_id = ? WHERE id = ?', workspaceId, publicationId);
   }
 
   function missingPublication() {
@@ -557,35 +557,37 @@ export function createPublications(options, compileRequest) {
       await assertCapacity(tx, { change: bytes - Number(latest?.bytes || 0), added: !latest, owner: publicationOwner, removedIds });
       const nextSourceCount = isStatic ? 0 : input.sources.length;
       const hasSubmittedArtifact = Boolean(submittedArtifact);
+      let nextSourceVersions = null;
+      if (isStatic) {
+        nextSourceVersions = "{}";
+      } else if (hasSubmittedArtifact) {
+        const uniqueKeys = [...new Set(input.sources.map((source) => vault.sourceKey(source.url)))];
+        const versions = {};
+        if (uniqueKeys.length) {
+          const placeholders = uniqueKeys.map(() => "?").join(", ");
+          const snaps = await tx.all(`SELECT id, version FROM subgraft_source_snapshot WHERE id IN (${placeholders})`, ...uniqueKeys);
+          const snapById = new Map(snaps.map((snap) => [snap.id, snap.version]));
+          for (const sourceKey of uniqueKeys) {
+            versions[sourceKey] = String(snapById.get(sourceKey) || "");
+          }
+        }
+        nextSourceVersions = JSON.stringify(versions);
+      }
       if (latest) {
+        const storedSourceVersions = nextSourceVersions ?? latest.source_versions ?? "{}";
         await enqueue(tx, latest.binding, latest.config);
         if (changeStorage || hasSubmittedArtifact) await enqueue(tx, latest.binding, latest.artifact);
         if (hasSubmittedArtifact) {
-          await tx.all("UPDATE subgraft_publication SET version = version + 1, source_count = ?, binding = ?, config = ?, artifact = ?, built = ?, built_version = version + 1, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?",
-            nextSourceCount, bindingBlob, config.value, artifactValue, now, bytes, "", id);
+          await tx.all("UPDATE subgraft_publication SET version = version + 1, source_count = ?, source_versions = ?, binding = ?, config = ?, artifact = ?, built = ?, built_version = version + 1, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?",
+            nextSourceCount, storedSourceVersions, bindingBlob, config.value, artifactValue, now, bytes, "", id);
         } else {
-          await tx.all("UPDATE subgraft_publication SET version = version + 1, source_count = ?, binding = ?, config = ?, artifact = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?",
-            nextSourceCount, bindingBlob, config.value, artifactValue, bytes, "", id);
+          await tx.all("UPDATE subgraft_publication SET version = version + 1, source_count = ?, source_versions = ?, binding = ?, config = ?, artifact = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?",
+            nextSourceCount, storedSourceVersions, bindingBlob, config.value, artifactValue, bytes, "", id);
         }
       } else {
-        await tx.all("INSERT INTO subgraft_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
-          id, digest(readToken), rowManagementDigest, publicationOwner, input.client, now, hasSubmittedArtifact ? now : 0, hasSubmittedArtifact ? 1 : 0, "", bindingBlob, config.value, hasSubmittedArtifact ? artifactValue : "", bytes, nextSourceCount);
         if (proposedDigest) await tx.all("INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)", workspaceId, proposedDigest, publicationOwner, now);
-        if (workspaceId) await attachPublication(tx, workspaceId, input.client, id);
-      }
-      if (hasSubmittedArtifact || isStatic) {
-        await tx.all("DELETE FROM subgraft_publication_source WHERE publication_id = ?", id);
-        if (hasSubmittedArtifact && !isStatic) {
-          const seenKeys = new Set();
-          for (const source of input.sources) {
-            const sourceKey = vault.sourceKey(source.url);
-            if (seenKeys.has(sourceKey)) continue;
-            seenKeys.add(sourceKey);
-            const [snap] = await tx.all("SELECT version FROM subgraft_source_snapshot WHERE id = ?", sourceKey);
-            await tx.all("INSERT INTO subgraft_publication_source (publication_id, source_id, version) VALUES (?, ?, ?)",
-              id, sourceKey, String(snap?.version || ""));
-          }
-        }
+        await tx.all("INSERT INTO subgraft_publication (id, workspace_id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count, source_versions) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
+          id, workspaceId || null, digest(readToken), rowManagementDigest, publicationOwner, input.client, now, hasSubmittedArtifact ? now : 0, hasSubmittedArtifact ? 1 : 0, "", bindingBlob, config.value, hasSubmittedArtifact ? artifactValue : "", bytes, nextSourceCount, nextSourceVersions ?? "{}");
       }
       if (config.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', config.value);
       if (artifact?.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', artifact.value);
@@ -757,13 +759,13 @@ export function createPublications(options, compileRequest) {
       if (!workspace) {
         const [first] = activeRows;
         await tx.all('INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, digest(management), first.owner, now);
-        await attachPublication(tx, workspaceId, first.client, first.id);
+        await attachPublication(tx, workspaceId, first.id);
       }
       const imported = [];
       for (const [index, candidate] of legacyTokens.entries()) {
         const row = await legacyPublication(tx, digest(candidate));
         if (!row || occupied.has(row.client) || expired(row, options, now)) continue;
-        await attachPublication(tx, workspaceId, row.client, row.id);
+        await attachPublication(tx, workspaceId, row.id);
         occupied.add(row.client);
         activeRows.push(row);
         imported.push(index);
@@ -928,13 +930,11 @@ export function createPublications(options, compileRequest) {
       const bytes = storedBytes(latest.config) + Buffer.byteLength(latest.binding) + artifact.bytes;
       await assertCapacity(tx, { change: bytes - Number(latest.bytes) });
       await enqueue(tx, latest.binding, latest.artifact);
-      await tx.all('UPDATE subgraft_publication SET artifact = ?, bytes = ?, built = ?, built_version = version, source_count = ?, lease = ?, lease_until = 0 WHERE id = ?',
-        artifact.value, bytes, Date.now(), result.isStatic ? 0 : latest.source_count, '', row.id);
-      await tx.all('DELETE FROM subgraft_publication_source WHERE publication_id = ?', row.id);
-      for (const [url, version] of result.sourceVersions) {
-        await tx.all('INSERT INTO subgraft_publication_source (publication_id, source_id, version) VALUES (?, ?, ?)',
-          row.id, vault.sourceKey(url), version);
-      }
+      const sourceVersions = result.isStatic
+        ? '{}'
+        : JSON.stringify(Object.fromEntries([...result.sourceVersions].map(([url, version]) => [vault.sourceKey(url), version])));
+      await tx.all('UPDATE subgraft_publication SET artifact = ?, bytes = ?, built = ?, built_version = version, source_count = ?, source_versions = ?, lease = ?, lease_until = 0 WHERE id = ?',
+        artifact.value, bytes, Date.now(), result.isStatic ? 0 : latest.source_count, sourceVersions, '', row.id);
       if (artifact.staged) await tx.all('DELETE FROM subgraft_cleanup WHERE id = ?', artifact.value);
       return value;
     });
@@ -953,12 +953,28 @@ export function createPublications(options, compileRequest) {
     if (row.built_version !== row.version || maxAge <= 0 || now - Number(row.built) >= maxAge) {
       return false;
     }
-    const [sources] = await tx.all(`SELECT COUNT(*) AS tracked,
-      COALESCE(SUM(CASE WHEN snapshot.version IS NULL OR snapshot.version = '' OR snapshot.version <> publication.version THEN 1 ELSE 0 END), 0) AS changed
-      FROM subgraft_publication_source AS publication
-      LEFT JOIN subgraft_source_snapshot AS snapshot ON snapshot.id = publication.source_id
-      WHERE publication.publication_id = ?`, row.id);
-    return Boolean(Number(sources.tracked) && !Number(sources.changed));
+    let tracked;
+    try {
+      tracked = JSON.parse(row.source_versions || '{}');
+    } catch {
+      return false;
+    }
+    if (!tracked || typeof tracked !== 'object' || Array.isArray(tracked)) return false;
+    const entries = Object.entries(tracked);
+    if (!entries.length || entries.some(([, version]) => typeof version !== 'string' || !version)) {
+      return false;
+    }
+    const placeholders = entries.map(() => '?').join(', ');
+    const snapshots = await tx.all(
+      `SELECT id, version FROM subgraft_source_snapshot WHERE id IN (${placeholders})`,
+      ...entries.map(([id]) => id),
+    );
+    if (snapshots.length !== entries.length) return false;
+    const currentById = new Map(snapshots.map((item) => [item.id, item.version]));
+    return entries.every(([id, version]) => {
+      const current = currentById.get(id);
+      return Boolean(current) && current === version;
+    });
   }
 
   async function finalizePullResult(db, latest, result, vault, { pull, version, now }) {
@@ -1084,7 +1100,7 @@ export function createPublications(options, compileRequest) {
       const rows = await tx.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE (last_used = 0 AND created <= ?) OR (last_used > 0 AND last_used <= ?) LIMIT 50`,
         now - options.unbuiltMs, now - options.unusedMs);
       for (const row of rows) await removeRow(tx, row);
-      await tx.all('DELETE FROM subgraft_workspace WHERE touched <= ? AND NOT EXISTS (SELECT 1 FROM subgraft_workspace_publication AS w WHERE w.workspace_id = subgraft_workspace.id)', now - options.unusedMs);
+      await tx.all('DELETE FROM subgraft_workspace WHERE touched <= ? AND NOT EXISTS (SELECT 1 FROM subgraft_publication AS p WHERE p.workspace_id = subgraft_workspace.id)', now - options.unusedMs);
     });
     const jobs = await db.transaction(async (tx) => {
       const jobs = await tx.all('SELECT * FROM subgraft_cleanup WHERE due <= ? ORDER BY due ASC LIMIT 12', now);

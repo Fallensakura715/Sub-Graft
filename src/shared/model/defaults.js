@@ -1,3 +1,4 @@
+import { tx } from "../i18n.js";
 import {
   BUILTIN_TEMPLATE_NAMES,
   CLIENTS,
@@ -807,7 +808,7 @@ export function applyTemplate(project, id, presetConfig = null) {
     (t) => t.id === id && t.client === key,
   );
   const t = templatesFor(key).find((t) => t.id === id);
-  if (!custom && !t && id !== "custom") throw Error("找不到模板");
+  if (!custom && !t && id !== "custom") throw Error(tx("找不到模板", "Template not found"));
   const c = custom
     ? clone(custom.config)
     : presetConfig

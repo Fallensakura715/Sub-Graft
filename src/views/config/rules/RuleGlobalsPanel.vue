@@ -1,11 +1,13 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
 const store = useSubGraft();
+const { t } = useI18n();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const rt = computed(() => c.value.route || {});
@@ -27,6 +29,12 @@ const defaultDomainResolverOptions = computed(() =>
     .filter((s) => s.type !== "fakeip")
     .map((s) => s.tag),
 );
+
+const networkStrategyOptions = computed(() => [
+  ["default", t("default", "Default")],
+  ["fallback", t("fallback", "Fallback")],
+  ["hybrid", t("hybrid", "Hybrid")],
+]);
 </script>
 
 <template>
@@ -34,7 +42,7 @@ const defaultDomainResolverOptions = computed(() =>
     <div class="flex flex-wrap items-center gap-x-5 gap-y-2.5">
       <div class="min-w-[260px] flex-1 sm:max-w-xs">
         <UiField
-          :label="client === 'xray' ? '默认出站 · final' : '未命中以上规则'"
+          :label="client === 'xray' ? t('默认出站 · final', 'Default Outbound') : t('未命中以上规则', 'Fallback Policy')"
           :model-value="c.final"
           :options="finalPolicyOptions"
           dropdown
@@ -46,7 +54,7 @@ const defaultDomainResolverOptions = computed(() =>
 
       <div v-if="client === 'singbox'" class="min-w-[260px] flex-1 sm:max-w-xs">
         <UiField
-          label="规则集下载"
+          :label="t('规则集下载', 'Ruleset Download Outbound')"
           :model-value="c.ruleDownload || 'PROXY'"
           :options="ruleDownloadOptions"
           dropdown
@@ -58,7 +66,7 @@ const defaultDomainResolverOptions = computed(() =>
 
       <UiField
         v-if="client === 'xray'"
-        label="域名策略 · domainStrategy"
+        :label="t('域名策略 · domainStrategy', 'Domain Strategy')"
         :model-value="c.routing?.domainStrategy || 'AsIs'"
         :options="['AsIs', 'IPIfNonMatch', 'IPOnDemand']"
         inline
@@ -71,35 +79,31 @@ const defaultDomainResolverOptions = computed(() =>
     <UiDisclosure
       v-if="client === 'singbox'"
       disclosure-key="singbox-route-options"
-      title="路由全局选项 · route"
+      :title="t('路由全局选项 · route', 'Global Routing Options')"
     >
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
-          label="默认域名解析器 · default_domain_resolver"
+          :label="t('默认域名解析器 · default_domain_resolver', 'Default Domain Resolver')"
           :model-value="rt.defaultDomainResolver || ''"
           :options="defaultDomainResolverOptions"
           dropdown
           clearable
-          placeholder="自动选择首个非 FakeIP 服务器"
+          :placeholder="t('自动选择首个非 FakeIP 服务器', 'Auto-select first non-FakeIP server')"
           @update:model-value="updateRoute('defaultDomainResolver', $event)"
           @commit="store.save({ markCustom: true })"
         />
         <UiField
-          label="默认出站网卡 · default_interface"
+          :label="t('默认出站网卡 · default_interface', 'Default Outbound Interface')"
           :model-value="rt.defaultInterface"
-          placeholder="留空自动检测"
+          :placeholder="t('留空自动检测', 'Auto-detect if empty')"
           @update:model-value="updateRoute('defaultInterface', $event)"
           @typing="store.saveTyping('route.defaultInterface', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="默认网络策略 · default_network_strategy"
+          :label="t('默认网络策略 · default_network_strategy', 'Default Network Strategy')"
           :model-value="rt.defaultNetworkStrategy || ''"
-          :options="[
-            ['default', 'default'],
-            ['fallback', 'fallback'],
-            ['hybrid', 'hybrid'],
-          ]"
+          :options="networkStrategyOptions"
           inline
           omit-value="default"
           @update:model-value="updateRoute('defaultNetworkStrategy', $event)"
@@ -107,17 +111,17 @@ const defaultDomainResolverOptions = computed(() =>
         />
       </div>
       <UiToggleRow
-        label="自动检测网卡 · auto_detect_interface"
+        :label="t('自动检测网卡 · auto_detect_interface', 'Auto-Detect Interface')"
         :model-value="rt.autoDetectInterface !== false"
         @update:model-value="updateRoute('autoDetectInterface', $event); store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="匹配进程 · find_process"
+        :label="t('匹配进程 · find_process', 'Match Process')"
         :model-value="Boolean(rt.findProcess)"
         @update:model-value="updateRoute('findProcess', $event); store.save({ markCustom: true })"
       />
       <UiToggleRow
-        label="覆盖 Android VPN · override_android_vpn"
+        :label="t('覆盖 Android VPN · override_android_vpn', 'Override Android VPN')"
         :model-value="Boolean(rt.overrideAndroidVpn)"
         @update:model-value="updateRoute('overrideAndroidVpn', $event); store.save({ markCustom: true })"
       />

@@ -1,3 +1,4 @@
+import { getLocale, tx } from "../i18n.js";
 import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
@@ -7,11 +8,11 @@ import {
   lines,
 } from "../model.js";
 import {
-  atom,
+  atom as sharedAtom,
   customRules,
   groupIncludedSubscriptions,
   groupSources,
-  line,
+  line as sharedLine,
   matchGroupNodes,
   members,
   optInt,
@@ -39,13 +40,20 @@ function triBool(val) {
   return undefined;
 }
 
-function safeIniLines(text, label) {
+function safeIniLines(text, label, locale = getLocale()) {
   const out = [];
   for (const raw of String(text || "").split(/\r\n|\r|\n/)) {
     const trimmed = raw.replace(/\r/g, "").trim();
     if (!trimmed) continue;
     if (/^\[.*\]$/.test(trimmed)) {
-      throw sectionError("dns", label + "不能包含配置段标题：" + trimmed);
+      throw sectionError(
+        "dns",
+        tx(
+          label + "不能包含配置段标题：" + trimmed,
+          label + " cannot contain a section header: " + trimmed,
+          locale,
+        ),
+      );
     }
     out.push(trimmed);
   }
@@ -58,7 +66,9 @@ export function iniRemoteSubscriptions(
   groups = [],
   localNodes = [],
   remoteProviders = {},
+  locale = getLocale(),
 ) {
+  const line = (v, zh, en) => sharedLine(v, zh ? tx(zh, en, locale) : undefined, locale);
   const q = client === "quantumultx";
   const optsMap =
     remoteProviders && typeof remoteProviders === "object" && !Array.isArray(remoteProviders)
@@ -78,7 +88,7 @@ export function iniRemoteSubscriptions(
   return {
     availableTag,
     remoteProxies: (remoteSubscriptions || []).map((source, index) => {
-      const name = line(source.name || source.id, "订阅名称").trim() || "订阅 " + (index + 1);
+      const name = line(source.name || source.id, "订阅名称", "Subscription name").trim() || "订阅 " + (index + 1);
       const label = name.replaceAll(",", "，").replaceAll("=", "＝");
       const tag = !q && /^(?:[#;\[]|\/\/)/.test(label) ? "订阅 " + label : label;
       const options =
@@ -92,7 +102,9 @@ export function iniRemoteSubscriptions(
   };
 }
 
-export function formatIniRemoteProxyLine(entry, client) {
+export function formatIniRemoteProxyLine(entry, client, locale = getLocale()) {
+  const line = (v, zh, en) => sharedLine(v, zh ? tx(zh, en, locale) : undefined, locale);
+  const atom = (v, zh, en) => sharedAtom(v, zh ? tx(zh, en, locale) : undefined, locale);
   const q = client === "quantumultx";
   const opt = entry?.options || {};
   const extras = String(opt.extraParams || "")
@@ -102,7 +114,7 @@ export function formatIniRemoteProxyLine(entry, client) {
   const enabled = opt.enabled === false ? "false" : "true";
 
   if (q) {
-    const parts = [line(entry.url, "远程订阅地址"), "tag=" + entry.tag];
+    const parts = [line(entry.url, "远程订阅地址", "Remote subscription URL"), "tag=" + entry.tag];
     if (optInt(opt.updateInterval) !== undefined) {
       parts.push("update-interval=" + optInt(opt.updateInterval));
     }
@@ -110,10 +122,10 @@ export function formatIniRemoteProxyLine(entry, client) {
       parts.push("opt-parser=" + triBool(opt.optParser));
     }
     if (String(opt.imgUrl || "").trim()) {
-      parts.push("img-url=" + line(String(opt.imgUrl).trim(), "图标地址").replaceAll(",", "%2C"));
+      parts.push("img-url=" + line(String(opt.imgUrl).trim(), "图标地址", "Icon URL").replaceAll(",", "%2C"));
     }
     if (String(opt.viaInterface || "").trim()) {
-      parts.push("via-interface=" + atom(String(opt.viaInterface).trim(), "出口接口"));
+      parts.push("via-interface=" + atom(String(opt.viaInterface).trim(), "出口接口", "Outbound interface"));
     }
     if (triBool(opt.udpRelay) !== undefined) {
       parts.push("udp-relay=" + triBool(opt.udpRelay));
@@ -124,15 +136,15 @@ export function formatIniRemoteProxyLine(entry, client) {
     if (String(opt.serverTagRegex || "").trim()) {
       parts.push(
         "server-tag-regex=" +
-          line(String(opt.serverTagRegex).trim(), "节点过滤正则").replaceAll(",", "\\x2C"),
+          line(String(opt.serverTagRegex).trim(), "节点过滤正则", "Node filter regex").replaceAll(",", "\\x2C"),
       );
     }
-    for (const extra of extras) parts.push(line(extra, "远程代理参数"));
+    for (const extra of extras) parts.push(line(extra, "远程代理参数", "Remote proxy parameter"));
     parts.push("enabled=" + enabled);
     return parts.join(", ");
   }
 
-  const parts = [line(entry.url, "远程订阅地址")];
+  const parts = [line(entry.url, "远程订阅地址", "Remote subscription URL")];
   if (triBool(opt.udp) !== undefined) parts.push("udp=" + triBool(opt.udp));
   if (triBool(opt.fastOpen) !== undefined) parts.push("fast-open=" + triBool(opt.fastOpen));
   if (triBool(opt.vmessAead) !== undefined) parts.push("vmess-aead=" + triBool(opt.vmessAead));
@@ -141,9 +153,9 @@ export function formatIniRemoteProxyLine(entry, client) {
     parts.push("parser-enabled=" + triBool(opt.parserEnabled));
   }
   if (String(opt.imgUrl || "").trim()) {
-    parts.push("img-url=" + line(String(opt.imgUrl).trim(), "图标地址").replaceAll(",", "%2C"));
+    parts.push("img-url=" + line(String(opt.imgUrl).trim(), "图标地址", "Icon URL").replaceAll(",", "%2C"));
   }
-  for (const extra of extras) parts.push(line(extra, "远程代理参数"));
+  for (const extra of extras) parts.push(line(extra, "远程代理参数", "Remote proxy parameter"));
   parts.push("enabled=" + enabled);
   return entry.tag + " = " + parts.join(", ");
 }
@@ -162,15 +174,17 @@ function setMetaOption(metaList, key, val) {
 
 function buildIniGroupLine(
   g, c, client, policy,
-  { allowEmpty = false, mode, remote = [], addLoonFilter, filterTag } = {},
+  { allowEmpty = false, mode, remote = [], addLoonFilter, filterTag, locale = getLocale() } = {},
 ) {
+  const line = (v, zh, en) => sharedLine(v, zh ? tx(zh, en, locale) : undefined, locale);
+  const atom = (v, zh, en) => sharedAtom(v, zh ? tx(zh, en, locale) : undefined, locale);
   const q = client === "quantumultx";
   const subIds = groupIncludedSubscriptions(g);
   const selected = groupSources(g, remote);
   const metaList = [...(g.sourceMeta || [])].filter((item) => String(item || "").trim());
   const filter = remoteNodeFilter(g);
-  const localMatched = matchGroupNodes(g, c.nodes);
-  const mem = members(g, c).map(policy);
+  const localMatched = matchGroupNodes(g, c.nodes, undefined, locale);
+  const mem = members(g, c, locale).map(policy);
   const hasSubs = subIds.length > 0;
   const hasRemoteMembers = selected.length > 0;
 
@@ -180,7 +194,7 @@ function buildIniGroupLine(
       if (filter) {
         addLoonFilter(
           filterTag + " = NameRegex," + labels.join(",") +
-          ",FilterKey=\"" + line(filter, "节点过滤表达式").replaceAll("\"", "\\\"") + "\"",
+          ",FilterKey=\"" + line(filter, "节点过滤表达式", "Node filter expression").replaceAll("\"", "\\\"") + "\"",
         );
         mem.unshift(filterTag);
       } else {
@@ -189,7 +203,7 @@ function buildIniGroupLine(
     } else if (mode === "template" && hasSubs && filter && !localMatched.length) {
       addLoonFilter(
         filterTag + " = NameRegex, FilterKey = \"" +
-        line(filter, "节点过滤表达式").replaceAll("\"", "\\\"") + "\"",
+        line(filter, "节点过滤表达式", "Node filter expression").replaceAll("\"", "\\\"") + "\"",
       );
       mem.push(filterTag);
     }
@@ -202,9 +216,9 @@ function buildIniGroupLine(
     if (selected.length) {
       const tags = selected.map(({ tag }) => tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       setMetaOption(metaList, "resource-tag-regex", "^(?:" + tags.join("|") + ")$");
-      if (filter) setMetaOption(metaList, "server-tag-regex", line(filter, "节点过滤表达式").replaceAll(",", "\\x2C"));
+      if (filter) setMetaOption(metaList, "server-tag-regex", line(filter, "节点过滤表达式", "Node filter expression").replaceAll(",", "\\x2C"));
     } else if (mode === "template" && hasSubs && filter && !localMatched.length) {
-      setMetaOption(metaList, "server-tag-regex", line(filter, "节点过滤表达式").replaceAll(",", "\\x2C"));
+      setMetaOption(metaList, "server-tag-regex", line(filter, "节点过滤表达式", "Node filter expression").replaceAll(",", "\\x2C"));
     }
     if (g.type !== "select") {
       if (intervalSec !== undefined) setMetaOption(metaList, "check-interval", intervalSec);
@@ -215,7 +229,7 @@ function buildIniGroupLine(
     if (!mem.length && hasSubs && !hasRegex && !hasRemoteMembers && (mode !== "full" || !filter))
       mem.push("proxy");
     if (!mem.length && !hasRegex && !hasRemoteMembers && !allowEmpty)
-      throw sectionError("groups", "策略组 " + g.name + " 没有成员");
+      throw sectionError("groups", tx("策略组 " + g.name + " 没有成员", "Policy group \"" + g.name + "\" has no members", locale));
     const meta = metaList.join(", ");
     return (
       (g.type === "select"
@@ -226,7 +240,7 @@ function buildIniGroupLine(
             ? "round-robin"
             : "url-latency-benchmark") +
       "=" +
-      atom(g.name, "组名") +
+      atom(g.name, "组名", "Group name") +
       (mem.length ? ", " + mem.join(", ") : "") +
       (meta ? ", " + meta : "")
     );
@@ -245,7 +259,7 @@ function buildIniGroupLine(
     setMetaOption(
       metaList,
       "policy-regex-filter",
-      line(filter, "节点过滤表达式").replaceAll(",", "\\x2C"),
+      line(filter, "节点过滤表达式", "Node filter expression").replaceAll(",", "\\x2C"),
     );
   }
   const hasFilterMeta = metaList.some((x) => /^policy-regex-filter\s*=/i.test(x));
@@ -258,7 +272,7 @@ function buildIniGroupLine(
   )
     mem.push("PROXY");
   if (!mem.length && !hasFilterMeta && !hasRemoteMembers && !allowEmpty)
-    throw sectionError("groups", "策略组 " + g.name + " 没有成员");
+    throw sectionError("groups", tx("策略组 " + g.name + " 没有成员", "Policy group \"" + g.name + "\" has no members", locale));
 
   const opts = [];
   if (g.type !== "select") {
@@ -270,10 +284,10 @@ function buildIniGroupLine(
     if (g.type === "url-test" && optInt(g.tolerance) !== undefined)
       opts.push("tolerance=" + optInt(g.tolerance));
   }
-  for (const item of metaList) opts.push(line(item, "策略组参数"));
+  for (const item of metaList) opts.push(line(item, "策略组参数", "Policy group parameter"));
 
   return (
-    atom(g.name, "组名") +
+    atom(g.name, "组名", "Group name") +
     " = " +
     g.type +
     (mem.length ? ", " + mem.join(", ") : "") +
@@ -281,12 +295,14 @@ function buildIniGroupLine(
   );
 }
 
-function buildIniRuleLines(r, client, q, policy, { disabled = false } = {}) {
+function buildIniRuleLines(r, client, q, policy, { disabled = false, locale = getLocale() } = {}) {
+  const line = (v, zh, en) => sharedLine(v, zh ? tx(zh, en, locale) : undefined, locale);
+  const atom = (v, zh, en) => sharedAtom(v, zh ? tx(zh, en, locale) : undefined, locale);
   const inline = [],
     remote = [];
   if (r.type === "custom") {
     try {
-      inline.push(...customRules(r, client));
+      inline.push(...customRules(r, client, locale));
     } catch (err) {
       if (!disabled) throw err;
       for (const rawLine of String(r.values || "")
@@ -301,26 +317,26 @@ function buildIniRuleLines(r, client, q, policy, { disabled = false } = {}) {
   const target = policy(r.policy || "DIRECT");
   if (r.type === "ruleset") {
     for (const f of r.sources || []) {
-      const url = line(f.url, "规则集地址");
-      const tag = line(f.tag || f.name || r.name || fileTag(f), "规则集标签").replaceAll(",", "，");
+      const url = line(f.url, "规则集地址", "Ruleset URL");
+      const tag = line(f.tag || f.name || r.name || fileTag(f), "规则集标签", "Ruleset tag").replaceAll(",", "，");
       if (q) {
-        const parts = [url, "tag=" + tag, "force-policy=" + atom(target, "策略")];
-        if (f.imgUrl) parts.push("img-url=" + line(f.imgUrl, "图标地址"));
+        const parts = [url, "tag=" + tag, "force-policy=" + atom(target, "策略", "Policy")];
+        if (f.imgUrl) parts.push("img-url=" + line(f.imgUrl, "图标地址", "Icon URL"));
         if (optInt(f.updateInterval) !== undefined) parts.push("update-interval=" + optInt(f.updateInterval));
         if (typeof f.optParser === "boolean") parts.push("opt-parser=" + f.optParser);
-        for (const extra of f.sourceMeta || []) if (extra) parts.push(line(extra, "规则集参数"));
+        for (const extra of f.sourceMeta || []) if (extra) parts.push(line(extra, "规则集参数", "Ruleset parameter"));
         parts.push("enabled=" + (f.enabled === false ? "false" : "true"));
         remote.push(parts.join(", "));
       } else if (client === "loon") {
-        const parts = [url, "policy=" + atom(target, "策略"), "tag=" + tag];
-        if (f.imgUrl) parts.push("img-url=" + line(f.imgUrl, "图标地址"));
+        const parts = [url, "policy=" + atom(target, "策略", "Policy"), "tag=" + tag];
+        if (f.imgUrl) parts.push("img-url=" + line(f.imgUrl, "图标地址", "Icon URL"));
         if (optInt(f.updateInterval) !== undefined) parts.push("update-interval=" + optInt(f.updateInterval));
-        for (const extra of f.sourceMeta || []) if (extra) parts.push(line(extra, "规则集参数"));
+        for (const extra of f.sourceMeta || []) if (extra) parts.push(line(extra, "规则集参数", "Ruleset parameter"));
         parts.push("enabled=" + (f.enabled === false ? "false" : "true"));
         remote.push(parts.join(", "));
       } else {
         inline.push(
-          "RULE-SET," + url + "," + atom(target, "策略") + (r.noResolve ? ",no-resolve" : ""),
+          "RULE-SET," + url + "," + atom(target, "策略", "Policy") + (r.noResolve ? ",no-resolve" : ""),
         );
       }
     }
@@ -339,11 +355,19 @@ function buildIniRuleLines(r, client, q, policy, { disabled = false } = {}) {
     }
     throw sectionError(
       "rules",
-      "「" +
-        r.name +
-        "」是 Quantumult X 原生规则，无法无损转换为 " +
-        CLIENTS[client].name +
-        "。",
+      tx(
+        "「" +
+          r.name +
+          "」是 Quantumult X 原生规则，无法无损转换为 " +
+          CLIENTS[client].name +
+          "。",
+        "\"" +
+          r.name +
+          "\" is a Quantumult X native rule and cannot be losslessly converted to " +
+          CLIENTS[client].name +
+          ".",
+        locale,
+      ),
     );
   }
   for (const value of lines(r.values)) {
@@ -367,21 +391,32 @@ function buildIniRuleLines(r, client, q, policy, { disabled = false } = {}) {
         inline.push(r.type + "," + value + "," + target);
         continue;
       }
-      throw sectionError("rules", "当前客户端不支持规则类型：" + r.type);
+      throw sectionError(
+        "rules",
+        tx("当前客户端不支持规则类型：" + r.type, "Unsupported rule type for this client: " + r.type, locale),
+      );
     }
     inline.push(
       kind +
         "," +
-        atom(value, "规则值") +
+        atom(value, "规则值", "Rule value") +
         "," +
-        atom(target, "策略") +
+        atom(target, "策略", "Policy") +
         (!q && r.type === "ip_cidr" ? ",no-resolve" : ""),
     );
   }
   return { inline, remote };
 }
 
-export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [], mode = "template") {
+export function iniConfig(
+  c,
+  client,
+  rawConfig = null,
+  remoteSubscriptions = [],
+  mode = "template",
+  locale = getLocale(),
+) {
+  const line = (v, zh, en) => sharedLine(v, zh ? tx(zh, en, locale) : undefined, locale);
   const q = client === "quantumultx",
     s = {},
     d = c.dns,
@@ -402,7 +437,14 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
   const localNodes = c.nodes;
   const native = localNodes.map((n) => n._native || "").filter(Boolean);
   if (native.length !== localNodes.length)
-    throw sectionError("convert", "节点格式不匹配，请为当前客户端重新获取");
+    throw sectionError(
+      "convert",
+      tx(
+        "节点格式不匹配，请为当前客户端重新获取",
+        "Node format mismatch; please re-fetch nodes for the current client",
+        locale,
+      ),
+    );
 
   const { availableTag, remoteProxies } = iniRemoteSubscriptions(
     remoteSubscriptions,
@@ -410,6 +452,7 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
     c.groups,
     localNodes,
     c.remoteProviders,
+    locale,
   );
   const remoteFilters = [];
   const groups = [];
@@ -426,6 +469,7 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
       remote: remoteProxies,
       addLoonFilter: (value) => remoteFilters.push(active ? value : "# " + value),
       filterTag: availableTag(baseFilterTag),
+      locale,
     };
     if (active) {
       groups.push(buildIniGroupLine(compiledGroup, c, client, policy, groupOptions));
@@ -445,12 +489,12 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
       ? isEntryEnabled(rawConfig, "rules", r, idx)
       : r.enabled !== false;
     if (active) {
-      const built = buildIniRuleLines(r, client, q, policy);
+      const built = buildIniRuleLines(r, client, q, policy, { locale });
       for (const item of built.inline) inline.push(item);
       for (const item of built.remote) remote.push(item);
     } else {
       try {
-        const built = buildIniRuleLines(r, client, q, policy, { disabled: true });
+        const built = buildIniRuleLines(r, client, q, policy, { disabled: true, locale });
         for (const item of built.inline) inline.push("# " + item);
         for (const item of built.remote) remote.push("# " + item);
       } catch {
@@ -544,12 +588,12 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
       csv(d.circumventIpv6)
         ? "circumvent-ipv6-answer = " + csv(d.circumventIpv6)
         : null,
-      ...safeIniLines(d.policies, "DNS 策略"),
+      ...safeIniLines(d.policies, tx("DNS 策略", "DNS policy", locale), locale),
     ]);
     put("policy", groups);
     put("server_local", native);
     if (remoteProxies.length)
-      put("server_remote", remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client)));
+      put("server_remote", remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client, locale)));
     put("filter_remote", remote);
     put("filter_local", inline);
     if (m.enabled) {
@@ -679,12 +723,12 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
     put("General", general);
     put("Proxy", native);
     if (client === "loon" && remoteProxies.length)
-      put("Remote Proxy", remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client)));
+      put("Remote Proxy", remoteProxies.map((entry) => formatIniRemoteProxyLine(entry, client, locale)));
     if (remoteFilters.length) put("Remote Filter", remoteFilters);
     put("Proxy Group", groups);
     put("Rule", inline);
     if (remote.length) put("Remote Rule", remote);
-    const hostLines = safeIniLines(d.hosts, "Hosts");
+    const hostLines = safeIniLines(d.hosts, "Hosts", locale);
     if (hostLines.length) put("Host", hostLines);
     if (m.enabled) {
       const hosts = lines(m.hostname).join(", ");

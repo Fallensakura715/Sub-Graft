@@ -1,3 +1,4 @@
+import { resolveLocale, tx } from "../../shared/i18n.js";
 import { isObjectConfig } from "../../shared/section-meta.js";
 import {
   SINGBOX_GROUP_TYPES,
@@ -21,12 +22,16 @@ import { saveNavState } from "./state.js";
 export function createConfigMutations({
   state,
   cfg,
+  locale,
+  t,
   save,
   saveTyping,
   toast,
   openRulePicker,
   syncSubscriptionNodes,
 }) {
+  const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
+  const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   const entryKey = (kind, id) => state.project.client + ":" + kind + ":" + id;
   const collapseCleanupTimers = new Set();
 
@@ -197,9 +202,9 @@ export function createConfigMutations({
       resolvedType === "direct"
         ? "DIRECT-OUT"
         : resolvedType === "custom"
-          ? "自定义出站"
+          ? tr("自定义出站", "Custom Outbound")
           : isGroupType
-            ? "策略组 " + (cfg.value.groups.length + 1)
+            ? tr("策略组 ", "Policy Group ") + (cfg.value.groups.length + 1)
             : resolvedType + "-" + (cfg.value.groups.length + 1);
     const group = {
       ...base,
@@ -409,7 +414,7 @@ export function createConfigMutations({
       (x) => x.toString(16).padStart(2, "0"),
     ).join("");
     save({ markCustom: true });
-    toast("已生成随机 Token，仅保留在当前会话。");
+    toast(tr("已生成随机 Token，仅保留在当前会话。", "Random token generated (kept in this session only)."));
   }
 
   function mitmHostValues() {

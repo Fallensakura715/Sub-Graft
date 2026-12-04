@@ -1,3 +1,4 @@
+import { getLocale, isEnglish, tx } from "../shared/i18n.js";
 import { CLIENTS } from "../shared/model.js";
 
 function utf8ToBase64(text) {
@@ -20,7 +21,7 @@ export function buildImportUrl(url, client, name = "SubGraft") {
   }[client];
 }
 
-export function sourceStats(source, now = Date.now()) {
+export function sourceStats(source, now = Date.now(), locale = getLocale()) {
   const info = source.info || {};
   const bytes = (value) => {
     if (value >= 1024 ** 5) return (value / 1024 ** 5).toFixed(1) + " PB";
@@ -43,6 +44,7 @@ export function sourceStats(source, now = Date.now()) {
   const expiry = expireMs
     ? Math.ceil((expireMs - now) / 86400000)
     : null;
+  const en = isEnglish(locale);
   return {
     traffic:
       remaining === null
@@ -54,8 +56,13 @@ export function sourceStats(source, now = Date.now()) {
       expiry === null
         ? "—"
         : expiry <= 0
-          ? "已到期"
-          : `${expiry} 天后到期`,
+          ? tx("已到期", "Expired", locale)
+          : en
+            ? expiry === 1
+              ? "Expires in 1 day"
+              : `Expires in ${expiry} days`
+            : `${expiry} 天后到期`,
+    expired: expiry !== null && expiry <= 0,
     percent:
       remaining === null || !info.total
         ? null
@@ -72,20 +79,30 @@ const ZH_DATE_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
   hourCycle: "h23",
 });
 
-export function sourceDates(source) {
+const EN_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+export function sourceDates(source, locale = getLocale()) {
+  const formatter = isEnglish(locale) ? EN_DATE_FORMATTER : ZH_DATE_FORMATTER;
   const format = (value, fallback) => {
     if (!value) return fallback;
     const date = new Date(value);
     return Number.isNaN(date.getTime())
       ? fallback
-      : ZH_DATE_FORMATTER.format(date);
+      : formatter.format(date);
   };
   const rawExpire = Number(source.info?.expire);
   const expireMs = Number.isFinite(rawExpire) && rawExpire > 0
     ? (rawExpire >= 1e12 ? rawExpire : rawExpire * 1000)
     : 0;
   return {
-    updated: format(source.updatedAt, "尚未更新"),
-    expires: format(expireMs, "未提供"),
+    updated: format(source.updatedAt, tx("尚未更新", "Not updated", locale)),
+    expires: format(expireMs, tx("未提供", "Not provided", locale)),
   };
 }

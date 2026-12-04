@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
-import { DEFAULT_EDITOR_THEME, EDITOR_THEMES } from "@/shared/editor-themes.js";
+import { useI18n } from "@/composables/use-i18n.js";
+import { DEFAULT_EDITOR_THEME, editorThemes } from "@/shared/editor-themes.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
@@ -13,17 +14,26 @@ const props = defineProps({
   dirty: { type: Boolean, default: false },
   busy: { type: Boolean, default: false },
   trackDirty: { type: Boolean, default: false },
-  saveTitle: { type: String, default: "保存 (Ctrl+S)" },
-  saveAriaLabel: { type: String, default: "保存" },
-  unsavedMessage: { type: String, default: "是否在退出前保存对当前配置的修改？" },
-  saveAndExitLabel: { type: String, default: "保存并退出" },
+  saveTitle: { type: String, default: "" },
+  saveAriaLabel: { type: String, default: "" },
+  unsavedMessage: { type: String, default: "" },
+  saveAndExitLabel: { type: String, default: "" },
   titleId: { type: String, default: "editor-unsaved-title" },
 });
 
 const emit = defineEmits(["save", "discard"]);
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
 const confirmExit = ref(false);
+
+const themeList = computed(() => editorThemes(locale.value));
+const resolvedSaveTitle = computed(() => props.saveTitle || t("保存 (Ctrl+S)", "Save (Ctrl+S)"));
+const resolvedSaveAriaLabel = computed(() => props.saveAriaLabel || t("保存", "Save"));
+const resolvedUnsavedMessage = computed(
+  () => props.unsavedMessage || t("是否在退出前保存对当前配置的修改？", "Save changes to the current config before closing?"),
+);
+const resolvedSaveAndExitLabel = computed(() => props.saveAndExitLabel || t("保存并退出", "Save & Close"));
 
 const currentEditorTheme = computed(
   () => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME,
@@ -107,17 +117,17 @@ defineExpose({ dismissConfirm });
             variant="ghost"
             size="sm"
             icon-only
-            title="编辑器主题"
-            aria-label="编辑器主题"
+            :title="t('编辑器主题', 'Editor Theme')"
+            :aria-label="t('编辑器主题', 'Editor Theme')"
             @click="toggle"
           >
             <UiIcon name="palette" :size="15" />
           </UiButton>
         </template>
         <template #menu="{ close }">
-          <div class="subgraft-menu-heading">编辑器主题</div>
+          <div class="subgraft-menu-heading">{{ t("编辑器主题", "Editor Theme") }}</div>
           <button
-            v-for="[id, label, desc] in EDITOR_THEMES"
+            v-for="[id, label, desc] in themeList"
             :key="id"
             type="button"
             role="menuitemradio"
@@ -156,8 +166,8 @@ defineExpose({ dismissConfirm });
         icon-only
         class="relative"
         :disabled="busy || !dirty"
-        :title="saveTitle"
-        :aria-label="saveAriaLabel"
+        :title="resolvedSaveTitle"
+        :aria-label="resolvedSaveAriaLabel"
         @click="emit('save', { closeAfter: false })"
       >
         <UiIcon name="save" :size="16" />
@@ -181,10 +191,10 @@ defineExpose({ dismissConfirm });
     >
       <div class="w-full max-w-sm rounded-2xl border border-line bg-modal p-5 shadow-modal">
         <h3 :id="titleId" class="text-md font-semibold text-ink-strong">
-          有未保存的修改
+          {{ t("有未保存的修改", "Unsaved Changes") }}
         </h3>
         <p class="mt-1.5 text-sm leading-relaxed text-muted">
-          {{ unsavedMessage }}
+          {{ resolvedUnsavedMessage }}
         </p>
         <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
           <UiButton
@@ -193,7 +203,7 @@ defineExpose({ dismissConfirm });
             :disabled="busy"
             @click="confirmExit = false"
           >
-            继续编辑
+            {{ t("继续编辑", "Keep Editing") }}
           </UiButton>
           <UiButton
             variant="danger-tint"
@@ -201,7 +211,7 @@ defineExpose({ dismissConfirm });
             :disabled="busy"
             @click="discardAndClose"
           >
-            不保存退出
+            {{ t("不保存退出", "Discard & Close") }}
           </UiButton>
           <UiButton
             variant="primary"
@@ -209,7 +219,7 @@ defineExpose({ dismissConfirm });
             :disabled="busy"
             @click="emit('save', { closeAfter: true })"
           >
-            {{ busy ? "保存中…" : saveAndExitLabel }}
+            {{ busy ? t("保存中…", "Saving…") : resolvedSaveAndExitLabel }}
           </UiButton>
         </div>
       </div>

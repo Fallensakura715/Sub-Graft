@@ -1,20 +1,22 @@
 <script setup>
 import { computed } from "vue";
 import { plainLabel } from "@/utils/format-label.js";
+import { useI18n } from "@/composables/use-i18n.js";
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   invert: { type: Boolean, default: false },
-  label: { type: String, default: "开关" },
+  label: { type: String, default: "" },
   disabled: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(["update:modelValue", "change"]);
+const { t } = useI18n();
 
 const checked = computed(() =>
   props.invert ? !props.modelValue : Boolean(props.modelValue),
 );
-const ariaLabel = computed(() => plainLabel(props.label));
+const ariaLabel = computed(() => plainLabel(props.label || t("开关", "Toggle")));
 
 function toggle() {
   if (props.disabled) return;

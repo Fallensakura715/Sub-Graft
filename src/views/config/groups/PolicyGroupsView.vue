@@ -1,12 +1,13 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import {
   SINGBOX_GROUP_TYPES,
-  SINGBOX_OUTBOUND_TYPES,
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
   isEntryEnabled,
+  singboxOutboundTypes,
   supportsRemoteSubscriptions,
 } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
@@ -25,6 +26,7 @@ import PolicyGroupFields from "./PolicyGroupFields.vue";
 import RemoteSubscriptionsPanel from "./RemoteSubscriptionsPanel.vue";
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const supportsRemote = computed(() => supportsRemoteSubscriptions(client.value));
@@ -36,12 +38,17 @@ const activeTab = computed({
   },
 });
 
+const groupTabs = computed(() => [
+  ["local", t("策略组", "Policy Groups")],
+  ["remote", t("远程代理", "Remote Proxies")],
+]);
+
 const subNameMap = computed(
   () =>
     new Map(
       (store.state.project.subscriptions || []).map((s) => [
         s.id,
-        String(s.name || "").trim() || "未命名订阅",
+        String(s.name || "").trim() || t("未命名订阅", "Untitled Subscription"),
       ]),
     ),
 );
@@ -55,17 +62,22 @@ const dnsServerOptions = computed(() =>
 
 const groupTypeOptions = computed(() => {
   if (client.value === "singbox") {
-    return SINGBOX_OUTBOUND_TYPES;
+    return singboxOutboundTypes(locale.value);
   }
   if (client.value === "quantumultx") {
     return [
-      ["select", "static"],
-      ["url-test", "url-latency-benchmark"],
-      ["fallback", "available"],
-      ["load-balance", "round-robin"],
+      ["select", t("static", "Static")],
+      ["url-test", t("url-latency-benchmark", "URL Latency")],
+      ["fallback", t("available", "Fallback")],
+      ["load-balance", t("round-robin", "Round Robin")],
     ];
   }
-  return ["select", "url-test", "fallback", "load-balance"];
+  return [
+    ["select", t("select", "Select")],
+    ["url-test", t("url-test", "URL Test")],
+    ["fallback", t("fallback", "Fallback")],
+    ["load-balance", t("load-balance", "Load Balance")],
+  ];
 });
 
 const isSingboxGroup = (g) =>
@@ -91,9 +103,11 @@ const customPreviewCache = new WeakMap();
 
 function customOutboundPreview(g) {
   const raw = String(g.values || "").trim();
+  const currentLocale = locale.value;
   const cached = customPreviewCache.get(g);
-  if (cached && cached.raw === raw) return cached.preview;
-  let preview = "自定义 JSON 出站";
+  if (cached && cached.raw === raw && cached.locale === currentLocale) return cached.preview;
+  const fallback = t("自定义 JSON 出站", "Custom JSON Outbound");
+  let preview = fallback;
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
@@ -106,13 +120,13 @@ function customOutboundPreview(g) {
               : "",
           ]
             .filter(Boolean)
-            .join(" · ") || "自定义 JSON 出站";
+            .join(" · ") || fallback;
       }
     } catch {
       // Ignore parse error in preview text
     }
   }
-  customPreviewCache.set(g, { raw, preview });
+  customPreviewCache.set(g, { raw, locale: currentLocale, preview });
   return preview;
 }
 
@@ -121,24 +135,24 @@ function groupPreview(g) {
   if (isSingboxDirect(g)) {
     return (
       [
-        g.detour ? `detour: ${g.detour}` : "",
-        g.domainResolver ? `dns: ${g.domainResolver}` : "",
-        g.bindInterface ? `iface: ${g.bindInterface}` : "",
+        g.detour ? `${t("detour", "Outbound")}: ${g.detour}` : "",
+        g.domainResolver ? `${t("dns", "DNS")}: ${g.domainResolver}` : "",
+        g.bindInterface ? `${t("iface", "Interface")}: ${g.bindInterface}` : "",
         g.networkStrategy || "",
       ]
         .filter(Boolean)
-        .join(" · ") || "直连出站"
+        .join(" · ") || t("直连出站", "Direct Outbound")
     );
   }
   if (isSingboxProtocol(g)) {
     return (
       [
         g.server ? `${g.server}${g.serverPort ? `:${g.serverPort}` : ""}` : "",
-        g.detour ? `detour: ${g.detour}` : "",
+        g.detour ? `${t("detour", "Outbound")}: ${g.detour}` : "",
         g.network || "",
       ]
         .filter(Boolean)
-        .join(" · ") || `${g.type} 出站`
+        .join(" · ") || t(`${g.type} 出站`, `${g.type} Outbound`)
     );
   }
   const selectedSubs = Array.isArray(g.includeSubscriptions)
@@ -148,19 +162,19 @@ function groupPreview(g) {
       : [];
   let subLabel = "";
   if (selectedSubs.includes(SUBSCRIPTION_ALL_ID)) {
-    subLabel = "全部节点";
+    subLabel = t("全部节点", "All Nodes");
   } else if (selectedSubs.length) {
     subLabel = selectedSubs
       .map((id) =>
         id === SUBSCRIPTION_MANUAL_ID
-          ? "手动导入节点"
-          : subNameMap.value.get(id) || "已删除订阅",
+          ? t("手动导入节点", "Manual Nodes")
+          : subNameMap.value.get(id) || t("已删除订阅", "Removed Subscription"),
       )
       .join(", ");
   }
   const regexBits = [
     g.filter ? `/${g.filter}/` : "",
-    g.excludeFilter ? `排除 /${g.excludeFilter}/` : "",
+    g.excludeFilter ? t(`排除 /${g.excludeFilter}/`, `Exclude /${g.excludeFilter}/`) : "",
   ].filter(Boolean);
   if (subLabel && regexBits.length) {
     subLabel = `${subLabel} (${regexBits.join(" · ")})`;
@@ -205,25 +219,22 @@ function onGroupTypeChange(g, nextType) {
 
 <template>
   <div class="space-y-4">
-    <SectionHeader :title="client === 'singbox' ? '策略组与出站' : '策略组'" />
+    <SectionHeader :title="client === 'singbox' ? t('策略组与出站', 'Groups & Outbounds') : t('策略组', 'Policy Groups')" />
 
     <UiTabs
       v-if="supportsRemote"
       v-model="activeTab"
-      aria-label="策略组配置"
-      :tabs="[
-        ['local', '策略组'],
-        ['remote', '远程代理'],
-      ]"
+      :aria-label="t('策略组配置', 'Policy group configuration')"
+      :tabs="groupTabs"
     >
       <template v-if="activeTab === 'remote'" #actions>
         <UiButton
           variant="soft-primary"
           size="sm"
-          @click="store.openModal('source', '添加订阅')"
+          @click="store.openModal('source', t('添加订阅', 'Add Subscription'))"
         >
           <UiIcon name="plus" :size="14" />
-          <span>添加订阅</span>
+          <span>{{ t('添加订阅', 'Add Subscription') }}</span>
         </UiButton>
       </template>
     </UiTabs>
@@ -240,7 +251,7 @@ function onGroupTypeChange(g, nextType) {
               v-if="entry.isAdd"
               sort-zone="groups"
               :add-index="groupAddPos"
-              aria-label="添加策略组"
+              :aria-label="t('添加策略组', 'Add policy group')"
               @add="store.addGroup(groupAddPos)"
             />
 
@@ -258,15 +269,15 @@ function onGroupTypeChange(g, nextType) {
               <template #controls>
                 <UiSwitch
                   :model-value="entry.enabled"
-                  label="启用条目"
+                  :label="t('启用条目', 'Enable entry')"
                   @update:model-value="store.toggleEntryEnabled('groups', entry.item, entry.idx, $event)"
                 />
                 <UiButton
                   variant="danger"
                   size="xs"
                   icon-only
-                  title="删除"
-                  aria-label="删除策略组"
+                  :title="t('删除', 'Delete')"
+                  :aria-label="t('删除策略组', 'Delete policy group')"
                   @click="store.deleteGroup(entry.idx)"
                 >
                   <UiIcon name="trash" :size="14" />
@@ -276,14 +287,14 @@ function onGroupTypeChange(g, nextType) {
               <!-- 50/50 split between name/tag and group/outbound type -->
               <div class="grid grid-cols-1 items-end gap-x-3 gap-y-2.5 sm:grid-cols-2">
                 <UiField
-                  :label="client === 'singbox' ? '出站标签 · tag' : '策略组名称'"
+                  :label="client === 'singbox' ? t('出站标签 · tag', 'Outbound Tag') : t('策略组名称', 'Group Name')"
                   :model-value="entry.item.name"
                   @update:model-value="entry.item.name = $event"
                   @typing="store.saveTyping(`group-name:${entry.item.id}`, { markCustom: true })"
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  :label="client === 'singbox' ? '出站类型 · type' : '组类型'"
+                  :label="client === 'singbox' ? t('出站类型 · type', 'Outbound Type') : t('组类型', 'Group Type')"
                   :model-value="entry.item.type"
                   :options="groupTypeOptions"
                   :dropdown="client === 'singbox'"
@@ -309,7 +320,7 @@ function onGroupTypeChange(g, nextType) {
 
         <NativeExtensionsPanel
           section-key="groups"
-          :title="client === 'singbox' ? '策略组与出站' : '策略组'"
+          :title="client === 'singbox' ? t('策略组与出站', 'Groups & Outbounds') : t('策略组', 'Policy Groups')"
         />
       </div>
     </Transition>

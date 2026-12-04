@@ -1,3 +1,4 @@
+import { getLocale, tx } from "../i18n.js";
 import {
   lines,
   fileTag,
@@ -202,8 +203,8 @@ function buildSingboxDnsServer(s, { outboundRef, dnsRef }) {
   return o;
 }
 
-function buildSingboxDnsRule(r, { d, dnsRef }) {
-  if (r.type === "custom") return customRules(r, "singbox");
+function buildSingboxDnsRule(r, { d, dnsRef, locale = getLocale() }) {
+  if (r.type === "custom") return customRules(r, "singbox", locale);
   const prevServer = r.nativeRule?.server;
   const o = omitKeys(
     r.nativeRule,
@@ -244,8 +245,8 @@ function buildSingboxDnsRule(r, { d, dnsRef }) {
   return [o];
 }
 
-function buildSingboxRouteRule(r, { c, outboundRef, dnsRef }) {
-  if (r.type === "custom") return customRules(r, "singbox");
+function buildSingboxRouteRule(r, { c, outboundRef, dnsRef, locale = getLocale() }) {
+  if (r.type === "custom") return customRules(r, "singbox", locale);
   const o = omitKeys(
     r.nativeRule,
     r.type === "native"
@@ -302,11 +303,14 @@ function buildSingboxRouteRule(r, { c, outboundRef, dnsRef }) {
   return [o];
 }
 
-function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef }) {
+function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef, locale = getLocale() }) {
   if (g.type === "custom") {
-    const parsed = parseJsonc(String(g.values || "").trim());
+    const parsed = parseJsonc(String(g.values || "").trim(), locale);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw sectionError("groups", "自定义出站须为 JSON 对象");
+      throw sectionError(
+        "groups",
+        tx("自定义出站须为 JSON 对象", "Custom outbound must be a JSON object", locale),
+      );
     }
     const out = { ...parsed };
     if (!out.tag && String(g.name || "").trim()) {
@@ -324,7 +328,7 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef }) {
       ...extras,
       type: g.type === "select" ? "selector" : "urltest",
       tag: g.name,
-      outbounds: members(g, c)
+      outbounds: members(g, c, locale)
         .filter((m) => m !== "REJECT")
         .map(outboundRef),
     };
@@ -371,11 +375,18 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef }) {
   if (g.network) obj.network = String(g.network).trim();
   applySingboxDialerFields(obj, g, { outboundRef, dnsRef, basicOnly: true });
   if (String(g.values || "").trim()) {
-    const extra = parseJsonc(String(g.values).trim());
+    const extra = parseJsonc(String(g.values).trim(), locale);
     if (!extra || typeof extra !== "object" || Array.isArray(extra)) {
-      throw sectionError("groups", "出站 " + g.name + " 的额外 JSON 须为对象");
+      throw sectionError(
+        "groups",
+        tx(
+          "出站 " + g.name + " 的额外 JSON 须为对象",
+          "Extra JSON for outbound \"" + g.name + "\" must be an object",
+          locale,
+        ),
+      );
     }
-    obj = deepMerge(obj, extra);
+    obj = deepMerge(obj, extra, locale);
   }
   if (serverless) {
     delete obj.server;
@@ -384,9 +395,9 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef }) {
   return obj;
 }
 
-function buildSingboxInbound(item) {
+function buildSingboxInbound(item, locale = getLocale()) {
   if (item.type === "custom") {
-    return parseJsonc(String(item.values || "").trim());
+    return parseJsonc(String(item.values || "").trim(), locale);
   }
   const extras =
     item.native && (!item.native.type || item.native.type === item.type)
@@ -448,7 +459,13 @@ function buildSingboxInbound(item) {
   return obj;
 }
 
-export function singboxConfig(c, rawConfig = null, comments = null, omittedGroups = new Set()) {
+export function singboxConfig(
+  c,
+  rawConfig = null,
+  comments = null,
+  omittedGroups = new Set(),
+  locale = getLocale(),
+) {
   const d = c.dns,
     p = c.panel,
     gen = c.general || {},
@@ -479,7 +496,7 @@ export function singboxConfig(c, rawConfig = null, comments = null, omittedGroup
   const outboundRef = (tag) =>
     tag === "DIRECT" ? direct : groupMap.get(tag) || tag;
   const dnsRef = (tag) => dnsMap.get(tag) || tag;
-  const ctx = { c, d, outboundRef, dnsRef };
+  const ctx = { c, d, outboundRef, dnsRef, locale };
 
   const servers = [];
   for (const [idx, s] of (rawConfig ? rawConfig.dns?.servers || [] : d.servers).entries()) {
@@ -667,11 +684,11 @@ export function singboxConfig(c, rawConfig = null, comments = null, omittedGroup
       ? isEntryEnabled(rawConfig, "inbounds", item, idx)
       : true;
     if (active) {
-      nextInbounds.push(buildSingboxInbound(item));
+      nextInbounds.push(buildSingboxInbound(item, locale));
     } else if (comments) {
       let block;
       try {
-        block = JSON.stringify(buildSingboxInbound(item), null, 2);
+        block = JSON.stringify(buildSingboxInbound(item, locale), null, 2);
       } catch {
         const rawVal = String(item?.values || "").trim();
         block =

@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import {
   CLIENTS,
   isEntryEnabled,
@@ -23,6 +24,7 @@ import RuleGlobalsPanel from "./rules/RuleGlobalsPanel.vue";
 import RuleEntryCard from "./rules/RuleEntryCard.vue";
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const hasOnline = computed(() => client.value !== "xray");
@@ -32,6 +34,11 @@ const activeTab = computed({
     hasOnline.value ? store.currentTab("rules", "arrange") : "arrange",
   set: (v) => store.setTab("rules", v),
 });
+
+const ruleTabs = computed(() => [
+  ["arrange", t("规则编排", "Rule Arrangement")],
+  ["online", t("在线规则集", "Online Rulesets")],
+]);
 
 const isLocal = (item) => !isRemoteFragment(item, "rules");
 
@@ -68,7 +75,10 @@ function ruleSummary(r, enabled, displayName) {
         : r.values || JSON.stringify(r.nativeRule || {});
   val = String(val).replace(/\s+/g, " ").trim();
   const content = val === displayName ? "" : val;
-  if (!enabled) return content ? `${content} · 已停用` : "已停用";
+  if (!enabled) {
+    const disabledText = t("已停用", "Disabled");
+    return content ? `${content} · ${disabledText}` : disabledText;
+  }
   return content;
 }
 
@@ -79,7 +89,7 @@ const ruleEntries = computed(() =>
     if (entry.isAdd) return entry;
     const r = entry.item;
     const enabled = isEntryEnabled(c.value, "rules", r, entry.idx);
-    const displayName = ruleDisplayName(r, client.value);
+    const displayName = ruleDisplayName(r, client.value, "rules", locale.value);
     const typeField = ruleTypeField(r.type, client.value);
     if (r.type === "custom") {
       return { ...entry, enabled, displayName, typeField };
@@ -127,16 +137,13 @@ async function importRuleFragment() {
 
 <template>
   <div class="space-y-4">
-    <SectionHeader title="分流规则" />
+    <SectionHeader :title="t('分流规则', 'Routing Rules')" />
 
     <UiTabs
       v-if="hasOnline"
       v-model="activeTab"
-      aria-label="规则配置"
-      :tabs="[
-        ['arrange', '规则编排'],
-        ['online', '在线规则集'],
-      ]"
+      :aria-label="t('规则配置', 'Rule configuration')"
+      :tabs="ruleTabs"
     >
       <template v-if="activeTab === 'online'" #actions>
         <UiButton
@@ -145,7 +152,7 @@ async function importRuleFragment() {
           @click="store.openRulePicker(null)"
         >
           <UiIcon name="plus" :size="14" />
-          <span>添加</span>
+          <span>{{ t('添加', 'Add') }}</span>
         </UiButton>
       </template>
     </UiTabs>
@@ -163,9 +170,9 @@ async function importRuleFragment() {
                 v-if="entry.isAdd"
                 sort-zone="rules"
                 :add-index="ruleAddPos"
-                aria-label="在此添加规则"
+                :aria-label="t('在此添加规则', 'Add rule here')"
                 show-fragment-menu
-                @add="store.openModal('add-item', '添加分流规则', { target: 'rule', index: ruleAddPos })"
+                @add="store.openModal('add-item', t('添加分流规则', 'Add Routing Rule'), { target: 'rule', index: ruleAddPos })"
                 @add-custom="store.addRuleAt(ruleAddPos, 'custom', '')"
                 @import-fragment="importRuleFragment"
               />
@@ -183,8 +190,8 @@ async function importRuleFragment() {
                 scope="rule"
                 section="rules"
                 typing-prefix="rule"
-                switch-label="启用规则"
-                delete-label="删除规则"
+                :switch-label="t('启用规则', 'Enable rule')"
+                :delete-label="t('删除规则', 'Delete rule')"
                 @toggle="store.toggleItemEnabled('rules', entry.item, entry.idx, $event)"
                 @delete="store.deleteRule(entry.item.id)"
               />
@@ -201,13 +208,23 @@ async function importRuleFragment() {
               key="empty"
               class="py-6 text-center text-sm text-muted"
             >
-              没有分流规则。可通过“在此添加”创建规则{{ hasOnline ? "，或从仓库选择规则集" : "" }}。
+              {{
+                hasOnline
+                  ? t(
+                      '没有分流规则。可通过“在此添加”创建规则，或从仓库选择规则集。',
+                      'No routing rules yet. Click "Add here" to create a rule, or select a ruleset from repositories.',
+                    )
+                  : t(
+                      '没有分流规则。可通过“在此添加”创建规则。',
+                      'No routing rules yet. Click "Add here" to create a rule.',
+                    )
+              }}
             </div>
           </UiEntryList>
 
           <NativeExtensionsPanel
             section-key="rules"
-            title="分流规则"
+            :title="t('分流规则', 'Routing Rules')"
             :filter-fn="isLocal"
           />
         </section>

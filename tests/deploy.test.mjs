@@ -365,6 +365,7 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     assert.equal(await exists(path.join(fe, 'public/_headers')), true);
     const feVite = await readFile(path.join(fe, 'vite.config.js'), 'utf8');
     assert.doesNotMatch(feVite, /src\/server/);
+    assert.match(feVite, /__SUBGRAFT_VERSION__/);
     const feWrangler = await readFile(path.join(fe, 'wrangler.toml'), 'utf8');
     assert.match(feWrangler, /\[assets\]/);
     assert.doesNotMatch(feWrangler, /^main\s*=/m);

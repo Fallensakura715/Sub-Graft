@@ -1,3 +1,4 @@
+import { tx } from "../i18n.js";
 import {
   SINGBOX_INBOUND_TYPES,
   SINGBOX_OUTBOUND_TYPES,
@@ -191,7 +192,7 @@ export function syncSingbox(section, parsed, c, options = {}) {
         return {
           ...newSingboxInbound("custom", idx + 1),
           id: existing?.id || uid(),
-          name: inb?.tag || inb?.type || "自定义入站",
+          name: inb?.tag || inb?.type || tx("自定义入站", "Custom Inbound"),
           values: JSON.stringify(inb, null, 2),
         };
       }
@@ -359,7 +360,7 @@ export function syncSingbox(section, parsed, c, options = {}) {
         }
         return {
           id: existing?.id || uid(),
-          name: String(o.tag || o.type || "自定义出站"),
+          name: String(o.tag || o.type || tx("自定义出站", "Custom Outbound")),
           type: "custom",
           includeSubscriptions: [],
           filter: "",

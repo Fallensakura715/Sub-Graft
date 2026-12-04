@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import UiButton from "./UiButton.vue";
 import UiIcon from "./UiIcon.vue";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiScrollbar from "./UiScrollbar.vue";
 
 const props = defineProps({
@@ -13,6 +14,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(["close", "submit"]);
+const { t } = useI18n();
 
 const hostOpen = inject("subgraft-modal-open", null);
 const effectiveOpen = computed(() => {
@@ -110,8 +112,8 @@ function onKeydown(event) {
           variant="ghost"
           size="sm"
           icon-only
-          aria-label="关闭"
-          title="关闭"
+          :aria-label="t('关闭', 'Close')"
+          :title="t('关闭', 'Close')"
           @click="emit('close')"
         >
           <UiIcon name="close" :size="16" />
