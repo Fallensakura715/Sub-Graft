@@ -89,7 +89,12 @@ export function createProtection({ publicMode, publicUrl, allowedOrigins, driver
         if (!res.ok) return false;
         const result = await res.json();
         return result.success && options.allowedOrigins.concat(options.publicUrl || []).some((origin) => {
-          return origin && new URL(origin).hostname === result.hostname;
+          if (!origin || origin === '*') return false;
+          try {
+            return new URL(origin).hostname === result.hostname;
+          } catch {
+            return false;
+          }
         });
       };
       if (await verify(proof)) {

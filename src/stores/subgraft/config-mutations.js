@@ -107,8 +107,18 @@ export function createConfigMutations({
   }
 
   function toggleEntryEnabled(kind, item, index, checked) {
+    const next = Boolean(checked);
+    if (next && item && typeof item === "object" && "enabled" in item) {
+      delete item.enabled;
+    }
     const key = entryStateKey(kind, item, index);
-    (cfg.value.entryEnabled ??= {})[key] = Boolean(checked);
+    if (next) {
+      if (cfg.value.entryEnabled && Object.hasOwn(cfg.value.entryEnabled, key)) {
+        delete cfg.value.entryEnabled[key];
+      }
+    } else {
+      (cfg.value.entryEnabled ??= {})[key] = false;
+    }
     save({ markCustom: true });
   }
 
@@ -477,9 +487,13 @@ export function createConfigMutations({
     }
     if (zone.startsWith("group-subscriptions:")) {
       const groupId = zone.slice("group-subscriptions:".length);
-      const group = (cfg.value.groups || []).find(
-        (g, idx) => String(g.id ?? idx) === groupId,
-      );
+      const group =
+        (cfg.value.groups || []).find(
+          (g, idx) => String(g.id ?? idx) === groupId,
+        ) ||
+        (cfg.value.balancers || []).find(
+          (b, idx) => String(b.id ?? idx) === groupId,
+        );
       if (group && Array.isArray(group.includeSubscriptions)) {
         reorder(group.includeSubscriptions, from, to);
         if (commit) commitReorder(zone);

@@ -39,6 +39,19 @@ function triBool(val) {
   return undefined;
 }
 
+function safeIniLines(text, label) {
+  const out = [];
+  for (const raw of String(text || "").split(/\r\n|\r|\n/)) {
+    const trimmed = raw.replace(/\r/g, "").trim();
+    if (!trimmed) continue;
+    if (/^\[.*\]$/.test(trimmed)) {
+      throw sectionError("dns", label + "不能包含配置段标题：" + trimmed);
+    }
+    out.push(trimmed);
+  }
+  return out;
+}
+
 export function iniRemoteSubscriptions(
   remoteSubscriptions = [],
   client,
@@ -229,7 +242,11 @@ function buildIniGroupLine(
     ((mode === "template" && hasSubs && !localMatched.length) ||
       (clientManagedSubs && hasClientSubs))
   ) {
-    setMetaOption(metaList, "policy-regex-filter", line(filter, "节点过滤表达式"));
+    setMetaOption(
+      metaList,
+      "policy-regex-filter",
+      line(filter, "节点过滤表达式").replaceAll(",", "\\x2C"),
+    );
   }
   const hasFilterMeta = metaList.some((x) => /^policy-regex-filter\s*=/i.test(x));
   if (
@@ -527,10 +544,7 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
       csv(d.circumventIpv6)
         ? "circumvent-ipv6-answer = " + csv(d.circumventIpv6)
         : null,
-      ...String(d.policies || "")
-        .split("\n")
-        .map((x) => x.trim())
-        .filter(Boolean),
+      ...safeIniLines(d.policies, "DNS 策略"),
     ]);
     put("policy", groups);
     put("server_local", native);
@@ -670,7 +684,8 @@ export function iniConfig(c, client, rawConfig = null, remoteSubscriptions = [],
     put("Proxy Group", groups);
     put("Rule", inline);
     if (remote.length) put("Remote Rule", remote);
-    if (d.hosts) put("Host", d.hosts.split("\n"));
+    const hostLines = safeIniLines(d.hosts, "Hosts");
+    if (hostLines.length) put("Host", hostLines);
     if (m.enabled) {
       const hosts = lines(m.hostname).join(", ");
       put(client === "loon" ? "MitM" : "MITM", [

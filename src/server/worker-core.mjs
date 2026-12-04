@@ -8,9 +8,10 @@ const advanceRevision = 'UPDATE subgraft_lock SET flag = flag + 1 WHERE id = 1';
 const guardRevision = 'UPDATE subgraft_lock SET flag = CASE WHEN flag = ? THEN flag + 1 ELSE NULL END WHERE id = 1';
 const isRead = (sql) => /^SELECT\s/i.test(sql);
 const initializedD1 = new WeakMap();
-let cachedUtilities;
+const handlerCache = new WeakMap();
+const utilitiesByLoader = new WeakMap();
 
-export async function ensureD1Schema(database, schemaStatements = []) {
+async function ensureD1Schema(database, schemaStatements = []) {
   if (!Array.isArray(schemaStatements) || !schemaStatements.length) return;
   let pending = initializedD1.get(database);
   if (!pending) {
@@ -25,7 +26,7 @@ export async function ensureD1Schema(database, schemaStatements = []) {
   await pending;
 }
 
-export function openD1(database, schemaStatements = []) {
+function openD1(database, schemaStatements = []) {
   const prepare = (sql, params = []) => (params.length ? database.prepare(sql).bind(...params) : database.prepare(sql));
   const ensureReady = () => ensureD1Schema(database, schemaStatements);
   async function all(sql, ...params) {
@@ -68,7 +69,7 @@ export function openD1(database, schemaStatements = []) {
   };
 }
 
-export function createD1Objects(database, remote, schemaStatements = []) {
+function createD1Objects(database, remote, schemaStatements = []) {
   const ensureReady = () => ensureD1Schema(database, schemaStatements);
   return {
     async put(binding, key, payload) {
@@ -98,11 +99,15 @@ export function createD1Objects(database, remote, schemaStatements = []) {
   };
 }
 
-export async function requestUpstream(value, options = {}) {
-  const { method = 'GET', headers, body, redirectLimit = 2, maxBytes = 1024 * 1024 } = options;
+async function requestUpstream(value, options = {}) {
+  const { method = 'GET', headers, body, redirectLimit = 2, maxBytes = 1024 * 1024, policy } = options;
   const signal = options.signal || AbortSignal.timeout(8000);
-  const { url, hostname } = upstreamUrl(value, { publicMode: true });
-  await resolvePublicDns(hostname, signal);
+  const effectivePolicy = {
+    publicMode: policy?.publicMode ?? true,
+    allowHosts: policy?.allowHosts || [],
+  };
+  const { url, hostname, trusted } = upstreamUrl(value, effectivePolicy);
+  if (!trusted) await resolvePublicDns(hostname, signal);
   const requestHeaders = new Headers(headers);
   const response = await fetch(url, { method, headers: requestHeaders, body, redirect: 'manual', signal, cache: 'no-store' });
   const location = response.headers.get('location');
@@ -124,32 +129,88 @@ export async function requestUpstream(value, options = {}) {
   const chunks = [];
   let bytes = 0;
   if (response.body) {
-    for await (const chunk of response.body) {
-      bytes += chunk.byteLength;
-      if (bytes > maxBytes) throw Error('上游响应超过大小限制');
-      chunks.push(chunk);
+    let exceeded = false;
+    if (typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      try {
+        while (true) {
+          const { done, value: chunk } = await reader.read();
+          if (done) break;
+          bytes += chunk.byteLength;
+          if (bytes > maxBytes) {
+            exceeded = true;
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          chunks.push(chunk);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    } else {
+      for await (const chunk of response.body) {
+        bytes += chunk.byteLength;
+        if (bytes > maxBytes) {
+          exceeded = true;
+          break;
+        }
+        chunks.push(chunk);
+      }
+      if (exceeded) await response.body?.cancel?.().catch(() => {});
     }
+    if (exceeded) throw Error('上游响应超过大小限制');
   }
   return { status: response.status, headers: Object.fromEntries(response.headers), text: Buffer.concat(chunks).toString('utf8') };
 }
 
-export function createWorkerApiHandler(
+function workerConfigFingerprint(env, runtimeOptions) {
+  const envEntries = Object.entries(env)
+    .filter(([, value]) => value !== undefined && (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'))
+    .sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify([
+    envEntries,
+    Boolean(runtimeOptions.allowPostgresStorage),
+    Array.isArray(runtimeOptions.schemaStatements) ? runtimeOptions.schemaStatements.length : 0,
+  ]);
+}
+
+function createWorkerApiHandler(
   env,
-  {
+  runtimeOptions = {},
+) {
+  const {
     initializeUtilities,
     createProtection,
     schemaStatements = [],
     allowPostgresStorage = false,
     createPostgresObjectRequest,
-  } = {},
-) {
+  } = runtimeOptions;
   if (!env?.DB) throw Error('MISSING_D1_BINDING');
+  const fingerprint = workerConfigFingerprint(env, runtimeOptions);
+  let byConfig = handlerCache.get(env.DB);
+  const cached = byConfig?.get(fingerprint);
+  if (
+    cached &&
+    cached.initializeUtilities === initializeUtilities &&
+    cached.createProtection === createProtection &&
+    cached.createPostgresObjectRequest === createPostgresObjectRequest
+  ) {
+    return cached.handler;
+  }
   const options = publicationOptions(env, {
     createProtection,
     allowPostgresStorage,
     openDatabase: () => openD1(env.DB, schemaStatements),
   });
-  options.loadUtilities = () => (cachedUtilities ??= initializeUtilities());
+  options.loadUtilities = () => {
+    if (typeof initializeUtilities !== 'function') return initializeUtilities;
+    let promise = utilitiesByLoader.get(initializeUtilities);
+    if (!promise) {
+      promise = Promise.resolve().then(() => initializeUtilities());
+      utilitiesByLoader.set(initializeUtilities, promise);
+    }
+    return promise;
+  };
   options.request = requestUpstream;
   options.resolvePublicAddress = resolvePublicDns;
   options.leasePollInterval = 1000;
@@ -164,7 +225,19 @@ export function createWorkerApiHandler(
     options.postgresRequest = createPostgresObjectRequest(options);
   }
   options.objects = createD1Objects(env.DB, createObjectStorage(options), schemaStatements);
-  return createHandler(options);
+  const handler = createHandler(options);
+  if (!byConfig) {
+    byConfig = new Map();
+    handlerCache.set(env.DB, byConfig);
+  }
+  if (byConfig.size >= 8) byConfig.clear();
+  byConfig.set(fingerprint, {
+    initializeUtilities,
+    createProtection,
+    createPostgresObjectRequest,
+    handler,
+  });
+  return handler;
 }
 
 function workerConfigErrorMessage(error) {

@@ -154,3 +154,37 @@ test('the rate limit switch gates request, upstream and management quotas indepe
     assert.equal((await post(url + '/api/publish', body)).status, 503);
   } finally { await close(app); }
 });
+
+test('Turnstile verifyChallenge ignores wildcard SUBGRAFT_ALLOWED_ORIGINS=* and validates real hostnames', async (t) => {
+  const originalFetch = globalThis.fetch;
+  let hostname = 'subgraft.example';
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (url !== 'https://challenges.cloudflare.com/turnstile/v0/siteverify') return originalFetch(url, options);
+    return Response.json({ success: true, hostname });
+  });
+  const app = createServer({
+    sqlitePath: ':memory:',
+    publicUrl: 'https://subgraft.example',
+    allowedOrigins: ['*'],
+    protection: protect({
+      SUBGRAFT_TURNSTILE: '1',
+      SUBGRAFT_RATE_LIMIT: '0',
+      SUBGRAFT_PUBLIC_URL: 'https://subgraft.example',
+      SUBGRAFT_ALLOWED_ORIGINS: '*',
+      TURNSTILE_SECRET_KEY: 'fixture-secret',
+      TURNSTILE_SITE_KEY: 'fixture-site',
+    }),
+  });
+  const url = await listen(app);
+  try {
+    const okRes = await post(url + '/api/verify', { challenge: 'valid-proof' });
+    assert.equal(okRes.status, 200);
+    assert.equal((await okRes.json()).ok, true);
+
+    hostname = 'evil.example';
+    const badRes = await post(url + '/api/verify', { challenge: 'valid-proof' });
+    assert.equal(badRes.status, 403);
+  } finally {
+    await close(app);
+  }
+});

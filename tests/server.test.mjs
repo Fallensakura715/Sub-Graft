@@ -292,3 +292,269 @@ test("vercel.mjs defines static string literal header values for Vercel CI/CD va
   // Ensure header values in vercel.mjs are literal strings, not variable references
   assert.match(source, /"key":\s*"Content-Security-Policy",[\s\S]*?"value":\s*"default-src /);
 });
+
+test('handler rejects protocol-relative or non-root req.url and tightens HTTPS same-host Origin', async () => {
+  const { createHandler } = await import('../src/server/handler.mjs');
+  const { publicationOptions } = await import('../src/server/publications.mjs');
+  const { openDatabase } = await import('../src/server/storage/database.mjs');
+  const handler = createHandler({
+    ...publicationOptions({}),
+    sqlitePath: ':memory:',
+    openDatabase,
+  });
+  const invoke = async ({ url, method = 'GET', headers = {}, encrypted = false }) => {
+    let status = 0;
+    const outHeaders = {};
+    let bodyText = '';
+    const res = {
+      setHeader(k, v) { outHeaders[k.toLowerCase()] = v; },
+      writeHead(code, map = {}) {
+        status = code;
+        for (const [k, v] of Object.entries(map)) outHeaders[k.toLowerCase()] = v;
+      },
+      end(chunk) {
+        if (chunk !== undefined) bodyText += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+      },
+    };
+    await handler({
+      url,
+      method,
+      headers: { host: 'subgraft.example', ...headers },
+      socket: { encrypted, remoteAddress: '127.0.0.1' },
+      async *[Symbol.asyncIterator]() {},
+    }, res);
+    return { status, headers: outHeaders, json: () => JSON.parse(bodyText) };
+  };
+  try {
+    for (const badUrl of ['//evil.example/api/health', 'http://evil.example/api/health', '/\\evil.example/api/health']) {
+      const res = await invoke({ url: badUrl });
+      assert.equal(res.status, 400, badUrl);
+      assert.match(res.json().error, /请求地址无效/);
+    }
+
+    const httpsHttpOrigin = await invoke({
+      url: '/api/health',
+      headers: { 'x-forwarded-proto': 'https', origin: 'http://subgraft.example' },
+    });
+    assert.equal(httpsHttpOrigin.status, 403);
+
+    const httpsSameOrigin = await invoke({
+      url: '/api/health',
+      headers: { 'x-forwarded-proto': 'https', origin: 'https://subgraft.example' },
+    });
+    assert.equal(httpsSameOrigin.status, 200);
+    assert.equal(httpsSameOrigin.json().publicUrl, 'https://subgraft.example');
+  } finally {
+    await handler.close();
+  }
+});
+
+test('vercel.mjs covers / and /index.html with strict CSP and /(.*) with nosniff and referrer-policy', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const [{ config }, source] = await Promise.all([
+    import('../vercel.mjs'),
+    readFile(new URL('../vercel.mjs', import.meta.url), 'utf8'),
+  ]);
+  const bySource = new Map(config.headers.map((rule) => [rule.source, new Map(rule.headers.map((h) => [h.key, h.value]))]));
+  for (const route of ['/', '/index.html']) {
+    const hdrs = bySource.get(route);
+    assert.ok(hdrs, 'missing rule for ' + route);
+    assert.match(hdrs.get('Content-Security-Policy') || '', /frame-ancestors 'none'/);
+    assert.equal(hdrs.get('X-Content-Type-Options'), 'nosniff');
+    assert.equal(hdrs.get('Referrer-Policy'), 'no-referrer');
+  }
+  const catchAll = bySource.get('/(.*)');
+  assert.ok(catchAll, 'missing catch-all /(.*)');
+  assert.equal(catchAll.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(catchAll.get('Referrer-Policy'), 'no-referrer');
+  assert.doesNotMatch(source, /"value":\s+[^"\s]/);
+});
+
+test('static server compresses compressible files with br/gzip and serves ETag/304 and Cache-Control headers', async () => {
+  const http = await import('node:http');
+  const zlib = await import('node:zlib');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'subgraft-cache-'));
+  const html = '<!doctype html><main>' + 'SubGraft '.repeat(200) + '</main>';
+  const preset = JSON.stringify({ templateId: 'simple', data: 'x'.repeat(1500) });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg">' + '<path d="M0 0h10v10z"/>'.repeat(50) + '</svg>';
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+  await writeFile(path.join(dir, 'index.html'), html);
+  await mkdir(path.join(dir, 'presets'));
+  await writeFile(path.join(dir, 'presets', 'clash-simple.json'), preset);
+  await mkdir(path.join(dir, 'client-icons'));
+  await writeFile(path.join(dir, 'client-icons', 'clash.svg'), svg);
+  await writeFile(path.join(dir, 'client-icons', 'clash.png'), png);
+  const app = createServer({ sqlitePath: ':memory:', staticDir: dir });
+  const baseUrl = await listen(app);
+  const rawGet = (pathname, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.request(baseUrl + pathname, { method: 'GET', headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  try {
+    const idxBr = await rawGet('/index.html', { 'Accept-Encoding': 'gzip, br' });
+    assert.equal(idxBr.status, 200);
+    assert.equal(idxBr.headers['cache-control'], 'no-cache');
+    assert.equal(idxBr.headers['content-encoding'], 'br');
+    assert.equal(idxBr.headers['vary'], 'Accept-Encoding');
+    assert.ok(idxBr.headers['etag']);
+    assert.equal(zlib.brotliDecompressSync(idxBr.body).toString('utf8'), html);
+
+    const idx304 = await rawGet('/index.html', { 'If-None-Match': idxBr.headers['etag'] });
+    assert.equal(idx304.status, 304);
+    assert.equal(idx304.body.length, 0);
+
+    const presetGz = await rawGet('/presets/clash-simple.json', { 'Accept-Encoding': 'gzip' });
+    assert.equal(presetGz.status, 200);
+    assert.equal(presetGz.headers['cache-control'], 'public, max-age=86400');
+    assert.equal(presetGz.headers['content-encoding'], 'gzip');
+    assert.equal(presetGz.headers['vary'], 'Accept-Encoding');
+    assert.ok(presetGz.headers['etag']);
+    assert.equal(zlib.gunzipSync(presetGz.body).toString('utf8'), preset);
+
+    const preset304 = await rawGet('/presets/clash-simple.json', { 'If-None-Match': presetGz.headers['etag'] });
+    assert.equal(preset304.status, 304);
+
+    const iconSvg = await rawGet('/client-icons/clash.svg', { 'Accept-Encoding': 'br' });
+    assert.equal(iconSvg.status, 200);
+    assert.equal(iconSvg.headers['cache-control'], 'public, max-age=86400');
+    assert.equal(iconSvg.headers['content-encoding'], 'br');
+    assert.equal(zlib.brotliDecompressSync(iconSvg.body).toString('utf8'), svg);
+
+    const iconPng = await rawGet('/client-icons/clash.png', { 'Accept-Encoding': 'br, gzip' });
+    assert.equal(iconPng.status, 200);
+    assert.equal(iconPng.headers['cache-control'], 'public, max-age=86400');
+    assert.equal(iconPng.headers['content-encoding'], undefined);
+    assert.deepEqual(iconPng.body, png);
+  } finally {
+    await close(app);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('/api/rules sets Cache-Control and forwards GITHUB_TOKEN, and /s/<token> compresses responses over 1 KB', async () => {
+  const http = await import('node:http');
+  const zlib = await import('node:zlib');
+  const originalFetch = globalThis.fetch;
+  const originalToken = process.env.GITHUB_TOKEN;
+  const seenAuth = [];
+  process.env.GITHUB_TOKEN = 'ghp_test_token_123';
+  const app = createServer({ sqlitePath: ':memory:' });
+  const baseUrl = await listen(app);
+  const rawGet = (pathname, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.request(baseUrl + pathname, { method: 'GET', headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  try {
+    globalThis.fetch = async (input, init) => {
+      const target = new URL(input);
+      if (target.hostname === 'api.github.com') {
+        seenAuth.push(init?.headers?.Authorization);
+        if (target.pathname.endsWith('/git/trees/master')) {
+          return new Response(JSON.stringify({ truncated: false, tree: [{ path: 'Clash', type: 'tree', sha: 'clash-sha' }] }), { status: 200 });
+        }
+        if (target.pathname.endsWith('/git/trees/clash-sha')) {
+          return new Response(JSON.stringify({ truncated: false, tree: [{ path: 'Ruleset', type: 'tree', sha: 'rs-sha' }] }), { status: 200 });
+        }
+        if (target.pathname.endsWith('/git/trees/rs-sha')) {
+          return new Response(JSON.stringify({ truncated: false, tree: [{ path: 'Demo.list', type: 'blob', size: 10 }] }), { status: 200 });
+        }
+      }
+      return originalFetch(input, init);
+    };
+    const rulesRes = await originalFetch(baseUrl + '/api/rules?repo=acl');
+    assert.equal(rulesRes.status, 200);
+    assert.equal(rulesRes.headers.get('cache-control'), 'public, max-age=300, stale-while-revalidate=600');
+    assert.ok(seenAuth.length > 0 && seenAuth.every((h) => h === 'Bearer ghp_test_token_123'));
+
+    // Publish a Clash routing config (> 1 KB) and verify /s/<token> br & gzip compression
+    const config = createPreset('clash', 'routing');
+    const pubRes = await originalFetch(baseUrl + '/api/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client: 'clash', config }),
+    });
+    assert.equal(pubRes.status, 201);
+    const { readToken } = await pubRes.json();
+
+    const plain = await rawGet('/s/' + readToken, { 'Accept-Encoding': 'identity' });
+    assert.equal(plain.status, 200);
+    assert.ok(plain.body.length > 1024);
+    assert.equal(plain.headers['content-encoding'], undefined);
+    assert.equal(plain.headers['vary'], 'Accept-Encoding');
+
+    const br = await rawGet('/s/' + readToken, { 'Accept-Encoding': 'br, gzip' });
+    assert.equal(br.status, 200);
+    assert.equal(br.headers['content-encoding'], 'br');
+    assert.equal(br.headers['vary'], 'Accept-Encoding');
+    assert.equal(zlib.brotliDecompressSync(br.body).toString('utf8'), plain.body.toString('utf8'));
+
+    const gz = await rawGet('/s/' + readToken, { 'Accept-Encoding': 'gzip' });
+    assert.equal(gz.status, 200);
+    assert.equal(gz.headers['content-encoding'], 'gzip');
+    assert.equal(zlib.gunzipSync(gz.body).toString('utf8'), plain.body.toString('utf8'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = originalToken;
+    await close(app);
+  }
+});
+
+test('/api/parse-nodes compact mode omits top-level duplicates and parseUpstreamAll reuses ClashMeta output for xray', async () => {
+  const { parseUpstreamAll } = await import('../src/server/subscriptions.mjs');
+  const ssUri = 'ss://YWVzLTEyOC1nY206cGFzcw@198.51.100.10:443#ReuseNode';
+
+  // Instrument Sub-Store produce() to count ClashMeta invocations
+  const produceTargets = [];
+  const realRes = await parseUpstreamAll(ssUri, 'clash');
+  assert.equal(realRes.conversions.clash.nodes.length, 1);
+  assert.equal(realRes.conversions.xray.nodes.length, 1);
+
+  const customRes = await parseUpstreamAll(
+    ssUri,
+    'clash',
+    async () => ({
+      parse: () => [{ name: 'ReuseNode', type: 'ss', server: '198.51.100.10', port: 443, cipher: 'aes-128-gcm', password: 'pass' }],
+      produce: (items, target) => {
+        produceTargets.push(target);
+        if (target === 'ClashMeta') return 'proxies:\n  - {name: ReuseNode, type: ss, server: 198.51.100.10, port: 443, cipher: aes-128-gcm, password: pass}\n';
+        if (target === 'sing-box') return JSON.stringify({ outbounds: [{ tag: 'ReuseNode', type: 'shadowsocks', server: '198.51.100.10', server_port: 443, method: 'aes-128-gcm', password: 'pass' }] });
+        if (target === 'QX') return 'shadowsocks=198.51.100.10:443, method=aes-128-gcm, password=pass, tag=ReuseNode';
+        return 'ReuseNode = shadowsocks, 198.51.100.10, 443, aes-128-gcm, pass';
+      },
+    }),
+  );
+  assert.equal(produceTargets.filter((t) => t === 'ClashMeta').length, 1);
+  assert.equal(customRes.conversions.xray.nodes.length, 1);
+  assert.equal(customRes.conversions.xray.nodes[0].tag, 'ReuseNode');
+
+  const app = createServer({ sqlitePath: ':memory:' });
+  const url = await listen(app);
+  try {
+    const compactRes = await post(url + '/api/parse-nodes', {
+      client: 'clash',
+      text: ssUri,
+      allClients: true,
+      compact: true,
+    });
+    assert.equal(compactRes.status, 200);
+    const body = await compactRes.json();
+    assert.equal('nodes' in body, false);
+    assert.equal('warnings' in body, false);
+    assert.equal(body.importedCount, 1);
+    assert.equal(body.conversions.clash.nodes.length, 1);
+    assert.equal(body.conversions.xray.nodes.length, 1);
+  } finally {
+    await close(app);
+  }
+});

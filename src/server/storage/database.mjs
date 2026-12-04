@@ -49,9 +49,19 @@ export async function openDatabase({ driver, databaseUrl, sqlitePath }) {
   if (sqlitePath !== ':memory:') await mkdir(path.dirname(sqlitePath), { recursive: true });
   const { DatabaseSync } = await import('node:sqlite');
   const sqlite = new DatabaseSync(sqlitePath);
-  sqlite.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+  sqlite.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
   sqlite.exec(ddl);
-  const tx = { all: (sql, ...params) => sqlite.prepare(sql).all(...params) };
+  const statements = new Map();
+  const prepare = (sql) => {
+    let stmt = statements.get(sql);
+    if (!stmt) {
+      stmt = sqlite.prepare(sql);
+      if (statements.size >= 128) statements.clear();
+      statements.set(sql, stmt);
+    }
+    return stmt;
+  };
+  const tx = { all: (sql, ...params) => prepare(sql).all(...params) };
   let queue = Promise.resolve();
   function enqueue(run) {
     const next = queue.then(run);
@@ -71,6 +81,9 @@ export async function openDatabase({ driver, databaseUrl, sqlitePath }) {
         throw error;
       }
     }),
-    close: () => enqueue(() => sqlite.close()),
+    close: () => enqueue(() => {
+      statements.clear();
+      sqlite.close();
+    }),
   };
 }

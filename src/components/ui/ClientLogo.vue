@@ -18,6 +18,11 @@ const sizeClass = computed(
       lg: "size-8 rounded-md",
     })[props.size] || "size-7 rounded-sm",
 );
+
+const imgSize = computed(() => {
+  if (props.client === "xray") return props.size === "sm" ? 20 : 22;
+  return ({ sm: 24, md: 28, lg: 32 })[props.size] || 28;
+});
 </script>
 
 <template>
@@ -32,6 +37,8 @@ const sizeClass = computed(
     <img
       :src="src"
       alt=""
+      :width="imgSize"
+      :height="imgSize"
       decoding="async"
       :class="[
         'block max-h-full max-w-full object-contain',

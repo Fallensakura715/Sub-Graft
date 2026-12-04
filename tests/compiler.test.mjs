@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import YAML from 'yaml';
 import {createPreset} from '../src/server/presets.mjs';
-import {compile,compileSection,deepMerge,sources,validateConfigText,validateConf,validateEditor,validateRuleSourceUrl,
+import {compile,compileNodeRegex,compileSection,deepMerge,mergeNodes,sources,validateConfigText,validateConf,validateEditor,validateRuleSourceUrl,
   validatePublishedArtifact,
   formatNodeFile,parseIni,parseJsonc,extractConfigSection} from '../src/shared/compiler.js';
-import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,defaultClient,hasSensitiveText,newProject,newRule,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
+import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,defaultClient,defaultRoutingPreset,groupIncludedSubscriptions,hasSensitiveText,isManualNode,newProject,newRule,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,stripNodeMeta,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
 import {syncSectionToConfig} from '../src/shared/section-sync.js';
 
 const clients=['clash','singbox','loon','quantumultx','shadowrocket'];
@@ -1654,4 +1654,481 @@ test("Shadowrocket excludeSubscriptionNodes embeds only manual nodes, keeps poli
   assert.equal(clean.clients.clash.remoteProviders["sub-a"].interval, 7200);
   assert.equal(Object.hasOwn(clean.clients.clash.remoteProviders, "__proto__"), false);
   assert.equal(clean.clients.singbox.remoteProviders, undefined);
+});
+
+
+test("sing-box P0 fixes: port ranges, ssh user, serverless outbounds, custom tag, DNS cache gating, fallback preset, cross-client rule types", () => {
+  const sb = defaultClient("singbox");
+  sb.templateId = "custom";
+  sb.rules = [
+    { ...newRule(), name: "mixed-ports", type: "port", values: "80\n443\n8000-8080", policy: "DIRECT" },
+    { ...newRule(), name: "range-only", type: "port", values: "1000-2000", policy: "PROXY" },
+  ];
+  sb.dns.rules = [
+    { id: "dr-port", type: "port", values: "53\n5300-5399", action: "route", server: "dns-local", disableCache: true, rewriteTtl: 60 },
+    { id: "dr-rej", type: "domain", values: "ads.example", action: "reject", disableCache: true, disableOptimisticCache: true, rewriteTtl: 30, clientSubnet: "1.1.1.0/24" },
+    { id: "dr-pre", type: "domain", values: "pre.example", action: "predefined", rcode: "NOERROR", answer: "pre.example. 60 IN A 127.0.0.1", disableCache: true, rewriteTtl: 10 },
+    { id: "dr-opt", type: "domain", values: "opt.example", action: "route-options", disableCache: true, disableOptimisticCache: true, rewriteTtl: 120, clientSubnet: "2.2.2.0/24" },
+    { id: "dr-eval", type: "domain", values: "eval.example", action: "evaluate", server: "dns-local", disableCache: true },
+    { id: "dr-resp", type: "domain", values: "resp.example", action: "respond", disableCache: true },
+  ];
+  sb.groups.push(
+    { id: "g-ssh", name: "ssh-jump", type: "ssh", server: "198.51.100.10", serverPort: 22, username: "ops", detour: "DIRECT", values: JSON.stringify({ bind_interface: "eth0", routing_mark: 42 }) },
+    { id: "g-tor", name: "tor-out", type: "tor", server: "should-not-emit", serverPort: 9050, values: JSON.stringify({ server: "still-blocked", server_port: 9051, executable_path: "/usr/bin/tor" }) },
+    { id: "g-br", name: "bridge-out", type: "bridge", server: "bad", serverPort: 1234 },
+    { id: "g-tc", name: "tailcat-out", type: "tailcat", server: "bad", serverPort: 1234 },
+    { id: "g-custom", name: "custom-named", type: "custom", values: JSON.stringify({ type: "socks", server: "127.0.0.1", server_port: 1080 }) },
+  );
+  const compiled = compile(sb, "singbox", { mode: "template" });
+  assert.deepEqual(compiled.errors, []);
+
+  const routeMixed = compiled.config.route.rules[0];
+  assert.deepEqual(routeMixed.port, [80, 443]);
+  assert.deepEqual(routeMixed.port_range, ["8000:8080"]);
+  const routeRangeOnly = compiled.config.route.rules[1];
+  assert.equal("port" in routeRangeOnly, false);
+  assert.deepEqual(routeRangeOnly.port_range, ["1000:2000"]);
+
+  const dnsPort = compiled.config.dns.rules[0];
+  assert.deepEqual(dnsPort.port, [53]);
+  assert.deepEqual(dnsPort.port_range, ["5300:5399"]);
+  assert.equal(dnsPort.disable_cache, true);
+  assert.equal(dnsPort.rewrite_ttl, 60);
+
+  for (const idx of [1, 2, 5]) {
+    const r = compiled.config.dns.rules[idx];
+    assert.equal("disable_cache" in r, false);
+    assert.equal("disable_optimistic_cache" in r, false);
+    assert.equal("rewrite_ttl" in r, false);
+    assert.equal("client_subnet" in r, false);
+  }
+  assert.equal(compiled.config.dns.rules[3].disable_cache, true);
+  assert.equal(compiled.config.dns.rules[3].disable_optimistic_cache, true);
+  assert.equal(compiled.config.dns.rules[3].rewrite_ttl, 120);
+  assert.equal(compiled.config.dns.rules[3].client_subnet, "2.2.2.0/24");
+  assert.equal(compiled.config.dns.rules[4].action, "evaluate");
+  assert.equal(compiled.config.dns.rules[4].server, "dns-local");
+  assert.equal(compiled.config.dns.rules[4].disable_cache, true);
+
+  const dnsExt = extractConfigSection(compiled, "singbox", "dns");
+  const dnsSync = syncSectionToConfig("singbox", "dns", dnsExt.text, sb);
+  assert.deepEqual(dnsSync.errors, []);
+  assert.equal(dnsSync.exactMatch, true);
+  assert.equal(dnsSync.config.dns.rules[0].type, "port");
+  assert.equal(dnsSync.config.dns.rules[0].values, "53\n5300-5399");
+  assert.equal(dnsSync.config.dns.rules[4].action, "evaluate");
+  assert.equal(dnsSync.config.dns.rules[5].action, "respond");
+
+  const sshOut = compiled.config.outbounds.find((o) => o.tag === "ssh-jump");
+  assert.equal(sshOut.user, "ops");
+  assert.equal("username" in sshOut, false);
+  assert.equal(sshOut.bind_interface, "eth0");
+  assert.equal(sshOut.routing_mark, 42);
+  assert.equal(sshOut.detour, "DIRECT");
+
+  for (const tag of ["tor-out", "bridge-out", "tailcat-out"]) {
+    const out = compiled.config.outbounds.find((o) => o.tag === tag);
+    assert.ok(out, "missing " + tag);
+    assert.equal("server" in out, false, tag + " must not emit server");
+    assert.equal("server_port" in out, false, tag + " must not emit server_port");
+  }
+  assert.equal(compiled.config.outbounds.find((o) => o.tag === "tor-out").executable_path, "/usr/bin/tor");
+
+  const customOut = compiled.config.outbounds.find((o) => o.tag === "custom-named");
+  assert.equal(customOut?.type, "socks");
+
+  const grpExt = extractConfigSection(compiled, "singbox", "groups");
+  const grpSync = syncSectionToConfig("singbox", "groups", grpExt.text, sb);
+  assert.deepEqual(grpSync.errors, []);
+  assert.equal(grpSync.exactMatch, true);
+  const syncedSsh = grpSync.config.groups.find((g) => g.name === "ssh-jump");
+  assert.equal(syncedSsh.username, "ops");
+  assert.equal(syncedSsh.detour, "DIRECT");
+  assert.equal(syncedSsh.bindInterface, undefined);
+  const sshExtra = JSON.parse(syncedSsh.values);
+  assert.equal(sshExtra.bind_interface, "eth0");
+  assert.equal(sshExtra.routing_mark, 42);
+  assert.equal("user" in sshExtra, false);
+
+  const badDnsPort = structuredClone(sb);
+  badDnsPort.dns.rules = [{ id: "bad", type: "port", values: "8080-80", action: "route", server: "dns-local" }];
+  const badDnsRes = compile(badDnsPort, "singbox", { mode: "template" });
+  assert.ok(badDnsRes.errorDetails.some((d) => d.section === "dns" && d.message.includes("端口")));
+
+  const sbFallback = defaultRoutingPreset("singbox");
+  assert.equal(sbFallback.rules.some((r) => r.type === "geoip"), false);
+  assert.deepEqual(compile(sbFallback, "singbox", { mode: "template" }).errors, []);
+
+  const sbGeoip = defaultClient("singbox");
+  sbGeoip.rules = [{ ...newRule(), name: "legacy-geoip", type: "geoip", values: "CN", policy: "DIRECT" }];
+  const sbGeoipRes = compile(sbGeoip, "singbox", { mode: "template" });
+  assert.ok(sbGeoipRes.errorDetails.some((d) => d.section === "rules" && d.message.includes("geoip")));
+
+  const loonProc = defaultClient("loon");
+  loonProc.rules = [{ ...newRule(), name: "proc", type: "process_name", values: "curl", policy: "DIRECT" }];
+  const loonProcRes = compile(loonProc, "loon", { mode: "template" });
+  assert.ok(loonProcRes.errorDetails.some((d) => d.section === "rules" && d.message.includes("process_name")));
+
+  const xrayRs = defaultClient("xray");
+  xrayRs.rules = [{ ...newRule(), name: "rs", type: "ruleset", sources: [], policy: "DIRECT" }];
+  const xrayRsRes = compile(xrayRs, "xray", { mode: "template" });
+  assert.ok(xrayRsRes.errorDetails.some((d) => d.section === "rules" && d.message.includes("ruleset")));
+});
+
+test("sing-box P1 fixes: non-TUN inbounds, route-options, serverless/local DNS, urltest duration string", () => {
+  const sb = defaultClient("singbox");
+  sb.templateId = "custom";
+  sb.inbounds = [
+    { id: "i1", type: "direct", enabled: true, tag: "d-in", listen: "127.0.0.1", port: 5353, network: "tcp,udp", tcpFastOpen: true, tcpMultiPath: true, udpFragment: true },
+    { id: "i2", type: "redirect", enabled: true, tag: "r-in", listen: "127.0.0.1", port: 7892, tcpFastOpen: true, tcpMultiPath: true, udpFragment: true },
+    { id: "i3", type: "tproxy", enabled: true, tag: "t-in", listen: "::", port: 7893, network: "tcp", tcpFastOpen: true, tcpMultiPath: true, udpFragment: true },
+  ];
+  sb.rules = [
+    {
+      ...newRule(),
+      name: "opts",
+      type: "domain_suffix",
+      values: "example.org",
+      action: "route-options",
+      overrideAddress: "198.51.100.5",
+      overridePort: "8443",
+      networkStrategy: "prefer_ipv4",
+      fallbackDelay: "300ms",
+      udpTimeout: "5m",
+    },
+  ];
+  sb.dns.servers = [
+    { id: "d1", tag: "dns-local", type: "local", detour: "DIRECT", resolver: "dns-mdns" },
+    { id: "d2", tag: "dns-mdns", type: "mdns", interfaceName: "en0" },
+    { id: "d3", tag: "dns-res", type: "resolved" },
+    { id: "d4", tag: "dns-ts", type: "tailscale" },
+    { id: "d5", tag: "dns-oc", type: "openconnect" },
+    { id: "d6", tag: "dns-ovpn", type: "openvpn" },
+  ];
+  sb.dns.final = "dns-local";
+  sb.groups.push({
+    id: "g-auto",
+    name: "AUTO",
+    type: "url-test",
+    includeSubscriptions: [],
+    members: ["DIRECT"],
+    url: "https://www.gstatic.com/generate_204",
+    interval: "5m",
+  });
+
+  const compiled = compile(sb, "singbox", { mode: "template" });
+  assert.deepEqual(compiled.errors, []);
+
+  const dIn = compiled.config.inbounds.find((x) => x.tag === "d-in");
+  assert.equal("network" in dIn, false);
+  assert.equal(dIn.tcp_fast_open, true);
+  assert.equal(dIn.tcp_multi_path, true);
+  assert.equal(dIn.udp_fragment, true);
+  const rIn = compiled.config.inbounds.find((x) => x.tag === "r-in");
+  assert.equal(rIn.tcp_fast_open, true);
+  assert.equal(rIn.tcp_multi_path, true);
+  assert.equal(rIn.udp_fragment, true);
+  const tIn = compiled.config.inbounds.find((x) => x.tag === "t-in");
+  assert.equal(tIn.network, "tcp");
+  assert.equal(tIn.tcp_multi_path, true);
+  assert.equal(tIn.udp_fragment, true);
+
+  const inbSync = syncSectionToConfig(
+    "singbox",
+    "inbounds",
+    JSON.stringify({
+      inbounds: [
+        { type: "direct", tag: "d-in", listen: "127.0.0.1", listen_port: 5353, network: ["tcp", "udp"] },
+        { type: "tproxy", tag: "t-in", listen: "::", listen_port: 7893, network: ["udp", "tcp"] },
+      ],
+    }),
+    sb,
+  );
+  assert.deepEqual(inbSync.errors, []);
+  assert.equal(inbSync.config.inbounds[0].network, "");
+  assert.equal(inbSync.config.inbounds[1].network, "");
+
+  const ro = compiled.config.route.rules[0];
+  assert.equal(ro.action, "route-options");
+  assert.equal(ro.override_address, "198.51.100.5");
+  assert.equal(ro.override_port, 8443);
+  assert.equal(ro.network_strategy, "prefer_ipv4");
+  assert.equal(ro.fallback_delay, "300ms");
+  assert.equal(ro.udp_timeout, "5m");
+
+  const localSrv = compiled.config.dns.servers.find((s) => s.tag === "dns-local");
+  assert.equal(localSrv.detour, "DIRECT");
+  assert.equal(localSrv.domain_resolver, "dns-mdns");
+  for (const tag of ["dns-mdns", "dns-res", "dns-ts", "dns-oc", "dns-ovpn"]) {
+    const srv = compiled.config.dns.servers.find((s) => s.tag === tag);
+    assert.ok(srv, "missing " + tag);
+    assert.equal("server" in srv, false);
+  }
+  assert.equal(compiled.config.dns.servers.find((s) => s.tag === "dns-mdns").interface, "en0");
+
+  const grpText = extractConfigSection(compiled, "singbox", "groups").text;
+  const grpSynced = syncSectionToConfig("singbox", "groups", grpText, sb);
+  assert.deepEqual(grpSynced.errors, []);
+  assert.equal(grpSynced.exactMatch, true);
+  assert.equal(grpSynced.config.groups.find((g) => g.name === "AUTO").interval, "5m");
+});
+
+test("Xray balancers section ownership, Clash/iOS/Xray section-sync fixes", () => {
+  const xr = createPreset("xray", "simple");
+  xr.nodes = [{ tag: "NodeA", protocol: "socks" }];
+  xr.balancers = [{ id: "b1", tag: "bal-a", selector: "Node", strategy: "roundRobin", fallbackTag: "DIRECT" }];
+  const xrCompiled = compile(xr, "xray", { mode: "full" });
+  assert.deepEqual(xrCompiled.errors, []);
+  const xrGroups = extractConfigSection(xrCompiled, "xray", "groups");
+  const xrRules = extractConfigSection(xrCompiled, "xray", "rules");
+  assert.ok(Array.isArray(xrGroups.config.routing?.balancers));
+  assert.equal(xrGroups.config.routing.balancers[0].tag, "bal-a");
+  assert.equal("balancers" in (xrRules.config.routing || {}), false);
+
+  const editedGroups = structuredClone(xrGroups.config);
+  editedGroups.routing.balancers[0].strategy.type = "leastPing";
+  const xrGroupsSync = syncSectionToConfig("xray", "groups", JSON.stringify(editedGroups, null, 2), xr);
+  assert.deepEqual(xrGroupsSync.errors, []);
+  assert.equal(xrGroupsSync.exactMatch, true);
+  assert.equal(xrGroupsSync.config.balancers[0].strategy, "leastPing");
+
+  const xrRulesSync = syncSectionToConfig("xray", "rules", xrRules.text, xr);
+  assert.deepEqual(xrRulesSync.errors, []);
+  assert.equal(xrRulesSync.exactMatch, true);
+  assert.equal(xrRulesSync.config.balancers.length, 1);
+
+  const xrDnsSync = syncSectionToConfig(
+    "xray",
+    "dns",
+    JSON.stringify({
+      dns: { servers: ["1.1.1.1", null, 42, ["bad"], { address: "8.8.8.8" }] },
+      fakedns: [{ ipPool: "fc00::/18", poolSize: 32768 }],
+    }),
+    xr,
+  );
+  assert.deepEqual(xrDnsSync.errors, []);
+  assert.equal(xrDnsSync.config.dns.fakeDnsEnabled, true);
+  assert.equal(xrDnsSync.config.dns.fakeDnsPool4, "");
+  assert.equal(xrDnsSync.config.dns.fakeDnsPool6, "fc00::/18");
+  assert.equal(xrDnsSync.config.dns.fakeDnsSize6, 32768);
+  assert.deepEqual(
+    xrDnsSync.config.dns.servers.map((s) => s.address),
+    ["1.1.1.1", "8.8.8.8"],
+  );
+
+  const cl = defaultClient("clash");
+  cl.final = "LB";
+  const clGrpSync = syncSectionToConfig(
+    "clash",
+    "groups",
+    YAML.stringify({
+      proxies: [],
+      "proxy-groups": [
+        { name: "LB", type: "load-balance", proxies: ["DIRECT"], url: "https://www.gstatic.com/generate_204", interval: 300 },
+      ],
+    }),
+    cl,
+  );
+  assert.deepEqual(clGrpSync.errors, []);
+  assert.equal(clGrpSync.exactMatch, true);
+  assert.equal(clGrpSync.config.groups[0].strategy, "");
+
+  const clPanelBase = createPreset("clash", "simple");
+  const clUnixPanel = syncSectionToConfig(
+    "clash",
+    "panel",
+    'external-controller-unix: /tmp/clash.sock\nsecret: ""\n',
+    clPanelBase,
+  );
+  assert.deepEqual(clUnixPanel.errors, []);
+  assert.equal(clUnixPanel.exactMatch, true);
+  assert.equal(clUnixPanel.config.panel.enabled, true);
+  assert.equal(clUnixPanel.config.panel.unix, "/tmp/clash.sock");
+
+  const clTlsPanel = syncSectionToConfig(
+    "clash",
+    "panel",
+    'external-controller-tls: 127.0.0.1:9443\nsecret: ""\n',
+    clPanelBase,
+  );
+  assert.deepEqual(clTlsPanel.errors, []);
+  assert.equal(clTlsPanel.exactMatch, true);
+  assert.equal(clTlsPanel.config.panel.enabled, true);
+  assert.equal(clTlsPanel.config.panel.tlsListen, "127.0.0.1:9443");
+
+  for (const client of ["loon", "shadowrocket"]) {
+    const cfg = createPreset(client, "simple");
+    cfg.dns.hosts = "example.com = 1.1.1.1";
+    const synced = syncSectionToConfig(client, "dns", "[General]\ndns-server = 223.5.5.5\n", cfg);
+    assert.deepEqual(synced.errors, []);
+    assert.equal(synced.config.dns.hosts, "");
+  }
+});
+
+test("security & privacy hardening: secrets, validatePublishedArtifact, INI/Clash/iOS guards, ReDoS, model helpers, backend origin", () => {
+  for (const leak of [
+    "https://example.com/list?token=abc123",
+    "https://example.com/list?foo=1&api_key=xyz",
+    "https://alice:s3cret@dns.example/dns-query",
+    "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload",
+    '{"settings":{"clients":[{"id":"1111"}]}}',
+  ]) {
+    assert.equal(hasSensitiveText(leak), true, "expected sensitive: " + leak);
+  }
+  for (const safe of [
+    "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/Loon/Rules/AI.list",
+    '{"http_clients":[{"tag":"default","detour":"DIRECT"}]}',
+  ]) {
+    assert.equal(hasSensitiveText(safe), false, "expected benign: " + safe);
+  }
+  const proj = newProject();
+  proj.clients.shadowrocket.general.updateUrl = "https://private.example/sr.conf?token=topsecret";
+  proj.clients.shadowrocket.dns.servers = "223.5.5.5, https://alice:pass@dns.example/dns-query";
+  proj.clients.clash.dns.nameservers = "223.5.5.5\nhttps://dns.example/dns-query?token=xyz";
+  proj.subscriptions = [
+    { id: "s1", name: "Sub", url: "https://sub.example/feed", warnings: ["warn1"], info: { upload: 10, download: 20 } },
+  ];
+  const scrubbed = stripSecrets(proj);
+  assert.equal(scrubbed.clients.shadowrocket.general.updateUrl, "");
+  assert.equal(scrubbed.clients.shadowrocket.dns.servers, "223.5.5.5");
+  assert.equal(scrubbed.clients.clash.dns.nameservers, "223.5.5.5");
+  assert.equal("warnings" in scrubbed.subscriptions[0], false);
+  assert.equal("info" in scrubbed.subscriptions[0], false);
+
+  assert.throws(
+    () => validatePublishedArtifact("singbox", JSON.stringify({ outbounds: [], Route: { rule_set: [{ type: "remote", url: "https://evil.example/a.srs" }] } })),
+    /非规范大小写/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("singbox", JSON.stringify({ outbounds: [], route: { Rule_set: [{ url: "https://evil.example/a.srs" }] } })),
+    /非规范大小写/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("singbox", JSON.stringify({ outbounds: [], route: { rule_set: [{ URL: "https://evil.example/a.srs" }] } })),
+    /非规范大小写/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("singbox", JSON.stringify({ outbounds: [], inbounds: [{ type: "tun", Stack: "mixed" }] })),
+    /非规范大小写/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("xray", JSON.stringify({ outbounds: [], Routing: { rules: [] } })),
+    /非规范大小写/,
+  );
+
+  assert.throws(
+    () => validatePublishedArtifact("shadowrocket", "[Remote Rule]\nhttps://evil.example/a.list, DIRECT\n"),
+    /GitHub|仓库/,
+  );
+  assert.throws(
+    () => validatePublishedArtifact("shadowrocket", "[Remote Proxy]\nsub = ftp://evil.example/sub\n"),
+    /HTTP/,
+  );
+
+  const httpProviderYaml = YAML.stringify({
+    mode: "rule",
+    "proxy-providers": { A: { type: "http", url: "http://sub.example/feed" } },
+  });
+  assert.ok(validatePublishedArtifact("clash", httpProviderYaml).text);
+  assert.throws(
+    () => validatePublishedArtifact("clash", httpProviderYaml, { publicMode: true }),
+    /HTTPS/,
+  );
+  for (const badUrl of [
+    "https://sub.example:8443/feed",
+    "https://user:pass@sub.example/feed",
+    "https://localhost/feed",
+    "https://127.0.0.1/feed",
+    "https://10.0.0.1/feed",
+    "https://169.254.169.254/latest/meta-data",
+    "https://[::1]/feed",
+    "https://[::ffff:127.0.0.1]/feed",
+    "https://[fc00::1]/feed",
+  ]) {
+    assert.throws(
+      () => validatePublishedArtifact("shadowrocket", "[Remote Proxy]\nSub = " + badUrl + "\n", { publicMode: true }),
+      /公共模式|用户名|受限/,
+      "should reject in publicMode: " + badUrl,
+    );
+  }
+  assert.ok(
+    validatePublishedArtifact("shadowrocket", "[Remote Proxy]\nSub = https://sub.example/feed\n", { publicMode: true }).text,
+  );
+
+  const trimmedIni = parseIni("[ General ]\ndns-server = 1.1.1.1\n");
+  assert.equal(Object.getPrototypeOf(trimmedIni), null);
+  assert.deepEqual(trimmedIni.General, ["dns-server = 1.1.1.1"]);
+  for (const badSec of ["[__proto__]", "[prototype]", "[constructor]"]) {
+    assert.throws(() => parseIni(badSec + "\na = 1\n"), /无效的配置段/);
+  }
+  const clashHeaderCfg = createPreset("clash", "simple");
+  clashHeaderCfg.remoteProviders = { s1: { headers: "toString: safe\nX-Custom: val" } };
+  const clashHeaderRes = compile(clashHeaderCfg, "clash", {
+    mode: "full",
+    remoteSubscriptions: [{ id: "s1", name: "S1", url: "https://sub.example/s1" }],
+  });
+  assert.deepEqual(clashHeaderRes.errors, []);
+  assert.deepEqual(clashHeaderRes.config["proxy-providers"].S1.header.toString, ["safe"]);
+
+  const loonInject = createPreset("loon", "simple");
+  loonInject.dns.hosts = "a.example = 1.1.1.1\r\n[Remote Rule]\r\nhttps://evil.example/x.list, DIRECT";
+  const loonInjectRes = compile(loonInject, "loon", { mode: "template" });
+  assert.ok(loonInjectRes.errorDetails.some((d) => d.section === "dns" && d.message.includes("配置段")));
+
+  const qxInject = createPreset("quantumultx", "simple");
+  qxInject.dns.policies = "server = /a.com/1.1.1.1\r[filter_remote]\rhttps://evil.example/x.list";
+  const qxInjectRes = compile(qxInject, "quantumultx", { mode: "template" });
+  assert.ok(qxInjectRes.errorDetails.some((d) => d.section === "dns" && d.message.includes("配置段")));
+
+  const srComma = createPreset("shadowrocket", "simple");
+  srComma.groups[0].filter = "HK,JP";
+  const srCommaRes = compile(srComma, "shadowrocket", { mode: "template" });
+  assert.ok(srCommaRes.errorDetails.some((d) => d.section === "groups" && d.message.includes("逗号")));
+
+  const srEscaped = createPreset("shadowrocket", "simple");
+  srEscaped.groups[0].filter = "HK\\x2CJP";
+  const srEscapedRes = compile(srEscaped, "shadowrocket", { mode: "template" });
+  assert.deepEqual(srEscapedRes.errors, []);
+  assert.match(srEscapedRes.text, /policy-regex-filter=HK\\x2CJP/);
+
+  assert.throws(() => compileNodeRegex("a".repeat(257)), /过长/);
+  for (const evil of ["(a+)+", "(.+)*", "([a-z]+){2,}", "((a*)+)"]) {
+    assert.throws(() => compileNodeRegex(evil), /嵌套量词/, "should block " + evil);
+  }
+  assert.ok(compileNodeRegex("^(?!.*(?:官网|套餐)).*$"));
+
+  const dupNode = { name: "N1", type: "ss", server: "1.1.1.1", port: 443, opts: { b: 2, a: 1 } };
+  const merged = mergeNodes("clash", [
+    { id: "a", name: "A", nodes: [dupNode] },
+    { id: "b", name: "B", nodes: [{ port: 443, server: "1.1.1.1", type: "ss", name: "N1", opts: { a: 1, b: 2 } }] },
+  ]);
+  assert.equal(merged.length, 1);
+  assert.deepEqual(merged[0]._subIds, ["a", "b"]);
+
+  assert.deepEqual(stripNodeMeta({ name: "X", _subId: "a", _subIds: ["a"] }), { name: "X" });
+  assert.equal(isManualNode({ name: "M" }), true);
+  assert.equal(isManualNode({ name: "M", _subIds: [SUBSCRIPTION_MANUAL_ID] }), true);
+  assert.equal(isManualNode({ name: "R", _subIds: ["sub-1"] }), false);
+  assert.deepEqual(groupIncludedSubscriptions({ includeNodes: true }), [SUBSCRIPTION_ALL_ID]);
+
+  const dirtyProj = newProject();
+  dirtyProj.clients.loon.mitmTab = "certificate";
+  dirtyProj.preferences = {
+    defaultClient: "clash",
+    defaultBackend: "https://good.example:8443",
+    theme: "dark",
+    backends: [
+      { id: "good", name: "Good", url: "https://good.example:8443", storage: "default" },
+      { id: "bad-path", name: "BadPath", url: "https://bad.example/api", storage: "default" },
+      { id: "bad-user", name: "BadUser", url: "https://u:p@bad.example", storage: "default" },
+      { id: "bad-qs", name: "BadQS", url: "https://bad.example?a=1", storage: "default" },
+      { id: "bad-hash", name: "BadHash", url: "https://bad.example#frag", storage: "default" },
+    ],
+  };
+  const validatedProj = validateProject(dirtyProj);
+  assert.equal("mitmTab" in validatedProj.clients.loon, false);
+  assert.deepEqual(
+    validatedProj.preferences.backends.filter((b) => b.url).map((b) => b.url),
+    ["https://good.example:8443"],
+  );
 });

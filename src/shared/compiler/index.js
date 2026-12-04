@@ -34,7 +34,6 @@ import {
   parseIni,
   parseIniWithComments,
   parseJsonc,
-  SINGBOX_REMOVED_OUTBOUND_TYPES,
   sectionError,
   sources,
   stringifyJsonWithComments,
@@ -45,7 +44,12 @@ import {
   validateConfigText,
   validateRuleSourceUrl,
 } from "./shared.js";
-import { validate, validateEditor, validatePublishedArtifact } from "./validate.js";
+import {
+  assertSingbox115Config,
+  validate,
+  validateEditor,
+  validatePublishedArtifact,
+} from "./validate.js";
 import { clashConfig, clashSubscriptions } from "./clash.js";
 import { singboxConfig } from "./singbox.js";
 import { formatIniRemoteProxyLine, iniConfig, iniRemoteSubscriptions } from "./ios.js";
@@ -311,23 +315,7 @@ export function compile(
         }
       }
       if (client === "singbox") {
-        if (
-          config.inbounds?.some(
-            (i) => i && typeof i === "object" && i.type === "tun" && "stack" in i,
-          )
-        )
-          throw sectionError(
-            "inbounds",
-            "请删除原生扩展中的 TUN stack，1.15 模板不输出该字段",
-          );
-        const removedOutbound = config.outbounds?.find((o) =>
-          SINGBOX_REMOVED_OUTBOUND_TYPES.has(o?.type),
-        );
-        if (removedOutbound)
-          throw sectionError(
-            "groups",
-            `sing-box 1.13+ 已移除 ${removedOutbound.type} 出站类型，请改用路由规则 action（如 action: "reject"）`,
-          );
+        assertSingbox115Config(config);
       }
       text =
         client === "clash"

@@ -4,7 +4,7 @@ const SENSITIVE_KEY_PATTERN =
   "api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key(?:[_-]?passphrase)?|pre[_-]?shared[_-]?key|preshared[_-]?key|ca[_-]?p12|ca[_-]?passphrase|obfs[_-]?password|token|secret|password|passphrase|uuid|psk|users|accounts|authentication|authorization|auth(?:[_-]?str)?|credentials?|p12|pass";
 
 export const SENSITIVE_TEXT_RE = new RegExp(
-  `(?:^|[\\s,{[\\-_"'(])["']?(?:${SENSITIVE_KEY_PATTERN})["']?\\s*[:=]`,
+  `(?:^|[\\s,{[\\-_"'(?&])["']?(?:${SENSITIVE_KEY_PATTERN})["']?\\s*[:=]|[a-z][a-z0-9+.-]*:\\/\\/[^\\s/@"']+:[^\\s/@"']+@|\\bbearer\\s+\\S+|(?:^|[\\s,{[])["']?clients["']?\\s*:`,
   "i",
 );
 
@@ -15,9 +15,38 @@ const SENSITIVE_PROXY_PROVIDERS_RE = /(?:^|[\s{,])["']?proxy-providers["']?\s*:/
 const SENSITIVE_HEADER_LINE_RE =
   /^\s*(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)\s*:/i;
 const SENSITIVE_OBJECT_KEY_RE = new RegExp(
-  `^(?:${SENSITIVE_KEY_PATTERN}|username|user|proxy-providers)$`,
+  `^(?:${SENSITIVE_KEY_PATTERN}|username|user|clients|proxy-providers)$`,
   "i",
 );
+
+const DNS_LIST_TEXT_KEYS = new Set([
+  "servers",
+  "nameservers",
+  "defaultNameservers",
+  "proxyNameservers",
+  "directNameservers",
+  "fallback",
+]);
+
+function stripSensitiveDnsText(value, allowCommaSplit = false) {
+  if (typeof value !== "string" || !hasSensitiveText(value)) return value;
+  if (value.includes("\n")) {
+    const kept = value
+      .split(/\r?\n/)
+      .filter((row) => !hasSensitiveText(row))
+      .join("\n");
+    return hasSensitiveText(kept) ? "" : kept;
+  }
+  if (allowCommaSplit && value.includes(",")) {
+    const kept = value
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part && !hasSensitiveText(part))
+      .join(", ");
+    return hasSensitiveText(kept) ? "" : kept;
+  }
+  return "";
+}
 
 export function hasSensitiveText(value) {
   return (
@@ -90,6 +119,7 @@ function stripClientSecrets(rawClient) {
       }
     }
   }
+  if (c.general && "updateUrl" in c.general) c.general.updateUrl = "";
   if (c.panel && "secret" in c.panel) c.panel.secret = "";
   if (c.inbound) {
     if ("password" in c.inbound) c.inbound.password = "";
@@ -111,10 +141,45 @@ function stripClientSecrets(rawClient) {
       if (hasSensitiveText(item.values)) item.values = "";
     }
   }
-  if (Array.isArray(c.dns?.servers)) {
-    for (const srv of c.dns.servers) {
-      if (srv?.native && typeof srv.native === "object") {
-        stripSensitiveObject(srv.native);
+  if (c.dns && typeof c.dns === "object") {
+    for (const [key, val] of Object.entries(c.dns)) {
+      if (typeof val === "string") {
+        c.dns[key] = stripSensitiveDnsText(val, DNS_LIST_TEXT_KEYS.has(key));
+      }
+    }
+    if (Array.isArray(c.dns.servers)) {
+      for (const srv of c.dns.servers) {
+        if (!srv || typeof srv !== "object") continue;
+        if (srv.native && typeof srv.native === "object") {
+          stripSensitiveObject(srv.native);
+        }
+        for (const field of ["address", "server", "path", "predefined", "hostsPath"]) {
+          if (typeof srv[field] === "string") {
+            srv[field] = stripSensitiveDnsText(srv[field], false);
+          }
+        }
+      }
+    }
+    if (Array.isArray(c.dns.policies)) {
+      for (const pol of c.dns.policies) {
+        if (!pol || typeof pol !== "object") continue;
+        if (typeof pol.servers === "string") {
+          pol.servers = stripSensitiveDnsText(pol.servers, true);
+        }
+        if (typeof pol.domains === "string") {
+          pol.domains = stripSensitiveDnsText(pol.domains, true);
+        }
+      }
+    }
+    if (Array.isArray(c.dns.rules)) {
+      for (const rule of c.dns.rules) {
+        if (!rule || typeof rule !== "object") continue;
+        if (rule.nativeRule && typeof rule.nativeRule === "object") {
+          stripSensitiveObject(rule.nativeRule);
+        }
+        if (typeof rule.values === "string" && hasSensitiveText(rule.values)) {
+          rule.values = "";
+        }
       }
     }
   }
@@ -161,6 +226,8 @@ export function stripSecrets(project) {
       nodes: _nodes,
       nodesByClient: _nodesByClient,
       liveNodesByClient: _liveNodes,
+      warnings: _warnings,
+      info: _info,
       ...subRest
     } = s;
     return {

@@ -230,7 +230,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted">
             <span class="inline-flex items-center gap-1.5">
               <span>导出标识</span>
-              <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-ink-strong">{{ entry.tag }}</code>
+              <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-ink-strong">{{ entry.tag }}</code>
             </span>
             <span class="inline-flex min-w-0 items-center gap-1">
               <span>引用策略组：</span>

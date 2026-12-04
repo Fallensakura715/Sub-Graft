@@ -16,7 +16,7 @@ const objectSections = {
   xray: {
     dns: "dns fakedns",
     rules: "routing",
-    groups: "outbounds",
+    groups: "outbounds routing",
     inbounds: "inbounds",
     panel: "api metrics stats policy",
   },
@@ -51,6 +51,10 @@ export const sharedSectionSubkeys = {
     policy: {
       general: ["levels"],
       panel: ["system"],
+    },
+    routing: {
+      groups: ["balancers"],
+      rules: ["domainStrategy", "domainMatcher", "rules"],
     },
   },
 };

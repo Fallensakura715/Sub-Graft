@@ -17,6 +17,9 @@ const c = computed(() => store.cfg.value);
 
 const isCustom = computed(() => props.item.type === "custom");
 const isDirect = computed(() => props.item.type === "direct");
+const needsServer = computed(
+  () => !["tor", "bridge", "tailcat"].includes(props.item.type),
+);
 
 const needsUserPass = computed(() =>
   ["socks", "http", "naive", "ssh"].includes(props.item.type),
@@ -72,7 +75,7 @@ const detourOptions = computed(() => {
     <CodeEditor
       :model-value="item.values || ''"
       format="json"
-      scope="fragment"
+      scope="outbound"
       section="groups"
       :rows="6"
       @update:model-value="item.values = $event"
@@ -255,24 +258,29 @@ const detourOptions = computed(() => {
 
   <!-- sing-box protocol outbounds -->
   <template v-else>
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <UiField
-        label="服务器地址 · server"
-        :model-value="item.server"
-        placeholder="例如 example.com"
-        @update:model-value="item.server = $event"
-        @typing="store.saveTyping(`group-srv:${item.id}`, { markCustom: true })"
-        @commit="store.endEditGroup()"
-      />
-      <UiField
-        label="端口 · server_port"
-        :model-value="item.serverPort"
-        type="number"
-        placeholder="443"
-        @update:model-value="item.serverPort = $event"
-        @typing="store.saveTyping(`group-sp:${item.id}`, { markCustom: true })"
-        @commit="store.endEditGroup()"
-      />
+    <div
+      v-if="needsServer || needsMethod || needsUuid || needsUserPass || needsPasswordOnly || needsNetwork"
+      class="grid grid-cols-1 gap-3 sm:grid-cols-2"
+    >
+      <template v-if="needsServer">
+        <UiField
+          label="服务器地址 · server"
+          :model-value="item.server"
+          placeholder="例如 example.com"
+          @update:model-value="item.server = $event"
+          @typing="store.saveTyping(`group-srv:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          label="端口 · server_port"
+          :model-value="item.serverPort"
+          type="number"
+          placeholder="443"
+          @update:model-value="item.serverPort = $event"
+          @typing="store.saveTyping(`group-sp:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+      </template>
       <UiField
         v-if="needsMethod"
         label="加密方式 · method"
@@ -294,7 +302,7 @@ const detourOptions = computed(() => {
       />
       <template v-if="needsUserPass">
         <UiField
-          label="用户名 · username"
+          :label="item.type === 'ssh' ? '用户名 · user' : '用户名 · username'"
           :model-value="item.username"
           sensitive
           placeholder="可选"
@@ -398,7 +406,7 @@ const detourOptions = computed(() => {
         <CodeEditor
           :model-value="item.values || ''"
           format="json"
-          scope="fragment"
+          scope="outbound"
           section="groups"
           :rows="4"
           @update:model-value="item.values = $event"

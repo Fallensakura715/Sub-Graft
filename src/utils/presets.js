@@ -8,6 +8,9 @@ export function presetUrl(client, mode = "simple") {
   return base + "presets/" + encodeURIComponent(client) + "-" + encodeURIComponent(mode) + ".json";
 }
 
+const inFlightByCache = new WeakMap();
+const defaultInFlight = new Map();
+
 export async function fetchBuiltinPreset(
   client,
   mode = "simple",
@@ -17,10 +20,29 @@ export async function fetchBuiltinPreset(
   const cacheKey = client + ":" + mode;
   let raw = cache?.get(cacheKey);
   if (!raw) {
-    const response = await fetchImpl(url);
-    if (!response.ok) throw Error("内置预设加载失败（HTTP " + response.status + "）");
-    raw = await response.json();
-    cache?.set(cacheKey, raw);
+    let inFlight = defaultInFlight;
+    if (cache) {
+      inFlight = inFlightByCache.get(cache);
+      if (!inFlight) {
+        inFlight = new Map();
+        inFlightByCache.set(cache, inFlight);
+      }
+    }
+    const flightKey = cache ? cacheKey : url;
+    let pending = inFlight.get(flightKey);
+    if (!pending) {
+      pending = (async () => {
+        const response = await fetchImpl(url);
+        if (!response.ok) throw Error("内置预设加载失败（HTTP " + response.status + "）");
+        const data = await response.json();
+        cache?.set(cacheKey, data);
+        return data;
+      })().finally(() => {
+        if (inFlight.get(flightKey) === pending) inFlight.delete(flightKey);
+      });
+      inFlight.set(flightKey, pending);
+    }
+    raw = await pending;
   }
   return hydratePresetConfig(raw, mode);
 }

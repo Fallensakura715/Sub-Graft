@@ -102,7 +102,7 @@ async function importCustom() {
             :enabled="isEntryEnabled(c, 'inbounds', entry.item, entry.idx)"
             sort-zone="inbounds"
             format="json"
-            scope="fragment"
+            scope="inbound"
             section="inbounds"
             typing-prefix="sbi"
             switch-label="启用入站"

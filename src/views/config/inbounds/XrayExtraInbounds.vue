@@ -72,7 +72,7 @@ async function importCustomXrayInbound() {
             :enabled="isEntryEnabled(c, 'extraInbounds', entry.item, entry.idx)"
             sort-zone="extraInbounds"
             format="json"
-            scope="fragment"
+            scope="inbound"
             section="inbounds"
             typing-prefix="xei"
             switch-label="启用入站"

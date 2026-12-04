@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { createApiHandler, createProtection, challengeOrigin } from './api-handler.mjs';
+import { compressBuffer, selectEncoding } from './handler.mjs';
 import { publicationOptions, serviceError } from './publications.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -21,6 +23,18 @@ const staticTypes = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
 };
+
+const compressibleStaticExts = new Set(['.js', '.css', '.html', '.json', '.svg']);
+
+function etagMatches(header, etag) {
+  if (typeof header !== 'string' || !header.trim()) return false;
+  const normalize = (tag) => tag.trim().replace(/^W\//i, '');
+  const target = normalize(etag);
+  return header.split(',').some((part) => {
+    const trimmed = part.trim();
+    return trimmed === '*' || normalize(trimmed) === target;
+  });
+}
 
 async function serveStatic(req, res, url, staticRoot = path.join(root, 'dist')) {
   let decoded;
@@ -42,17 +56,42 @@ async function serveStatic(req, res, url, staticRoot = path.join(root, 'dist')) 
   }
   const ext = path.extname(file).toLowerCase();
   const isHashedAsset = url.pathname.startsWith('/assets/');
+  const isSemiStatic = url.pathname.startsWith('/presets/') || url.pathname.startsWith('/client-icons/');
+  const isIndex = url.pathname === '/' || url.pathname === '/index.html';
+  const compressible = compressibleStaticExts.has(ext);
+  const etag = isSemiStatic || isIndex
+    ? 'W/"' + createHash('sha256').update(content).digest('base64url').slice(0, 24) + '"'
+    : '';
+  const cacheControl = isHashedAsset
+    ? 'public, max-age=31536000, immutable'
+    : isSemiStatic
+      ? 'public, max-age=86400'
+      : isIndex
+        ? 'no-cache'
+        : '';
   const challengeSources = challengeOrigin ? ' ' + challengeOrigin : '';
   const frameSources = challengeOrigin || "'none'";
-  res.writeHead(200, {
+  const baseHeaders = {
     'Content-Type': Object.hasOwn(staticTypes, ext) ? staticTypes[ext] : 'application/octet-stream',
-    ...(isHashedAsset ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : {}),
+    ...(cacheControl && { 'Cache-Control': cacheControl }),
+    ...(etag && { ETag: etag }),
+    ...(compressible && { Vary: 'Accept-Encoding' }),
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy':
       `default-src 'self'; script-src 'self'${challengeSources}; frame-src ${frameSources}; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+  };
+  if (etag && etagMatches(req.headers['if-none-match'], etag)) {
+    res.writeHead(304, baseHeaders);
+    return res.end();
+  }
+  const encoding = compressible ? selectEncoding(req.headers['accept-encoding']) : '';
+  const payload = encoding && req.method !== 'HEAD' ? await compressBuffer(content, encoding) : content;
+  res.writeHead(200, {
+    ...baseHeaders,
+    ...(encoding && { 'Content-Encoding': encoding }),
   });
-  res.end(req.method === 'HEAD' ? undefined : content);
+  res.end(req.method === 'HEAD' ? undefined : payload);
 }
 
 export function createHandler(options = publicationOptions(process.env, { createProtection })) {

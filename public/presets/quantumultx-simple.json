@@ -187,7 +187,6 @@
   },
   "nodes": [],
   "nodeWarnings": [],
-  "mitmTab": "rewrite",
   "general": {
     "serverCheckUrl": "http://www.gstatic.com/generate_204",
     "serverCheckTimeout": 3000,

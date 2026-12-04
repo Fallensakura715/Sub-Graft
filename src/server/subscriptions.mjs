@@ -27,7 +27,7 @@ async function loadUtilities() {
   return import('data:text/javascript;base64,' + Buffer.from(prelude + code.toString('utf8')).toString('base64'));
 }
 
-export const NODE_INPUT_FORMATS = new Set(["auto", "uri", "base64", ...Object.keys(CLIENTS)]);
+const NODE_INPUT_FORMATS = new Set(["auto", "uri", "base64", ...Object.keys(CLIENTS)]);
 
 export function parseUserinfo(value) {
   const result = {};
@@ -505,7 +505,7 @@ function isInlineEchConfig(value) {
   return rem !== 3 && (!pad || pad.length === rem);
 }
 
-function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback = true, sourceCount = parsed?.length || 0, skipDirectObjectParse = false } = {}) {
+function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback = true, sourceCount = parsed?.length || 0, skipDirectObjectParse = false, clashNodes = null } = {}) {
   const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
   if (!skipDirectObjectParse && !hasUri && isObjectConfig(client)) {
     try {
@@ -513,29 +513,34 @@ function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniF
     } catch {}
   }
   try {
-    if (!parsed?.length || parsed.length > 4000) throw Error();
-    const target = Object.hasOwn(targets, client) ? targets[client] : null;
-    const produceTarget = client === 'xray' ? 'ClashMeta' : target;
-    const input = structuredClone(parsed);
+    let produced;
     let strippedDynamicEch = 0;
-    if (client === 'shadowrocket') {
-      for (const item of input) {
-        if (!item || typeof item !== 'object' || item['reality-opts']) continue;
-        const echOpts = item['ech-opts'] && typeof item['ech-opts'] === 'object' ? item['ech-opts'] : null;
-        const hasEch = echOpts ? Boolean(echOpts.enable) : Boolean(String(item._echConfigList || '').trim());
-        if (!hasEch) continue;
-        const inlineCandidate = echOpts ? echOpts.config : item._echConfigList;
-        if (!isInlineEchConfig(inlineCandidate)) {
-          delete item['ech-opts'];
-          delete item._echConfigList;
-          strippedDynamicEch++;
+    if (client === 'xray' && Array.isArray(clashNodes) && clashNodes.length) {
+      produced = clashNodes;
+    } else {
+      if (!parsed?.length || parsed.length > 4000) throw Error();
+      const target = Object.hasOwn(targets, client) ? targets[client] : null;
+      const produceTarget = client === 'xray' ? 'ClashMeta' : target;
+      const input = structuredClone(parsed);
+      if (client === 'shadowrocket') {
+        for (const item of input) {
+          if (!item || typeof item !== 'object' || item['reality-opts']) continue;
+          const echOpts = item['ech-opts'] && typeof item['ech-opts'] === 'object' ? item['ech-opts'] : null;
+          const hasEch = echOpts ? Boolean(echOpts.enable) : Boolean(String(item._echConfigList || '').trim());
+          if (!hasEch) continue;
+          const inlineCandidate = echOpts ? echOpts.config : item._echConfigList;
+          if (!isInlineEchConfig(inlineCandidate)) {
+            delete item['ech-opts'];
+            delete item._echConfigList;
+            strippedDynamicEch++;
+          }
         }
       }
+      produced = parseNodes(
+        produce(input, produceTarget),
+        client === 'xray' ? 'clash' : client,
+      );
     }
-    const produced = parseNodes(
-      produce(input, produceTarget),
-      client === 'xray' ? 'clash' : client,
-    );
     let nodes = produced;
     if (client === 'xray') {
       nodes = [];
@@ -549,7 +554,8 @@ function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniF
       }
       if (!nodes.length) throw rejected;
     }
-    const skipped = Math.max(parsed.length, sourceCount) - nodes.length;
+    const baseCount = Math.max(parsed?.length || 0, sourceCount, produced.length);
+    const skipped = baseCount - nodes.length;
     if (skipped < 0) throw Error();
     const warnings = [];
     if (skipped) warnings.push(`已跳过 ${skipped} 个无法转换为 ${CLIENTS[client].name} 格式的节点。`);
@@ -651,7 +657,7 @@ export async function parseUpstreamAll(
   text,
   client,
   utilities = () => (utilityPromise ??= loadUtilities()),
-  { inputFormat = "auto" } = {},
+  { inputFormat = "auto", compact = false, throwOnPrimaryError = true } = {},
 ) {
   if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
   if (!NODE_INPUT_FORMATS.has(inputFormat)) throw Error("未知节点输入格式");
@@ -671,22 +677,30 @@ export async function parseUpstreamAll(
     }
     try {
       conversions[id] = convertParsedForClient(decoded, id, parsed, produce, {
-        allowRawIniFallback: inputFormat === "auto" && id === client,
+        allowRawIniFallback: inputFormat === "auto" && (id === client || !throwOnPrimaryError),
         sourceCount,
         skipDirectObjectParse: inputFormat !== "auto" && inputFormat !== id,
+        clashNodes: id === "xray" && !conversions.clash?.error ? conversions.clash?.nodes : null,
       });
     } catch (error) {
       conversions[id] = { error: error.message };
     }
   }
   if (inputFormat === "auto") {
-    if (conversions[client]?.error) throw Error(conversions[client].error);
-    return {
-      ...conversions[client],
+    if (throwOnPrimaryError && conversions[client]?.error) throw Error(conversions[client].error);
+    const active = conversions[client];
+    const base = {
       inputFormat,
-      importedCount: conversions[client].nodes.length,
+      importedCount: active?.error ? 0 : (active?.nodes?.length || 0),
       convertible: Boolean(parsed?.length),
       conversions,
+    };
+    if (compact) return base;
+    return {
+      nodes: active?.error ? [] : active.nodes,
+      warnings: active?.error ? [] : active.warnings,
+      ...(active?.error && { error: active.error }),
+      ...base,
     };
   }
   if (Object.hasOwn(CLIENTS, inputFormat) && conversions[inputFormat]?.error) {
@@ -703,13 +717,17 @@ export async function parseUpstreamAll(
     : !conversions[client]?.error
       ? conversions[client]
       : conversions[succeeded[0]];
-  return {
-    nodes: conversions[client]?.error ? [] : conversions[client].nodes,
-    warnings: conversions[client]?.error ? [] : conversions[client].warnings,
+  const base = {
     inputFormat,
     importedCount: primary?.nodes?.length || 0,
     convertible: Boolean(parsed?.length),
     conversions,
+  };
+  if (compact) return base;
+  return {
+    nodes: conversions[client]?.error ? [] : conversions[client].nodes,
+    warnings: conversions[client]?.error ? [] : conversions[client].warnings,
+    ...base,
   };
 }
 
@@ -743,7 +761,7 @@ export async function mapSources(sources, concurrency, process) {
   return results;
 }
 
-export async function compileStatic(data, compileRequest) {
+async function compileStatic(data, compileRequest) {
   if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
   const manual = excludesSubscriptionNodes(data.client, data.config)
     ? onlyManualNodes(data.config.nodes || [])

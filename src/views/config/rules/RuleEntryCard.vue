@@ -185,6 +185,52 @@ function setRuleClashMode(rule, value) {
             @commit="store.save({ markCustom: true })"
           />
         </template>
+
+        <template v-else-if="entry.action === 'route-options'">
+          <UiField
+            label="目标覆盖地址 · override_address"
+            :model-value="entry.item.overrideAddress"
+            placeholder="例如 1.1.1.1（可选）"
+            @update:model-value="entry.item.overrideAddress = $event"
+            @typing="store.saveTyping(`rule-oa:${entry.item.id}`, { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            label="目标覆盖端口 · override_port"
+            :model-value="entry.item.overridePort"
+            type="number"
+            placeholder="例如 53（可选）"
+            @update:model-value="entry.item.overridePort = $event"
+            @typing="store.saveTyping(`rule-op:${entry.item.id}`, { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            label="网络策略 · network_strategy"
+            :model-value="entry.item.networkStrategy || ''"
+            :options="['default', 'fallback', 'hybrid']"
+            dropdown
+            clearable
+            placeholder="默认 (default)"
+            @update:model-value="entry.item.networkStrategy = $event"
+            @commit="store.save({ markCustom: true })"
+          />
+          <UiField
+            label="回退延迟 · fallback_delay"
+            :model-value="entry.item.fallbackDelay"
+            placeholder="例如 300ms（可选）"
+            @update:model-value="entry.item.fallbackDelay = $event"
+            @typing="store.saveTyping(`rule-fd:${entry.item.id}`, { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            label="UDP 超时 · udp_timeout"
+            :model-value="entry.item.udpTimeout"
+            placeholder="例如 5m（可选）"
+            @update:model-value="entry.item.udpTimeout = $event"
+            @typing="store.saveTyping(`rule-ut:${entry.item.id}`, { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+        </template>
       </div>
 
       <UiField
@@ -224,14 +270,22 @@ function setRuleClashMode(rule, value) {
       />
     </div>
 
-    <RuleSourcesEditor v-if="entry.item.type === 'ruleset'" :rule="entry.item" />
+    <template v-if="entry.item.type === 'ruleset'">
+      <RuleSourcesEditor :rule="entry.item" />
+      <UiToggleRow
+        v-if="['clash', 'shadowrocket'].includes(client)"
+        label="不解析 IP · no-resolve"
+        :model-value="Boolean(entry.item.noResolve)"
+        @update:model-value="entry.item.noResolve = $event; store.save({ markCustom: true })"
+      />
+    </template>
 
     <p v-else-if="entry.item.type === 'all'" class="text-xs text-muted">
       不限定匹配条件，对所有经过此位置的流量执行选定动作（常用于 sniff / resolve）。
     </p>
 
     <UiField
-      v-else
+      v-else-if="entry.item.type !== 'native'"
       :label="client === 'singbox' && entry.item.type === 'clash_mode' ? '客户端模式 · clash_mode' : '匹配值（每行一个）'"
       :model-value="entry.item.values"
       :area="client !== 'singbox' || entry.item.type !== 'clash_mode'"

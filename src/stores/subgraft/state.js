@@ -1,4 +1,4 @@
-import { computed, reactive } from "vue";
+import { computed, markRaw, reactive } from "vue";
 import { CLIENTS, hasBuiltinBackendDefault, newBuiltinBackend, newProject, validateProject } from "../../shared/model.js";
 import { parseBackendQueryParam } from "../../utils/api.js";
 import { availableNavItems } from "../../utils/nav.js";
@@ -160,8 +160,8 @@ export function createSubGraftState() {
 
     // Repository / rule picker state
     repoId: initialProject.client === "singbox" ? "sing" : "meta",
-    repoFiles: [],
-    repoFolders: [],
+    repoFiles: markRaw([]),
+    repoFolders: markRaw([]),
     repoFolder: "",
     repoLoaded: "",
     repoSearch: "",
@@ -194,6 +194,9 @@ export function createSubGraftState() {
     manualNodesWarningsByClient: {},
     refreshingSourceIds: new Set(),
     refreshingAll: false,
+
+    // Monotonic revision bumped on committed config/source/template mutations
+    configRevision: 0,
 
     // Undo / Redo reactive indicators
     canUndo: false,

@@ -94,7 +94,7 @@ function newFromTemplate(close) {
         :class="[
           'relative inline-flex h-13 min-w-0 items-center justify-start rounded-lg border px-3 py-2 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 ease-subgraft active:scale-[0.985] max-[420px]:h-12 max-[420px]:px-2.5',
           client === id
-            ? 'border-transparent bg-transparent font-semibold text-accent dark:text-[#a6c8ff]'
+            ? 'border-transparent bg-transparent font-semibold text-accent-ink'
             : 'border-line/70 bg-surface font-medium text-ink shadow-card hover:border-line-control hover:bg-hover/40 dark:border-white/[0.06]',
         ]"
         @click="store.switchClient(id)"

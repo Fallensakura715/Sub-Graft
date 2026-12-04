@@ -1,7 +1,14 @@
 <script setup>
 import { computed, ref, useId } from "vue";
 import { useSubGraft } from "@/stores";
-import { lines, usesRemoteSubscriptions, withoutRemoteNodes } from "@/shared/model.js";
+import {
+  excludesSubscriptionNodes,
+  lines,
+  onlyManualNodes,
+  usesRemoteSubscriptions,
+  withoutRemoteNodes,
+} from "@/shared/model.js";
+import { isObjectConfig } from "@/shared/section-meta.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -52,7 +59,7 @@ const builtinPolicies = computed(() => {
   if (client.value === "singbox") {
     return hasSingboxDirectGroup.value ? [] : ["DIRECT"];
   }
-  return ["DIRECT", "REJECT"];
+  return !isObjectConfig(client.value) ? ["DIRECT", "REJECT", "PROXY"] : ["DIRECT", "REJECT"];
 });
 
 const otherGroups = computed(() =>
@@ -67,10 +74,16 @@ const otherGroups = computed(() =>
 const nodeNames = computed(() => {
   const seen = new Set();
   const out = [];
-  const remoteSources = usesRemoteSubscriptions(client.value, store.cfg.value)
-    ? store.state.project.subscriptions.filter(({ url }) => url)
-    : [];
-  for (const n of withoutRemoteNodes(store.cfg.value.nodes || [], remoteSources)) {
+  const cfg = store.cfg.value;
+  const available = excludesSubscriptionNodes(client.value, cfg)
+    ? onlyManualNodes(cfg.nodes || [])
+    : withoutRemoteNodes(
+        cfg.nodes || [],
+        usesRemoteSubscriptions(client.value, cfg)
+          ? store.state.project.subscriptions.filter(({ url }) => url)
+          : [],
+      );
+  for (const n of available) {
     const name = String(n?.name || n?.tag || "").trim();
     if (name && !seen.has(name)) {
       seen.add(name);
@@ -118,7 +131,9 @@ const canAddCustomSearch = computed(() => {
 const placeholderText = computed(() =>
   client.value === "singbox"
     ? "每行一个成员（DIRECT、策略组或节点名称；sing-box 1.13+ 不支持 REJECT）"
-    : "每行一个成员（DIRECT、REJECT、策略组或节点名称）",
+    : !isObjectConfig(client.value)
+      ? "每行一个成员（DIRECT、REJECT、PROXY、策略组或节点名称）"
+      : "每行一个成员（DIRECT、REJECT、策略组或节点名称）",
 );
 
 function toggleMember(name) {

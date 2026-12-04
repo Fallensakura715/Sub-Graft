@@ -8,6 +8,8 @@ import {
   SINGBOX_PROTOCOL_OUTBOUND_KEYS,
   SINGBOX_REMOVED_OUTBOUND_TYPES,
   SINGBOX_ROUTE_RULE_MATCH_KEYS,
+  SINGBOX_SERVERLESS_DNS_TYPES,
+  SINGBOX_SERVERLESS_OUTBOUND_TYPES,
   addArrayComment,
   applySingboxDialerFields,
   customRules,
@@ -45,7 +47,7 @@ const MANAGED_DNS_SERVER_KEYS = [
   "predefined",
   "interface",
 ];
-const MANAGED_DNS_RULE_MATCH_KEYS = SINGBOX_DNS_RULE_MATCH_KEYS;
+const MANAGED_DNS_RULE_MATCH_KEYS = [...SINGBOX_DNS_RULE_MATCH_KEYS, "port_range"];
 const MANAGED_DNS_RULE_ACTION_KEYS = [
   "strategy",
   "action",
@@ -59,7 +61,7 @@ const MANAGED_DNS_RULE_ACTION_KEYS = [
   "rewrite_ttl",
   "client_subnet",
 ];
-const MANAGED_ROUTE_RULE_MATCH_KEYS = SINGBOX_ROUTE_RULE_MATCH_KEYS;
+const MANAGED_ROUTE_RULE_MATCH_KEYS = [...SINGBOX_ROUTE_RULE_MATCH_KEYS, "port_range"];
 const MANAGED_ROUTE_RULE_ACTION_KEYS = [
   "action",
   "outbound",
@@ -69,7 +71,40 @@ const MANAGED_ROUTE_RULE_ACTION_KEYS = [
   "timeout",
   "server",
   "strategy",
+  "override_address",
+  "override_port",
+  "network_strategy",
+  "fallback_delay",
+  "udp_timeout",
 ];
+
+function applySingboxPortMatch(o, values) {
+  const ports = [];
+  const ranges = [];
+  for (const v of values) {
+    if (/^\d+$/.test(v)) {
+      ports.push(Number(v));
+    } else {
+      const m = /^(\d+)-(\d+)$/.exec(v);
+      if (m) ranges.push(m[1] + ":" + m[2]);
+    }
+  }
+  if (ports.length) o.port = ports;
+  if (ranges.length) o.port_range = ranges;
+}
+
+function normalizeSingboxInboundNetwork(val) {
+  if (Array.isArray(val)) {
+    const parts = val.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
+    if (parts.includes("tcp") && parts.includes("udp")) return "";
+    return parts[0] || "";
+  }
+  const s = String(val || "").trim();
+  if (!s) return "";
+  const parts = s.toLowerCase().split(/[\s,]+/).filter(Boolean);
+  if (parts.includes("tcp") && parts.includes("udp")) return "";
+  return s;
+}
 const MANAGED_OUTBOUND_KEYS = [
   "outbounds",
   "default",
@@ -141,7 +176,6 @@ function buildSingboxDnsServer(s, { outboundRef, dnsRef }) {
     if (s.inet6) o.inet6_range = s.inet6;
     return o;
   }
-  if (s.type === "local") return o;
   if (s.type === "hosts") {
     const mapped = parseHostsMap(s.predefined);
     if (mapped) o.predefined = mapped;
@@ -149,8 +183,13 @@ function buildSingboxDnsServer(s, { outboundRef, dnsRef }) {
     if (paths.length) o.path = paths.length > 1 ? paths : s.hostsPath.trim();
     return o;
   }
-  if (s.type === "dhcp") {
+  if (s.type === "dhcp" || s.type === "mdns") {
     if (s.interfaceName) o.interface = s.interfaceName;
+    if (s.detour) o.detour = outboundRef(s.detour);
+    if (s.resolver) o.domain_resolver = dnsRef(s.resolver);
+    return o;
+  }
+  if (SINGBOX_SERVERLESS_DNS_TYPES.has(s.type)) {
     if (s.detour) o.detour = outboundRef(s.detour);
     if (s.resolver) o.domain_resolver = dnsRef(s.resolver);
     return o;
@@ -175,7 +214,8 @@ function buildSingboxDnsRule(r, { d, dnsRef }) {
   if (r.type !== "native") {
     const values = lines(r.values);
     if (r.type === "clash_mode") o.clash_mode = values[0];
-    else o[r.type] = values.map((v) => (r.type === "port" ? +v : v));
+    else if (r.type === "port") applySingboxPortMatch(o, values);
+    else o[r.type] = values;
     if (r.type === "rule_set" && typeof r.nativeRule?.clash_mode === "string") {
       const mode = r.nativeRule.clash_mode.trim();
       if (mode) o.clash_mode = mode;
@@ -184,7 +224,7 @@ function buildSingboxDnsRule(r, { d, dnsRef }) {
   const explicitAction = String(r.action || "").trim();
   const effectiveAction = explicitAction || "route";
   if (explicitAction) o.action = explicitAction;
-  if (effectiveAction === "route") {
+  if (effectiveAction === "route" || effectiveAction === "evaluate") {
     o.server = dnsRef(r.server || prevServer || d.final);
   } else if (effectiveAction === "reject") {
     if (r.rejectMethod && r.rejectMethod !== "default")
@@ -195,10 +235,12 @@ function buildSingboxDnsRule(r, { d, dnsRef }) {
     const ans = lines(r.answer);
     if (ans.length) o.answer = ans;
   }
-  if (r.disableCache) o.disable_cache = true;
-  if (r.disableOptimisticCache) o.disable_optimistic_cache = true;
-  if (optInt(r.rewriteTtl) !== undefined) o.rewrite_ttl = optInt(r.rewriteTtl);
-  if (r.clientSubnet) o.client_subnet = r.clientSubnet;
+  if (["route", "evaluate", "route-options"].includes(effectiveAction)) {
+    if (r.disableCache) o.disable_cache = true;
+    if (r.disableOptimisticCache) o.disable_optimistic_cache = true;
+    if (optInt(r.rewriteTtl) !== undefined) o.rewrite_ttl = optInt(r.rewriteTtl);
+    if (r.clientSubnet) o.client_subnet = r.clientSubnet;
+  }
   return [o];
 }
 
@@ -218,8 +260,8 @@ function buildSingboxRouteRule(r, { c, outboundRef, dnsRef }) {
         if (mode) o.clash_mode = mode;
       }
     } else if (r.type === "clash_mode") o.clash_mode = lines(r.values)[0];
-    else if (r.type !== "all")
-      o[r.type] = lines(r.values).map((v) => (r.type === "port" ? +v : v));
+    else if (r.type === "port") applySingboxPortMatch(o, lines(r.values));
+    else if (r.type !== "all") o[r.type] = lines(r.values);
   }
   const explicitAction = String(r.action || "").trim();
   const effectiveAction =
@@ -250,6 +292,12 @@ function buildSingboxRouteRule(r, { c, outboundRef, dnsRef }) {
   } else if (effectiveAction === "resolve") {
     if (r.resolveServer) o.server = dnsRef(r.resolveServer);
     if (r.resolveStrategy) o.strategy = r.resolveStrategy;
+  } else if (effectiveAction === "route-options") {
+    if (r.overrideAddress) o.override_address = String(r.overrideAddress).trim();
+    if (optInt(r.overridePort) !== undefined) o.override_port = optInt(r.overridePort);
+    if (r.networkStrategy) o.network_strategy = String(r.networkStrategy).trim();
+    if (r.fallbackDelay) o.fallback_delay = String(r.fallbackDelay).trim();
+    if (r.udpTimeout) o.udp_timeout = String(r.udpTimeout).trim();
   }
   return [o];
 }
@@ -260,7 +308,11 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef }) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw sectionError("groups", "自定义出站须为 JSON 对象");
     }
-    return parsed;
+    const out = { ...parsed };
+    if (!out.tag && String(g.name || "").trim()) {
+      out.tag = String(g.name).trim();
+    }
+    return out;
   }
 
   if (g.type === "select" || g.type === "url-test") {
@@ -296,24 +348,38 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef }) {
     return obj;
   }
 
+  const managedProtoKeys =
+    g.type === "ssh" ? [...MANAGED_OUTBOUND_KEYS, "user"] : MANAGED_OUTBOUND_KEYS;
   const extras =
-    baseObj?.type === g.type ? omitKeys(baseObj, MANAGED_OUTBOUND_KEYS) : {};
+    baseObj?.type === g.type && g.values === undefined
+      ? omitKeys(baseObj, managedProtoKeys)
+      : {};
   let obj = { ...extras, type: g.type, tag: g.name };
-  if (g.server) obj.server = String(g.server).trim();
-  const sp = optInt(g.serverPort ?? g.server_port ?? g.port);
-  if (sp !== undefined) obj.server_port = sp;
-  if (g.username) obj.username = String(g.username);
+  const serverless = SINGBOX_SERVERLESS_OUTBOUND_TYPES.has(g.type);
+  if (!serverless) {
+    if (g.server) obj.server = String(g.server).trim();
+    const sp = optInt(g.serverPort ?? g.server_port ?? g.port);
+    if (sp !== undefined) obj.server_port = sp;
+  }
+  if (g.username) {
+    if (g.type === "ssh") obj.user = String(g.username);
+    else obj.username = String(g.username);
+  }
   if (g.password) obj.password = String(g.password);
   if (g.uuid) obj.uuid = String(g.uuid).trim();
   if (g.method) obj.method = String(g.method).trim();
   if (g.network) obj.network = String(g.network).trim();
-  applySingboxDialerFields(obj, g, { outboundRef, dnsRef });
+  applySingboxDialerFields(obj, g, { outboundRef, dnsRef, basicOnly: true });
   if (String(g.values || "").trim()) {
     const extra = parseJsonc(String(g.values).trim());
     if (!extra || typeof extra !== "object" || Array.isArray(extra)) {
       throw sectionError("groups", "出站 " + g.name + " 的额外 JSON 须为对象");
     }
     obj = deepMerge(obj, extra);
+  }
+  if (serverless) {
+    delete obj.server;
+    delete obj.server_port;
   }
   return obj;
 }
@@ -360,25 +426,23 @@ function buildSingboxInbound(item) {
   if (["mixed", "socks", "http"].includes(item.type)) {
     if (item.username && item.password)
       obj.users = [{ username: item.username, password: item.password }];
-    if (item.tcpFastOpen) obj.tcp_fast_open = true;
   }
   if (["mixed", "http"].includes(item.type) && item.setSystemProxy) {
     obj.set_system_proxy = true;
   }
-  if (item.type === "mixed" && item.tcpMultiPath) {
-    obj.tcp_multi_path = true;
-  }
-  if (["mixed", "socks"].includes(item.type) && item.udpFragment) {
-    obj.udp_fragment = true;
-  }
+  if (item.tcpFastOpen) obj.tcp_fast_open = true;
+  if (item.tcpMultiPath) obj.tcp_multi_path = true;
+  if (item.udpFragment) obj.udp_fragment = true;
   if (item.type === "direct") {
-    if (item.network) obj.network = item.network;
+    const net = normalizeSingboxInboundNetwork(item.network);
+    if (net) obj.network = net;
     if (item.overrideAddress) obj.override_address = item.overrideAddress;
     if (optInt(item.overridePort) !== undefined)
       obj.override_port = optInt(item.overridePort);
   }
   if (item.type === "tproxy") {
-    if (item.network) obj.network = item.network;
+    const net = normalizeSingboxInboundNetwork(item.network);
+    if (net) obj.network = net;
     if (item.udpMapping) obj.udp_mapping = true;
   }
   return obj;

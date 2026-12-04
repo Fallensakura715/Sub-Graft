@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
         :key="idx"
         type="button"
         :tabindex="active ? 0 : -1"
-        class="inline-flex min-h-8 items-center justify-center rounded-md px-1.5 text-xs/4 font-semibold text-accent transition-colors duration-150 ease-subgraft hover:bg-accent-soft dark:text-[#a6c8ff]"
+        class="inline-flex min-h-8 items-center justify-center rounded-md px-1.5 text-xs/4 font-semibold text-accent-ink transition-colors duration-150 ease-subgraft hover:bg-accent-soft"
         @click="act.onClick?.()"
       >
         {{ act.label }}

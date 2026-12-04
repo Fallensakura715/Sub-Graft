@@ -23,9 +23,14 @@ const BASE_DNS_RULE_TYPES = [
   ["query_type", "query_type（查询类型 A / AAAA）"],
   ["rule_set", "rule_set（规则集标签）"],
   ["clash_mode", "clash_mode（客户端模式）"],
+  ["ip_cidr", "ip_cidr（IP CIDR）"],
+  ["process_name", "process_name（进程名称）"],
+  ["port", "port（端口）"],
   ["network", "network（网络类型）"],
   ["protocol", "protocol（协议）"],
 ];
+
+const DNS_RULE_OPTION_ACTIONS = new Set(["", "route", "evaluate", "route-options"]);
 
 defineProps({
   serverTags: { type: Array, default: () => [] },
@@ -53,6 +58,10 @@ function dnsRuleTypeOptions(r) {
 function dnsRuleTargetBadge(r) {
   const act = r.action || "route";
   return act === "route" ? r.server || "" : act;
+}
+
+function supportsDnsRuleOptions(r) {
+  return DNS_RULE_OPTION_ACTIONS.has(String(r?.action || "").trim());
 }
 
 function toggleRule(item, idx, checked) {
@@ -206,6 +215,7 @@ async function importDnsRuleFragment() {
               @commit="store.endEditGroup()"
             />
             <UiField
+              v-if="entry.item.type !== 'native'"
               :label="entry.item.type === 'clash_mode' ? '客户端模式 · clash_mode' : '匹配内容 · 每行一个'"
               :model-value="entry.item.values"
               :area="entry.item.type !== 'clash_mode'"
@@ -224,38 +234,40 @@ async function importDnsRuleFragment() {
             :model-value="Boolean(entry.item.noDrop)"
             @update:model-value="entry.item.noDrop = $event; store.save({ markCustom: true })"
           />
-          <UiToggleRow
-            label="此规则不缓存 · disable_cache"
-            :model-value="Boolean(entry.item.disableCache)"
-            @update:model-value="entry.item.disableCache = $event; store.save({ markCustom: true })"
-          />
-          <UiToggleRow
-            label="禁用乐观缓存 · disable_optimistic_cache"
-            :model-value="Boolean(entry.item.disableOptimisticCache)"
-            @update:model-value="entry.item.disableOptimisticCache = $event; store.save({ markCustom: true })"
-          />
+          <template v-if="supportsDnsRuleOptions(entry.item)">
+            <UiToggleRow
+              label="此规则不缓存 · disable_cache"
+              :model-value="Boolean(entry.item.disableCache)"
+              @update:model-value="entry.item.disableCache = $event; store.save({ markCustom: true })"
+            />
+            <UiToggleRow
+              label="禁用乐观缓存 · disable_optimistic_cache"
+              :model-value="Boolean(entry.item.disableOptimisticCache)"
+              @update:model-value="entry.item.disableOptimisticCache = $event; store.save({ markCustom: true })"
+            />
 
-          <UiDisclosure :disclosure-key="`dns-rule-more-${entry.item.id}`" title="更多规则参数">
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <UiField
-                label="重写 TTL（秒）· rewrite_ttl"
-                :model-value="entry.item.rewriteTtl"
-                type="number"
-                placeholder="留空不重写"
-                @update:model-value="entry.item.rewriteTtl = $event"
-                @typing="store.saveTyping(`sbdr-ttl:${entry.item.id}`, { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                label="客户端子网 · client_subnet"
-                :model-value="entry.item.clientSubnet"
-                placeholder="例如 1.0.1.0/24（可选）"
-                @update:model-value="entry.item.clientSubnet = $event"
-                @typing="store.saveTyping(`sbdr-cs:${entry.item.id}`, { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-            </div>
-          </UiDisclosure>
+            <UiDisclosure :disclosure-key="`dns-rule-more-${entry.item.id}`" title="更多规则参数">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <UiField
+                  label="重写 TTL（秒）· rewrite_ttl"
+                  :model-value="entry.item.rewriteTtl"
+                  type="number"
+                  placeholder="留空不重写"
+                  @update:model-value="entry.item.rewriteTtl = $event"
+                  @typing="store.saveTyping(`sbdr-ttl:${entry.item.id}`, { markCustom: true })"
+                  @commit="store.endEditGroup()"
+                />
+                <UiField
+                  label="客户端子网 · client_subnet"
+                  :model-value="entry.item.clientSubnet"
+                  placeholder="例如 1.0.1.0/24（可选）"
+                  @update:model-value="entry.item.clientSubnet = $event"
+                  @typing="store.saveTyping(`sbdr-cs:${entry.item.id}`, { markCustom: true })"
+                  @commit="store.endEditGroup()"
+                />
+              </div>
+            </UiDisclosure>
+          </template>
         </UiEntryCard>
       </template>
     </UiEntryList>

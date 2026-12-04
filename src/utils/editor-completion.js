@@ -1,4 +1,3 @@
-import YAML from "yaml";
 import {
   configSchemas,
   editorRootSchema,
@@ -54,9 +53,24 @@ const propKinds = (client, properties = {}) =>
     ]),
   );
 
-function scanJson(text) {
+// Single-pass JSONC scanner: simultaneously checks comment state at `position`,
+// captures the parser frame at `start`, and builds full `data` for schema resolution.
+function scanJsonAt(text, start, position) {
   const stack = [];
   let data;
+  let captured = false;
+  let targetFrame;
+  const snapshotFrame = () => {
+    const top = stack.at(-1);
+    if (!top) return undefined;
+    return {
+      state: top.state,
+      path: top.path,
+      key: top.key,
+      isArray: Array.isArray(top.data),
+      arrayLength: Array.isArray(top.data) ? top.data.length : 0,
+    };
+  };
   const add = (value) => {
     const frame = stack.at(-1);
     if (!frame) {
@@ -69,8 +83,48 @@ function scanJson(text) {
     frame.state = "comma";
     return [...frame.path, key];
   };
-  for (const [token] of text.matchAll(tokenPattern)) {
-    if (token.startsWith("//") || token.startsWith("/*")) continue;
+
+  for (const match of text.matchAll(tokenPattern)) {
+    const token = match[0];
+    const tokStart = match.index;
+    const tokEnd = tokStart + token.length;
+    if (token.startsWith("//")) {
+      if (tokStart < position && position <= tokEnd) {
+        return { insideComment: true, frame: undefined, data: undefined };
+      }
+      continue;
+    }
+    if (token.startsWith("/*")) {
+      if (
+        tokStart < position &&
+        (position < tokEnd || (position === tokEnd && !token.endsWith("*/")))
+      ) {
+        return { insideComment: true, frame: undefined, data: undefined };
+      }
+      continue;
+    }
+    if (!captured && tokStart >= start) {
+      captured = true;
+      targetFrame = snapshotFrame();
+      if (!targetFrame || !["key", "value"].includes(targetFrame.state)) {
+        return { insideComment: false, frame: targetFrame, data };
+      }
+    } else if (!captured && tokStart < start && tokEnd > start) {
+      captured = true;
+      const top = stack.at(-1);
+      if (top?.state === "value") {
+        return {
+          insideComment: false,
+          frame: { ...snapshotFrame(), state: "comma" },
+          data,
+        };
+      }
+      targetFrame = snapshotFrame();
+      if (!targetFrame || !["key", "value"].includes(targetFrame.state)) {
+        return { insideComment: false, frame: targetFrame, data };
+      }
+    }
+
     const frame = stack.at(-1);
     if (token === "{" || token === "[") {
       const value = token === "{" ? Object.create(null) : [];
@@ -88,7 +142,7 @@ function scanJson(text) {
     } else if (token === ":") {
       if (frame?.state === "colon") frame.state = "value";
     } else if (frame?.state === "key") {
-      if (!token.startsWith('"') || !token.endsWith('"')) continue;
+      if (!token.startsWith("\"") || !token.endsWith("\"")) continue;
       try {
         frame.key = JSON.parse(token);
       } catch {
@@ -103,7 +157,8 @@ function scanJson(text) {
       }
     }
   }
-  return { frame: stack.at(-1), data };
+  if (!captured) targetFrame = snapshotFrame();
+  return { insideComment: false, frame: targetFrame, data };
 }
 
 function jsonRoot(client, scope, section, data) {
@@ -128,36 +183,21 @@ function jsonRoot(client, scope, section, data) {
   return schema;
 }
 
-function isInsideJsonComment(text, position) {
-  const before = text.slice(0, position);
-  let last = null;
-  for (const match of before.matchAll(tokenPattern)) {
-    last = match;
-  }
-  if (!last) return false;
-  const token = last[0];
-  if (last.index + token.length !== position) return false;
-  if (token.startsWith("//")) return true;
-  if (token.startsWith("/*") && !token.endsWith("*/")) return true;
-  return false;
-}
-
 function jsonCompletion(text, position, { client, scope, section }) {
-  if (isInsideJsonComment(text, position)) return null;
   const partial = matches(/"?[\w$./-]*$/, text.slice(0, position));
   const start = position - partial.length,
     prefix = partial.replace(/^"/, "");
-  const { frame } = scanJson(text.slice(0, start));
-  if (!frame || !["key", "value"].includes(frame.state)) return null;
+  const { insideComment, frame, data } = scanJsonAt(text, start, position);
+  if (insideComment || !frame || !["key", "value"].includes(frame.state))
+    return null;
   const isKey = frame.state === "key";
   const tail = isKey
     ? matches(/^[\w$./-]*"?[ \t]*(?::[ \t]*)?/, text.slice(position))
     : matches(/^[\w$./-]*"?/, text.slice(position));
-  const { data } = scanJson(text);
   const root = jsonRoot(client, scope, section, data);
   const path = isKey
     ? frame.path
-    : [...frame.path, Array.isArray(frame.data) ? frame.data.length : frame.key];
+    : [...frame.path, frame.isArray ? frame.arrayLength : frame.key];
   const shape = schemaAt(client, path, data, root, true);
   const existing = at(data, path);
   const fields = isKey
@@ -180,18 +220,254 @@ function jsonCompletion(text, position, { client, scope, section }) {
   };
 }
 
-function markerPath(node, marker, path = []) {
-  if (node === marker) return path;
-  if (node == null || typeof node !== "object") return null;
-  if (Object.hasOwn(node, marker)) return path;
-  for (const [key, child] of Object.entries(node)) {
-    const found = markerPath(child, marker, [
-      ...path,
-      Array.isArray(node) ? Number(key) : key,
-    ]);
-    if (found) return found;
+function indentWidth(str) {
+  let width = 0;
+  for (let i = 0; i < str.length; i++) {
+    width += str.charCodeAt(i) === 9 ? 2 : 1;
   }
-  return null;
+  return width;
+}
+
+function measureLineStart(text, from, to) {
+  let indent = 0;
+  let pos = from;
+  while (pos < to) {
+    const ch = text.charCodeAt(pos);
+    if (ch === 32) {
+      indent += 1;
+      pos += 1;
+    } else if (ch === 9) {
+      indent += 2;
+      pos += 1;
+    } else {
+      break;
+    }
+  }
+  return { indent, pos };
+}
+
+function parseYamlScalar(raw) {
+  if (raw == null) return undefined;
+  const trimmed = raw.replace(/[ \t]+#.*$/, "").trim();
+  if (!trimmed) return undefined;
+  if (
+    (trimmed.startsWith("\"") && trimmed.endsWith("\"") && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (trimmed === "null" || trimmed === "~") return null;
+  if (/^-?\d+$/.test(trimmed)) return Number(trimmed);
+  return trimmed;
+}
+
+function parseYamlMappingFragment(fragment) {
+  const m =
+    /^(?:"([^"]+)"|'([^']+)'|([^:#\s][^:#]*?)):(?:[ \t]+(.*)|[ \t]*)$/.exec(
+      fragment,
+    );
+  if (!m) return null;
+  const key = (m[1] ?? m[2] ?? m[3]).trim();
+  const rawVal = m[4];
+  const cleanRaw = rawVal ? rawVal.replace(/[ \t]+#.*$/, "").trim() : "";
+  const isBlockScalar = /^[|>][+-]?$/.test(cleanRaw);
+  return {
+    key,
+    hasVal: Boolean(cleanRaw),
+    val: isBlockScalar ? "" : parseYamlScalar(rawVal),
+    isBlockScalar,
+  };
+}
+
+function parseYamlLineContent(content, indent) {
+  if (content === "---" || content === "..." || content.startsWith("#")) {
+    return null;
+  }
+  if (
+    content.charCodeAt(0) === 45 &&
+    (content.length === 1 || content.charCodeAt(1) === 32 || content.charCodeAt(1) === 9)
+  ) {
+    const afterDash = content.slice(1);
+    const trimmedAfter = afterDash.replace(/^[ \t]+/, "");
+    if (!trimmedAfter || trimmedAfter.startsWith("#")) {
+      return { isDash: true, indent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
+    }
+    const kv = parseYamlMappingFragment(trimmedAfter);
+    if (kv) return { isDash: true, indent, ...kv };
+    return { isDash: true, indent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
+  }
+  const kv = parseYamlMappingFragment(content);
+  if (kv) return { isDash: false, indent, ...kv };
+  return { isDash: false, indent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
+}
+
+function scanYamlContext(text, lineStart, before, keyMatch, valueMatch) {
+  let isDashLine = false;
+  let dashIndent = -1;
+  let cursorIndent = 0;
+  let currentKey = null;
+
+  if (keyMatch) {
+    const lead = keyMatch[1];
+    const dashPrefix = /^([ \t]*)-[ \t]+$/.exec(lead);
+    if (dashPrefix) {
+      isDashLine = true;
+      dashIndent = indentWidth(dashPrefix[1]);
+      cursorIndent = indentWidth(lead);
+    } else {
+      cursorIndent = indentWidth(lead);
+    }
+  } else if (valueMatch) {
+    const parts = /^([ \t]*)(-[ \t]+)?([\w$.-]+):[ \t]*$/.exec(valueMatch[1]);
+    if (!parts) return null;
+    isDashLine = Boolean(parts[2]);
+    dashIndent = isDashLine ? indentWidth(parts[1]) : -1;
+    cursorIndent = indentWidth(parts[1]) + (parts[2] ? indentWidth(parts[2]) : 0);
+    currentKey = parts[3];
+  } else {
+    return null;
+  }
+
+  const currentObj = Object.create(null);
+
+  // Collect sibling keys immediately below the cursor within the same mapping object
+  let nextNl = text.indexOf("\n", lineStart);
+  while (nextNl !== -1) {
+    const startIdx = nextNl + 1;
+    const endIdx = text.indexOf("\n", startIdx);
+    const lineEnd = endIdx === -1 ? text.length : endIdx;
+    const trimEnd = lineEnd > startIdx && text.charCodeAt(lineEnd - 1) === 13 ? lineEnd - 1 : lineEnd;
+    const { indent, pos } = measureLineStart(text, startIdx, trimEnd);
+    if (pos < trimEnd && text.charCodeAt(pos) !== 35) {
+      if (indent < cursorIndent) break;
+      if (isDashLine && indent === dashIndent) break;
+      if (indent === cursorIndent) {
+        const parsed = parseYamlLineContent(text.slice(pos, trimEnd), indent);
+        if (parsed) {
+          if (parsed.isDash) break;
+          if (parsed.key && !Object.hasOwn(currentObj, parsed.key)) {
+            currentObj[parsed.key] = parsed.val;
+          }
+        }
+      }
+    }
+    nextNl = endIdx;
+  }
+
+  // Walk upward from the current line using an indentation stack
+  const reversedPath = [];
+  let activeNode = currentObj;
+  let mode = isDashLine ? "seq" : "map";
+  let targetIndent = isDashLine ? dashIndent : cursorIndent;
+  if (isDashLine) {
+    reversedPath.push(0);
+    activeNode = [activeNode];
+  }
+
+  let prevEnd = lineStart - 1;
+  while (prevEnd >= 0) {
+    const prevStart = prevEnd > 0 ? text.lastIndexOf("\n", prevEnd - 1) + 1 : 0;
+    const trimEnd = prevEnd > prevStart && text.charCodeAt(prevEnd - 1) === 13 ? prevEnd - 1 : prevEnd;
+    const { indent, pos } = measureLineStart(text, prevStart, trimEnd);
+    if (pos < trimEnd) {
+      const firstCh = text.charCodeAt(pos);
+      if (firstCh !== 35) {
+        if (indent > targetIndent) {
+          prevEnd = prevStart - 1;
+          continue;
+        }
+        if (
+          mode === "seq" &&
+          indent === targetIndent &&
+          firstCh === 45 &&
+          (pos + 1 === trimEnd ||
+            text.charCodeAt(pos + 1) === 32 ||
+            text.charCodeAt(pos + 1) === 9)
+        ) {
+          prevEnd = prevStart - 1;
+          continue;
+        }
+        const parsed = parseYamlLineContent(text.slice(pos, trimEnd), indent);
+        if (parsed) {
+          if (mode === "map") {
+            if (parsed.indent === targetIndent) {
+              if (!parsed.isDash && parsed.key) {
+                if (!Object.hasOwn(activeNode, parsed.key)) {
+                  activeNode[parsed.key] = parsed.val;
+                }
+              } else if (parsed.isDash) {
+                reversedPath.push(0);
+                activeNode = [activeNode];
+                mode = "seq";
+                targetIndent = parsed.indent;
+              }
+            } else if (parsed.indent < targetIndent) {
+              if (parsed.isDash) {
+                if (parsed.key && !Object.hasOwn(activeNode, parsed.key)) {
+                  activeNode[parsed.key] = parsed.val;
+                }
+                reversedPath.push(0);
+                activeNode = [activeNode];
+                mode = "seq";
+                targetIndent = parsed.indent;
+              } else if (parsed.key) {
+                if (parsed.isBlockScalar && reversedPath.length === 0) {
+                  return null;
+                }
+                reversedPath.push(parsed.key);
+                const parentObj = Object.create(null);
+                parentObj[parsed.key] = activeNode;
+                activeNode = parentObj;
+                targetIndent = parsed.indent;
+                mode = "map";
+              } else {
+                break;
+              }
+            }
+          } else {
+            // mode === "seq"
+            if (parsed.indent < targetIndent) {
+              if (parsed.isDash) {
+                reversedPath.push(0);
+                activeNode = [activeNode];
+                targetIndent = parsed.indent;
+              } else if (parsed.key) {
+                reversedPath.push(parsed.key);
+                const parentObj = Object.create(null);
+                parentObj[parsed.key] = activeNode;
+                activeNode = parentObj;
+                targetIndent = parsed.indent;
+                mode = "map";
+              } else {
+                break;
+              }
+            } else if (
+              parsed.indent === targetIndent &&
+              !parsed.isDash &&
+              parsed.key &&
+              !parsed.hasVal
+            ) {
+              reversedPath.push(parsed.key);
+              const parentObj = Object.create(null);
+              parentObj[parsed.key] = activeNode;
+              activeNode = parentObj;
+              targetIndent = parsed.indent;
+              mode = "map";
+            }
+          }
+        }
+      }
+    }
+    prevEnd = prevStart - 1;
+  }
+
+  const path = reversedPath.reverse();
+  if (valueMatch && currentKey) {
+    path.push(currentKey);
+  }
+  return { data: activeNode, path };
 }
 
 function yamlCompletion(
@@ -219,23 +495,24 @@ function yamlCompletion(
         : /^[\w./-]*["']?/,
     tailText,
   );
-  const marker = "__subgraft_completion_cursor__";
-  let data, path;
-  try {
-    const replacement = marker + (keyMatch ? ": " : "");
-    const source =
-      text.slice(0, start) + replacement + text.slice(position + tail.length);
-    data = YAML.parseDocument(source, { logLevel: "silent" }).toJS({
-      maxAliasCount: 20,
-    });
-    path = markerPath(data, marker);
-  } catch {
-    return null;
+  if (rule) {
+    const list = words(clashRuleTypes);
+    return {
+      start,
+      end: position + matches(/^[\w-]*(?:,[ \t]*)?/, tailText).length,
+      prefix: partial,
+      fields: list,
+      kinds: Object.fromEntries(list.map((name) => [name, "rule"])),
+      insert: (name) => name + ",",
+    };
   }
+  const ctx = scanYamlContext(text, lineStart, before, keyMatch, valueMatch);
+  if (!ctx) return null;
+  const { data, path } = ctx;
   const listRule = path?.some(
     (part) => part === "rules" || part === "sub-rules",
   );
-  if (rule || listRule) {
+  if (listRule) {
     const list = words(clashRuleTypes);
     return {
       start,
@@ -303,8 +580,9 @@ function confCompletion(
   const shape = configSchemas[client].properties[name];
   const isRule =
     scope === "rule" || ["rule", "filter_local"].includes(name.toLowerCase());
-  const optionVal = /,\s*([\w-]+)\s*=\s*([\w.-]*)$/.exec(before);
+  const optionVal = /,(\s*[\w-]+)\s*=\s*([\w.-]*)$/.exec(before);
   if (optionVal && !isRule && shape?.ini === "rows") {
+    const optKey = optionVal[1].trim();
     const options = /remote|plugin/i.test(name)
       ? iniOptions.remote
       : /group|policy/i.test(name)
@@ -312,7 +590,7 @@ function confCompletion(
         : /proxy|server_local/i.test(name)
           ? iniOptions.node
           : {};
-    const vals = values(options[optionVal[1]] || {});
+    const vals = values(options[optKey] || {});
     if (vals.length) {
       return {
         start: position - optionVal[2].length,
@@ -338,9 +616,9 @@ function confCompletion(
       insert: (key) => key,
     };
   }
-  const option = /,\s*([\w-]*)$/.exec(before);
+  const option = /,(\s*[\w-]*)$/.exec(before);
   if (option && !isRule && shape?.ini === "rows") {
-    const prefix = option[1];
+    const prefix = option[1].trimStart();
     const options = /remote|plugin/i.test(name)
       ? iniOptions.remote
       : /group|policy/i.test(name)

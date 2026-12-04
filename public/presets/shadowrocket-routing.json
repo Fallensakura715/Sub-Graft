@@ -657,7 +657,6 @@
   },
   "nodes": [],
   "nodeWarnings": [],
-  "mitmTab": "rewrite",
   "general": {
     "preferIpv6": false,
     "bypassSystem": true,

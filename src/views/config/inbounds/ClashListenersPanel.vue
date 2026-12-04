@@ -82,7 +82,7 @@ async function importCustomListener() {
             :enabled="isEntryEnabled(c, 'listeners', entry.item, entry.idx)"
             sort-zone="listeners"
             format="yaml"
-            scope="fragment"
+            scope="listener"
             section="inbounds"
             typing-prefix="ml"
             switch-label="启用监听"
@@ -119,6 +119,7 @@ async function importCustomListener() {
               <UiField label="监听地址 · listen" :model-value="entry.item.listen" placeholder="127.0.0.1" @update:model-value="entry.item.listen = $event" @typing="store.saveTyping(`ml-l:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <UiField label="端口 · port" :model-value="entry.item.port" type="number" placeholder="7891" @update:model-value="entry.item.port = $event" @typing="store.saveTyping(`ml-p:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <UiField label="绑定出站 · proxy（可选）" :model-value="entry.item.proxy || ''" :options="proxyOptions" dropdown clearable placeholder="走分流规则" @update:model-value="entry.item.proxy = $event" @commit="store.save({ markCustom: true })" />
+              <UiField label="子规则名称 · rule（可选）" :model-value="entry.item.rule" placeholder="匹配 sub-rules 名称" @update:model-value="entry.item.rule = $event" @typing="store.saveTyping(`ml-r:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <template v-if="entry.item.type === 'tunnel'">
                 <UiField label="转发目标 · target" :model-value="entry.item.target" placeholder="例如 1.1.1.1:53" @update:model-value="entry.item.target = $event" @typing="store.saveTyping(`ml-t:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
                 <UiField label="网络协议 · network" :model-value="entry.item.network || 'tcp,udp'" :options="['tcp,udp', 'tcp', 'udp']" inline compact @update:model-value="entry.item.network = $event" @commit="store.save({ markCustom: true })" />

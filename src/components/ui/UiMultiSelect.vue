@@ -12,7 +12,7 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["update:modelValue", "change"]);
+const emit = defineEmits(["update:modelValue"]);
 
 const activeIndex = ref(0);
 const triggerRef = ref(null);
@@ -92,7 +92,6 @@ function toggleOption(val) {
   );
   const next = [...orderedKnown, ...extras];
   emit("update:modelValue", next);
-  emit("change", next);
   void nextTick(positionMenu);
 }
 
@@ -100,7 +99,6 @@ function clearAll() {
   if (props.disabled) return;
   if (open.value) closeMenu();
   emit("update:modelValue", []);
-  emit("change", []);
   triggerRef.value?.focus({ preventScroll: true });
 }
 

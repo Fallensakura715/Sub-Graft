@@ -172,7 +172,7 @@ const serverEntries = computed(() =>
             />
           </template>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UiField label="IPv4 虚拟池 · ipPool" :model-value="d.fakeDnsPool4 || '198.18.0.0/15'" placeholder="198.18.0.0/15" @update:model-value="d.fakeDnsPool4 = $event" @typing="store.saveTyping('xd.fp4', { markCustom: true })" @commit="store.endEditGroup()" />
+            <UiField label="IPv4 虚拟池 · ipPool" :model-value="d.fakeDnsPool4" placeholder="198.18.0.0/15" @update:model-value="d.fakeDnsPool4 = $event" @typing="store.saveTyping('xd.fp4', { markCustom: true })" @commit="store.endEditGroup()" />
             <UiField label="IPv4 池大小 · poolSize" :model-value="d.fakeDnsSize4 ?? 65535" type="number" placeholder="65535" @update:model-value="d.fakeDnsSize4 = $event" @typing="store.saveTyping('xd.fs4', { markCustom: true })" @commit="store.endEditGroup()" />
             <UiField label="IPv6 虚拟池（可选）" :model-value="d.fakeDnsPool6" placeholder="fc00::/18" @update:model-value="d.fakeDnsPool6 = $event" @typing="store.saveTyping('xd.fp6', { markCustom: true })" @commit="store.endEditGroup()" />
             <UiField label="IPv6 池大小" :model-value="d.fakeDnsSize6 ?? 65535" type="number" placeholder="65535" @update:model-value="d.fakeDnsSize6 = $event" @typing="store.saveTyping('xd.fs6', { markCustom: true })" @commit="store.endEditGroup()" />

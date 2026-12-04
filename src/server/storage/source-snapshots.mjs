@@ -12,8 +12,27 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
   async function read(tx, row, vault) {
     if (!row?.version) return null;
     const parts = await tx.all('SELECT payload FROM subgraft_source_snapshot_part WHERE id = ? ORDER BY part', row.id);
+    if (!parts.length) return null;
     const sealed = parts.map(({ payload }) => payload).join('');
     return { ...vault.read(sealed, 'source:' + row.id), key: row.id, version: row.version };
+  }
+
+  async function readJoined(db, key, vault) {
+    const rows = await db.all(
+      `SELECT s.id, s.version, s.updated, s.lease, s.lease_until, p.payload
+       FROM subgraft_source_snapshot AS s
+       LEFT JOIN subgraft_source_snapshot_part AS p ON p.id = s.id
+       WHERE s.id = ?
+       ORDER BY p.part`,
+      key,
+    );
+    if (!rows.length) return null;
+    const row = rows[0];
+    if (!row.version) return { row, snapshot: null };
+    const parts = rows.filter((item) => item.payload !== null && item.payload !== undefined);
+    if (!parts.length) return { row, snapshot: null };
+    const sealed = parts.map(({ payload }) => payload).join('');
+    return { row, snapshot: { ...vault.read(sealed, 'source:' + row.id), key: row.id, version: row.version } };
   }
 
   async function get(source, { db, vault, force = false, cachedOnly = false, minAge = 0 }) {
@@ -22,18 +41,26 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
     const lookup = async (tx) => (await tx.all('SELECT * FROM subgraft_source_snapshot WHERE id = ?', key))[0];
     const effectiveFreshFor = Math.max(freshFor, minAge);
     const forceCooldown = options.publicMode ? Math.min(freshFor || publicForceCooldownMs, publicForceCooldownMs) : 0;
+    const isFresh = (row) => {
+      if (!row?.version) return false;
+      const age = now - Number(row.updated);
+      if (!force && age < effectiveFreshFor) return true;
+      if (force && forceCooldown > 0 && age < forceCooldown) return true;
+      return false;
+    };
+
+    const fast = await readJoined(db, key, vault);
+    if (cachedOnly) return fast?.snapshot ?? null;
+    if (fast?.snapshot && Number(fast.row.lease_until) <= now && isFresh(fast.row)) {
+      return fast.snapshot;
+    }
+
     const slot = await db.transaction(async (tx) => {
       const row = await lookup(tx);
-      if (cachedOnly) return { snapshot: await read(tx, row, vault) };
       if (Number(row?.lease_until) > now) return { pending: row.lease, version: row.version };
-      if (row?.version) {
-        const age = now - Number(row.updated);
-        if (!force && age < effectiveFreshFor) {
-          return { snapshot: await read(tx, row, vault) };
-        }
-        if (force && forceCooldown > 0 && age < forceCooldown) {
-          return { snapshot: await read(tx, row, vault) };
-        }
+      if (isFresh(row)) {
+        const snapshot = await read(tx, row, vault);
+        if (snapshot) return { snapshot };
       }
       await charge?.(tx, now);
       const lease = randomBytes(24).toString('base64url');
@@ -49,15 +76,13 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
       const deadline = Date.now() + options.upstreamTimeout + 10000;
       while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, options.leasePollInterval || 125));
-        const completed = await db.transaction(async (tx) => {
-          const row = await lookup(tx);
-          if (row?.lease === slot.pending) return undefined;
-          return row?.version !== slot.version ? read(tx, row, vault) : null;
-        });
-        if (completed !== undefined) {
+        const [row] = await db.all('SELECT version, lease FROM subgraft_source_snapshot WHERE id = ?', key);
+        if (row?.lease === slot.pending) continue;
+        if (row && row.version !== slot.version) {
+          const completed = (await readJoined(db, key, vault))?.snapshot;
           if (completed) return completed;
-          break;
         }
+        break;
       }
       throw Error('上游订阅刷新失败，请稍后重试');
     }

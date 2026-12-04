@@ -732,7 +732,6 @@
   },
   "nodes": [],
   "nodeWarnings": [],
-  "mitmTab": "rewrite",
   "general": {
     "allowWifiAccess": false,
     "wifiHttpPort": 7222,

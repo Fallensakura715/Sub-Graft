@@ -1,5 +1,5 @@
-import { computed, ref } from "vue";
-import { BUILTIN_TEMPLATE_NAMES, CLIENTS, clone, publicTemplate, SUBSCRIPTION_MANUAL_ID } from "../../shared/model.js";
+import { computed, ref, toRaw } from "vue";
+import { BUILTIN_TEMPLATE_NAMES, CLIENTS, clone, publicTemplate, SUBSCRIPTION_MANUAL_ID, usesRemoteSubscriptions } from "../../shared/model.js";
 import { buildImportUrl } from "../../utils/subscriptions.js";
 import { hasActiveBackend, resolveApiBase, turnstileEnabled, turnstileUnavailable } from "../../utils/api.js";
 import { hydratePublishedSources, mergeSubscriptionNodes, subscriptionNodes, tagNodesWithSub } from "./subscriptions.js";
@@ -7,10 +7,13 @@ import { hydratePublishedSources, mergeSubscriptionNodes, subscriptionNodes, tag
 const browserKey = "subgraft-browser-v2";
 const registryKey = "subgraft-publications-v2";
 const pendingTokensKey = "subgraft-pending-tokens-v1";
+const HEALTH_TTL_MS = 5 * 60 * 1000;
+const SYNC_THROTTLE_MS = 30 * 1000;
 const validToken = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{32}$/.test(value);
 
 function isManualNode(node) {
-  const ids = node?._subIds || (node?._subId ? [node._subId] : []);
+  const raw = toRaw(node);
+  const ids = raw?._subIds || (raw?._subId ? [raw._subId] : []);
   return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID);
 }
 
@@ -32,37 +35,83 @@ function createToken() {
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
 }
 
+function writeCanonical(value, out) {
+  if (value === null || typeof value !== "object") {
+    out.push(JSON.stringify(value));
+    return;
+  }
+  const raw = toRaw(value);
+  if (typeof raw.toJSON === "function") {
+    writeCanonical(raw.toJSON(), out);
+    return;
+  }
+  if (Array.isArray(raw)) {
+    out.push("[");
+    for (let i = 0; i < raw.length; i++) {
+      if (i > 0) out.push(",");
+      const item = raw[i];
+      if (item === undefined || typeof item === "function" || typeof item === "symbol") {
+        out.push("null");
+      } else {
+        writeCanonical(item, out);
+      }
+    }
+    out.push("]");
+    return;
+  }
+  const keys = Object.keys(raw).sort();
+  out.push("{");
+  let first = true;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const val = raw[key];
+    if (val === undefined || typeof val === "function" || typeof val === "symbol") continue;
+    if (!first) out.push(",");
+    first = false;
+    out.push(JSON.stringify(key), ":");
+    writeCanonical(val, out);
+  }
+  out.push("}");
+}
+
 function signature(value) {
-  return JSON.stringify(value, (_key, item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
-    return Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]));
-  });
+  if (value === undefined || typeof value === "function" || typeof value === "symbol") return undefined;
+  const out = [];
+  writeCanonical(value, out);
+  return out.join("");
 }
 
 function publicationVersion({ client, config, sources }) {
   const cleanNode = (node) => {
-    if (!node || typeof node !== "object") return node;
-    const { _subId, _subIds, ...clean } = node;
+    const raw = toRaw(node);
+    if (!raw || typeof raw !== "object") return raw;
+    const { _subId, _subIds, ...clean } = raw;
     return clean;
   };
+  const rawConfig = toRaw(config);
   return signature({
     client,
     config: {
-      ...config,
-      inlineNodes: Boolean(config.inlineNodes),
-      excludeSubscriptionNodes: Boolean(config.excludeSubscriptionNodes),
-      nodes: config.nodes?.map(cleanNode),
+      ...rawConfig,
+      inlineNodes: Boolean(rawConfig.inlineNodes),
+      excludeSubscriptionNodes: Boolean(rawConfig.excludeSubscriptionNodes),
+      nodes: rawConfig.nodes?.map(cleanNode),
     },
-    sources: sources.map((source) => ({ ...source, nodes: source.nodes?.map(cleanNode) })),
+    sources: (toRaw(sources) || []).map((source) => {
+      const raw = toRaw(source);
+      return { ...raw, nodes: raw.nodes?.map(cleanNode) };
+    }),
   });
 }
 
-export function createPublicationController({ state, cfg, prefs, api, toast, openModal, closeModal, switchClient, save, markClientHydrated, compilePublishArtifact }) {
+export function createPublicationController({ state, cfg, prefs, api, toast, openModal, closeModal, switchClient, save, markClientHydrated, compilePublishArtifact, replaceBaseline, scheduleCompile }) {
   const registry = ref(load(registryKey, {}));
   let pendingTokens = load(pendingTokensKey, {});
   const health = new Map();
   const verifications = ref(new Map());
   const versions = ref(new Map());
+  const lastSyncedAt = new Map();
+  const draftVersions = new Map();
   const syncing = ref(false);
   let latestSync = 0;
   const storageDrafts = new Map();
@@ -150,14 +199,22 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
 
   async function backendInfo(base = state.project.backend, fresh = false) {
     if (!hasActiveBackend(base)) throw Error("尚未配置发布后端，请先添加自定义后端地址");
-    if (!health.has(base) || fresh) {
-      const result = backendApi("/api/health", undefined, undefined, base).then((info) => {
-        if (!info.ok || info.version !== 2) throw Error("此地址未运行兼容的 SubGraft 后端");
-        return info;
-      }).catch((error) => { health.delete(base); throw error; });
-      health.set(base, result);
+    const cached = health.get(base);
+    if (!cached || fresh || Date.now() >= cached.expiresAt) {
+      const entry = { expiresAt: Date.now() + HEALTH_TTL_MS, promise: null };
+      entry.promise = backendApi("/api/health", undefined, undefined, base)
+        .then((info) => {
+          if (!info.ok || info.version !== 2) throw Error("此地址未运行兼容的 SubGraft 后端");
+          entry.expiresAt = Date.now() + HEALTH_TTL_MS;
+          return info;
+        })
+        .catch((error) => {
+          if (health.get(base) === entry) health.delete(base);
+          throw error;
+        });
+      health.set(base, entry);
     }
-    return health.get(base);
+    return health.get(base).promise;
   }
 
   function requiredSiteKey(info, base = state.project.backend) {
@@ -181,21 +238,33 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
   }
 
   function configPayload({ includeSourceNodes = true, client = state.project.client } = {}) {
-    const sources = state.project.subscriptions.filter((source) => source.url)
-      .map(({ id, name, url, nodesByClient }) => ({
-        id, name, url, ...(includeSourceNodes && { nodes: nodesByClient?.[client] }),
-      }));
-    const config = clone(state.project.clients[client]);
-    config.nodes = (config.nodes || []).filter((node) => {
-      const ids = node._subIds || (node._subId ? [node._subId] : []);
-      return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.some((id) =>
-        state.project.subscriptions.some((source) => source.id === id && !source.url));
+    const rawSubs = (toRaw(state.project.subscriptions) || []).map((s) => toRaw(s));
+    const rawClient = toRaw(state.project.clients[client]);
+    const embedSourceNodes = includeSourceNodes && !usesRemoteSubscriptions(client, rawClient);
+    const sources = rawSubs
+      .filter((source) => source.url)
+      .map(({ id, name, url, nodesByClient }) => {
+        const nodes = embedSourceNodes ? toRaw(nodesByClient?.[client]) : undefined;
+        return { id, name, url, ...(nodes !== undefined && { nodes }) };
+      });
+    const urlLessSubIds = new Set(rawSubs.filter((source) => !source.url).map((source) => source.id));
+    const filteredNodes = (toRaw(rawClient.nodes) || []).filter((rawNode) => {
+      const node = toRaw(rawNode);
+      const ids = node?._subIds || (node?._subId ? [node._subId] : []);
+      return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.some((id) => urlLessSubIds.has(id));
     });
+    const { nodes: _ignoredNodes, ...restConfig } = rawClient;
+    const config = clone(restConfig);
+    config.nodes = clone(filteredNodes);
     config.nodeWarnings = [];
     return { client, config, sources };
   }
 
-  const currentVersion = computed(() => record.value ? publicationVersion(configPayload()) : "");
+  const currentVersion = computed(() => {
+    void state.configRevision;
+    void key.value;
+    return record.value ? publicationVersion(configPayload()) : "";
+  });
   const hasUnpublishedChanges = computed(() => Boolean(record.value &&
     (versions.value.get(key.value) !== currentVersion.value || state.previewEdited || state.editorDirty ||
       state.sectionEditMode && state.sectionDraft !== state.sectionBaseline)));
@@ -257,6 +326,9 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     };
     if (!result.reused) {
       versions.value.set(currentKey, payloadText);
+      lastSyncedAt.set(currentKey, Date.now());
+      if (result.version !== undefined) draftVersions.set(currentKey, result.version);
+      else draftVersions.delete(currentKey);
       if (key.value === currentKey && publicationVersion(configPayload()) === payloadText) {
         state.editedSources.delete(payload.client);
       }
@@ -274,6 +346,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
         persist(pendingTokensKey, pendingTokens);
       }
     }
+    state.configRevision++;
     save({ prefsOnly: true });
     toast(result.reused ? "已恢复订阅链接" : old ? "配置已更新" : "订阅链接已生成");
     return value.url;
@@ -302,7 +375,10 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     }, headers(management), base);
     if (result.revoked) {
       saveRecord(currentKey, undefined);
-      versions.value.delete(JSON.stringify([state.project.publicationScope, client, resolveApiBase(base)]));
+      const clientVersionKey = JSON.stringify([state.project.publicationScope, client, resolveApiBase(base)]);
+      versions.value.delete(clientVersionKey);
+      lastSyncedAt.delete(clientVersionKey);
+      draftVersions.delete(clientVersionKey);
     } else if (result.managementToken) {
       const next = { ...load(registryKey, registry.value) };
       const workspace = workspaceKey(base);
@@ -337,13 +413,14 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
   }
 
   function hasClientSecrets(config) {
+    const raw = toRaw(config);
     const normalized = {
-      ...config,
-      nodes: config.nodes || [],
-      nodeWarnings: config.nodeWarnings || [],
-      sectionOverrides: config.sectionOverrides || {},
-      ...(config.panel ? { panel: { secret: "", ...config.panel } } : {}),
-      ...(config.mitm ? { mitm: { p12: "", passphrase: "", ...config.mitm } } : {}),
+      ...raw,
+      nodes: raw.nodes || [],
+      nodeWarnings: raw.nodeWarnings || [],
+      sectionOverrides: raw.sectionOverrides || {},
+      ...(raw.panel ? { panel: { secret: "", ...raw.panel } } : {}),
+      ...(raw.mitm ? { mitm: { p12: "", passphrase: "", ...raw.mitm } } : {}),
     };
     return signature(normalized) !== signature(publicTemplate(normalized));
   }
@@ -421,21 +498,31 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     cfg.value.nodes = mergeSubscriptionNodes(state.project.subscriptions, client, cfg.value.nodes, { keepUncached: true });
   }
 
-  async function fetchDraft(managementToken, base, old, refresh = false, client) {
+  async function fetchDraft(managementToken, base, old, refresh = false, client, knownVersion) {
     // Older servers only stored the pull token's digest. Enroll a previously saved link when available.
     const readToken = old?.url?.split("/").at(-1);
     const draft = await backendApi("/api/publish/draft", {
       ...(client && { client }),
       ...(validToken(readToken) && { readToken }),
       ...(refresh && { refresh: true }),
+      ...(knownVersion !== undefined && { knownVersion }),
     }, headers(managementToken), base);
+    if (draft?.unchanged === true) return draft;
     if (!Object.hasOwn(CLIENTS, draft.client) || !draft.config || !Array.isArray(draft.sources)) throw Error("发布配置无法同步");
     return draft;
   }
 
-  function normalizeDraft(draft) {
-    if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, draft.config.templateId)) {
-      draft.config.templateName = BUILTIN_TEMPLATE_NAMES[draft.config.templateId];
+  function normalizeDraft(draft, base = state.project.backend) {
+    if (!draft.url && validToken(draft.readToken)) {
+      const origin = resolveApiBase(base) || globalThis.location?.origin || "";
+      if (origin) draft.url = origin + "/s/" + draft.readToken;
+    }
+    if (draft.config && typeof draft.config === "object") {
+      delete draft.config.dnsTab;
+      delete draft.config.mitmTab;
+      if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, draft.config.templateId)) {
+        draft.config.templateName = BUILTIN_TEMPLATE_NAMES[draft.config.templateId];
+      }
     }
     return draft;
   }
@@ -457,11 +544,11 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     });
   }
 
-  async function openWorkspace(managementToken, base, importLegacy) {
+  async function openWorkspace(managementToken, base, importLegacy, extra = {}) {
     const entries = backendPublicationKeys(registry.value, base);
     const legacyTokens = importLegacy ? [...new Set(entries.map((entry) => registry.value[entry]?.managementToken))]
       .filter(validToken).slice(0, Object.keys(CLIENTS).length) : [];
-    const workspace = await backendApi("/api/publish/workspace", { legacyTokens }, headers(managementToken), base).catch((error) => {
+    const workspace = await backendApi("/api/publish/workspace", { legacyTokens, ...extra }, headers(managementToken), base).catch((error) => {
       if (error.status !== 404 || error.code) throw error;
     });
     if (Array.isArray(workspace?.clients)) {
@@ -487,8 +574,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     return persist(registryKey, next);
   }
 
-  async function syncPublication({ restoreSources = false, refresh = false } = {}) {
-    const request = ++latestSync;
+  async function syncPublication({ restoreSources = false, refresh = false, force = false, auto = false } = {}) {
     const backend = state.project.backend;
     const old = record.value;
     if (!hasActiveBackend(backend) || !old || old.stale) {
@@ -496,14 +582,42 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
       return;
     }
     const currentKey = key.value;
+    const last = lastSyncedAt.get(currentKey);
+    if (auto && !force && !restoreSources && last && Date.now() - last < SYNC_THROTTLE_MS) {
+      return;
+    }
+    const request = ++latestSync;
     const registryKeyForClient = recordKey();
     const client = state.project.client;
-    const baseline = currentVersion.value;
+    const baseline = publicationVersion(configPayload());
+    const knownVersion = !restoreSources && versions.value.has(currentKey) ? draftVersions.get(currentKey) : undefined;
     const isCurrent = () => latestSync === request && key.value === currentKey && record.value === old;
     syncing.value = true;
     try {
-      const draft = normalizeDraft(await fetchDraft(old.managementToken, backend, old, refresh, workspaceToken.value ? client : undefined));
-      if (!isCurrent() || draft.client !== client) return;
+      const rawDraft = await fetchDraft(
+        old.managementToken,
+        backend,
+        old,
+        refresh,
+        workspaceToken.value ? client : undefined,
+        knownVersion,
+      );
+      if (!isCurrent()) return;
+      if (rawDraft?.unchanged === true) {
+        lastSyncedAt.set(currentKey, Date.now());
+        if (rawDraft.version !== undefined) draftVersions.set(currentKey, rawDraft.version);
+        const nextUrl = rawDraft.url || (validToken(rawDraft.readToken) ? (resolveApiBase(backend) || globalThis.location?.origin || "") + "/s/" + rawDraft.readToken : "");
+        if ((nextUrl && nextUrl !== old.url) || (rawDraft.storage && rawDraft.storage !== old.storage)) {
+          saveRecord(registryKeyForClient, {
+            ...old,
+            ...(nextUrl && { url: nextUrl }),
+            ...(rawDraft.storage && { storage: rawDraft.storage }),
+          });
+        }
+        return;
+      }
+      const draft = normalizeDraft(rawDraft, backend);
+      if (draft.client !== client) return;
       const current = configPayload();
       const localIds = new Set(state.project.subscriptions.map(({ id }) => id));
       const removedIds = new Set(restoreSources ? [] : old.sourceIds?.filter((id) => !localIds.has(id)));
@@ -525,7 +639,15 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
           }
         }
       }
-      const remote = { client, config: draft.config, sources: draft.sources.map(({ info, updatedAt, ...source }) => source) };
+      const omitRemoteSourceNodes = usesRemoteSubscriptions(client, draft.config);
+      const remote = {
+        client,
+        config: draft.config,
+        sources: draft.sources.map(({ info, updatedAt, nodes, ...source }) => ({
+          ...source,
+          ...(!omitRemoteSourceNodes && nodes !== undefined && { nodes }),
+        })),
+      };
       remote.config.nodeWarnings = [];
       const clean = signature(publicTemplate(current.config));
       const restoreConfig = !state.previewEdited && !state.editorDirty && !state.sectionEditMode &&
@@ -550,7 +672,16 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
         }
       }
       versions.value.set(currentKey, publicationVersion(remote));
+      lastSyncedAt.set(currentKey, Date.now());
+      if (draft.version !== undefined) draftVersions.set(currentKey, draft.version);
+      state.configRevision++;
       save({ prefsOnly: true });
+      if (!state.canUndo && !state.canRedo) {
+        replaceBaseline?.();
+      }
+      if (!state.previewEdited) {
+        scheduleCompile?.();
+      }
       if (restoreSources) toast("已同步订阅来源和节点");
     } catch (err) {
       if (isCurrent() && err.code === "PUBLICATION_NOT_FOUND") {
@@ -566,29 +697,58 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     if (!validToken(managementToken)) throw Error("请输入有效的管理令牌");
     const backend = state.project.backend;
     const currentKey = key.value;
-    const firstDraft = await fetchDraft(managementToken, backend, undefined, true).catch((error) => {
-      if (error.code !== "PUBLICATION_NOT_FOUND") throw error;
-    });
-    if (!firstDraft) {
-      const workspace = await openWorkspace(managementToken, backend, false);
-      if (!workspace || workspace.clients.length) throw Error("发布不存在或管理凭据无效");
-      if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
-      rememberWorkspace(managementToken, backend, workspace.importedTokens);
-      toast("已保存管理令牌");
-      return;
-    }
-    const draft = normalizeDraft(firstDraft);
     const knownToken = savedSyncPublication.value?.managementToken === managementToken;
-    const workspace = draft.workspaceClients === null || (knownToken && Array.isArray(draft.workspaceClients))
-      ? await openWorkspace(managementToken, backend, knownToken) : undefined;
-    const clients = workspace?.clients || draft.workspaceClients;
-    const otherDrafts = await Promise.all((clients || []).filter((id) => id !== draft.client)
-      .map(async (id) => normalizeDraft(await fetchDraft(managementToken, backend, undefined, false, id))));
+    const workspace = await openWorkspace(managementToken, backend, knownToken, {
+      includeDrafts: true,
+      refresh: true,
+    });
+    let clients = workspace?.clients;
+    let allDrafts = [];
+    if (workspace) {
+      if (!clients.length) {
+        if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
+        rememberWorkspace(managementToken, backend, workspace.importedTokens);
+        toast("已保存管理令牌");
+        return;
+      }
+      const rawBatch = Array.isArray(workspace.drafts)
+        ? workspace.drafts
+        : workspace.drafts && typeof workspace.drafts === "object"
+          ? Object.values(workspace.drafts)
+          : [];
+      const batchDrafts = rawBatch
+        .filter((item) => item && Object.hasOwn(CLIENTS, item.client) && item.config && Array.isArray(item.sources))
+        .map((item) => normalizeDraft(item, backend));
+      const seen = new Set(batchDrafts.map((item) => item.client));
+      const missing = clients.filter((id) => Object.hasOwn(CLIENTS, id) && !seen.has(id));
+      const fetched = missing.length
+        ? await Promise.all(
+            missing.map(async (id, idx) =>
+              normalizeDraft(
+                await fetchDraft(managementToken, backend, undefined, !batchDrafts.length && idx === 0, id),
+                backend,
+              ),
+            ),
+          )
+        : [];
+      allDrafts = [...batchDrafts, ...fetched];
+    } else {
+      const firstDraft = await fetchDraft(managementToken, backend, undefined, true);
+      const draft = normalizeDraft(firstDraft, backend);
+      clients = draft.workspaceClients;
+      const otherDrafts = await Promise.all(
+        (clients || [])
+          .filter((id) => id !== draft.client)
+          .map(async (id) => normalizeDraft(await fetchDraft(managementToken, backend, undefined, false, id), backend)),
+      );
+      allDrafts = [draft, ...otherDrafts];
+    }
+    if (!allDrafts.length) throw Error("发布不存在或管理凭据无效");
     if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
-    const activeDraft = otherDrafts.find(({ client }) => client === state.project.client) || draft;
+    const activeDraft = allDrafts.find(({ client }) => client === state.project.client) || allDrafts[0];
     switchClient(activeDraft.client, { deferSave: true });
     const sources = new Map();
-    const drafts = [draft, ...otherDrafts].filter((item) => item !== activeDraft);
+    const drafts = allDrafts.filter((item) => item !== activeDraft);
     drafts.push(activeDraft);
     for (const item of drafts) {
       const published = publishedSources(item);
@@ -622,9 +782,12 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     state.committedPreview = undefined;
     state.previewDraft = state.previewVerified = "";
     state.previewEdited = false;
-    for (const { client } of drafts) {
-      const clientKey = JSON.stringify([state.project.publicationScope, client, resolveApiBase(backend)]);
-      versions.value.set(clientKey, publicationVersion(configPayload({ client })));
+    const syncedNow = Date.now();
+    for (const item of drafts) {
+      const clientKey = JSON.stringify([state.project.publicationScope, item.client, resolveApiBase(backend)]);
+      versions.value.set(clientKey, publicationVersion(configPayload({ client: item.client })));
+      lastSyncedAt.set(clientKey, syncedNow);
+      if (item.version !== undefined) draftVersions.set(clientKey, item.version);
     }
     save({ immediatePersist: true });
     toast("已载入发布配置、订阅来源和节点");

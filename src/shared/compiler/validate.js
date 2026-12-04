@@ -8,12 +8,14 @@ import {
   lines,
   compatible,
   inferBehavior,
+  ruleTypesFor,
   singboxRuleAction,
   supportsRemoteSubscriptions,
 } from "../model.js";
 import { isObjectConfig } from "../section-meta.js";
 import {
   SINGBOX_REMOVED_OUTBOUND_TYPES,
+  SINGBOX_SERVERLESS_DNS_TYPES,
   compileNodeRegex,
   customRules,
   groupIncludedSubscriptions,
@@ -21,6 +23,7 @@ import {
   members,
   parseJsonc,
   ruleMap,
+  sectionError,
   sources,
   unique,
   validateConf,
@@ -30,11 +33,24 @@ import {
 } from "./shared.js";
 
 const SINGBOX_VALID_ACTIONS = new Set(SINGBOX_ROUTE_ACTIONS.map(([a]) => a));
-const SINGBOX_VALID_DNS_ACTIONS = new Set(SINGBOX_DNS_ACTIONS.map(([a]) => a));
+const SINGBOX_VALID_DNS_ACTIONS = new Set([
+  ...SINGBOX_DNS_ACTIONS.map(([a]) => a),
+  "evaluate",
+  "respond",
+]);
 
 function isValidPort(val) {
   const p = +val;
   return Number.isInteger(p) && p >= 1 && p <= 65535;
+}
+
+function isValidPortSpec(val) {
+  const s = String(val || "").trim();
+  if (!/^\d+(?:-\d+)?$/.test(s)) return false;
+  const parts = s.split("-").map(Number);
+  if (parts.some((p) => !Number.isInteger(p) || p < 1 || p > 65535)) return false;
+  if (parts.length === 2 && parts[0] > parts[1]) return false;
+  return true;
 }
 
 function collectGroupTags(c, client, addError) {
@@ -205,6 +221,21 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
       continue;
     }
     const validFilters = validateNodeFilters(g, "策略组 " + g.name, addError);
+    if (
+      client === "shadowrocket" &&
+      (String(g.filter || "").includes(",") ||
+        String(g.excludeFilter || "").includes(",") ||
+        (g.sourceMeta || []).some(
+          (m) => /^policy-regex-filter\s*=/i.test(String(m || "")) && String(m).includes(","),
+        ))
+    ) {
+      addError(
+        "groups",
+        "策略组 " +
+          g.name +
+          "：Shadowrocket 的 policy-regex-filter 不能包含逗号（请改用 \\x2C 转义）",
+      );
+    }
     if (mode === "full" && g.requireMembers && validFilters && !members(g, c).length)
       addError("groups", "策略组 " + g.name + " 没有可用代理节点");
     if (
@@ -276,6 +307,12 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) 
   const singboxDnsTags = new Set(
     client === "singbox" ? (c.dns?.servers || []).map((s) => s.tag) : [],
   );
+  const allowedRuleTypes = new Set([
+    ...ruleTypesFor(client).map(([type]) => type),
+    ...(client === "singbox" ? ["all"] : []),
+    "custom",
+    "native",
+  ]);
   for (const r of c.rules.filter((r) => r.enabled)) {
     if (r.type === "custom") {
       try {
@@ -314,11 +351,18 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) 
       addError("rules", "规则「" + r.name + "」尚未选择规则集");
     if (r.type === "native" && !r.nativeRule)
       addError("rules", "原生规则「" + r.name + "」缺少客户端规则对象");
+    if (!allowedRuleTypes.has(r.type)) {
+      addError(
+        "rules",
+        ruleMap[r.type] || r.type === "ruleset" || r.type === "all"
+          ? "当前客户端不支持规则类型：" + r.type
+          : "未知规则类型：" + r.type,
+      );
+      continue;
+    }
     const allowNoMatcher = client === "singbox" && r.type === "all";
     if (!allowNoMatcher && !["ruleset", "native"].includes(r.type) && !lines(r.values).length)
       addError("rules", "规则「" + r.name + "」缺少匹配值");
-    if (!allowNoMatcher && !["ruleset", "native"].includes(r.type) && !ruleMap[r.type])
-      addError("rules", "未知规则类型：" + r.type);
     for (const f of r.sources || []) {
       if (!compatible(f, client))
         addError("rules", f.path + " 不适用于 " + CLIENTS[client].name);
@@ -335,17 +379,8 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) 
       )
         addError("rules", "MRS 必须指定 domain 或 ipcidr 类型：" + f.path);
     }
-    if (
-      r.type === "port" &&
-      lines(r.values).some(
-        (x) =>
-          !/^\d+(?:-\d+)?$/.test(x) ||
-          x.split("-").some((p) => +p < 1 || +p > 65535),
-      )
-    )
+    if (r.type === "port" && lines(r.values).some((x) => !isValidPortSpec(x)))
       addError("rules", "端口规则每行填写一个 1–65535 的整数");
-    if (r.type === "process_name" && !["clash", "singbox"].includes(client))
-      addError("rules", "当前客户端不支持可视化进程规则");
   }
 }
 
@@ -438,7 +473,7 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning) {
   for (const s of c.dns.servers) {
     if (s.type === "fakeip" && !s.inet4 && !s.inet6)
       addError("dns", "FakeIP 至少填写一个地址段");
-    if (!["fakeip", "local", "hosts", "dhcp"].includes(s.type) && !s.server)
+    if (!SINGBOX_SERVERLESS_DNS_TYPES.has(s.type) && !s.server)
       addError("dns", "DNS 服务器 " + s.tag + " 缺少地址");
     if (s.resolver && (!dnsServerTags.has(s.resolver) || s.resolver === s.tag))
       addError("dns", "DNS 解析器不存在或引用自身：" + s.tag);
@@ -457,12 +492,14 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning) {
     if (r.action && !SINGBOX_VALID_DNS_ACTIONS.has(r.action))
       addError("dns", "DNS 规则的动作无效：" + r.action);
     const dnsAction = r.action || "route";
-    if (dnsAction === "route" && !dnsServerTags.has(r.server))
+    if ((dnsAction === "route" || dnsAction === "evaluate") && !dnsServerTags.has(r.server))
       addError("dns", "DNS 规则的目标服务器不存在");
     if (r.type === "native") {
       if (!r.nativeRule) addError("dns", "DNS 原生规则缺少客户端规则对象");
     } else if (!lines(r.values).length) {
       addError("dns", "DNS 规则缺少匹配内容");
+    } else if (r.type === "port" && lines(r.values).some((x) => !isValidPortSpec(x))) {
+      addError("dns", "DNS 端口规则每行填写一个 1–65535 的整数或范围");
     }
   }
   const hasFakeipRuleRef = c.dns.rules.some((r) => {
@@ -647,7 +684,12 @@ export function validateEditor({ client, scope, text, section = "" } = {}) {
     } catch (error) {
       errors = [error.message];
     }
-  } else if (scope === "fragment") {
+  } else if (
+    scope === "fragment" ||
+    scope === "outbound" ||
+    scope === "inbound" ||
+    scope === "listener"
+  ) {
     const trimmed = String(text || "").trim();
     try {
       if (!trimmed) throw Error("配置片段不能为空");
@@ -692,23 +734,244 @@ const PUBLISHED_INI_SECTIONS = {
     "rule", "remote rule", "host", "rewrite", "mitm", "script",
   ]),
   shadowrocket: new Set([
-    "general", "proxy", "proxy group", "rule", "host", "url rewrite", "mitm",
+    "general", "proxy", "proxy group", "remote proxy", "rule", "remote rule",
+    "host", "url rewrite", "mitm",
   ]),
 };
 
-function assertHttpUrl(value, label) {
+const CANONICAL_JSON_KEYS = {
+  singbox: new Map(
+    [
+      "route",
+      "rule_set",
+      "rules",
+      "url",
+      "type",
+      "tag",
+      "format",
+      "inbounds",
+      "outbounds",
+      "endpoints",
+      "stack",
+      "dns",
+      "servers",
+      "experimental",
+      "clash_api",
+      "v2ray_api",
+      "cache_file",
+      "external_ui_download_url",
+      "http_client",
+      "http_clients",
+      "log",
+      "ntp",
+      "certificate",
+      "certificate_providers",
+      "services",
+    ].map((key) => [key.toLowerCase(), key]),
+  ),
+  xray: new Map(
+    [
+      "routing",
+      "rules",
+      "balancers",
+      "inbounds",
+      "outbounds",
+      "dns",
+      "servers",
+      "fakedns",
+      "log",
+      "policy",
+      "api",
+      "metrics",
+      "stats",
+      "observatory",
+      "burstObservatory",
+      "reverse",
+      "protocol",
+      "tag",
+      "settings",
+      "streamSettings",
+      "sniffing",
+      "url",
+    ].map((key) => [key.toLowerCase(), key]),
+  ),
+};
+
+const ARBITRARY_MAP_PARENT_KEYS = new Set(["headers", "hosts", "predefined"]);
+
+function assertCanonicalJsonKeys(node, canonicalMap, parentKey = "") {
+  if (!node || typeof node !== "object") return;
+  if (ARBITRARY_MAP_PARENT_KEYS.has(parentKey)) return;
+  if (Array.isArray(node)) {
+    for (const item of node) assertCanonicalJsonKeys(item, canonicalMap, parentKey);
+    return;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    const canonical = canonicalMap.get(key.toLowerCase());
+    if (canonical && key !== canonical) {
+      throw Error("配置包含非规范大小写字段：" + key);
+    }
+    assertCanonicalJsonKeys(value, canonicalMap, key);
+  }
+}
+
+export function assertSingbox115Config(config) {
+  if (!config || typeof config !== "object") return;
+  if (
+    Array.isArray(config.inbounds) &&
+    config.inbounds.some(
+      (item) => item && typeof item === "object" && item.type === "tun" && "stack" in item,
+    )
+  ) {
+    throw sectionError(
+      "inbounds",
+      "请删除原生扩展中的 TUN stack，1.15 模板不输出该字段",
+    );
+  }
+  if (Array.isArray(config.outbounds)) {
+    const removed = config.outbounds.find((item) =>
+      SINGBOX_REMOVED_OUTBOUND_TYPES.has(item?.type),
+    );
+    if (removed) {
+      throw sectionError(
+        "groups",
+        `sing-box 1.13+ 已移除 ${removed.type} 出站类型，请改用路由规则 action（如 action: "reject"）`,
+      );
+    }
+  }
+}
+
+function isRestrictedIpv4Octets(a, b, c, d) {
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function parseIpv6Words(raw) {
+  const addr = raw.split("%")[0].toLowerCase();
+  const parts = addr.split("::");
+  if (parts.length > 2) return null;
+  const parseSide = (side) => {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const words = [];
+    for (let idx = 0; idx < tokens.length; idx++) {
+      const tok = tokens[idx];
+      if (tok.includes(".") && idx === tokens.length - 1) {
+        const v4 = tok.split(".").map(Number);
+        if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+          return null;
+        }
+        words.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else if (/^[0-9a-f]{1,4}$/.test(tok)) {
+        words.push(parseInt(tok, 16));
+      } else {
+        return null;
+      }
+    }
+    return words;
+  };
+  const left = parseSide(parts[0]);
+  if (!left) return null;
+  if (parts.length === 1) return left.length === 8 ? left : null;
+  const right = parseSide(parts[1]);
+  if (!right || left.length + right.length >= 8) return null;
+  return [...left, ...new Array(8 - left.length - right.length).fill(0), ...right];
+}
+
+function isRestrictedHost(rawHostname) {
+  const host = String(rawHostname || "")
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase()
+    .replace(/\.+$/, "");
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "ip6-localhost" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
+    const [a, b, c, d] = host.split(".").map(Number);
+    return isRestrictedIpv4Octets(a, b, c, d);
+  }
+  if (host.includes(":")) {
+    const w = parseIpv6Words(host);
+    if (!w) return true;
+    if (w.every((n) => n === 0)) return true;
+    if (w.slice(0, 7).every((n) => n === 0) && w[7] === 1) return true;
+    if (w.slice(0, 6).every((n) => n === 0)) return true;
+    if (w.slice(0, 5).every((n) => n === 0) && w[5] === 0xffff) {
+      return isRestrictedIpv4Octets(
+        (w[6] >> 8) & 0xff,
+        w[6] & 0xff,
+        (w[7] >> 8) & 0xff,
+        w[7] & 0xff,
+      );
+    }
+    if (
+      w[0] === 0x0064 &&
+      w[1] === 0xff9b &&
+      (w[2] === 0x0001 || (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0))
+    ) {
+      return true;
+    }
+    if ((w[0] & 0xfe00) === 0xfc00) return true;
+    if ((w[0] & 0xffc0) === 0xfe80 || (w[0] & 0xffc0) === 0xfec0) return true;
+    if ((w[0] & 0xff00) === 0xff00) return true;
+    if (w[0] === 0x0100 && w[1] === 0 && w[2] === 0 && w[3] === 0) return true;
+    if (w[0] === 0x2001 && w[1] === 0x0db8) return true;
+  }
+  return false;
+}
+
+function assertHttpUrl(value, label, policy = {}) {
   let parsed;
   try {
     parsed = new URL(String(value || "").trim());
   } catch {
     throw Error(label + "地址无效");
   }
+  if (policy?.publicMode) {
+    if (parsed.protocol !== "https:") {
+      throw Error(label + "在公共模式下须使用 HTTPS");
+    }
+    if (parsed.port && parsed.port !== "443") {
+      throw Error(label + "在公共模式下仅允许默认 HTTPS 端口 443");
+    }
+    if (parsed.username || parsed.password) {
+      throw Error(label + "不能包含用户名或密码");
+    }
+    if (isRestrictedHost(parsed.hostname)) {
+      throw Error(label + "指向受限或内网地址");
+    }
+    return;
+  }
   if (!["http:", "https:"].includes(parsed.protocol)) {
     throw Error(label + "须使用 HTTP 或 HTTPS");
   }
 }
 
-export function validatePublishedArtifact(client, text) {
+function extractIniRemoteProxyUrl(rawLine) {
+  const trimmed = String(rawLine || "").trim();
+  const eq = trimmed.indexOf("=");
+  if (eq >= 0 && !/^https?:\/\//i.test(trimmed)) {
+    return trimmed.slice(eq + 1).split(",")[0]?.trim() || "";
+  }
+  return trimmed.split(",")[0]?.trim() || "";
+}
+
+export function validatePublishedArtifact(client, text, policy = {}) {
   if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
   if (typeof text !== "string" || !text.trim()) {
     throw Error("发布的配置内容不能为空");
@@ -744,7 +1007,7 @@ export function validatePublishedArtifact(client, text) {
     ) {
       for (const provider of Object.values(parsed["proxy-providers"])) {
         if (provider && typeof provider === "object" && provider.url !== undefined) {
-          assertHttpUrl(provider.url, "远程订阅");
+          assertHttpUrl(provider.url, "远程订阅", policy);
         }
       }
     }
@@ -758,24 +1021,12 @@ export function validatePublishedArtifact(client, text) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw Error(CLIENTS[client].name + " 配置顶层必须是 JSON 对象");
     }
+    assertCanonicalJsonKeys(parsed, CANONICAL_JSON_KEYS[client]);
     if (!Object.keys(parsed).some((key) => PUBLISHED_TOP_KEYS[client].has(key))) {
       throw Error(CLIENTS[client].name + " 配置缺少有效字段");
     }
     if (client === "singbox") {
-      if (
-        Array.isArray(parsed.inbounds) &&
-        parsed.inbounds.some((item) => item?.type === "tun" && "stack" in item)
-      ) {
-        throw Error("sing-box 1.15 TUN 入站不能包含 stack 字段");
-      }
-      if (Array.isArray(parsed.outbounds)) {
-        const removed = parsed.outbounds.find((item) =>
-          SINGBOX_REMOVED_OUTBOUND_TYPES.has(item?.type),
-        );
-        if (removed) {
-          throw Error(`sing-box 1.13+ 已移除 ${removed.type} 出站类型`);
-        }
-      }
+      assertSingbox115Config(parsed);
       if (Array.isArray(parsed.route?.rule_set)) {
         for (const entry of parsed.route.rule_set) {
           if (entry && typeof entry === "object" && entry.url !== undefined) {
@@ -810,18 +1061,26 @@ export function validatePublishedArtifact(client, text) {
             validateRuleSourceUrl(parts[1].trim());
           }
         }
+      } else if (client === "shadowrocket" && lower === "remote rule") {
+        for (const rawLine of list) {
+          const parts = rawLine.split(",");
+          const url = /^rule-set$/i.test(parts[0]?.trim() || "")
+            ? parts[1]?.trim()
+            : parts[0]?.trim();
+          if (url) validateRuleSourceUrl(url);
+        }
       } else if (client === "quantumultx" && lower === "server_remote") {
         for (const rawLine of list) {
           const url = rawLine.split(",")[0]?.trim();
-          if (url) assertHttpUrl(url, "远程订阅");
+          if (url) assertHttpUrl(url, "远程订阅", policy);
         }
-      } else if (client === "loon" && lower === "remote proxy") {
+      } else if (
+        (client === "loon" || client === "shadowrocket") &&
+        lower === "remote proxy"
+      ) {
         for (const rawLine of list) {
-          const eq = rawLine.indexOf("=");
-          if (eq >= 0) {
-            const url = rawLine.slice(eq + 1).split(",")[0]?.trim();
-            if (url) assertHttpUrl(url, "远程订阅");
-          }
+          const url = extractIniRemoteProxyUrl(rawLine);
+          if (url) assertHttpUrl(url, "远程订阅", policy);
         }
       }
     }

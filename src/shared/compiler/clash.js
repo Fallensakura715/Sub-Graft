@@ -33,8 +33,8 @@ function triBool(val) {
   return undefined;
 }
 
-export function parseClashProviderHeaders(opt) {
-  const header = {};
+function parseClashProviderHeaders(opt) {
+  const header = Object.create(null);
   let hasUserAgent = false;
   for (const raw of String(opt?.headers || "").split(/\r?\n/)) {
     const trimmed = raw.trim();
@@ -553,7 +553,9 @@ function buildClashBase(c, remoteSubscriptions, mode = "template") {
     out.listeners = c.listeners.map((item) => buildClashListener(item));
   }
   if (p.enabled) {
-    out["external-controller"] = p.listen;
+    if (p.listen || (!p.tlsListen && !p.unix)) {
+      out["external-controller"] = p.listen;
+    }
     out.secret = p.secret;
     if (p.ui) out["external-ui"] = p.ui;
     if (p.uiName) out["external-ui-name"] = p.uiName;

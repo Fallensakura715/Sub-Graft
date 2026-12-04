@@ -289,7 +289,7 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
         }
       }
       const hostLines = iniSectionLookup(parsed, "Host");
-      if (hostLines) d.hosts = hostLines.join("\n");
+      d.hosts = hostLines ? hostLines.join("\n") : "";
     }
     return;
   }

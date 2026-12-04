@@ -101,6 +101,8 @@ export function createSubGraftStore() {
     save: persistence.save,
     markClientHydrated: templates.markClientHydrated,
     compilePublishArtifact: (client) => preview.compilePublishArtifact(client),
+    replaceBaseline: persistence.replaceBaseline,
+    scheduleCompile: () => preview.scheduleCompile(),
     ...navigation,
   });
 
@@ -121,6 +123,7 @@ export function createSubGraftStore() {
     state,
     cfg,
     api: apiRequest,
+    backendApi: publication.backendApi,
     save: persistence.save,
     toast,
     openModal: navigation.openModal,
@@ -162,7 +165,6 @@ export function createSubGraftStore() {
     validationIssues,
     toast,
     dismissToast,
-    api: apiRequest,
     ...persistence,
     ...publication,
     ...navigation,
@@ -181,7 +183,6 @@ export function createSubGraftStore() {
     manualNodes: subscriptions.manualNodes,
     getManualImportDraft: subscriptions.getManualImportDraft,
     clearClientManualText: subscriptions.clearClientManualText,
-    nodesText: subscriptions.nodesText,
     nodeFileContent: subscriptions.nodeFileContent,
     refreshSources: subscriptions.refreshSources,
     saveSource: subscriptions.saveSource,

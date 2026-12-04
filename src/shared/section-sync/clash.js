@@ -1,14 +1,15 @@
 import {
   CLASH_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
-  fileTag, uid, newClashListener, newRule, lines, withoutRemoteNodes,
+  fileTag, uid, newClashListener, newRule, lines, ruleTypesFor, withoutRemoteNodes,
 } from "../model.js";
 import { groupIncludedSubscriptions, groupSources, parseDurationSeconds, ruleMap } from "../compiler/shared.js";
 import { clashExcludeFilter, clashSubscriptions } from "../compiler/clash.js";
 import { boolVal, csvStr, hostsStr, intVal, listStr, preserveOmittedGroups, syncGroupMembers } from "./helpers.js";
 
+const CLASH_SUPPORTED_RULE_TYPES = new Set(ruleTypesFor("clash").map(([type]) => type));
 const REVERSE_CLASH_RULE_MAP = Object.fromEntries(
   Object.entries(ruleMap)
-    .filter(([k]) => k !== "ip_cidr")
+    .filter(([k]) => k !== "ip_cidr" && CLASH_SUPPORTED_RULE_TYPES.has(k))
     .map(([k, v]) => [v.toUpperCase(), k]),
 );
 
@@ -351,8 +352,13 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
   }
 
   if (section === "panel") {
-    p.enabled = Boolean(parsed["external-controller"]);
-    if (parsed["external-controller"]) p.listen = String(parsed["external-controller"]);
+    p.enabled = Boolean(
+      parsed["external-controller"] ||
+        parsed["external-controller-tls"] ||
+        parsed["external-controller-unix"],
+    );
+    if ("external-controller" in parsed) p.listen = String(parsed["external-controller"] || "");
+    else if (p.enabled) p.listen = "";
     if ("secret" in parsed) p.secret = String(parsed.secret || "");
     else if (p.enabled) p.secret = "";
     p.ui = parsed["external-ui"] ? String(parsed["external-ui"]) : "";
@@ -426,7 +432,11 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
         interval: parseDurationSeconds(grp.interval) ?? (existing?.interval || 300),
         tolerance: intVal(grp.tolerance, ""),
         timeout: intVal(grp.timeout, ""),
-        strategy: grp.strategy ? String(grp.strategy) : existing?.strategy || "consistent-hashing",
+        strategy: grp.strategy
+          ? String(grp.strategy)
+          : grp.type === "load-balance"
+            ? ""
+            : existing?.strategy || "",
         filter: String(grp.filter ?? (preserveLocalFilters ? existing?.filter || "" : "")),
         excludeFilter,
         use,

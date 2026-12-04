@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import {
   compile,
   validate,
@@ -11,6 +13,35 @@ import { parseUpstream, parseUpstreamAll, userinfoHeader } from './subscriptions
 import { createPublications, secretsEqual, serviceError, validToken } from './publications.mjs';
 
 const MAX = 12 * 1024 * 1024;
+const brotliAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+
+export function selectEncoding(acceptEncoding) {
+  if (typeof acceptEncoding !== 'string') return '';
+  let br = false;
+  let gzipOk = false;
+  for (const raw of acceptEncoding.split(',')) {
+    const [namePart, ...params] = raw.trim().toLowerCase().split(';');
+    const name = namePart.trim();
+    if (name !== 'br' && name !== 'gzip') continue;
+    const qParam = params.map((p) => p.trim()).find((p) => p.startsWith('q='));
+    const q = qParam ? Number(qParam.slice(2)) : 1;
+    if (!(q > 0)) continue;
+    if (name === 'br') br = true;
+    if (name === 'gzip') gzipOk = true;
+  }
+  return br ? 'br' : gzipOk ? 'gzip' : '';
+}
+
+export function compressBuffer(buffer, encoding) {
+  if (encoding === 'br') {
+    return brotliAsync(buffer, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } });
+  }
+  if (encoding === 'gzip') {
+    return gzipAsync(buffer);
+  }
+  return buffer;
+}
 
 function parseJsonBody(raw) {
   let value;
@@ -41,12 +72,13 @@ async function body(req) {
   return parseJsonBody(Buffer.concat(chunks).toString('utf8'));
 }
 
-function json(res, status, value) {
+function json(res, status, value, extraHeaders) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
+    ...extraHeaders,
   });
   res.end(JSON.stringify(value));
 }
@@ -74,10 +106,22 @@ export function createHandler(options) {
   const publications = createPublications(options, (data) => compileRequest(data));
   const handler = async (req, res) => {
     try {
+      const rawUrl = req.url;
+      if (typeof rawUrl !== 'string' || !rawUrl.startsWith('/') || rawUrl.startsWith('//') || rawUrl.startsWith('/\\')) {
+        return json(res, 400, { error: '请求地址无效' });
+      }
       const host = req.headers.host || '127.0.0.1';
       const scheme = req.socket?.encrypted || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-      const url = new URL(req.url, scheme + '://' + host);
-      const publicUrl = options.publicUrl || url.origin;
+      const requestOrigin = scheme + '://' + host;
+      const base = new URL(requestOrigin);
+      if (base.pathname !== '/' || base.search || base.hash) {
+        return json(res, 400, { error: '请求地址无效' });
+      }
+      const url = new URL(rawUrl, base);
+      if (url.origin !== base.origin) {
+        return json(res, 400, { error: '请求地址无效' });
+      }
+      const publicUrl = options.publicUrl || requestOrigin;
       const ip = options.clientIp?.(req) || req.socket?.remoteAddress || 'local';
       const profile = url.pathname.match(/^\/s\/([A-Za-z0-9_-]{32})$/);
       if (url.pathname.startsWith('/s/') && req.method === 'GET') {
@@ -86,6 +130,9 @@ export function createHandler(options) {
         const artifactTypes = { json: 'application/json', yaml: 'application/yaml', conf: 'text/plain' };
         const type = Object.hasOwn(artifactTypes, artifact.extension) ? artifactTypes[artifact.extension] : 'text/plain';
         const info = userinfoHeader(artifact.info);
+        const raw = Buffer.from(artifact.text, 'utf8');
+        const encoding = raw.length > 1024 ? selectEncoding(req.headers['accept-encoding']) : '';
+        const payload = encoding ? await compressBuffer(raw, encoding) : raw;
         res.writeHead(200, {
           'Content-Type': type + '; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -93,9 +140,11 @@ export function createHandler(options) {
           'Content-Disposition': 'inline',
           'Content-Security-Policy': "default-src 'none'; sandbox",
           'Referrer-Policy': 'no-referrer',
+          ...(raw.length > 1024 && { Vary: 'Accept-Encoding' }),
+          ...(encoding && { 'Content-Encoding': encoding }),
           ...(info && { 'Subscription-Userinfo': info }),
         });
-        return res.end(artifact.text);
+        return res.end(payload);
       }
 
       if (url.pathname.startsWith('/api/')) {
@@ -106,7 +155,10 @@ export function createHandler(options) {
         const origin = req.headers.origin;
         const allowAnyOrigin = options.allowedOrigins.includes('*');
         const trustedOrigin = Boolean(origin && (allowAnyOrigin || options.allowedOrigins.includes(origin)));
-        if (!trustedOrigin && ((origin && origin !== 'http://' + host && origin !== 'https://' + host && origin !== publicUrl) || req.headers['sec-fetch-site'] === 'cross-site')) {
+        const sameHostOrigin = scheme === 'https'
+          ? origin === 'https://' + host
+          : origin === 'http://' + host || origin === 'https://' + host;
+        if (!trustedOrigin && ((origin && !sameHostOrigin && origin !== publicUrl) || req.headers['sec-fetch-site'] === 'cross-site')) {
           return json(res, 403, { error: '拒绝跨站请求' });
         }
         if (trustedOrigin) {
@@ -140,7 +192,9 @@ export function createHandler(options) {
             await listRepository(
               url.searchParams.get('repo'),
               url.searchParams.has('folder') ? url.searchParams.get('folder') : undefined,
+              { githubToken: options.githubToken },
             ),
+            { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=600' },
           );
         }
         if (req.method === 'POST') {
@@ -159,7 +213,10 @@ export function createHandler(options) {
             if (typeof data.text !== 'string' || Buffer.byteLength(data.text) > options.maxConfigBytes) throw Error('节点正文超过大小限制');
             const inputFormat = data.inputFormat === undefined ? 'auto' : String(data.inputFormat);
             const parsed = data.allClients === true
-              ? await parseUpstreamAll(data.text, data.client, options.loadUtilities, { inputFormat })
+              ? await parseUpstreamAll(data.text, data.client, options.loadUtilities, {
+                  inputFormat,
+                  compact: data.compact === true,
+                })
               : await parseUpstream(data.text, data.client, options.loadUtilities);
             return json(res, 200, parsed);
           }
@@ -178,7 +235,20 @@ export function createHandler(options) {
           if (['/api/publish/revoke', '/api/publish/rotate', '/api/publish/status', '/api/publish/draft', '/api/publish/rotate-management', '/api/publish/workspace'].includes(url.pathname)) {
             const action = url.pathname.split('/').at(-1);
             const result = await publications.manage(action, management, ip, data);
-            return json(res, 200, { ...result, ...(result.readToken && { url: publicUrl + '/s/' + result.readToken }) });
+            const enriched = result.drafts && typeof result.drafts === 'object'
+              ? {
+                  ...result,
+                  drafts: Object.fromEntries(
+                    Object.entries(result.drafts).map(([key, item]) => [
+                      key,
+                      item && typeof item === 'object' && item.readToken
+                        ? { ...item, url: publicUrl + '/s/' + item.readToken }
+                        : item,
+                    ]),
+                  ),
+                }
+              : result;
+            return json(res, 200, { ...enriched, ...(enriched.readToken && { url: publicUrl + '/s/' + enriched.readToken }) });
           }
         }
         return json(res, 404, { error: '接口不存在' });

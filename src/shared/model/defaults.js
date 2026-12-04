@@ -85,6 +85,7 @@ export function newSingboxInbound(type = "mixed", index = 1) {
       username: "",
       password: "",
       tcpFastOpen: false,
+      tcpMultiPath: false,
       udpFragment: false,
     };
   if (type === "http")
@@ -99,6 +100,8 @@ export function newSingboxInbound(type = "mixed", index = 1) {
       password: "",
       setSystemProxy: false,
       tcpFastOpen: false,
+      tcpMultiPath: false,
+      udpFragment: false,
     };
   if (type === "direct")
     return {
@@ -111,6 +114,9 @@ export function newSingboxInbound(type = "mixed", index = 1) {
       network: "",
       overrideAddress: "",
       overridePort: "",
+      tcpFastOpen: false,
+      tcpMultiPath: false,
+      udpFragment: false,
     };
   if (type === "redirect")
     return {
@@ -120,6 +126,9 @@ export function newSingboxInbound(type = "mixed", index = 1) {
       tag: "redirect-in" + suffix,
       listen: "127.0.0.1",
       port: 7892 + (index > 1 ? index - 1 : 0),
+      tcpFastOpen: false,
+      tcpMultiPath: false,
+      udpFragment: false,
     };
   if (type === "tproxy")
     return {
@@ -131,6 +140,9 @@ export function newSingboxInbound(type = "mixed", index = 1) {
       port: 7893 + (index > 1 ? index - 1 : 0),
       network: "",
       udpMapping: false,
+      tcpFastOpen: false,
+      tcpMultiPath: false,
+      udpFragment: false,
     };
   return {
     id: uid(),
@@ -234,7 +246,6 @@ export function defaultClient(id) {
     },
     nodes: [],
     nodeWarnings: [],
-    mitmTab: "rewrite",
   };
 
   if (id === "xray")
@@ -750,7 +761,9 @@ export function defaultRoutingPreset(client) {
   config.rules = [
     { ...newRule(), name: "本地网络直连", type: "ip_cidr", values: "10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16", policy: "DIRECT" },
     { ...newRule(), name: "国内域名直连", type: "domain_suffix", values: "cn", policy: "DIRECT" },
-    { ...newRule(), name: "中国 IP 直连", type: "geoip", values: "CN", policy: "DIRECT" },
+    ...(client === "singbox"
+      ? []
+      : [{ ...newRule(), name: "中国 IP 直连", type: "geoip", values: "CN", policy: "DIRECT" }]),
   ];
   if (client === "xray") {
     config.dns.fakeDnsEnabled = true;

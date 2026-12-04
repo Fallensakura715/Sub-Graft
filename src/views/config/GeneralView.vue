@@ -1,11 +1,13 @@
 <script setup>
+import { defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
-import ClashGeneral from "./general/ClashGeneral.vue";
-import SingboxGeneral from "./general/SingboxGeneral.vue";
-import XrayGeneral from "./general/XrayGeneral.vue";
-import IosGeneral from "./general/IosGeneral.vue";
+
+const ClashGeneral = defineAsyncComponent(() => import("./general/ClashGeneral.vue"));
+const SingboxGeneral = defineAsyncComponent(() => import("./general/SingboxGeneral.vue"));
+const XrayGeneral = defineAsyncComponent(() => import("./general/XrayGeneral.vue"));
+const IosGeneral = defineAsyncComponent(() => import("./general/IosGeneral.vue"));
 
 const store = useSubGraft();
 </script>

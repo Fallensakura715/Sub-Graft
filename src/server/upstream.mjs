@@ -4,7 +4,18 @@ import { request as https } from 'node:https';
 import ipaddr from 'ipaddr.js';
 
 const fakeIpRange = ipaddr.parseCIDR('198.18.0.0/15');
-const isPublic = (address) => ipaddr.isValid(address) && ipaddr.process(address).range() === 'unicast';
+const restrictedIpv6Ranges = [
+  ipaddr.parseCIDR('64:ff9b:1::/48'),
+  ipaddr.parseCIDR('::/96'),
+];
+const isPublic = (address) => {
+  if (!ipaddr.isValid(address)) return false;
+  const parsed = ipaddr.parse(address);
+  if (parsed.kind() === 'ipv6' && restrictedIpv6Ranges.some((range) => parsed.match(range))) {
+    return false;
+  }
+  return ipaddr.process(address).range() === 'unicast';
+};
 
 export function upstreamUrl(value, { publicMode = true, allowHosts = [], ignoreFragment = false } = {}) {
   let url;
@@ -17,8 +28,9 @@ export function upstreamUrl(value, { publicMode = true, allowHosts = [], ignoreF
   if (ignoreFragment) url.hash = '';
   else if (url.hash) throw Error('上游地址不能包含 # 片段');
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
-  const trusted = !publicMode && allowHosts.includes(hostname);
-  if (!trusted && (hostname === 'localhost' || hostname.endsWith('.localhost') || (ipaddr.isValid(hostname) && ipaddr.process(hostname).range() !== 'unicast'))) {
+  const normalizedHost = hostname.toLowerCase().replace(/\.+$/, '');
+  const trusted = !publicMode && (allowHosts.includes(hostname) || allowHosts.includes(normalizedHost));
+  if (!trusted && (normalizedHost === 'localhost' || normalizedHost.endsWith('.localhost') || (ipaddr.isValid(hostname) && !isPublic(hostname)))) {
     throw Error('上游地址指向受限网络');
   }
   return { url, hostname, trusted };
