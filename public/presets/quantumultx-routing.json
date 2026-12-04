@@ -1,0 +1,794 @@
+{
+  "templateId": "routing",
+  "templateName": "完整分流+去广告",
+  "rules": [
+    {
+      "name": "Lan",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Lan",
+          "name": "Lan",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Lan.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Lan.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "DirectList",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "DirectList",
+          "name": "DirectList",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Direct.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Direct.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "Ads",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Ads",
+          "name": "Ads",
+          "path": "gh/fmz200/wool_scripts@main/QuantumultX/filter/filter.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/fmz200/wool_scripts@main/QuantumultX/filter/filter.list",
+          "imgUrl": "https://testingcf.jsdelivr.net/gh/fmz200/wool_scripts@main/icons/apps/ad(7).png",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "REJECT"
+    },
+    {
+      "name": "GoogleCN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GoogleCN",
+          "name": "GoogleCN",
+          "path": "ACL4SSR/ACL4SSR/master/Clash/Ruleset/GoogleCN.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Ruleset/GoogleCN.list",
+          "updateInterval": 86400,
+          "optParser": true
+        }
+      ],
+      "policy": "🅶 GoogleCN"
+    },
+    {
+      "name": "屏蔽iOS系统更新",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "屏蔽iOS系统更新",
+          "name": "屏蔽iOS系统更新",
+          "path": "gh/fmz200/wool_scripts@main/QuantumultX/filter/blockAppleUpdate.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/fmz200/wool_scripts@main/QuantumultX/filter/blockAppleUpdate.list",
+          "imgUrl": "https://testingcf.jsdelivr.net/gh/fmz200/wool_scripts@main/icons/apps/Apple_01.png",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "REJECT"
+    },
+    {
+      "name": "Bilibili",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Bilibili",
+          "name": "Bilibili",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Bilibili.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Bilibili.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "📺 Bilibili"
+    },
+    {
+      "name": "ChinaDomain",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "ChinaDomain",
+          "name": "ChinaDomain",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/ChinaDomain.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/ChinaDomain.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "AI",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "AI",
+          "name": "AI",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/AI.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/AI.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "Apple Intelligence",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Apple Intelligence",
+          "name": "Apple Intelligence",
+          "path": "ddgksf2013/Filter/refs/heads/master/AppleIntelligence.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/ddgksf2013/Filter/refs/heads/master/AppleIntelligence.list",
+          "updateInterval": 86400,
+          "optParser": true
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "GitHub",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GitHub",
+          "name": "GitHub",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Github.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Github.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "🟣 Default"
+    },
+    {
+      "name": "Spotify",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Spotify",
+          "name": "Spotify",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Spotify.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Spotify.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "🎵 Spotify"
+    },
+    {
+      "name": "Telegram",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Telegram",
+          "name": "Telegram",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Telegram.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Telegram.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "💬 Telegram"
+    },
+    {
+      "name": "Twitter/X",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Twitter/X",
+          "name": "Twitter/X",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Twitter.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Twitter.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "👥 Social Media"
+    },
+    {
+      "name": "Facebook/Meta",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Facebook/Meta",
+          "name": "Facebook/Meta",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Facebook.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Facebook.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "👥 Social Media"
+    },
+    {
+      "name": "Microsoft",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Microsoft",
+          "name": "Microsoft",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Microsoft.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Microsoft.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "Ⓜ️ Microsoft"
+    },
+    {
+      "name": "Apple",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Apple",
+          "name": "Apple",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Apple.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Apple.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "🍎 Apple"
+    },
+    {
+      "name": "Global",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Global",
+          "name": "Global",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Proxy.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Proxy.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "🟣 Default"
+    },
+    {
+      "name": "geoip · cn",
+      "enabled": true,
+      "type": "geoip",
+      "values": "cn",
+      "sources": [],
+      "policy": "DIRECT"
+    }
+  ],
+  "entryEnabled": {},
+  "sectionOverrides": {},
+  "groups": [
+    {
+      "name": "🟣 Default",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [
+        "PROXY",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Global.png"
+      ]
+    },
+    {
+      "name": "🟡 AUTO",
+      "type": "url-test",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "^(?!.*(?:官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅)).*$",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "tolerance": 80,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Auto.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🪩 AI",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY",
+        "🇺🇸 US",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇹🇼 TW"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/ddgksf2013/Icon@master/qx/ai.png"
+      ]
+    },
+    {
+      "name": "💬 Telegram",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "🇸🇬 SG",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇺🇸 US",
+        "PROXY",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Telegram.png"
+      ]
+    },
+    {
+      "name": "👥 Social Media",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Twitter.png"
+      ]
+    },
+    {
+      "name": "📺 Bilibili",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🟣 Default",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/bilibili.png"
+      ]
+    },
+    {
+      "name": "🎵 Spotify",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US",
+        "DIRECT"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Spotify.png"
+      ]
+    },
+    {
+      "name": "🅶 GoogleCN",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🟣 Default",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Google.png"
+      ]
+    },
+    {
+      "name": "Ⓜ️ Microsoft",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Microsoft.png"
+      ]
+    },
+    {
+      "name": "🍎 Apple",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Apple.png"
+      ]
+    },
+    {
+      "name": "🐟 Final",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "DIRECT",
+        "PROXY",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Final.png"
+      ]
+    },
+    {
+      "name": "🇭🇰 HK",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇭🇰|香港|港|hong\\s?kong|(^|[^a-z])hkg?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/HK.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇹🇼 TW",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇹🇼|台|taiwan|taipei|(^|[^a-z])tw([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/TW.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇯🇵 JP",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇯🇵|日本|japan|tokyo|osaka|(^|[^a-z])jpn?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/JP.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇸🇬 SG",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇸🇬|新加坡|狮城|獅城|singapore|(^|[^a-z])sgp?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/SG.png"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇺🇸 US",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇺🇸|美国|美國|united\\s?states|america|(^|[^a-z])usa?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/US.png"
+      ],
+      "omitWhenEmpty": true
+    }
+  ],
+  "final": "🐟 Final",
+  "logLevel": "info",
+  "ipv6": false,
+  "nativeExtensionEntries": {
+    "dns": [],
+    "rules": [],
+    "groups": [],
+    "inbounds": [],
+    "panel": [],
+    "mitm": [
+      {
+        "name": "流媒体-解锁查询",
+        "values": "[task_local]\nevent-interaction https://raw.githubusercontent.com/KOP-XIAO/QuantumultX/master/Scripts/streaming-ui-check.js, tag=流媒体-解锁查询, img-url=checkmark.seal.system, enabled=true"
+      },
+      {
+        "name": "Env代理链路检测",
+        "values": "[task_local]\nevent-interaction https://raw.githubusercontent.com/I-am-R-E/Functional-Store-Hub/Master/NodeLinkCheck/Script/NodeLinkCheck.js, tag=Env代理链路检测, img-url=https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Stack.png, enabled=true"
+      },
+      {
+        "name": "节点详情查询",
+        "values": "[task_local]\nevent-interaction https://raw.githubusercontent.com/fmz200/wool_scripts/main/QuantumultX/scripts/server_info.js, tag=节点详情查询, img-url=https://raw.githubusercontent.com/fmz200/wool_scripts/main/icons/apps/ipInfo.png, enabled=true"
+      },
+      {
+        "name": "策略流量查询",
+        "values": "[task_local]\nevent-interaction https://raw.githubusercontent.com/KOP-XIAO/QuantumultX/master/Scripts/traffic-check.js, tag=策略流量查询, img-url=arrow.up.arrow.down.circle.system, enabled=true"
+      },
+      {
+        "name": "⚡️节点速度测试",
+        "values": "[task_local]\nevent-interaction https://raw.githubusercontent.com/getsomecat/Qx/main/Net_Speed.js, tag=⚡️节点速度测试, img-url=bolt.square.fill.system, enabled=true"
+      },
+      {
+        "name": "节点信息查询",
+        "values": "[task_local]\nevent-interaction https://raw.githubusercontent.com/KOP-XIAO/QuantumultX/master/Scripts/server-info-plus.js, tag=节点信息查询, img-url=tag.circle.system, enabled=true"
+      },
+      {
+        "name": "广告拦截合集@奶思",
+        "values": "[rewrite_remote]\nhttps://github.com/fmz200/wool_scripts/raw/main/QuantumultX/rewrite/rewrite.snippet, tag=广告拦截合集@奶思, update-interval=86400, opt-parser=false, enabled=false",
+        "remote": true
+      },
+      {
+        "name": "墨鱼去开屏2.0@ddgksf2013",
+        "values": "[rewrite_remote]\nhttps://ddgksf2013.top/rewrite/StartUpAds.conf, tag=墨鱼去开屏2.0@ddgksf2013, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "微信小程序去广告@ddgksf2013",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/ddgksf2013/Rewrite@master/AdBlock/Applet.conf, tag=微信小程序去广告@ddgksf2013, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "Google重定向功能增强@DivineEngine",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/ddgksf2013/Rewrite@master/Html/General.conf, tag=Google重定向功能增强@DivineEngine, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "WLOC虚拟定位@xepes0",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/xepes0/wloc@main/modules/wloc.conf, tag=WLOC虚拟定位@xepes0, update-interval=172800, opt-parser=true, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "BOXJS@chavyleung",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/chavyleung/scripts@master/box/rewrite/boxjs.rewrite.quanx.conf, tag=BOXJS@chavyleung, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "哔哩广告净化Lite@ddgksf2013",
+        "values": "[rewrite_remote]\nhttps://ddgksf2013.top/rewrite/BiliBiliAdsLite.conf, tag=哔哩广告净化Lite@ddgksf2013, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "微信解锁被屏蔽的URL@zZPiglet",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/ddgksf2013/Rewrite@master/Function/UnblockURLinWeChat.conf, tag=微信解锁被屏蔽的URL@zZPiglet, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "Youtube去广告@Maasea",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/ddgksf2013/Rewrite@master/AdBlock/YoutubeAds.conf, tag=Youtube去广告@Maasea, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "Spotify音乐VIP[音质≤高]@app2smile",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/app2smile/rules@master/module/spotify.conf, tag=Spotify音乐VIP[音质≤高]@app2smile, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "网易云音乐去广告@ddgksf2013",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/ddgksf2013/Rewrite@master/AdBlock/NeteaseAds.conf, tag=网易云音乐去广告@ddgksf2013, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "闲鱼去广告@ddgksf2013",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/ddgksf2013/Rewrite@master/AdBlock/GoofishAds.conf, tag=闲鱼去广告@ddgksf2013, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "高德地图去广告@ddgksf2013",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/ddgksf2013/Rewrite@master/AdBlock/AmapAds.conf, tag=高德地图去广告@ddgksf2013, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "航旅纵横去广告@ddgksf2013",
+        "values": "[rewrite_remote]\nhttps://ddgksf2013.top/rewrite/UmetripAds.conf, tag=航旅纵横去广告@ddgksf2013, update-interval=86400, opt-parser=false, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "12306去广告@ddgksf2013",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/ddgksf2013/Scripts@master/12306.js, tag=12306去广告@ddgksf2013, update-interval=86400, opt-parser=true, enabled=true",
+        "remote": true
+      },
+      {
+        "name": "WeatherKit功能增强@NSRingo",
+        "values": "[rewrite_remote]\nhttps://github.com/NSRingo/WeatherKit/releases/latest/download/iRingo.WeatherKit.snippet, tag=WeatherKit功能增强@NSRingo, update-interval=86400, opt-parser=false, enabled=false",
+        "remote": true
+      },
+      {
+        "name": "毒奶网页去广告@limbopro",
+        "values": "[rewrite_remote]\nhttps://testingcf.jsdelivr.net/gh/limbopro/Adblock4limbo@main/Adblock4limbo.conf, tag=毒奶网页去广告@limbopro, update-interval=172800, opt-parser=false, enabled=true",
+        "remote": true
+      }
+    ],
+    "general": []
+  },
+  "nodes": [],
+  "nodeWarnings": [],
+  "general": {
+    "serverCheckUrl": "http://www.gstatic.com/generate_204",
+    "serverCheckTimeout": 3000,
+    "networkCheckUrl": "",
+    "geoLocationChecker": "enabled",
+    "resourceParserUrl": "https://testingcf.jsdelivr.net/gh/KOP-XIAO/QuantumultX@master/Scripts/resource-parser.js",
+    "profileImgUrl": "https://github.githubassets.com/images/modules/site/integrators/google.png",
+    "serverCheckUserAgent": "",
+    "dohUserAgent": "",
+    "dnsRejectDomainBehavior": "loopback",
+    "udpPolicyNotSupportedBehavior": "",
+    "fallbackUdpPolicy": "",
+    "icmpAutoReply": false,
+    "runningModeTrigger": "",
+    "dnsExclusionList": "*.10099.com.cn, *.cmpassport.com, *.jegotrip.com.cn, *.icitymobile.mobi, id6.me, *.pingan.com.cn, *.lan, *.local, *.home.arpa, *.msftconnecttest.com, *.msftncsi.com",
+    "excludedRoutes": "239.255.255.250/32, 172.16.0.0/12, 192.168.0.0/16",
+    "udpWhitelist": "1-442, 444-65535",
+    "udpDropList": "stun",
+    "ssidSuspendedList": "",
+    "enhancedCompatibilitySsidList": ""
+  },
+  "dns": {
+    "servers": "",
+    "doh": "https://223.5.5.5/dns-query, https://1.12.12.12/dns-query",
+    "doq": "",
+    "noSystem": true,
+    "noIpv6": true,
+    "preferDoh3": false,
+    "circumventIpv4": "",
+    "circumventIpv6": "",
+    "policies": ""
+  },
+  "inbound": {},
+  "panel": {},
+  "mitm": {
+    "enabled": false,
+    "hostname": "",
+    "p12": "",
+    "passphrase": "",
+    "skipCertVerify": false,
+    "h2": false
+  }
+}

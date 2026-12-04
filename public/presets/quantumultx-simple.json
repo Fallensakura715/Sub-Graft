@@ -1,0 +1,232 @@
+{
+  "templateId": "simple",
+  "templateName": "默认分流",
+  "rules": [
+    {
+      "name": "Lan",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Lan",
+          "name": "Lan",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Lan.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Lan.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "DirectList",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "DirectList",
+          "name": "DirectList",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Direct.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Direct.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "ChinaDomain",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "ChinaDomain",
+          "name": "ChinaDomain",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/ChinaDomain.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/ChinaDomain.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "AI",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "AI",
+          "name": "AI",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/AI.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/AI.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "Apple Intelligence",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Apple Intelligence",
+          "name": "Apple Intelligence",
+          "path": "ddgksf2013/Filter/refs/heads/master/AppleIntelligence.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/ddgksf2013/Filter/refs/heads/master/AppleIntelligence.list",
+          "updateInterval": 86400,
+          "optParser": true
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "Global",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Global",
+          "name": "Global",
+          "path": "gh/Repcz/Tool@X/QuantumultX/Rules/Proxy.list",
+          "ext": "list",
+          "url": "https://testingcf.jsdelivr.net/gh/Repcz/Tool@X/QuantumultX/Rules/Proxy.list",
+          "updateInterval": 86400,
+          "optParser": false
+        }
+      ],
+      "policy": "🟣 Default"
+    },
+    {
+      "name": "geoip · cn",
+      "enabled": true,
+      "type": "geoip",
+      "values": "cn",
+      "sources": [],
+      "policy": "DIRECT"
+    }
+  ],
+  "entryEnabled": {},
+  "sectionOverrides": {},
+  "groups": [
+    {
+      "name": "🟣 Default",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Global.png"
+      ]
+    },
+    {
+      "name": "🪩 AI",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/ddgksf2013/Icon@master/qx/ai.png"
+      ]
+    },
+    {
+      "name": "🐟 Final",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "DIRECT",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "img-url=https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Final.png"
+      ]
+    }
+  ],
+  "final": "🐟 Final",
+  "logLevel": "info",
+  "ipv6": false,
+  "nativeExtensionEntries": {
+    "dns": [],
+    "rules": [],
+    "groups": [],
+    "inbounds": [],
+    "panel": [],
+    "mitm": [],
+    "general": []
+  },
+  "nodes": [],
+  "nodeWarnings": [],
+  "general": {
+    "serverCheckUrl": "http://www.gstatic.com/generate_204",
+    "serverCheckTimeout": 3000,
+    "networkCheckUrl": "",
+    "geoLocationChecker": "enabled",
+    "resourceParserUrl": "https://testingcf.jsdelivr.net/gh/KOP-XIAO/QuantumultX@master/Scripts/resource-parser.js",
+    "profileImgUrl": "https://github.githubassets.com/images/modules/site/integrators/google.png",
+    "serverCheckUserAgent": "",
+    "dohUserAgent": "",
+    "dnsRejectDomainBehavior": "loopback",
+    "udpPolicyNotSupportedBehavior": "",
+    "fallbackUdpPolicy": "",
+    "icmpAutoReply": false,
+    "runningModeTrigger": "",
+    "dnsExclusionList": "*.10099.com.cn, *.cmpassport.com, *.jegotrip.com.cn, *.icitymobile.mobi, id6.me, *.pingan.com.cn, *.lan, *.local, *.home.arpa, *.msftconnecttest.com, *.msftncsi.com",
+    "excludedRoutes": "239.255.255.250/32, 172.16.0.0/12, 192.168.0.0/16",
+    "udpWhitelist": "1-442, 444-65535",
+    "udpDropList": "stun",
+    "ssidSuspendedList": "",
+    "enhancedCompatibilitySsidList": ""
+  },
+  "dns": {
+    "servers": "",
+    "doh": "https://223.5.5.5/dns-query, https://1.12.12.12/dns-query",
+    "doq": "",
+    "noSystem": true,
+    "noIpv6": true,
+    "preferDoh3": false,
+    "circumventIpv4": "",
+    "circumventIpv6": "",
+    "policies": ""
+  },
+  "inbound": {},
+  "panel": {},
+  "mitm": {
+    "enabled": false,
+    "hostname": "",
+    "p12": "",
+    "passphrase": "",
+    "skipCertVerify": false,
+    "h2": false
+  }
+}

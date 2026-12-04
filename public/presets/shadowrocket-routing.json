@@ -1,0 +1,702 @@
+{
+  "templateId": "routing",
+  "templateName": "完整分流+去广告",
+  "rules": [
+    {
+      "name": "AND",
+      "enabled": true,
+      "type": "custom",
+      "values": "AND,((PROTOCOL,UDP),(DST-PORT,3478)),REJECT-NO-DROP",
+      "sources": [],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "Lan",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Lan",
+          "name": "Lan",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Lan.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Lan.list"
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "Direct",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Direct",
+          "name": "Direct",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Direct.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Direct.list"
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "rejectAd",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "rejectAd",
+          "name": "rejectAd",
+          "path": "fmz200/wool_scripts/main/Loon/rule/rejectAd.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/fmz200/wool_scripts/main/Loon/rule/rejectAd.list"
+        }
+      ],
+      "policy": "REJECT"
+    },
+    {
+      "name": "GoogleCN",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "GoogleCN",
+          "name": "GoogleCN",
+          "path": "ACL4SSR/ACL4SSR/master/Clash/Ruleset/GoogleCN.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Ruleset/GoogleCN.list"
+        }
+      ],
+      "policy": "🅶 GoogleCN"
+    },
+    {
+      "name": "apple_update",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "apple_update",
+          "name": "apple_update",
+          "path": "fmz200/wool_scripts/main/Loon/rule/apple_update.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/fmz200/wool_scripts/main/Loon/rule/apple_update.list"
+        }
+      ],
+      "policy": "REJECT"
+    },
+    {
+      "name": "Bilibili",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Bilibili",
+          "name": "Bilibili",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Bilibili.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Bilibili.list"
+        }
+      ],
+      "policy": "📺 Bilibili"
+    },
+    {
+      "name": "ChinaDomain",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "ChinaDomain",
+          "name": "ChinaDomain",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/ChinaDomain.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/ChinaDomain.list"
+        }
+      ],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "AI",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "AI",
+          "name": "AI",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/AI.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/AI.list"
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "AppleIntelligence",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "AppleIntelligence",
+          "name": "AppleIntelligence",
+          "path": "ddgksf2013/Filter/master/AppleIntelligence.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/ddgksf2013/Filter/master/AppleIntelligence.list"
+        }
+      ],
+      "policy": "🪩 AI"
+    },
+    {
+      "name": "Github",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Github",
+          "name": "Github",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Github.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Github.list"
+        }
+      ],
+      "policy": "🟣 Default"
+    },
+    {
+      "name": "Spotify",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Spotify",
+          "name": "Spotify",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Spotify.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Spotify.list"
+        }
+      ],
+      "policy": "🎵 Spotify"
+    },
+    {
+      "name": "Telegram",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Telegram",
+          "name": "Telegram",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Telegram.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Telegram.list"
+        }
+      ],
+      "policy": "💬 Telegram"
+    },
+    {
+      "name": "Twitter",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Twitter",
+          "name": "Twitter",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Twitter.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Twitter.list"
+        }
+      ],
+      "policy": "👥 Social Media"
+    },
+    {
+      "name": "Facebook",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Facebook",
+          "name": "Facebook",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Facebook.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Facebook.list"
+        }
+      ],
+      "policy": "👥 Social Media"
+    },
+    {
+      "name": "Microsoft",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Microsoft",
+          "name": "Microsoft",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Microsoft.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Microsoft.list"
+        }
+      ],
+      "policy": "Ⓜ️ Microsoft"
+    },
+    {
+      "name": "Apple",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Apple",
+          "name": "Apple",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Apple.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Apple.list"
+        }
+      ],
+      "policy": "🍎 Apple"
+    },
+    {
+      "name": "Proxy",
+      "enabled": true,
+      "type": "ruleset",
+      "values": "",
+      "sources": [
+        {
+          "tag": "Proxy",
+          "name": "Proxy",
+          "path": "Repcz/Tool/X/Shadowrocket/Rules/Proxy.list",
+          "ext": "list",
+          "url": "https://raw.githubusercontent.com/Repcz/Tool/X/Shadowrocket/Rules/Proxy.list"
+        }
+      ],
+      "policy": "🟣 Default"
+    },
+    {
+      "name": "GEOIP · CN",
+      "enabled": true,
+      "type": "geoip",
+      "values": "CN",
+      "sources": [],
+      "policy": "DIRECT"
+    }
+  ],
+  "entryEnabled": {},
+  "sectionOverrides": {},
+  "groups": [
+    {
+      "name": "🟣 Default",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [
+        "PROXY",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "🟡 AUTO",
+      "type": "url-test",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "^(?!.*(?:官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅)).*$",
+      "excludeFilter": "",
+      "url": "http://www.gstatic.com/generate_204",
+      "interval": 300,
+      "tolerance": 80,
+      "sourceMeta": [
+        "timeout=3",
+        "select=0"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🪩 AI",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY",
+        "🇺🇸 US",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇹🇼 TW"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "💬 Telegram",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "🇸🇬 SG",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇺🇸 US",
+        "PROXY",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "👥 Social Media",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "📺 Bilibili",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🟣 Default",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "🎵 Spotify",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US",
+        "DIRECT"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "🅶 GoogleCN",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🟣 Default",
+        "PROXY"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "Ⓜ️ Microsoft",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "🍎 Apple",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "DIRECT",
+        "🟣 Default",
+        "PROXY",
+        "🟡 AUTO"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "🐟 Final",
+      "type": "select",
+      "includeSubscriptions": [],
+      "members": [
+        "🟣 Default",
+        "DIRECT",
+        "PROXY",
+        "🟡 AUTO",
+        "🇭🇰 HK",
+        "🇹🇼 TW",
+        "🇯🇵 JP",
+        "🇸🇬 SG",
+        "🇺🇸 US"
+      ],
+      "filter": "",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ]
+    },
+    {
+      "name": "🇭🇰 HK",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇭🇰|香港|港|hong\\s?kong|(^|[^a-z])hkg?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇹🇼 TW",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇹🇼|台|taiwan|taipei|(^|[^a-z])tw([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇯🇵 JP",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇯🇵|日本|japan|tokyo|osaka|(^|[^a-z])jpn?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇸🇬 SG",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇸🇬|新加坡|狮城|獅城|singapore|(^|[^a-z])sgp?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ],
+      "omitWhenEmpty": true
+    },
+    {
+      "name": "🇺🇸 US",
+      "type": "select",
+      "includeSubscriptions": [
+        "__all__"
+      ],
+      "members": [],
+      "filter": "(?i)🇺🇸|美国|美國|united\\s?states|america|(^|[^a-z])usa?([^a-z]|$)",
+      "excludeFilter": "",
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": 300,
+      "sourceMeta": [
+        "url=http://www.gstatic.com/generate_204",
+        "interval=86400",
+        "timeout=3",
+        "select=0"
+      ],
+      "omitWhenEmpty": true
+    }
+  ],
+  "final": "🐟 Final",
+  "logLevel": "info",
+  "ipv6": false,
+  "nativeExtensionEntries": {
+    "dns": [],
+    "rules": [],
+    "groups": [],
+    "inbounds": [],
+    "panel": [],
+    "mitm": [],
+    "general": []
+  },
+  "nodes": [],
+  "nodeWarnings": [],
+  "excludeSubscriptionNodes": true,
+  "general": {
+    "preferIpv6": false,
+    "bypassSystem": true,
+    "icmpAutoReply": true,
+    "alwaysRejectUrlRewrite": false,
+    "useLocalHostItemForProxy": false,
+    "proxyTestUrl": "http://www.gstatic.com/generate_204",
+    "internetTestUrl": "http://wifi.vivo.com.cn/generate_204",
+    "testTimeout": 3,
+    "resourceTimeout": "",
+    "autoUpdate": false,
+    "updateUrl": "",
+    "skipProxy": "192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, localhost, *.local, captive.apple.com",
+    "bypassTun": "",
+    "tunExcludedRoutes": "10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 239.255.255.250/32, 255.255.255.255/32",
+    "tunIncludedRoutes": "",
+    "alwaysRealIp": "*.10099.com.cn, *.cmpassport.com, *.jegotrip.com.cn, *.icitymobile.mobi, id6.me, *.pingan.com.cn, *.lan, *.local, *.home.arpa, *.msftconnecttest.com, *.msftncsi.com",
+    "hijackDns": "*:53",
+    "dnsHijack": "",
+    "privateIpAnswer": "true",
+    "blockQuic": "all",
+    "udpPolicyNotSupportedBehaviour": "REJECT"
+  },
+  "dns": {
+    "servers": "https://223.5.5.5/dns-query, https://1.12.12.12/dns-query",
+    "fallback": "",
+    "dnsFallbackSystem": false,
+    "dnsDirectSystem": false,
+    "dnsDirectFallbackProxy": false,
+    "hosts": ""
+  },
+  "inbound": {},
+  "panel": {},
+  "mitm": {
+    "enabled": false,
+    "hostname": "",
+    "p12": "",
+    "passphrase": "",
+    "skipCertVerify": false,
+    "h2": false
+  }
+}

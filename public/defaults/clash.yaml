@@ -1,0 +1,114 @@
+log-level: info
+mode: rule
+ipv6: true
+
+external-controller: 127.0.0.1:9090
+external-ui: ui
+external-ui-url: "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip"
+secret: ""
+
+profile:
+  store-selected: true
+  store-fake-ip: true
+
+sniffer:
+  enable: true
+  parse-pure-ip: true
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+
+tun:
+  enable: true
+  stack: mixed
+  mtu: 9000
+  inet4-address:
+    - 172.18.0.1/30
+  inet6-address:
+    - fdfe:dcba:9876::1/126
+  auto-route: true
+  strict-route: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+    - tcp://any:53
+
+dns:
+  enable: true
+  ipv6: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.0/15
+  fake-ip-range6: 2001:2::/48
+  default-nameserver:
+    - 223.5.5.5
+    - 1.12.12.12
+  proxy-server-nameserver:
+    - https://223.5.5.5/dns-query
+    - https://1.12.12.12/dns-query
+  nameserver:
+    - "https://8.8.8.8/dns-query#🟣 Default"
+    - "https://1.1.1.1/dns-query#🟣 Default"
+  fake-ip-filter:
+    - "rule-set:GeoSite-Private"
+    - "rule-set:FakeIP-Filter"
+    - "rule-set:GeoSite-CN"
+  nameserver-policy:
+    "rule-set:GeoSite-Private": system
+    "rule-set:FakeIP-Filter": https://223.5.5.5/dns-query
+    "rule-set:GeoSite-CN": https://223.5.5.5/dns-query
+
+proxy-groups:
+  - name: 🟣 Default
+    type: select
+    proxies:
+      - 🔵 SELECT
+      - 🟡 AUTO
+
+  - name: 🔵 SELECT
+    type: select
+    include-all: true
+
+  - name: 🟡 AUTO
+    type: url-test
+    include-all: true
+    exclude-filter: "官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅"
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 80
+
+  - name: 🪩 AI
+    type: select
+    proxies:
+      - 🟣 Default
+      - 🔵 SELECT
+
+  - name: 🟢 DIRECT
+    type: select
+    hidden: true
+    proxies:
+      - DIRECT
+
+rule-providers:
+  FakeIP-Filter: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs" }
+  Category-AI-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs" }
+  GeoSite-Private: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.mrs" }
+  GeoIP-Private: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs" }
+  GeoIP-CN: { type: http, behavior: ipcidr, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs" }
+  GeoSite-CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs" }
+  GeoLocation-!CN: { type: http, behavior: domain, format: mrs, interval: 86400, proxy: "🟣 Default", url: "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/geolocation-!cn.mrs" }
+
+rules:
+  - RULE-SET,GeoSite-Private,🟢 DIRECT
+  - RULE-SET,GeoIP-Private,🟢 DIRECT,no-resolve
+  - RULE-SET,GeoSite-CN,🟢 DIRECT
+  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT
+  - RULE-SET,Category-AI-!CN,🪩 AI
+  - RULE-SET,GeoLocation-!CN,🟣 Default
+  - RULE-SET,GeoIP-Private,🟢 DIRECT
+  - RULE-SET,GeoIP-CN,🟢 DIRECT
+  - MATCH,🟣 Default

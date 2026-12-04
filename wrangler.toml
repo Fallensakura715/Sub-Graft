@@ -1,0 +1,8 @@
+name = "subgraft-web"
+compatibility_date = "2026-07-01"
+
+[build]
+command = "pnpm build"
+
+[assets]
+directory = "./dist"

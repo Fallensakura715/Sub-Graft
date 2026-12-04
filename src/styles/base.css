@@ -1,0 +1,78 @@
+/* Base document styles, default-hidden scrollbars, and reduced motion */
+@layer base {
+  body {
+    @apply m-0 h-dvh overflow-hidden font-sans text-base text-ink;
+    background:
+      radial-gradient(ellipse at 15% 20%, #dde7fa 0, transparent 48%),
+      radial-gradient(ellipse at 88% 85%, #e1e7f6 0, transparent 50%),
+      var(--page-bg);
+  }
+
+  :root[data-theme="dark"] body {
+    background:
+      radial-gradient(ellipse at 15% 20%, #1a2c48 0, transparent 50%),
+      radial-gradient(ellipse at 88% 85%, #152236 0, transparent 50%),
+      var(--page-bg);
+  }
+
+  #app {
+    @apply h-full w-full;
+  }
+
+  button,
+  [role="button"],
+  summary {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+
+  /* Zero-width scrollbars globally to prevent layout shift and asymmetric right whitespace */
+  * {
+    scrollbar-width: none;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+@media (width < 48rem) {
+  :root body,
+  :root[data-theme="dark"] body {
+    background: var(--window-bg);
+  }
+
+  .subgraft-shell {
+    --subgraft-dock-clearance: calc(12px + env(safe-area-inset-bottom));
+    display: grid;
+    gap: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 52px minmax(0, 1fr) auto;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      var(--subgraft-dock-clearance) env(safe-area-inset-left);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

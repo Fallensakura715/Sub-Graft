@@ -1,0 +1,245 @@
+{
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "local",
+        "tag": "System-DNS"
+      },
+      {
+        "type": "fakeip",
+        "tag": "FakeIP-DNS",
+        "inet4_range": "198.18.0.0/15",
+        "inet6_range": "2001:2::/48"
+      },
+      {
+        "type": "https",
+        "tag": "Alibaba-DoH",
+        "server": "223.5.5.5",
+        "server_port": 443,
+        "path": "/dns-query"
+      },
+      {
+        "type": "https",
+        "tag": "Google-DoH",
+        "detour": "🟣 Default",
+        "server": "8.8.8.8",
+        "server_port": 443,
+        "path": "/dns-query"
+      }
+    ],
+    "rules": [
+      {
+        "rule_set": "GeoSite-Private",
+        "server": "System-DNS"
+      },
+      {
+        "clash_mode": "direct",
+        "server": "System-DNS"
+      },
+      {
+        "rule_set": "FakeIP-Filter",
+        "server": "Alibaba-DoH"
+      },
+      {
+        "clash_mode": "global",
+        "server": "Google-DoH"
+      },
+      {
+        "rule_set": "GeoSite-CN",
+        "server": "Alibaba-DoH"
+      },
+      {
+        "query_type": [
+          "A",
+          "AAAA"
+        ],
+        "server": "FakeIP-DNS"
+      }
+    ],
+    "final": "Google-DoH",
+    "strategy": "prefer_ipv4"
+  },
+  "http_clients": [
+    {
+      "tag": "🟣 Default",
+      "detour": "🟣 Default"
+    }
+  ],
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "mtu": 9000,
+      "address": [
+        "172.18.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "strict_route": true
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "selector",
+      "tag": "🟣 Default",
+      "outbounds": [
+        "🔵 SELECT",
+        "🟡 AUTO"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "🔵 SELECT",
+      "outbounds": [],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "urltest",
+      "tag": "🟡 AUTO",
+      "outbounds": [],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": "5m0s",
+      "tolerance": 80,
+      "interrupt_exist_connections": false
+    },
+    {
+      "type": "selector",
+      "tag": "🪩 AI",
+      "outbounds": [
+        "🟣 Default",
+        "🔵 SELECT"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "direct",
+      "tag": "🟢 DIRECT"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "rule_set": [
+          "GeoSite-Private",
+          "GeoIP-Private"
+        ],
+        "outbound": "🟢 DIRECT"
+      },
+      {
+        "network": "icmp",
+        "outbound": "🟢 DIRECT"
+      },
+      {
+        "clash_mode": "direct",
+        "outbound": "🟢 DIRECT"
+      },
+      {
+        "clash_mode": "global",
+        "outbound": "🟣 Default"
+      },
+      {
+        "rule_set": "GeoSite-CN",
+        "outbound": "🟢 DIRECT"
+      },
+      {
+        "protocol": "quic",
+        "action": "reject"
+      },
+      {
+        "rule_set": "Category-AI-!CN",
+        "outbound": "🪩 AI"
+      },
+      {
+        "rule_set": "GeoLocation-!CN",
+        "outbound": "🟣 Default"
+      },
+      {
+        "action": "resolve"
+      },
+      {
+        "rule_set": "GeoIP-Private",
+        "outbound": "🟢 DIRECT"
+      },
+      {
+        "rule_set": "GeoIP-CN",
+        "outbound": "🟢 DIRECT"
+      }
+    ],
+    "rule_set": [
+      {
+        "type": "remote",
+        "tag": "FakeIP-Filter",
+        "url": "https://raw.githubusercontent.com/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs",
+        "update_interval": "24h0m0s"
+      },
+      {
+        "type": "remote",
+        "tag": "Category-AI-!CN",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-!cn.srs",
+        "update_interval": "24h0m0s"
+      },
+      {
+        "type": "remote",
+        "tag": "GeoSite-Private",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs",
+        "update_interval": "24h0m0s"
+      },
+      {
+        "type": "remote",
+        "tag": "GeoIP-Private",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs",
+        "update_interval": "24h0m0s"
+      },
+      {
+        "type": "remote",
+        "tag": "GeoIP-CN",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
+        "update_interval": "24h0m0s"
+      },
+      {
+        "type": "remote",
+        "tag": "GeoSite-CN",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
+        "update_interval": "24h0m0s"
+      },
+      {
+        "type": "remote",
+        "tag": "GeoLocation-!CN",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs",
+        "update_interval": "24h0m0s"
+      }
+    ],
+    "final": "🟣 Default",
+    "auto_detect_interface": true,
+    "default_domain_resolver": "Alibaba-DoH",
+    "default_http_client": "🟣 Default"
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "cache.db",
+      "store_fakeip": true,
+      "store_dns": true
+    },
+    "clash_api": {
+      "external_controller": "127.0.0.1:9090",
+      "external_ui": "ui",
+      "external_ui_download_url": "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip",
+      "external_ui_download_detour": "🟣 Default",
+      "secret": "",
+      "default_mode": "rule"
+    }
+  }
+}

@@ -1,0 +1,883 @@
+import { markRaw, toRaw } from "vue";
+import { resolveLocale, tx } from "../../shared/i18n.js";
+import {
+  CLIENTS,
+  SUBSCRIPTION_MANUAL_ID,
+  excludesSubscriptionNodes,
+  nodeSubscriptionIds,
+  uid,
+  usesRemoteSubscriptions,
+} from "../../shared/model.js";
+import { formatNodeFile, mergeNodes, parseNodes } from "../../shared/compiler.js";
+import { download } from "../../utils/backup.js";
+
+function stripNodeMeta(node) {
+  const raw = toRaw(node);
+  if (!raw || typeof raw !== "object") return raw;
+  const { _subId, _subIds, ...rest } = raw;
+  return rest;
+}
+
+export function tagNodesWithSub(nodes, subId) {
+  return markRaw(
+    (toRaw(nodes) || []).map((n) => {
+      const raw = toRaw(n);
+      if (!raw || typeof raw !== "object") return raw;
+      const existing = Array.isArray(raw._subIds)
+        ? raw._subIds
+        : raw._subId
+          ? [raw._subId]
+          : [];
+      const ids = [...new Set([...existing, subId])];
+      const { _subId, ...rest } = raw;
+      return markRaw({ ...rest, _subIds: ids });
+    }),
+  );
+}
+
+function sourceIds(node) {
+  const raw = toRaw(node);
+  return raw?._subIds?.length ? raw._subIds : raw?._subId ? [raw._subId] : [];
+}
+
+export function subscriptionNodes(source, client) {
+  const raw = toRaw(source);
+  return raw?.liveNodesByClient?.[client] ?? raw?.nodesByClient?.[client];
+}
+
+export function filterManualNodes(nodes, subs = []) {
+  const subIds = new Set((toRaw(subs) || []).map((s) => s.id));
+  return (toRaw(nodes) || []).filter((node) => {
+    const ids = sourceIds(node);
+    return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !subIds.has(id));
+  });
+}
+
+function replaceManualNodes(subs, clientKey, currentNodes, nextManualNodes) {
+  const rawSubs = toRaw(subs) || [];
+  const cachedIds = new Set(
+    rawSubs
+      .filter((sub) => Array.isArray(subscriptionNodes(sub, clientKey)))
+      .map(({ id }) => id),
+  );
+  const validSubIds = new Set(rawSubs.map(({ id }) => id));
+  const preservedUncached = [];
+  for (const node of toRaw(currentNodes) || []) {
+    const raw = toRaw(node);
+    const remaining = sourceIds(raw).filter(
+      (id) => id !== SUBSCRIPTION_MANUAL_ID && validSubIds.has(id) && !cachedIds.has(id),
+    );
+    if (remaining.length) {
+      const { _subId, ...rest } = raw;
+      preservedUncached.push(markRaw({ ...rest, _subIds: remaining }));
+    }
+  }
+  return mergeSubscriptionNodes(
+    rawSubs,
+    clientKey,
+    [...tagNodesWithSub(nextManualNodes, SUBSCRIPTION_MANUAL_ID), ...preservedUncached],
+    { keepUncached: true },
+  );
+}
+
+export function mergeSubscriptionNodes(subs, clientKey, existing = [], { keepUncached = false } = {}) {
+  const rawSubs = toRaw(subs) || [];
+  const rawExisting = toRaw(existing) || [];
+  const byContent = new Map();
+  const cachedIds = keepUncached && new Set(rawSubs
+    .filter((sub) => Array.isArray(subscriptionNodes(sub, clientKey)))
+    .map(({ id }) => id));
+  const manual = rawExisting.filter((node) => {
+    const ids = sourceIds(node);
+    return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || (cachedIds && ids.every((id) => !cachedIds.has(id)));
+  });
+  for (const sub of [{ id: SUBSCRIPTION_MANUAL_ID, nodesByClient: { [clientKey]: manual } }, ...rawSubs]) {
+    const list = toRaw(subscriptionNodes(sub, clientKey)) || [];
+    for (const rawItem of list) {
+      const raw = toRaw(rawItem);
+      const clean = stripNodeMeta(raw);
+      const fp = JSON.stringify(clean);
+      const membership = sourceIds(raw);
+      const ids = membership.length ? membership : [sub.id];
+      const prev = byContent.get(fp);
+      if (prev) {
+        prev._subIds = [...new Set([...(prev._subIds || []), ...ids])];
+      } else {
+        const cloned = JSON.parse(fp);
+        byContent.set(
+          fp,
+          cloned && typeof cloned === "object" && !Array.isArray(cloned)
+            ? markRaw({ ...cloned, _subIds: [...new Set(ids)] })
+            : cloned,
+        );
+      }
+    }
+  }
+  return [...byContent.values()];
+}
+
+export function hydratePublishedSources(sources, client) {
+  return (toRaw(sources) || []).map(({ nodes, ...source }) => {
+    if (!Array.isArray(nodes)) return source;
+    return {
+      ...source,
+      nodesByClient: { [client]: tagNodesWithSub(nodes.map(stripNodeMeta), source.id) },
+      nodeCounts: { [client]: nodes.length },
+    };
+  });
+}
+
+export function createSubscriptionController({
+  state,
+  cfg,
+  locale,
+  t,
+  api,
+  save,
+  toast,
+  closeModal,
+  backendApi,
+  backendInfo,
+  requiredSiteKey,
+  getChallenge,
+}) {
+  const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
+  const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
+  // Per-subscription in-flight deduplication shared by ensureSubscriptionNodes and refreshSources
+  const inFlightSources = new Map();
+  const requestApi = (path, data, base) =>
+    backendApi
+      ? backendApi(path, data, undefined, base)
+      : api(path, data, { base, locale: currentLocale() });
+  const sourceFlightKey = (base, id, url) => JSON.stringify([base || "", id, url]);
+
+  function hasUncachedSubscriptionSources(client = state.project.client) {
+    return state.project.subscriptions.some(
+      (source) => source.url && !Array.isArray(subscriptionNodes(source, client)),
+    );
+  }
+
+  function applySourceEntries(project, key, list, response) {
+    const notices = [];
+    const touchedClients = new Set();
+    const byId = new Map((response.entries || []).map((entry) => [entry.id, entry]));
+    let updatedAny = false;
+    for (const request of list) {
+      const source = project.subscriptions.find(({ id, url }) => id === request.id && url === request.url);
+      if (!source) continue;
+      const result = byId.get(source.id);
+      const hasConversions =
+        result?.conversions &&
+        typeof result.conversions === "object" &&
+        Object.keys(result.conversions).length > 0;
+      if (!result || (!hasConversions && result.error)) {
+        notices.push(
+          tr(
+            `${source.name}：${result?.error || "请先填写订阅链接"}`,
+            `${source.name}: ${result?.error || "Please enter a subscription URL first"}`,
+          ),
+        );
+        continue;
+      }
+      const hasLiveCache = Array.isArray(subscriptionNodes(source, key)) && (source.info != null || !result.info);
+      if (hasLiveCache && result.updatedAt && Date.parse(source.updatedAt) > Date.parse(result.updatedAt)) continue;
+      const warnings = [];
+      const clientMap = hasConversions ? result.conversions : { [key]: result };
+      for (const [client, converted] of Object.entries(clientMap)) {
+        if (!Object.hasOwn(CLIENTS, client)) continue;
+        if (Array.isArray(converted?.nodes) && !converted.error) {
+          (source.liveNodesByClient ??= {})[client] = tagNodesWithSub(converted.nodes, source.id);
+          (source.nodeCounts ??= {})[client] = converted.nodes.length;
+          touchedClients.add(client);
+          for (const warning of converted.warnings || []) {
+            if (client === key) warnings.push(warning);
+          }
+        } else if (client === key && converted?.error) {
+          warnings.push(converted.error);
+        }
+      }
+      source.updatedAt = result.updatedAt || new Date().toISOString();
+      source.info = result.info;
+      source.warnings = warnings;
+      updatedAny = true;
+      for (const warning of warnings) {
+        notices.push(tr(`${source.name}：${warning}`, `${source.name}: ${warning}`));
+      }
+    }
+    for (const client of touchedClients) {
+      const config = project.clients[client];
+      config.nodes = mergeSubscriptionNodes(project.subscriptions, client, config.nodes, { keepUncached: true });
+    }
+    project.clients[key].nodeWarnings = notices;
+    if (updatedAny || touchedClients.size) state.configRevision++;
+    return { notices, touchedClients };
+  }
+
+  function hasActiveFlightForSourceId(sourceId) {
+    for (const entry of inFlightSources.values()) {
+      if (entry.sourceId === sourceId) return true;
+    }
+    return false;
+  }
+
+  async function fetchSourcesShared({ project, key, base, list, force = false, silent = false }) {
+    const withUrl = list.filter((source) => Boolean(source?.url));
+    if (!withUrl.length) return { fetched: 0, notices: [], skipped: false };
+
+    const reused = [];
+    const toFetch = [];
+    for (const source of withUrl) {
+      const fKey = sourceFlightKey(base, source.id, source.url);
+      const existing = inFlightSources.get(fKey);
+      if (existing) {
+        reused.push({ source, entry: existing });
+      } else {
+        toFetch.push(source);
+      }
+    }
+
+    let batchTask = null;
+    if (toFetch.length) {
+      const flightKeys = toFetch.map((source) => ({
+        sourceId: source.id,
+        fKey: sourceFlightKey(base, source.id, source.url),
+      }));
+      batchTask = (async () => {
+        try {
+          let challenge;
+          if (silent) {
+            const info = backendInfo ? await backendInfo(base).catch(() => null) : null;
+            if (requiredSiteKey && info && requiredSiteKey(info, base)) {
+              return { fetched: 0, notices: [], skipped: true };
+            }
+          } else {
+            challenge = await getChallenge(base);
+          }
+          const sources = toFetch.map(({ id, name, url }) => ({ id, name, url }));
+          const response = await requestApi(
+            "/api/source",
+            { client: key, allClients: true, compact: true, sources, force, challenge },
+            base,
+          );
+          if (state.project !== project || project.backend !== base) {
+            return { fetched: 0, notices: [], skipped: false };
+          }
+          const { notices } = applySourceEntries(project, key, toFetch, response);
+          return { fetched: toFetch.length, notices, skipped: false };
+        } finally {
+          for (const { sourceId, fKey } of flightKeys) {
+            if (inFlightSources.get(fKey)?.promise === batchTask) {
+              inFlightSources.delete(fKey);
+            }
+            if (!hasActiveFlightForSourceId(sourceId)) {
+              state.refreshingSourceIds.delete(sourceId);
+            }
+          }
+        }
+      })();
+      for (const { sourceId, fKey } of flightKeys) {
+        inFlightSources.set(fKey, { promise: batchTask, silent, sourceId });
+        state.refreshingSourceIds.add(sourceId);
+      }
+    }
+
+    const uniqueReused = [...new Set(reused.map(({ entry }) => entry.promise))];
+    const tasks = [...uniqueReused, ...(batchTask ? [batchTask] : [])];
+    const settled = await Promise.allSettled(tasks);
+
+    let fetched = 0;
+    let skipped = false;
+    const notices = [];
+    const skippedReusedSources = [];
+
+    for (let i = 0; i < tasks.length; i++) {
+      const outcome = settled[i];
+      if (outcome.status === "rejected") {
+        if (!silent) throw outcome.reason;
+        notices.push(outcome.reason?.message || tr("订阅获取失败", "Failed to fetch subscription"));
+        continue;
+      }
+      const value = outcome.value;
+      if (!value) continue;
+      if (value.skipped) {
+        if (!silent && tasks[i] !== batchTask) {
+          for (const { source, entry } of reused) {
+            if (entry.promise === tasks[i]) skippedReusedSources.push(source);
+          }
+        } else {
+          skipped = true;
+        }
+      } else {
+        fetched += value.fetched || 0;
+        if (value.notices?.length) notices.push(...value.notices);
+      }
+    }
+
+    if (skippedReusedSources.length && state.project === project && project.backend === base) {
+      const retried = await fetchSourcesShared({
+        project,
+        key,
+        base,
+        list: skippedReusedSources,
+        force,
+        silent: false,
+      });
+      fetched += retried.fetched;
+      notices.push(...retried.notices);
+    }
+
+    return { fetched, notices, skipped };
+  }
+
+  function manualNodes(client = state.project.client) {
+    return filterManualNodes(
+      state.project.clients[client]?.nodes || [],
+      state.project.subscriptions || [],
+    );
+  }
+
+  function clearClientManualText(client = state.project.client) {
+    delete state.manualNodesTextByClient[client];
+    delete state.manualNodesErrorsByClient[client];
+    delete state.manualNodesWarningsByClient[client];
+    if (Object.keys(CLIENTS).every((id) => !manualNodes(id).length)) {
+      state.manualNodesText = "";
+      state.manualNodesErrorsByClient = {};
+      state.manualNodesWarningsByClient = {};
+    }
+  }
+
+  async function getManualImportDraft(client = state.project.client) {
+    const ownNodes = manualNodes(client);
+    const ownSavedText = state.manualNodesTextByClient?.[client] || "";
+    const ownError = state.manualNodesErrorsByClient?.[client] || "";
+    const ownWarnings = state.manualNodesWarningsByClient?.[client] || [];
+
+    if (ownSavedText && ownNodes.length) {
+      return {
+        text: ownSavedText,
+        error: "",
+        warnings: ownWarnings,
+        sourceClient: "",
+        canSync: false,
+      };
+    }
+    if (ownNodes.length) {
+      return {
+        text: await nodesText(ownNodes, client),
+        error: "",
+        warnings: ownWarnings,
+        sourceClient: "",
+        canSync: false,
+      };
+    }
+    if (state.manualNodesText) {
+      return {
+        text: state.manualNodesText,
+        error: ownError,
+        warnings: [],
+        sourceClient: "",
+        canSync: !ownError,
+      };
+    }
+    for (const other of Object.keys(CLIENTS)) {
+      if (other === client) continue;
+      const otherNodes = manualNodes(other);
+      if (otherNodes.length) {
+        return {
+          text: await nodesText(otherNodes, other),
+          error: "",
+          warnings: [],
+          sourceClient: other,
+          canSync: true,
+        };
+      }
+    }
+    return {
+      text: "",
+      error: "",
+      warnings: [],
+      sourceClient: "",
+      canSync: false,
+    };
+  }
+
+  async function nodesText(nodes, client = state.project.client) {
+    const cleanNodes = (toRaw(nodes) || []).map(stripNodeMeta);
+    if (client === "clash") {
+      const { default: YAML } = await import("yaml");
+      return YAML.stringify({ proxies: cleanNodes });
+    }
+    if (["singbox", "xray"].includes(client)) {
+      return JSON.stringify({ outbounds: cleanNodes }, null, 2);
+    }
+    return cleanNodes
+      .map((n) => (typeof n === "string" ? n : n._native || n.raw || n.line || ""))
+      .join("\n");
+  }
+
+  function mergedInlineNodes(client = state.project.client) {
+    const config = toRaw(state.project.clients[client]);
+    if (!config) return [];
+    const subs = toRaw(state.project.subscriptions) || [];
+    const subIds = new Set(subs.map((sub) => sub.id));
+    const existingNodes = toRaw(config.nodes) || [];
+    const manual = existingNodes.filter((node) => {
+      const ids = nodeSubscriptionIds(node);
+      return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !subIds.has(id));
+    });
+    const entries = [
+      { id: SUBSCRIPTION_MANUAL_ID, name: tr("手工节点", "Manual Nodes"), nodes: manual },
+      ...subs.map((rawSub) => {
+        const sub = toRaw(rawSub);
+        return {
+          id: sub.id,
+          name: sub.name,
+          nodes:
+            toRaw(subscriptionNodes(sub, client)) ??
+            existingNodes.filter((node) => nodeSubscriptionIds(node).includes(sub.id)),
+        };
+      }),
+    ];
+    const reserved = ["DIRECT", "REJECT", ...(config.groups || []).map(({ name }) => name)];
+    return mergeNodes(client, entries, reserved);
+  }
+
+  function nodeFileContent(client = state.project.client, { index } = {}) {
+    if (!Object.hasOwn(CLIENTS, client)) throw Error(tr("未知客户端", "Unknown client"));
+    const config = state.project.clients[client];
+    const subs = state.project.subscriptions || [];
+    const hasIndex = index !== undefined && index !== null;
+    if (usesRemoteSubscriptions(client, config)) {
+      return formatNodeFile(client, config, subs, {
+        index,
+        manualNodes: hasIndex ? [] : manualNodes(client),
+      });
+    }
+    if (!hasIndex && excludesSubscriptionNodes(client, config)) {
+      return formatNodeFile(client, config, subs, {
+        manualNodes: manualNodes(client),
+      });
+    }
+    const inlineList = hasIndex
+      ? subscriptionNodes(subs[index], client) || []
+      : mergedInlineNodes(client);
+    return formatNodeFile(client, config, subs, {
+      index,
+      nodes: inlineList,
+    });
+  }
+
+  async function ensureSubscriptionNodes({ client, force = false, silent = false } = {}) {
+    const project = state.project;
+    const key = client && Object.hasOwn(CLIENTS, client) ? client : project.client;
+    const base = project.backend;
+    const list = project.subscriptions.filter(
+      (source) => source.url && (force || !Array.isArray(subscriptionNodes(source, key))),
+    );
+    if (!list.length) return { fetched: 0, errors: [] };
+    try {
+      const result = await fetchSourcesShared({
+        project,
+        key,
+        base,
+        list,
+        force,
+        silent,
+      });
+      if (state.project !== project || project.backend !== base) {
+        return { fetched: 0, errors: [] };
+      }
+      if (result.skipped) {
+        return { fetched: 0, errors: [], skipped: true };
+      }
+      if (result.fetched > 0) save({ prefsOnly: true });
+      return { fetched: result.fetched, errors: result.notices };
+    } catch (error) {
+      if (silent) return { fetched: 0, errors: [error.message] };
+      throw error;
+    }
+  }
+
+  async function refreshSources(index) {
+    const list = index === undefined ? [...state.project.subscriptions] : [state.project.subscriptions[index]].filter(Boolean);
+    if (!list.length) throw Error(tr("请先添加订阅链接。", "Please add a subscription link first."));
+    const key = state.project.client;
+    const project = state.project;
+    const base = project.backend;
+    const withoutUrl = list.filter((source) => !source.url);
+    const withUrl = list.filter((source) => Boolean(source.url));
+    if (index === undefined) state.refreshingAll = true;
+    else state.refreshingSourceIds.add(list[0].id);
+    try {
+      const notices = [];
+      for (const source of withoutUrl) {
+        notices.push(tr(`${source.name}：请先填写订阅链接`, `${source.name}: Please enter a subscription URL first`));
+      }
+      if (withUrl.length) {
+        const result = await fetchSourcesShared({
+          project,
+          key,
+          base,
+          list: withUrl,
+          force: true,
+          silent: false,
+        });
+        notices.push(...result.notices);
+      }
+      if (state.project !== project || project.backend !== base) return;
+      if (withoutUrl.length && !withUrl.length) {
+        project.clients[key].nodeWarnings = notices;
+      }
+      save({ immediatePersist: true });
+      toast(
+        notices.join(tr("；", "; ")) ||
+          tr(
+            `已更新 ${list.length} 个订阅，共 ${project.clients[key].nodes.length} 个节点。`,
+            `Updated ${list.length} subscription(s), ${project.clients[key].nodes.length} node(s) total.`,
+          ),
+      );
+    } finally {
+      if (index === undefined) state.refreshingAll = false;
+      else if (!hasActiveFlightForSourceId(list[0].id)) state.refreshingSourceIds.delete(list[0].id);
+    }
+  }
+
+  function saveSource(index, { name, url: rawUrl }) {
+    const trimmedUrl = String(rawUrl || "").trim();
+    let parsed;
+    try {
+      parsed = new URL(trimmedUrl);
+    } catch {
+      throw Error(tr("请填写有效的订阅链接。", "Please enter a valid subscription URL."));
+    }
+    if (!["http:", "https:"].includes(parsed.protocol))
+      throw Error(tr("订阅链接需要使用 HTTP 或 HTTPS。", "Subscription URL must use HTTP or HTTPS."));
+    const used = new Set(state.project.subscriptions.filter((_, i) => i !== index).map((source) => String(source.name || "").normalize("NFC").toLowerCase()));
+    let label = String(name || "").trim().normalize("NFC");
+    if (!label) {
+      let n = state.project.subscriptions.length + 1;
+      do { label = tr("订阅 ", "Subscription ") + n++; } while (used.has(label.toLowerCase()));
+    }
+    if (label.length > 80) throw Error(tr("订阅名称最多 80 个字符", "Subscription name can be at most 80 characters"));
+    if (used.has(label.toLowerCase())) throw Error(tr("订阅名称不能重复", "Subscription names must be unique"));
+    const entry = { id: uid(), name: label, url: trimmedUrl };
+    if (index >= 0) {
+      const prev = state.project.subscriptions[index];
+      state.project.subscriptions[index] = {
+        ...prev,
+        ...entry,
+        id: prev.id,
+        ...(prev.url === trimmedUrl
+          ? {}
+          : { nodesByClient: {}, liveNodesByClient: {}, nodeCounts: {}, info: null, updatedAt: null }),
+      };
+      rebuildClientNodes();
+    } else {
+      state.project.subscriptions.push(entry);
+    }
+    state.editedSources.add(state.project.client);
+    closeModal();
+    save({ immediatePersist: true });
+  }
+
+  function deleteSource(index) {
+    state.editedSources.add(state.project.client);
+    const [removed] = state.project.subscriptions.splice(index, 1);
+    if (removed?.id) {
+      for (const config of Object.values(state.project.clients)) {
+        if (config?.remoteProviders && Object.hasOwn(config.remoteProviders, removed.id)) {
+          delete config.remoteProviders[removed.id];
+          if (!Object.keys(config.remoteProviders).length) delete config.remoteProviders;
+        }
+      }
+    }
+    rebuildClientNodes();
+    save({ immediatePersist: true });
+  }
+
+  function rebuildClientNodes() {
+    for (const [client, config] of Object.entries(state.project.clients)) {
+      config.nodes = mergeSubscriptionNodes(state.project.subscriptions, client, config.nodes);
+    }
+  }
+
+  async function saveNodesFromEditor(
+    text,
+    index,
+    { closeModal: shouldClose = true, mode, inputFormat, client: targetClient } = {},
+  ) {
+    const project = state.project;
+    const base = project.backend;
+    const activeClient = project.client;
+    const hasIndex = index !== undefined && index !== null;
+    const effectiveMode = mode || (!hasIndex ? "import" : "view");
+    if (!hasIndex && effectiveMode === "import") {
+      if (inputFormat) state.manualNodesInputFormat = inputFormat;
+      if (!String(text || "").trim()) {
+        state.manualNodesText = "";
+        state.manualNodesTextByClient = {};
+        state.manualNodesErrorsByClient = {};
+        state.manualNodesWarningsByClient = {};
+        for (const client of Object.keys(CLIENTS)) {
+          const config = state.project.clients[client];
+          if (!config) continue;
+          config.nodes = replaceManualNodes(state.project.subscriptions, client, config.nodes, []);
+          config.nodeWarnings = [];
+          state.editedSources.add(client);
+        }
+        if (shouldClose) closeModal();
+        save({ immediatePersist: true });
+        toast(tr("已清空手动导入节点。", "Cleared manually imported nodes."));
+        return;
+      }
+      const d = await requestApi(
+        "/api/parse-nodes",
+        {
+          client: activeClient,
+          text,
+          allClients: true,
+          ...(inputFormat ? { inputFormat } : {}),
+        },
+        base,
+      );
+      if (state.project !== project || state.project.backend !== base) return;
+      const conversions =
+        d.conversions && typeof d.conversions === "object"
+          ? d.conversions
+          : { [activeClient]: d };
+      const convertible =
+        d.convertible ??
+        Object.entries(conversions).some(
+          ([client, res]) => client !== activeClient && Array.isArray(res?.nodes) && !res?.error,
+        );
+      state.manualNodesText = text;
+      const syncedClients = [];
+      const unsupportedClients = [];
+      for (const client of Object.keys(CLIENTS)) {
+        const config = state.project.clients[client];
+        if (!config) continue;
+        const converted = conversions[client];
+        if (Array.isArray(converted?.nodes) && !converted.error) {
+          config.nodes = replaceManualNodes(
+            state.project.subscriptions,
+            client,
+            config.nodes,
+            converted.nodes,
+          );
+          config.nodeWarnings = converted.warnings || [];
+          state.manualNodesTextByClient[client] = text;
+          delete state.manualNodesErrorsByClient[client];
+          if (converted.warnings?.length) {
+            state.manualNodesWarningsByClient[client] = [...converted.warnings];
+          } else {
+            delete state.manualNodesWarningsByClient[client];
+          }
+          state.editedSources.add(client);
+          syncedClients.push(client);
+        } else {
+          if (convertible) {
+            config.nodes = replaceManualNodes(
+              state.project.subscriptions,
+              client,
+              config.nodes,
+              [],
+            );
+            delete state.manualNodesTextByClient[client];
+            delete state.manualNodesWarningsByClient[client];
+            state.manualNodesErrorsByClient[client] =
+              converted?.error || tr("当前客户端暂不支持该节点协议", "This node protocol is not supported by the current client");
+            state.editedSources.add(client);
+            unsupportedClients.push(CLIENTS[client].name);
+          } else if (
+            converted?.error &&
+            !filterManualNodes(config.nodes, state.project.subscriptions).length
+          ) {
+            delete state.manualNodesTextByClient[client];
+            delete state.manualNodesWarningsByClient[client];
+            state.manualNodesErrorsByClient[client] = converted.error;
+            unsupportedClients.push(CLIENTS[client].name);
+          }
+        }
+      }
+      if (shouldClose) closeModal();
+      save({ immediatePersist: true });
+      const importedCount =
+        d.importedCount ??
+        d.nodes?.length ??
+        (syncedClients.length ? conversions[syncedClients[0]]?.nodes?.length || 0 : 0);
+      const warningText = (d.warnings || []).join(" ");
+      const warningSuffix = warningText ? (currentLocale() === "en" ? " " + warningText : warningText) : "";
+      if (syncedClients.length > 1) {
+        const suffix = unsupportedClients.length
+          ? tr(`（${unsupportedClients.join("、")} 暂不支持）`, ` (unsupported on ${unsupportedClients.join(", ")})`)
+          : "";
+        toast(
+          tr(
+            `已导入 ${importedCount} 个节点并同步到多端${suffix}。`,
+            `Imported ${importedCount} node(s) and synced across clients${suffix}.`,
+          ) + warningSuffix,
+        );
+      } else if (syncedClients.length === 1) {
+        const onlyName = CLIENTS[syncedClients[0]].name;
+        const suffix = unsupportedClients.length
+          ? tr(`（仅 ${onlyName} 支持）`, ` (supported on ${onlyName} only)`)
+          : "";
+        toast(
+          tr(
+            `已保存 ${importedCount} 个节点${suffix}。`,
+            `Saved ${importedCount} node(s)${suffix}.`,
+          ) + warningSuffix,
+        );
+      } else {
+        toast(
+          tr(`已保存 ${importedCount} 个节点。`, `Saved ${importedCount} node(s).`) +
+            warningSuffix,
+        );
+      }
+      return;
+    }
+
+    const resolvedClient =
+      targetClient && Object.hasOwn(CLIENTS, targetClient) ? targetClient : activeClient;
+    const targetConfig = state.project.clients[resolvedClient];
+    if (usesRemoteSubscriptions(resolvedClient, targetConfig)) {
+      throw Error(tr("当前客户端处于远程订阅模式，节点文件为只读预览。", "This client uses remote subscriptions; its node file is read-only."));
+    }
+    const sourceId = hasIndex ? state.project.subscriptions[index]?.id : null;
+    if (hasIndex && !sourceId) {
+      throw Error(tr("订阅不存在", "Subscription not found"));
+    }
+    if (!String(text || "").trim()) {
+      if (!hasIndex) {
+        targetConfig.nodes = replaceManualNodes(
+          state.project.subscriptions,
+          resolvedClient,
+          targetConfig.nodes,
+          [],
+        );
+        targetConfig.nodeWarnings = [];
+        clearClientManualText(resolvedClient);
+      } else {
+        const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
+        if (!s) return;
+        if (s.liveNodesByClient) delete s.liveNodesByClient[resolvedClient];
+        (s.nodesByClient ??= {})[resolvedClient] = markRaw([]);
+        (s.nodeCounts ??= {})[resolvedClient] = 0;
+        s.warnings = [];
+        targetConfig.nodes = mergeSubscriptionNodes(
+          state.project.subscriptions,
+          resolvedClient,
+          targetConfig.nodes,
+        );
+      }
+      state.editedSources.add(resolvedClient);
+      if (shouldClose) closeModal();
+      save({ immediatePersist: true });
+      toast(tr("已清空节点。", "Cleared nodes."));
+      return;
+    }
+
+    // Prefer pure local native parsing for single-client view edits (0 network requests)
+    let d = null;
+    if (!inputFormat) {
+      try {
+        const parsed = parseNodes(text, resolvedClient);
+        if (Array.isArray(parsed) && parsed.length) {
+          d = { nodes: parsed, warnings: [] };
+        }
+      } catch {
+        // Fall back to backend /api/parse-nodes when input is URI list, Base64, or cross-format
+      }
+    }
+    if (!d) {
+      d = await requestApi(
+        "/api/parse-nodes",
+        {
+          client: resolvedClient,
+          text,
+          ...(inputFormat ? { inputFormat } : {}),
+        },
+        base,
+      );
+      if (state.project !== project || state.project.backend !== base) return;
+    }
+
+    const currentTarget = state.project.clients[resolvedClient];
+    if (!hasIndex) {
+      currentTarget.nodes = mergeSubscriptionNodes(
+        state.project.subscriptions,
+        resolvedClient,
+        tagNodesWithSub(d.nodes, SUBSCRIPTION_MANUAL_ID),
+      );
+      currentTarget.nodeWarnings = d.warnings || [];
+      clearClientManualText(resolvedClient);
+    } else {
+      const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
+      if (!s) return;
+      if (s.liveNodesByClient) delete s.liveNodesByClient[resolvedClient];
+      (s.nodesByClient ??= {})[resolvedClient] = tagNodesWithSub(
+        d.nodes,
+        s.id,
+      );
+      (s.nodeCounts ??= {})[resolvedClient] = d.nodes.length;
+      s.warnings = d.warnings || [];
+      currentTarget.nodes = mergeSubscriptionNodes(
+        state.project.subscriptions,
+        resolvedClient,
+        currentTarget.nodes,
+      );
+    }
+    state.editedSources.add(resolvedClient);
+    if (shouldClose) closeModal();
+    save({ immediatePersist: true });
+    const warningText = (d.warnings || []).join(" ");
+    const warningSuffix = warningText ? (currentLocale() === "en" ? " " + warningText : warningText) : "";
+    toast(tr(`已保存 ${d.nodes.length} 个节点。`, `Saved ${d.nodes.length} node(s).`) + warningSuffix);
+  }
+
+  async function exportNodes(index, targetClient = state.project.client) {
+    const client = Object.hasOwn(CLIENTS, targetClient) ? targetClient : state.project.client;
+    const file = nodeFileContent(client, { index });
+    if (!file.text.trim() || (file.mode === "inline" && !file.localCount)) {
+      throw Error(tr("尚无节点或远程订阅，请先添加订阅或导入节点文件。", "No nodes or remote subscriptions yet. Add a subscription or import a node file first."));
+    }
+    download(
+      "nodes-" + client + "." + CLIENTS[client].ext,
+      file.text,
+    );
+  }
+
+  function syncSubscriptionNodes() {
+    for (const clientKey of Object.keys(state.project.clients)) {
+      if (
+        state.project.subscriptions.some(
+          (sub) => subscriptionNodes(sub, clientKey)?.length,
+        )
+      ) {
+        state.project.clients[clientKey].nodes = mergeSubscriptionNodes(
+          state.project.subscriptions,
+          clientKey,
+          state.project.clients[clientKey].nodes,
+        );
+      }
+    }
+    state.configRevision++;
+  }
+
+  return {
+    hasUncachedSubscriptionSources,
+    ensureSubscriptionNodes,
+    manualNodes,
+    getManualImportDraft,
+    clearClientManualText,
+    nodesText,
+    nodeFileContent,
+    refreshSources,
+    saveSource,
+    deleteSource,
+    saveNodesFromEditor,
+    exportNodes,
+    syncSubscriptionNodes,
+  };
+}

@@ -1,0 +1,146 @@
+/* Reusable Tailwind @layer components control primitives */
+@layer components {
+  /* Zero-width floating overlay scrollbars (UiScrollbar) */
+  .subgraft-scrollbar-track {
+    position: absolute;
+    z-index: 25;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 180ms var(--ease-subgraft);
+  }
+
+  .subgraft-scrollbar-track[data-visible="true"] {
+    opacity: 1;
+  }
+
+  .subgraft-scrollbar-track-y {
+    right: 1px;
+    width: 8px;
+  }
+
+  .subgraft-scrollbar-track-x {
+    bottom: 1px;
+    height: 8px;
+  }
+
+  .subgraft-scrollbar-thumb {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    background-color: var(--scrollbar-thumb);
+    background-clip: padding-box;
+    pointer-events: none;
+    touch-action: none;
+    user-select: none;
+    will-change: transform;
+    transition: background-color 140ms var(--ease-subgraft);
+  }
+
+  .subgraft-scrollbar-thumb-y {
+    width: 8px;
+  }
+
+  .subgraft-scrollbar-thumb-x {
+    height: 8px;
+  }
+
+  .subgraft-scrollbar-track[data-visible="true"] .subgraft-scrollbar-thumb {
+    pointer-events: auto;
+    cursor: default;
+  }
+
+  .subgraft-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
+
+  .subgraft-scrollbar-thumb[data-dragging="true"] {
+    background-color: var(--scrollbar-thumb-active);
+  }
+
+  .subgraft-input {
+    @apply min-h-9 w-full min-w-0 rounded-md border border-line-control/75 bg-input px-3 py-1.5 text-sm leading-snug text-ink-strong placeholder:text-muted transition-colors duration-150 ease-subgraft hover:border-line-control focus:border-accent focus:bg-surface focus:outline-none;
+  }
+
+  :root[data-theme="dark"] .subgraft-input:focus {
+    background-color: var(--input-bg);
+  }
+
+  /* Primary surface containers */
+  .subgraft-panel {
+    @apply rounded-xl border border-line/80 bg-surface shadow-card;
+  }
+
+  .subgraft-list-panel {
+    @apply rounded-none border-0 bg-transparent shadow-none;
+  }
+
+  .subgraft-list-panel-head {
+    @apply px-0.5 pt-0.5 pb-2;
+  }
+
+  .subgraft-list-panel-note {
+    @apply -mt-1 px-0.5 pt-0 pb-2.5;
+  }
+
+  .subgraft-list-panel-body {
+    @apply px-0 pt-0 pb-0;
+  }
+
+  .subgraft-subcard {
+    @apply border border-line/70 bg-canvas/85 shadow-none;
+  }
+
+  .subgraft-empty {
+    @apply rounded-xl border border-dashed border-line-control/75 bg-surface/65 p-8 text-center text-sm text-muted;
+  }
+
+  .subgraft-toolbar-btn {
+    @apply bg-transparent hover:bg-hover/70;
+  }
+
+  .subgraft-toolbar-btn[data-open="true"] {
+    @apply bg-hover;
+  }
+
+  .subgraft-generated {
+    @apply rounded-xl border border-generated-border bg-generated shadow-card;
+  }
+
+  .subgraft-resolver-group {
+    @apply border-t border-line/85 pt-2.5;
+  }
+
+  .subgraft-menu-item {
+    @apply flex min-h-8 w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm text-ink transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong;
+  }
+
+  .subgraft-menu-item:where([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
+    @apply bg-hover font-semibold text-ink-strong;
+  }
+
+  .subgraft-desktop-control {
+    @apply md:h-8 md:min-h-8 md:py-0;
+  }
+
+  .subgraft-menu-heading {
+    @apply px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted;
+  }
+
+  .subgraft-badge {
+    @apply inline-flex min-h-5 min-w-5 flex-none items-center justify-center rounded-sm bg-badge-bg px-1.5 text-center text-xs/4 font-semibold text-badge-ink tabular-nums select-none;
+  }
+
+  .subgraft-badge-label {
+    text-box: trim-both cap alphabetic;
+  }
+
+  .subgraft-chip {
+    @apply inline-flex min-h-7 max-w-full items-center gap-1 rounded-md border border-line/80 bg-canvas/75 py-0.5 pr-1 pl-2 text-xs/5 font-medium text-ink-strong select-none transition-colors duration-150 ease-subgraft hover:border-line-control dark:border-white/[0.08] dark:bg-control/80;
+  }
+
+  .subgraft-ext-tag {
+    @apply inline-flex min-h-5 min-w-7 flex-none items-center justify-center rounded-sm bg-badge-bg px-1.5 text-center font-sans text-2xs/4 font-medium uppercase text-badge-ink select-none;
+  }
+}

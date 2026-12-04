@@ -1,0 +1,151 @@
+const indentUnit = "  ";
+const brackets = { "{": "}", "[": "]", "(": ")" };
+export const EDITOR_PAIRS = { ...brackets, '"': '"' };
+
+export const lineStartAt = (text, position) =>
+  position ? text.lastIndexOf("\n", position - 1) + 1 : 0;
+
+let completionModulePromise;
+let completionFn = null;
+
+export function loadEditorCompletion() {
+  if (completionFn) return Promise.resolve(completionFn);
+  completionModulePromise ??= import("./editor-completion.js")
+    .then((mod) => {
+      completionFn = mod.editorCompletion;
+      return completionFn;
+    })
+    .catch((err) => {
+      completionModulePromise = undefined;
+      throw err;
+    });
+  return completionModulePromise;
+}
+
+export function getLoadedCompletion() {
+  return completionFn;
+}
+
+export function newlineEdit(text, start, end, format) {
+  if (format === "text" || format === "plain") {
+    return { start, end, text: "\n" };
+  }
+  const lineStart = lineStartAt(text, start);
+  const before = text.slice(lineStart, start);
+  const after = /^[ \t]*([}\])])/.exec(text.slice(end));
+  const indent = /^[ \t]*/.exec(before)[0];
+  const content = before.slice(indent.length);
+  const yamlList = format === "yaml" && /^-[ \t]+/.exec(content);
+  if (yamlList && content.trim() === "-") {
+    const previousIndent = indent.replace(/(?: {1,2}|\t)$/, "");
+    return { start: lineStart, end, text: previousIndent };
+  }
+  const significant = (
+    format === "yaml" ? content.replace(/[ \t]+#.*$/, "") : content
+  ).trimEnd();
+  const close = format !== "conf" && brackets[significant.at(-1)];
+  const yamlBlock =
+    format === "yaml" && /^[^#]*:(?:[ \t]+[|>][+-]?)?$/.test(significant);
+  let nextIndent = indent;
+  if (close || yamlBlock || (yamlList && /^-\s+[\w-]+:/.test(content)))
+    nextIndent += indentUnit;
+  if (yamlList && yamlBlock) nextIndent += " ".repeat(yamlList[0].length);
+  if (yamlList && nextIndent === indent) nextIndent += "- ";
+  const newline = "\n" + nextIndent;
+  return close && after?.[1] === close
+    ? {
+        start,
+        end: end + after[0].length - 1,
+        text: newline + "\n" + indent,
+        cursor: start + newline.length,
+      }
+    : { start, end, text: newline };
+}
+
+export function indentationEdit(text, start, end, outdent) {
+  const first = lineStartAt(text, start);
+  if (start === end && !outdent) {
+    const column = text.slice(first, start).replace(/\t/g, indentUnit).length;
+    return {
+      start,
+      end,
+      text: " ".repeat(indentUnit.length - (column % indentUnit.length)),
+    };
+  }
+  const last = lineStartAt(text, end > start ? end - 1 : end);
+  const lineEnd = text.indexOf("\n", last);
+  const blockEnd = lineEnd < 0 ? text.length : lineEnd;
+  const lines = text.slice(first, blockEnd).split("\n");
+  const changes = lines.map((line) =>
+    outdent ? -(/^(?: {1,2}|\t)/.exec(line)?.[0].length || 0) : indentUnit.length,
+  );
+  const updated = lines.map((line, i) =>
+    outdent ? line.slice(-changes[i]) : indentUnit + line,
+  );
+  const cursor = Math.max(first, start + changes[0]);
+  const selectionEnd =
+    end === start
+      ? cursor
+      : Math.max(
+          cursor,
+          end + changes.reduce((sum, change) => sum + change, 0),
+        );
+  return {
+    start: first,
+    end: blockEnd,
+    text: updated.join("\n"),
+    cursor,
+    selectionEnd,
+  };
+}
+
+export function editorDiagnostic(message, text) {
+  const yaml = message.match(/line\s+(\d+),?\s+column\s+(\d+)/i);
+  const json = message.match(
+    /position\s+(\d+)(?:\s+\(line\s+(\d+)\s+column\s+(\d+)\))?/i,
+  );
+  const conf = message.match(/第\s*(\d+)\s*行|\bline\s+(\d+)\b/i);
+  let line = yaml
+    ? Number(yaml[1])
+    : json?.[2]
+      ? Number(json[2])
+      : conf
+        ? Number(conf[1] || conf[2])
+        : 0;
+  let column = yaml ? Number(yaml[2]) : json?.[3] ? Number(json[3]) : 0;
+  let rawOffset = json ? Number(json[1]) : null;
+  if (json && !line) {
+    const prefix = text.slice(0, rawOffset).split(/\r?\n/);
+    line = prefix.length;
+    column = prefix.at(-1).length + 1;
+  }
+  if (!line && /unexpected end of json|unterminated/i.test(message))
+    rawOffset = text.length;
+  if (!line && rawOffset === null) {
+    const token = message.match(/unexpected token ['"](.+?)['"]/i)?.[1];
+    if (token) rawOffset = text.indexOf(token);
+  }
+  if (!line && rawOffset === null) {
+    const field = message
+      .match(/(?:此部分不包含配置字段：|does not (?:include|contain)[^:：]*[:：]\s*)(.+)/i)?.[1]
+      ?.trim();
+    if (field)
+      rawOffset =
+        ['"' + field + '"', field + ":", "[" + field + "]"]
+          .map((key) => text.indexOf(key))
+          .find((position) => position >= 0) ?? null;
+  }
+  if (!line && rawOffset !== null && rawOffset >= 0) {
+    const prefix = text.slice(0, rawOffset).split(/\r?\n/);
+    line = prefix.length;
+    column = prefix.at(-1).length + 1;
+  }
+  const parts = text.split(/\r?\n/);
+  const offset = line
+    ? parts
+        .slice(0, line - 1)
+        .reduce((sum, part) => sum + part.length + 1, 0) +
+      Math.max(0, column - 1)
+    : 0;
+  return { message, line, column, offset };
+}
