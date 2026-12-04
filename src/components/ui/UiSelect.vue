@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { CLIENTS } from "@/shared/model.js";
 import { usePopover } from "@/composables/use-popover.js";
 import UiIcon from "./UiIcon.vue";
+import UiScrollbar from "./UiScrollbar.vue";
 
 const props = defineProps({
   modelValue: { type: [String, Number], default: "" },
@@ -22,6 +23,7 @@ const emit = defineEmits(["update:modelValue", "change"]);
 const activeIndex = ref(0);
 const triggerRef = ref(null);
 const clearBtnRef = ref(null);
+const scrollRef = ref(null);
 
 const normalized = computed(() =>
   props.options.map((item) =>
@@ -195,13 +197,17 @@ function handleKeydown(event) {
       v-if="open"
       ref="menuRef"
       popover="manual"
-      role="listbox"
       :data-open="visible ? 'true' : 'false'"
       :data-placement="placement"
       :style="menuStyle"
-      class="subgraft-popover overflow-y-auto overscroll-contain rounded-xl border border-line bg-popover p-1.5 text-ink shadow-popover"
+      class="subgraft-popover flex flex-col overflow-hidden rounded-xl border border-line bg-popover text-ink shadow-popover"
     >
-      <button
+      <div
+        ref="scrollRef"
+        role="listbox"
+        class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
+      >
+        <button
         v-for="([val, label], idx) in normalized"
         :key="val"
         type="button"
@@ -230,7 +236,9 @@ function handleKeydown(event) {
           :size="14"
           class="shrink-0 text-accent"
         />
-      </button>
+        </button>
+      </div>
+      <UiScrollbar :target="scrollRef" :inset="4" :watch-key="normalized.length" />
     </div>
   </div>
 </template>

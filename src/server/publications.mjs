@@ -300,24 +300,47 @@ export function createPublications(options, compileRequest) {
     return vault.read(stored, row.id + ':' + kind);
   }
 
-  async function stage(binding, bindingBlob, id, kind, value, db, vault, { verifyRead = false } = {}) {
-    const stored = vault.seal(value, id + ':' + kind);
-    if (binding.type === 'default') return { value: stored, bytes: Buffer.byteLength(stored) };
-    const suffix = options.objectKeySuffix?.(binding, stored.length) || '';
-    const key = 'subgraft/' + id + '/' + kind + '-' + token() + suffix;
+  async function stageBatch(binding, bindingBlob, id, items, db, vault, { verifyRead = false } = {}) {
+    const entries = items.map(({ kind, value }) => {
+      const stored = vault.seal(value, id + ':' + kind);
+      if (binding.type === 'default') {
+        return { inline: true, result: { value: stored, bytes: Buffer.byteLength(stored) } };
+      }
+      const suffix = options.objectKeySuffix?.(binding, stored.length) || '';
+      const key = 'subgraft/' + id + '/' + kind + '-' + token() + suffix;
+      return { inline: false, key, stored, result: { value: key, bytes: storedBytes(key), staged: true } };
+    });
+    const remote = entries.filter((entry) => !entry.inline);
+    if (!remote.length) return entries.map((entry) => entry.result);
     await db.transaction(async (tx) => {
       const [cleanup] = await tx.all('SELECT COUNT(*) AS count FROM subgraft_cleanup');
-      if (Number(cleanup.count) >= options.maxPublications * 8) throw serviceError(503, '存储清理队列已达上限');
-      await enqueue(tx, bindingBlob, key, Date.now() + 3600000);
+      if (Number(cleanup.count) + remote.length > options.maxPublications * 8) throw serviceError(503, '存储清理队列已达上限');
+      const due = Date.now() + 3600000;
+      for (const entry of remote) await enqueue(tx, bindingBlob, entry.key, due);
     });
-    try {
-      await objects.put(binding, key, stored);
-    } catch (error) {
-      await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', key).catch(() => {});
-      throw error;
+    const settled = await Promise.allSettled(
+      remote.map((entry) => objects.put(binding, entry.key, entry.stored)),
+    );
+    let firstError = null;
+    for (let i = 0; i < settled.length; i++) {
+      if (settled[i].status === 'rejected') {
+        firstError ??= settled[i].reason;
+        await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', remote[i].key).catch(() => {});
+      }
     }
-    if (verifyRead && await objects.get(binding, key) !== stored) throw Error('无法读回存储中的发布配置');
-    return { value: key, bytes: storedBytes(key), staged: true };
+    if (firstError) throw firstError;
+    if (verifyRead) {
+      const reads = await Promise.all(remote.map((entry) => objects.get(binding, entry.key)));
+      if (reads.some((value, idx) => value !== remote[idx].stored)) {
+        throw Error('无法读回存储中的发布配置');
+      }
+    }
+    return entries.map((entry) => entry.result);
+  }
+
+  async function stage(binding, bindingBlob, id, kind, value, db, vault, opts) {
+    const [result] = await stageBatch(binding, bindingBlob, id, [{ kind, value }], db, vault, opts);
+    return result;
   }
 
   async function verifyRemoval(binding, bindingBlob, id, db, vault) {
@@ -463,11 +486,14 @@ export function createPublications(options, compileRequest) {
     if (binding.type !== "default" && binding.type !== options.embeddedStorageType && (!current || changeStorage)) {
       await verifyRemoval(binding, bindingBlob, id, db, vault);
     }
-    const config = await stage(binding, bindingBlob, id, "config", input, db, vault);
     const oldArtifact = !submittedArtifact && changeStorage && hasArtifact(current) ? await payload(current, "artifact", vault, db) : null;
-    const artifact = submittedArtifact
-      ? await stage(binding, bindingBlob, id, "artifact", submittedArtifact, db, vault)
-      : oldArtifact && await stage(binding, bindingBlob, id, "artifact", oldArtifact, db, vault);
+    const artifactPayload = submittedArtifact || oldArtifact;
+    const [config, artifact] = artifactPayload
+      ? await stageBatch(binding, bindingBlob, id, [
+          { kind: "config", value: input },
+          { kind: "artifact", value: artifactPayload },
+        ], db, vault)
+      : [await stage(binding, bindingBlob, id, "config", input, db, vault), null];
     const managementToken = !current && !workspaceId ? token() : undefined;
     const rowManagementDigest = !current && digest(managementToken || token());
     const reused = await db.transaction(async (tx) => {
@@ -567,10 +593,9 @@ export function createPublications(options, compileRequest) {
     return { matches, savedReadToken };
   }
 
-  async function loadWorkspaceDrafts(db, vault, management, activeRows, clients, { refresh = false, readTokens = null, knownVersions = null } = {}) {
+  async function loadWorkspaceDrafts(db, vault, management, activeRows, clients, { readTokens = null, knownVersions = null } = {}) {
     const drafts = {};
-    const pending = [];
-    const urlToClients = new Map();
+    const toLoad = [];
     for (const row of activeRows) {
       const saved = publicationBinding(row, vault);
       const storage = storageMode(saved.storage);
@@ -578,7 +603,7 @@ export function createPublications(options, compileRequest) {
       const readToken = readTokens && Object.hasOwn(readTokens, row.client) ? readTokens[row.client] : undefined;
       const { matches, savedReadToken } = await enrollReadToken(db, vault, management, row, saved, readToken);
       const knownVersion = knownVersions && Object.hasOwn(knownVersions, row.client) ? knownVersions[row.client] : undefined;
-      if (knownVersion !== undefined && Number(knownVersion) === version && !refresh) {
+      if (knownVersion !== undefined && Number(knownVersion) === version) {
         drafts[row.client] = {
           unchanged: true,
           client: row.client,
@@ -590,30 +615,36 @@ export function createPublications(options, compileRequest) {
         };
         continue;
       }
-      const draft = await payload(row, 'config', vault, db);
-      let artifact;
-      if (hasArtifact(row) && Number(row.built_version) === version) {
-        try { artifact = await payload(row, 'artifact', vault, db); } catch {}
-      }
-      const sources = draft.sources.map(({ remote, ...source }) => source);
-      for (const source of sources) {
+      toLoad.push({ row, version, matches, storage, savedReadToken });
+    }
+    const pending = await Promise.all(
+      toLoad.map(async (item) => {
+        const { row, version } = item;
+        const [draft, artifact] = await Promise.all([
+          payload(row, 'config', vault, db),
+          hasArtifact(row) && Number(row.built_version) === version
+            ? payload(row, 'artifact', vault, db).catch(() => undefined)
+            : undefined,
+        ]);
+        const sources = draft.sources.map(({ remote, ...source }) => source);
+        return { ...item, draft, artifact, sources };
+      }),
+    );
+    const urlToClients = new Map();
+    for (const item of pending) {
+      for (const source of item.sources) {
         let clientSet = urlToClients.get(source.url);
         if (!clientSet) {
           clientSet = new Set();
           urlToClients.set(source.url, clientSet);
         }
-        clientSet.add(draft.client);
+        clientSet.add(item.draft.client);
       }
-      pending.push({ row, draft, artifact, sources, version, matches, storage, savedReadToken });
     }
     const convertedByUrl = new Map();
     const uniqueSources = [...urlToClients.keys()].map((url) => ({ url }));
     if (uniqueSources.length) {
-      const getSnapshot = snapshotReader(
-        db,
-        vault,
-        refresh ? { force: false, minAge: 60000 } : { cachedOnly: true },
-      );
+      const getSnapshot = snapshotReader(db, vault, { cachedOnly: true });
       await mapSources(uniqueSources, options.concurrency, async (source) => {
         try {
           const snapshot = await getSnapshot(source);
@@ -669,7 +700,7 @@ export function createPublications(options, compileRequest) {
   }
 
   async function manageWorkspace(db, vault, management, data = {}) {
-    const { legacyTokens = [], includeDrafts = false, refresh = false, readTokens, knownVersions } = data;
+    const { legacyTokens = [], includeDrafts = false, readTokens, knownVersions } = data;
     if (!Array.isArray(legacyTokens) || legacyTokens.length > Object.keys(CLIENTS).length || !legacyTokens.every(validToken)) {
       throw serviceError(400, '旧版管理令牌无效');
     }
@@ -702,7 +733,6 @@ export function createPublications(options, compileRequest) {
         : { clients: result.clients };
     }
     const drafts = await loadWorkspaceDrafts(db, vault, management, result.activeRows, result.clients, {
-      refresh: refresh === true,
       readTokens: readTokens && typeof readTokens === 'object' && !Array.isArray(readTokens) ? readTokens : null,
       knownVersions: knownVersions && typeof knownVersions === 'object' && !Array.isArray(knownVersions) ? knownVersions : null,
     });
@@ -724,7 +754,7 @@ export function createPublications(options, compileRequest) {
     const { db, vault } = await open();
     const access = await authorizeManagement(db, management, ip);
     if (action === 'workspace') return manageWorkspace(db, vault, management, data);
-    const { client, readToken, refresh = false, knownVersion } = data;
+    const { client, readToken, knownVersion } = data;
     if (action === 'status' || action === 'draft') {
       const row = selectPublication(access, client, Date.now());
       const saved = publicationBinding(row, vault);
@@ -738,7 +768,7 @@ export function createPublications(options, compileRequest) {
       const workspaceClients = access.workspace
         ? access.rows.filter((item) => !expired(item, options, Date.now())).map(({ client }) => client)
         : null;
-      if (knownVersion !== undefined && Number(knownVersion) === version && !refresh) {
+      if (knownVersion !== undefined && Number(knownVersion) === version) {
         return {
           unchanged: true,
           client: row.client,
@@ -749,19 +779,14 @@ export function createPublications(options, compileRequest) {
           workspaceClients,
         };
       }
-      const draft = await payload(row, 'config', vault, db);
-      let artifact;
-      if (hasArtifact(row) && Number(row.built_version) === version) {
-        try { artifact = await payload(row, "artifact", vault, db); } catch {}
-      }
+      const [draft, artifact] = await Promise.all([
+        payload(row, 'config', vault, db),
+        hasArtifact(row) && Number(row.built_version) === version
+          ? payload(row, "artifact", vault, db).catch(() => undefined)
+          : undefined,
+      ]);
       const sources = draft.sources.map(({ remote, ...source }) => source);
-      const getSnapshot = snapshotReader(
-        db,
-        vault,
-        refresh === true && sources.length
-          ? { force: false, minAge: 60000 }
-          : { cachedOnly: true },
-      );
+      const getSnapshot = snapshotReader(db, vault, { cachedOnly: true });
       const current = await mapSources(sources, options.concurrency, async (source) => {
         try {
           const snapshot = await getSnapshot(source);

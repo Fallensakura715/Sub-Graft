@@ -25,6 +25,7 @@ const TemplatePickerModal = defineAsyncComponent(() => import("./TemplatePickerM
 const AddItemModal = defineAsyncComponent(() => import("./AddItemModal.vue"));
 const QrModal = defineAsyncComponent(() => import("./QrModal.vue"));
 const PreviewEditModal = defineAsyncComponent(() => import("./PreviewEditModal.vue"));
+const BackupModal = defineAsyncComponent(() => import("./BackupModal.vue"));
 
 const store = useSubGraft();
 const modalOpen = computed(() => store.state.modal.open);
@@ -128,6 +129,11 @@ onBeforeUnmount(() => {
       v-else-if="renderedKind === 'preview-edit'"
       :key="renderSeq"
       :initial-preview="renderedProps.initialPreview"
+    />
+    <BackupModal
+      v-else-if="renderedKind === 'backup'"
+      :key="renderSeq"
+      :initial-tab="renderedProps.initialTab || 'export'"
     />
   </template>
 </template>

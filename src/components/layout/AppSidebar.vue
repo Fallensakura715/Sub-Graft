@@ -6,9 +6,11 @@ import { CLIENTS, selectedTemplate } from "@/shared/model.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
+import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 import TemplateMenu from "@/components/subgraft/TemplateMenu.vue";
 
 const store = useSubGraft();
+const sidebarScrollRef = ref(null);
 const navRef = ref(null);
 const itemRefs = new Map();
 
@@ -67,8 +69,12 @@ onMounted(ensureActiveVisible);
 <template>
   <!-- Desktop: left vertical sidebar. Mobile: compact top section strip below floating pills. -->
   <aside
-    class="relative flex w-full shrink-0 flex-row items-center gap-1 border-b border-line/80 bg-sidebar px-2.5 py-2 md:z-10 md:w-50 md:flex-col md:items-stretch md:overflow-y-auto md:border-r md:border-b-0 md:px-3 md:pt-4 md:pb-3 md:shadow-sidebar max-[1050px]:md:w-46"
+    class="relative flex w-full shrink-0 flex-col border-b border-line/80 bg-sidebar md:z-10 md:w-50 md:overflow-hidden md:border-r md:border-b-0 md:shadow-sidebar max-[1050px]:md:w-46"
   >
+    <div
+      ref="sidebarScrollRef"
+      class="flex min-h-0 flex-1 flex-row items-center gap-1 px-2.5 py-2 md:flex-col md:items-stretch md:overflow-y-auto md:overscroll-contain md:px-3 md:pt-4 md:pb-3"
+    >
     <!-- Workspace client switcher (desktop) -->
     <div class="mb-2.5 hidden min-w-0 items-center pb-1 md:flex">
       <UiSelect
@@ -168,5 +174,7 @@ onMounted(ensureActiveVisible);
         </template>
       </UiDropdown>
     </div>
+    </div>
+    <UiScrollbar :target="sidebarScrollRef" />
   </aside>
 </template>

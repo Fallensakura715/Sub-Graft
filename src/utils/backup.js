@@ -20,3 +20,67 @@ export async function readUpload(accept) {
     input.click();
   });
 }
+
+export function encodeBase64Json(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const chunks = [];
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(chunks.join(""));
+}
+
+export function decodeBase64Json(rawText) {
+  const cleaned = String(rawText ?? "").replace(/\s+/g, "");
+  if (!cleaned) throw Error("Base64 备份内容不能为空");
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(cleaned) || cleaned.length % 4 === 1) {
+    throw Error("不是有效的 Base64 备份内容");
+  }
+  const normalized = cleaned.replaceAll("-", "+").replaceAll("_", "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  let binary;
+  try {
+    binary = atob(padded);
+  } catch {
+    throw Error("不是有效的 Base64 备份内容");
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw Error("Base64 备份不是有效的 UTF-8 文本");
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw Error("Base64 解码后的内容不是有效的 JSON");
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw Error("不是有效的 SubGraft 备份内容");
+  }
+  return data;
+}
+
+export function parseBackupText(rawText) {
+  const trimmed = String(rawText ?? "").trim();
+  if (!trimmed) throw Error("备份内容不能为空");
+  if (trimmed.startsWith("{")) {
+    let data;
+    try {
+      data = JSON.parse(trimmed);
+    } catch {
+      throw Error("备份 JSON 格式无效");
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw Error("不是有效的 SubGraft 备份内容");
+    }
+    return { data, format: "json" };
+  }
+  return { data: decodeBase64Json(trimmed), format: "base64" };
+}

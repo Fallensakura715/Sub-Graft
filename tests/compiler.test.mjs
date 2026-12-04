@@ -998,6 +998,13 @@ test('sing-box clears stale nativeBase fields on edit/type-switch and requires n
 
   for(const client of Object.keys(CLIENTS)){
     const cfg=createPreset(client,'routing');
+    if (client === 'shadowrocket') {
+      assert.equal(cfg.excludeSubscriptionNodes, true, 'shadowrocket defaults to manual-only nodes');
+      const manualOnlyRes = compile(cfg, client, { mode: 'full' });
+      assert.deepEqual(manualOnlyRes.errors, []);
+      assert.equal(manualOnlyRes.warnings.length, 0);
+      cfg.excludeSubscriptionNodes = false;
+    }
     const res=compile(cfg,client,{mode:'full'});
     if (client === 'singbox') {
       assert.match(res.errors.join('\n'), /没有可用代理节点/);
@@ -1651,6 +1658,12 @@ test("Shadowrocket excludeSubscriptionNodes embeds only manual nodes, keeps poli
   const clean = validateProject(proj);
   assert.equal(clean.clients.shadowrocket.excludeSubscriptionNodes, true);
   assert.equal(clean.clients.singbox.excludeSubscriptionNodes, undefined);
+
+  // Explicit false survives validateProject, while omitted defaults to true for shadowrocket
+  proj.clients.shadowrocket.excludeSubscriptionNodes = false;
+  assert.equal(validateProject(proj).clients.shadowrocket.excludeSubscriptionNodes, false);
+  delete proj.clients.shadowrocket.excludeSubscriptionNodes;
+  assert.equal(validateProject(proj).clients.shadowrocket.excludeSubscriptionNodes, true);
   assert.equal(clean.clients.clash.remoteProviders["sub-a"].interval, 7200);
   assert.equal(Object.hasOwn(clean.clients.clash.remoteProviders, "__proto__"), false);
   assert.equal(clean.clients.singbox.remoteProviders, undefined);

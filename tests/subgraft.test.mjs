@@ -75,7 +75,7 @@ test("synchronizing a publication replaces the browser token only after a succes
   nextResponse = { client: store.state.project.client, config: store.cfg.value, sources: [synchronizedSource], storage: "default", url: oldLink };
   await store.claimPublication(replacement);
   assert.match(calls.at(-1).url, /\/api\/publish\/draft$/);
-  assert.deepEqual(calls.at(-1).data, { refresh: true });
+  assert.deepEqual(calls.at(-1).data, {});
   assert.equal(store.record.value.managementToken, replacement);
   assert.equal(store.state.project.subscriptions[0].name, "Synchronized");
 
@@ -373,7 +373,7 @@ test("reloading a linked project restores source data and keeps the update butto
   const currentNode = { name: "Latest", type: "ss", server: "updated.example" };
   draft.sourceStats = [{ id: "one", info: { download: 256 }, nodeCount: 1, updatedAt: "2026-12-01T00:00:00.000Z" }];
   draft.sourceNodes = [{ id: "one", nodes: [currentNode] }];
-  await reader.syncPublication({ refresh: true });
+  await reader.syncPublication();
   assert.equal(reader.pullUrl.value, url);
   assert.equal(reader.state.project.subscriptions[0].url, draft.sources[0].url);
   assert.equal(reader.state.project.subscriptions[0].info.download, 256);
@@ -1623,9 +1623,8 @@ test("Shadowrocket excludeSubscriptionNodes toggle and Clash remoteProviders sup
     { name: "Sub-HK", _subIds: ["sub-1"], _native: "Sub-HK = ss, 1.1.1.1, 443, encrypt-method=aes-128-gcm, password=pw" },
   ];
 
-  // Switch to Shadowrocket and toggle excludeSubscriptionNodes
+  // Switch to Shadowrocket (defaults to excludeSubscriptionNodes: true)
   store.switchClient("shadowrocket");
-  store.setExcludeSubscriptionNodes(true);
   assert.equal(store.cfg.value.excludeSubscriptionNodes, true);
 
   // nodeFileContent returns manual-only nodes
@@ -1647,7 +1646,7 @@ test("Shadowrocket excludeSubscriptionNodes toggle and Clash remoteProviders sup
 
   // Undo/redo works for setExcludeSubscriptionNodes
   store.setExcludeSubscriptionNodes(false);
-  assert.equal(store.cfg.value.excludeSubscriptionNodes, undefined);
+  assert.equal(store.cfg.value.excludeSubscriptionNodes, false);
   assert.equal(store.undo(), true);
   assert.equal(store.cfg.value.excludeSubscriptionNodes, true);
 
@@ -1830,7 +1829,7 @@ test("syncPublication updates clean Undo baseline (M-9), schedules preview refre
   reloaded.state.page = "preview";
   reloaded.state.compileResult = { text: "stale: true\n", mode: "template", client: "clash", errors: [] };
 
-  await reloaded.syncPublication({ refresh: true, auto: true, force: true });
+  await reloaded.syncPublication({ auto: true, force: true });
   assert.equal(draftBodies.length, 1);
   assert.equal(reloaded.cfg.value.panel.secret, "top-secret-token");
   assert.equal(reloaded.state.project.subscriptions[0].url, "https://nodes.example/sub1");
@@ -1845,12 +1844,12 @@ test("syncPublication updates clean Undo baseline (M-9), schedules preview refre
   assert.equal(reloaded.state.project.subscriptions[0].url, "https://nodes.example/sub1");
 
   // Auto sync within 30s throttle window is skipped
-  await reloaded.syncPublication({ refresh: true, auto: true });
+  await reloaded.syncPublication({ auto: true });
   assert.equal(draftBodies.length, 1);
 
   // Forced/manual sync passes knownVersion and handles { unchanged: true } cleanly
   draftMode = "unchanged";
-  await reloaded.syncPublication({ refresh: true, auto: true, force: true });
+  await reloaded.syncPublication({ auto: true, force: true });
   assert.equal(draftBodies.length, 2);
   assert.equal(draftBodies[1].knownVersion, 7);
   assert.equal(reloaded.cfg.value.panel.secret, "top-secret-token");
@@ -2066,4 +2065,214 @@ test("editorCompletion YAML indentation-stack and single-pass JSON scanner cover
   const resWithSibling = editorCompletion(withTrailingSibling, 4, { client: "singbox", format: "json", scope: "preview" });
   assert.ok(resWithSibling.fields.includes("inbounds"));
   assert.equal(resWithSibling.fields.includes("outbounds"), false);
+});
+
+test("Base64 full backup encodes pure JSON with credentials, URLs, and manual nodes while excluding cached sub nodes and tokens", async (t) => {
+  const { decodeBase64Json, parseBackupText } = await import("../src/utils/backup.js");
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+      removeItem: (key) => saved.delete(key),
+    },
+  });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+  store.state.project.name = "中文工作区";
+  store.state.project.clients.clash.panel.secret = "my-panel-secret-123";
+  store.state.project.clients.clash.sectionOverrides = { general: "mixed-port: 9999\n" };
+  store.state.project.clients.loon.mitm.p12 = "BASE64P12DATA";
+  store.state.project.clients.loon.mitm.passphrase = "cert-pass";
+  store.state.project.clients.shadowrocket.excludeSubscriptionNodes = false;
+  store.state.project.subscriptions = [
+    {
+      id: "sub-1",
+      name: "机场一号",
+      url: "https://provider.example/sub?token=secret",
+      info: { upload: 10, download: 20, total: 100 },
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      liveNodesByClient: { clash: [{ name: "Cached-HK", type: "ss", server: "1.1.1.1", port: 443 }] },
+      nodesByClient: { clash: [{ name: "Cached-HK", type: "ss", server: "1.1.1.1", port: 443 }] },
+    },
+  ];
+  store.state.project.clients.clash.nodes = [
+    { name: "Manual-JP", type: "ss", server: "2.2.2.2", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: ["__manual__"] },
+    { name: "Cached-HK", type: "ss", server: "1.1.1.1", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: ["sub-1"] },
+  ];
+  // Simulate saved management token in localStorage — must NOT appear in Base64 backup
+  saved.set("subgraft-publications-v2", JSON.stringify({
+    [JSON.stringify(["workspace", ""])]: { managementToken: "t".repeat(32) },
+  }));
+
+  const b64 = store.createBase64Backup();
+  assert.doesNotMatch(b64, /^\{/);
+  // Standard Base64 decode yields pure JSON directly
+  const decodedJson = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
+  assert.deepEqual(decodeBase64Json(b64), decodedJson);
+  assert.equal(decodedJson.name, "中文工作区");
+  assert.equal(decodedJson.subscriptions[0].url, "https://provider.example/sub?token=secret");
+  assert.equal(decodedJson.subscriptions[0].liveNodesByClient, undefined);
+  assert.equal(decodedJson.subscriptions[0].nodesByClient, undefined);
+  assert.equal(decodedJson.clients.clash.panel.secret, "my-panel-secret-123");
+  assert.equal(decodedJson.clients.loon.mitm.p12, "BASE64P12DATA");
+  assert.equal(decodedJson.clients.clash.nodes.length, 1);
+  assert.equal(decodedJson.clients.clash.nodes[0].name, "Manual-JP");
+  assert.equal(JSON.stringify(decodedJson).includes("t".repeat(32)), false);
+
+  // Import into a fresh store restores full credentials, URLs, explicit shadowrocket flag, and manual nodes
+  const target = createSubGraftStore();
+  t.after(() => target.dispose());
+  const parsed = parseBackupText(b64);
+  assert.equal(parsed.format, "base64");
+  const outcome = target.importBackupText(b64);
+  assert.equal(outcome.format, "base64");
+  assert.equal(target.state.project.name, "中文工作区");
+  assert.equal(target.state.project.subscriptions[0].url, "https://provider.example/sub?token=secret");
+  assert.equal(target.state.project.clients.clash.panel.secret, "my-panel-secret-123");
+  assert.equal(target.state.project.clients.clash.sectionOverrides.general, "mixed-port: 9999\n");
+  assert.equal(target.state.project.clients.loon.mitm.p12, "BASE64P12DATA");
+  assert.equal(target.state.project.clients.loon.mitm.passphrase, "cert-pass");
+  assert.equal(target.state.project.clients.shadowrocket.excludeSubscriptionNodes, false);
+  assert.equal(target.state.project.clients.clash.nodes.length, 1);
+  assert.equal(target.state.project.clients.clash.nodes[0].name, "Manual-JP");
+
+  // Invalid inputs reject cleanly
+  assert.throws(() => target.importBackupText(""), /不能为空/);
+  assert.throws(() => target.importBackupText("not@valid!base64"), /不是有效的 Base64/);
+});
+
+test("syncWorkspace restores all published clients in one request without refresh and publishAllPublished updates dirty clients in batch", async (t) => {
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+      removeItem: (key) => saved.delete(key),
+    },
+  });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const token = "m".repeat(32);
+  const clashUrl = "https://subgraft.example/s/" + "1".repeat(32);
+  const loonUrl = "https://subgraft.example/s/" + "2".repeat(32);
+  const sbUrl = "https://subgraft.example/s/" + "3".repeat(32);
+
+  const clashRemote = createPreset("clash", "simple");
+  clashRemote.panel.secret = "clash-secret";
+  const loonRemote = createPreset("loon", "simple");
+  loonRemote.mitm.passphrase = "loon-pass";
+  const sbRemote = createPreset("singbox", "simple");
+  const remoteSources = [{ id: "sub1", name: "Main", url: "https://nodes.example/sub1" }];
+
+  const workspaceCalls = [];
+  const draftCalls = [];
+  const sourceCalls = [];
+  const publishCalls = [];
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    const targetUrl = String(url);
+    if (targetUrl.endsWith("/api/publish/workspace")) {
+      workspaceCalls.push(body);
+      return Response.json({
+        clients: ["clash", "loon", "singbox"],
+        drafts: {
+          clash: { client: "clash", config: clashRemote, sources: remoteSources, url: clashUrl, storage: "default", version: 2 },
+          loon: { client: "loon", config: loonRemote, sources: remoteSources, url: loonUrl, storage: "default", version: 3 },
+          singbox: { client: "singbox", config: sbRemote, sources: remoteSources, url: sbUrl, storage: "default", version: 4 },
+        },
+      });
+    }
+    if (targetUrl.endsWith("/api/publish/draft")) {
+      draftCalls.push(body);
+      return Response.json({ error: "unexpected" }, { status: 500 });
+    }
+    if (targetUrl.endsWith("/api/source")) {
+      sourceCalls.push(body);
+      return Response.json({
+        entries: [
+          {
+            id: "sub1",
+            updatedAt: "2026-12-04T00:00:00.000Z",
+            conversions: {
+              clash: { nodes: [{ name: "HK-1", type: "ss", server: "1.1.1.1", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
+              singbox: { nodes: [{ tag: "HK-1", type: "shadowsocks", server: "1.1.1.1", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
+              loon: { nodes: [{ name: "HK-1", _native: "HK-1 = Shadowsocks, 1.1.1.1, 443, aes-128-gcm, \"pw\"" }], warnings: [] },
+            },
+          },
+        ],
+      });
+    }
+    if (targetUrl.endsWith("/api/publish")) {
+      publishCalls.push(body);
+      const urlMap = { clash: clashUrl, loon: loonUrl, singbox: sbUrl };
+      return Response.json({ url: urlMap[body.client], storage: "default", version: 10, workspace: true });
+    }
+    throw Error("Unexpected fetch: " + targetUrl);
+  });
+
+  // Seed localStorage with workspace token + stripped project (simulating reload after previous session;
+  // singbox remains unhydrated as if published from another device)
+  const initial = createSubGraftStore();
+  initial.state.project.clients.clash = structuredClone(clashRemote);
+  initial.state.project.clients.loon = structuredClone(loonRemote);
+  initial.markClientHydrated("clash");
+  initial.markClientHydrated("loon");
+  initial.save({ immediatePersist: true });
+  initial.dispose();
+  saved.set("subgraft-publications-v2", JSON.stringify({
+    [JSON.stringify(["workspace", ""])]: { managementToken: token },
+    [JSON.stringify(["clash", ""])]: { url: clashUrl, managementToken: token, storage: "default", sourceIds: ["sub1"] },
+    [JSON.stringify(["xray", ""])]: { url: "https://subgraft.example/s/" + "9".repeat(32), managementToken: token, storage: "default" },
+  }));
+
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+  await store.syncWorkspace({ auto: true, force: true });
+
+  // Single workspace call without refresh, zero /api/publish/draft calls
+  assert.equal(workspaceCalls.length, 1);
+  assert.equal(workspaceCalls[0].includeDrafts, true);
+  assert.equal(workspaceCalls[0].refresh, undefined);
+  assert.equal(draftCalls.length, 0);
+
+  // All 3 published clients restored (credentials, URLs, sources), revoked xray marked stale
+  assert.equal(store.state.project.clients.clash.panel.secret, "clash-secret");
+  assert.equal(store.state.project.clients.loon.mitm.passphrase, "loon-pass");
+  assert.equal(store.state.project.subscriptions[0].url, "https://nodes.example/sub1");
+  assert.deepEqual(store.publishedClients.value.map(([id]) => id).sort(), ["clash", "loon", "singbox"]);
+  assert.equal(store.updatablePublishedClients.value.length, 0);
+
+  // Switching clients causes 0 backend calls
+  store.switchClient("loon");
+  store.switchClient("singbox");
+  assert.equal(workspaceCalls.length, 1);
+  assert.equal(draftCalls.length, 0);
+
+  // Modify clash and singbox (leave loon clean) -> only clash and singbox are updatable
+  store.state.project.clients.clash.logLevel = "debug";
+  store.state.project.clients.singbox.logLevel = "debug";
+  store.save({ markCustom: true });
+  assert.deepEqual(store.updatablePublishedClients.value.map(([id]) => id).sort(), ["clash", "singbox"]);
+
+  // publishAllPublished hydrates /api/source ONCE for singbox and updates only the 2 dirty clients
+  const res = await store.publishAllPublished();
+  assert.equal(sourceCalls.length, 1);
+  assert.equal(res.failed.length, 0);
+  assert.deepEqual(res.updated.map(({ client }) => client).sort(), ["clash", "singbox"]);
+  assert.deepEqual(publishCalls.map(({ client }) => client).sort(), ["clash", "singbox"]);
+  assert.equal(store.updatablePublishedClients.value.length, 0);
 });

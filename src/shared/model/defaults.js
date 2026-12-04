@@ -693,6 +693,7 @@ export function defaultClient(id) {
     };
   return {
     ...base,
+    excludeSubscriptionNodes: true,
     general: {
       preferIpv6: false,
       bypassSystem: true,
@@ -822,8 +823,8 @@ export function applyTemplate(project, id, presetConfig = null) {
       c.remoteProviders = clone(old.remoteProviders);
     }
   }
-  if (supportsOptionalSubscriptionNodes(key) && old?.excludeSubscriptionNodes === true) {
-    c.excludeSubscriptionNodes = true;
+  if (supportsOptionalSubscriptionNodes(key) && typeof old?.excludeSubscriptionNodes === "boolean") {
+    c.excludeSubscriptionNodes = old.excludeSubscriptionNodes;
   }
   c.templateId = id;
   c.templateName = custom?.name || t?.name || "自定义配置";

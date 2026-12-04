@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useSubGraft } from "@/stores";
 import { CLIENTS, excludesSubscriptionNodes } from "@/shared/model.js";
 import { sourceDates, sourceStats } from "@/utils/subscriptions.js";
@@ -7,8 +7,10 @@ import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
+import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 
 const store = useSubGraft();
+const listRef = ref(null);
 const sources = computed(() => store.state.project.subscriptions);
 const client = computed(() => store.state.project.client);
 const manualCount = computed(() => store.manualNodes(client.value).length);
@@ -103,11 +105,13 @@ async function exportSourceNodes(index) {
       </Transition>
     </div>
 
-    <UiEntryList
-      data-drag-scroll
-      class="-mx-1 grid min-h-32 flex-1 gap-2.5 px-1 py-1 md:overflow-x-hidden md:overflow-y-auto md:overscroll-contain [grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))]"
-      :class="sourceCards.length ? 'content-start' : ''"
-    >
+    <div class="relative flex min-h-32 flex-1 flex-col max-md:min-h-auto">
+      <UiEntryList
+        ref="listRef"
+        data-drag-scroll
+        class="-mx-1 grid min-h-32 flex-1 gap-2.5 px-1 py-1 md:overflow-x-hidden md:overflow-y-auto md:overscroll-contain [grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))]"
+        :class="sourceCards.length ? 'content-start' : ''"
+      >
       <article
         v-for="{ source: s, index: i, stats } in sourceCards"
         :key="s.id"
@@ -281,7 +285,9 @@ async function exportSourceNodes(index) {
           <span>添加订阅</span>
         </UiButton>
       </div>
-    </UiEntryList>
+      </UiEntryList>
+      <UiScrollbar :target="listRef" :watch-key="sourceCards.length" />
+    </div>
 
     <!-- Minimal borderless node status & actions row -->
     <div class="flex items-center gap-4 pt-2 text-xs text-muted">

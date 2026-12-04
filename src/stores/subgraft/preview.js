@@ -242,13 +242,17 @@ export function createPreviewController({
   }
 
   async function compilePublishArtifact(client = state.project.client) {
+    const scope = state.project.publicationScope;
+    const base = state.project.backend;
     const config = state.project.clients[client];
     const activeSubs = activeSubscriptionSources();
     const embedsSubs = embedsSubscriptionNodes(client, config);
     const needsNodes = embedsSubs && activeSubs.length > 0 && hasUncachedSubscriptionSources(client);
     if (needsNodes) {
       const fetched = await ensureSubscriptionNodes({ client, force: false, silent: true });
-      if (client !== state.project.client) throw Error("当前项目、客户端或后端已切换");
+      if (state.project.publicationScope !== scope || state.project.backend !== base) {
+        throw Error("当前项目或后端已切换");
+      }
       if (fetched.errors?.length && !state.project.clients[client]?.nodes?.length) {
         const structural = compileLocal(client, state.project.clients[client], { mode: "template" });
         if (structural.errors?.length) throw Error(structural.errors.join("；"));

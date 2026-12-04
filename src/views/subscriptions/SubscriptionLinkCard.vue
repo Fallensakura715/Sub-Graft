@@ -28,6 +28,8 @@ const includeSubscriptionNodes = computed(
 );
 const linkReady = computed(() => Boolean(store.pullUrl.value));
 const linkAction = computed(() => (linkReady.value ? "更新配置" : "生成链接"));
+const showBatchUpdate = computed(() => store.publishedClients.value.length > 1);
+const updatableCount = computed(() => store.updatablePublishedClients.value.length);
 const publishTarget = computed(() =>
   JSON.stringify([
     store.state.project.publicationScope,
@@ -44,7 +46,7 @@ onDeactivated(() => {
 });
 
 async function publish(challenge) {
-  if (publishBusy.value || store.syncing.value) return;
+  if (publishBusy.value || store.batchPublishing.value || store.syncing.value) return;
   const target = publishTarget.value;
   publishBusy.value = true;
   try {
@@ -120,6 +122,15 @@ async function openPreview() {
     store.toast(err.message);
   } finally {
     previewBusy.value = false;
+  }
+}
+
+async function updateAllLinks() {
+  if (publishBusy.value || store.batchPublishing.value || store.syncing.value) return;
+  try {
+    await store.publishAllPublished();
+  } catch (err) {
+    store.toast(err.message);
   }
 }
 
@@ -223,10 +234,20 @@ async function doImport() {
           </Transition>
         </UiButton>
         <UiButton
+          v-if="showBatchUpdate"
+          variant="soft-primary"
+          size="lg"
+          :title="updatableCount ? `并行更新 ${updatableCount} 个有变更的已发布客户端链接` : '所有已发布客户端的配置均已是最新'"
+          :disabled="store.batchPublishing.value || publishBusy || !!challengeSiteKey || store.syncing.value || !updatableCount"
+          @click="updateAllLinks()"
+        >
+          {{ store.batchPublishing.value ? "正在更新全部" : updatableCount ? `更新全部 (${updatableCount})` : "更新全部链接" }}
+        </UiButton>
+        <UiButton
           variant="primary"
           size="lg"
           class="max-[420px]:ml-auto"
-          :disabled="publishBusy || !!challengeSiteKey || store.syncing.value || (linkReady && !store.hasUnpublishedChanges.value)"
+          :disabled="publishBusy || store.batchPublishing.value || !!challengeSiteKey || store.syncing.value || (linkReady && !store.hasUnpublishedChanges.value)"
           @click="publish()"
         >
           {{ publishBusy ? "正在发布" : linkAction }}

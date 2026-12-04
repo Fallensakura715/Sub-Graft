@@ -544,9 +544,8 @@ export function createConfigMutations({
   function setExcludeSubscriptionNodes(enabled) {
     if (!supportsOptionalSubscriptionNodes(state.project.client)) return;
     const next = Boolean(enabled);
-    if (Boolean(cfg.value.excludeSubscriptionNodes) === next) return;
-    if (next) cfg.value.excludeSubscriptionNodes = true;
-    else delete cfg.value.excludeSubscriptionNodes;
+    if (cfg.value.excludeSubscriptionNodes === next) return;
+    cfg.value.excludeSubscriptionNodes = next;
     state.previewEdited = false;
     state.committedPreview = undefined;
     save({ immediatePersist: true });

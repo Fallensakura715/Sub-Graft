@@ -192,6 +192,7 @@
   },
   "nodes": [],
   "nodeWarnings": [],
+  "excludeSubscriptionNodes": true,
   "general": {
     "preferIpv6": false,
     "bypassSystem": true,

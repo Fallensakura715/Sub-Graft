@@ -38,9 +38,9 @@ function setPreference(key, val) {
 
 async function importBackup() {
   try {
-    const raw = await readUpload(".json");
+    const raw = await readUpload(".json,.txt,.b64");
     if (raw === null) return;
-    store.importParsedBackup(JSON.parse(raw));
+    store.importBackupText(raw);
   } catch (err) {
     store.toast(err.message);
   }
@@ -112,10 +112,20 @@ async function importBackup() {
           <UiIcon name="download" :size="15" />
           <span>普通备份</span>
         </UiButton>
-        <UiButton @click="importBackup">导入备份</UiButton>
+        <UiButton
+          variant="soft-primary"
+          @click="store.openModal('backup', 'Base64 完整备份', { initialTab: 'export' })"
+        >
+          <UiIcon name="copy" :size="15" />
+          <span>Base64 完整备份</span>
+        </UiButton>
+        <UiButton @click="importBackup">
+          <UiIcon name="upload" :size="15" />
+          <span>导入文件</span>
+        </UiButton>
       </div>
       <p class="mt-2.5 text-xs leading-relaxed text-muted">
-        普通备份排除订阅和节点凭据
+        普通备份排除订阅链接与凭据；Base64 完整备份为纯 JSON 编码，保留完整订阅链接、手动节点与客户端凭据（不含管理令牌）
       </p>
     </section>
 
