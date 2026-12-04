@@ -2404,5 +2404,6 @@ test("app-info exposes package.json version, version tag formatting, and project
   assert.equal(appInfo.formatVersionTag("v1.2.3"), "v1.2.3");
   assert.equal(appInfo.formatVersionTag("  V2.0.0-beta.1 "), "v2.0.0-beta.1");
   assert.equal(appInfo.APP_REPO_URL, "https://github.com/Fallensakura715/Sub-Graft");
+  assert.equal(appInfo.APP_README_URL, "https://github.com/Fallensakura715/Sub-Graft#readme");
   assert.match(viteCfg, /__SUBGRAFT_VERSION__/);
 });

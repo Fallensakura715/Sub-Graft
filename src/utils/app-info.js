@@ -1,5 +1,6 @@
 export const APP_NAME = "SubGraft";
 export const APP_REPO_URL = "https://github.com/Fallensakura715/Sub-Graft";
+export const APP_README_URL = `${APP_REPO_URL}#readme`;
 
 export function formatVersionTag(version) {
   const clean = String(version || "").trim().replace(/^v+/i, "");
