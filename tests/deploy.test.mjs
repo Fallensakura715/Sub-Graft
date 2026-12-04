@@ -330,6 +330,8 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     assert.match(wbWrangler, /SUBGRAFT_ALLOWED_ORIGINS = "\*"/);
     assert.equal(await exists(path.join(wb, 'src/shared/schemas')), false);
     assert.equal(await exists(path.join(wb, 'src/shared/section-sync')), false);
+    assert.equal(await exists(path.join(wb, 'src/server/storage/http-sql.mjs')), true);
+    assert.equal(await exists(path.join(wb, 'src/server/storage/postgres-db.mjs')), false);
     assert.equal(await exists(path.join(wb, 'src/server/storage/postgres-objects.mjs')), false);
     assert.equal(await exists(path.join(wb, 'src/server/storage/database.mjs')), false);
     assert.equal(await exists(path.join(wb, 'public')), false);
@@ -422,4 +424,390 @@ test('Dockerfile, package.json, railway.json, compose files, workflows, and fron
   assert.equal(parseBackendQueryParam('?backend=https://api.example.com/extra/path'), '');
   assert.equal(parseBackendQueryParam('?backend=javascript:alert(1)'), '');
   assert.equal(presetUrl('clash', 'simple'), '/presets/clash-simple.json');
+});
+
+
+function createHranaFetchMock(sqliteDb, { onRequest } = {}) {
+  const decodeArg = (arg) => {
+    if (!arg || arg.type === 'null') return null;
+    if (arg.type === 'integer') return Number(arg.value);
+    if (arg.type === 'float') return Number(arg.value);
+    if (arg.type === 'blob') return Buffer.from(arg.base64, 'base64');
+    return String(arg.value ?? '');
+  };
+  const encodeCell = (val) => {
+    if (val === null || val === undefined) return { type: 'null' };
+    if (typeof val === 'number') return Number.isSafeInteger(val) ? { type: 'integer', value: String(val) } : { type: 'float', value: val };
+    if (val instanceof Uint8Array) return { type: 'blob', base64: Buffer.from(val).toString('base64') };
+    return { type: 'text', value: String(val) };
+  };
+  const runStmt = (stmt) => {
+    const sql = stmt.sql;
+    const args = (stmt.args || []).map(decodeArg);
+    const prepared = sqliteDb.prepare(sql);
+    if (/^\s*SELECT\b/i.test(sql)) {
+      const rows = prepared.all(...args);
+      const colNames = rows.length ? Object.keys(rows[0]) : [];
+      return {
+        cols: colNames.map((name) => ({ name })),
+        rows: rows.map((row) => colNames.map((name) => encodeCell(row[name]))),
+      };
+    }
+    prepared.run(...args);
+    return { cols: [], rows: [] };
+  };
+  const evalCond = (cond, okSteps) => {
+    if (!cond) return true;
+    if (cond.type === 'ok') return Boolean(okSteps[cond.step]);
+    if (cond.type === 'not') return !evalCond(cond.cond, okSteps);
+    return true;
+  };
+  return async (url, init) => {
+    onRequest?.(url, init);
+    const payload = JSON.parse(init.body);
+    const results = [];
+    for (const req of payload.requests) {
+      if (req.type === 'close') {
+        results.push({ type: 'ok', response: { type: 'close' } });
+      } else if (req.type === 'execute') {
+        try {
+          results.push({ type: 'ok', response: { type: 'execute', result: runStmt(req.stmt) } });
+        } catch (err) {
+          results.push({ type: 'error', error: { message: err.message } });
+        }
+      } else if (req.type === 'batch') {
+        const steps = req.batch.steps;
+        const step_results = [];
+        const step_errors = [];
+        const okSteps = [];
+        for (let i = 0; i < steps.length; i++) {
+          if (!evalCond(steps[i].condition, okSteps)) {
+            step_results.push(null);
+            step_errors.push(null);
+            okSteps.push(false);
+            continue;
+          }
+          try {
+            step_results.push(runStmt(steps[i].stmt));
+            step_errors.push(null);
+            okSteps.push(true);
+          } catch (err) {
+            step_results.push(null);
+            step_errors.push({ message: err.message });
+            okSteps.push(false);
+          }
+        }
+        results.push({ type: 'ok', response: { type: 'batch', result: { step_results, step_errors } } });
+      }
+    }
+    return Response.json({ baton: null, base_url: null, results });
+  };
+}
+
+test('Workers supports optional SQL databases: Turso libSQL, Neon HTTP PostgreSQL, and Hyperdrive/PostgreSQL without requiring D1', async (t) => {
+  const { D1_SCHEMA_STATEMENTS, MAIN_SCHEMA_STATEMENTS } = await import('../.runtime/worker/d1-schema.mjs');
+  const { parseLibsqlEndpoint, isNeonPostgresUrl } = await import('../src/server/storage/http-sql.mjs');
+
+  // URL & options helpers
+  assert.deepEqual(
+    parseLibsqlEndpoint('libsql://subgraft-demo.turso.io/?authToken=query-tok'),
+    { endpoint: 'https://subgraft-demo.turso.io/v2/pipeline', authToken: 'query-tok' },
+  );
+  assert.equal(isNeonPostgresUrl('postgresql://u:p@ep-cool-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require'), true);
+  assert.equal(isNeonPostgresUrl('postgresql://u:p@db.demo.supabase.co:5432/postgres'), false);
+
+  const vercelLibsql = publicationOptions({
+    VERCEL: '1',
+    TURSO_DATABASE_URL: 'libsql://demo.turso.io',
+    TURSO_AUTH_TOKEN: 'turso-secret',
+    SUBGRAFT_STORAGE_KEY: 'vercel-libsql-storage-key-at-least-32-chars',
+  });
+  assert.equal(vercelLibsql.driver, 'libsql');
+  assert.equal(vercelLibsql.databaseAuthToken, 'turso-secret');
+
+  const slimRuntime = {
+    initializeUtilities: () => ({ parse: () => [], produce: () => '' }),
+    schemaStatements: D1_SCHEMA_STATEMENTS,
+    mainSchemaStatements: MAIN_SCHEMA_STATEMENTS,
+    allowPostgresStorage: false,
+  };
+
+  // 1. Turso / libSQL on slim Workers backend (NO env.DB binding, 0 postgres deps)
+  const tursoDb = new DatabaseSync(':memory:');
+  tursoDb.exec('PRAGMA foreign_keys = ON;');
+  const seenAuth = [];
+  let injectRaceOnce = true;
+  const hranaMock = createHranaFetchMock(tursoDb, {
+    onRequest: (_url, init) => {
+      seenAuth.push(init.headers?.Authorization);
+      if (injectRaceOnce && init.body.includes('CASE WHEN flag = ?')) {
+        injectRaceOnce = false;
+        tursoDb.prepare('UPDATE subgraft_lock SET flag = flag + 1 WHERE id = 1').run();
+      }
+    },
+  });
+
+  // 2. Neon HTTP PostgreSQL mock (NO env.DB binding, NO postgres package)
+  const neonDb = new DatabaseSync(':memory:');
+  neonDb.exec('PRAGMA foreign_keys = ON;');
+  let neonRequests = 0;
+  const runPgOnSqlite = (sql, params = []) => {
+    if (/ENABLE ROW LEVEL SECURITY/i.test(sql)) return [];
+    const sqliteSql = sql.replace(/\$\d+/g, '?');
+    const stmt = neonDb.prepare(sqliteSql);
+    return /^\s*SELECT\b/i.test(sqliteSql) ? stmt.all(...params) : (stmt.run(...params), []);
+  };
+
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const href = String(url);
+    if (href === 'https://subgraft-demo.turso.io/v2/pipeline') {
+      return hranaMock(url, init);
+    }
+    if (href === 'https://ep-demo.us-east-2.aws.neon.tech/sql') {
+      neonRequests++;
+      assert.match(init.headers['Neon-Connection-String'], /ep-demo\.us-east-2\.aws\.neon\.tech/);
+      const body = JSON.parse(init.body);
+      if (Array.isArray(body.queries)) {
+        neonDb.exec('BEGIN IMMEDIATE');
+        try {
+          const results = body.queries.map((q) => ({ rows: runPgOnSqlite(q.query, q.params) }));
+          neonDb.exec('COMMIT');
+          return Response.json({ results });
+        } catch (err) {
+          neonDb.exec('ROLLBACK');
+          return Response.json({ message: err.message }, { status: 400 });
+        }
+      }
+      return Response.json({ rows: runPgOnSqlite(body.query, body.params) });
+    }
+    throw Error('Unexpected fetch: ' + href);
+  });
+
+  try {
+    const tursoEnv = {
+      TURSO_DATABASE_URL: 'libsql://subgraft-demo.turso.io',
+      TURSO_AUTH_TOKEN: 'my-turso-token',
+      SUBGRAFT_PUBLIC: '0',
+      SUBGRAFT_ALLOWED_ORIGINS: '*',
+      SUBGRAFT_STORAGE_KEY: 'workers-turso-storage-key-at-least-32-chars',
+    };
+    const tursoHealth = await (await handleWorkerApiRequest(new Request('https://api.workers.dev/api/health'), tursoEnv, slimRuntime)).json();
+    assert.equal(tursoHealth.database, 'libsql');
+    assert.equal(tursoHealth.defaultStorage, 'libsql');
+    assert.equal(tursoHealth.mode, 'backend');
+
+    const tursoPubRes = await handleWorkerApiRequest(
+      new Request('https://api.workers.dev/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client: 'clash',
+          config: createPreset('clash', 'simple'),
+          sources: [{ id: 's1', name: 'Demo', url: 'https://sub.example.com/feed' }],
+        }),
+      }),
+      tursoEnv,
+      slimRuntime,
+    );
+    assert.equal(tursoPubRes.status, 201);
+    const tursoPub = await tursoPubRes.json();
+    assert.equal(injectRaceOnce, false);
+    assert.ok(seenAuth.every((header) => header === 'Bearer my-turso-token'));
+
+    const tursoPull = await handleWorkerApiRequest(new Request(tursoPub.url), tursoEnv, slimRuntime);
+    assert.equal(tursoPull.status, 200);
+    assert.match(await tursoPull.text(), /proxy-providers:/);
+
+    // Turso schema has only the 5 core tables (no subgraft_blob)
+    const tursoTables = tursoDb
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'subgraft_%' ORDER BY name")
+      .all()
+      .map((r) => r.name);
+    assert.deepEqual(tursoTables, [
+      'subgraft_cleanup',
+      'subgraft_lock',
+      'subgraft_publication',
+      'subgraft_source_snapshot',
+      'subgraft_workspace',
+    ]);
+    await handleWorkerScheduled(tursoEnv, slimRuntime);
+
+    // Precedence: external SQL URL overrides D1 binding unless SUBGRAFT_DB_DRIVER=d1 is explicit
+    const d1 = createFakeD1();
+    try {
+      const bothEnv = { ...tursoEnv, DB: d1 };
+      const preferExternal = await (await handleWorkerApiRequest(new Request('https://api.workers.dev/api/health'), bothEnv, slimRuntime)).json();
+      assert.equal(preferExternal.database, 'libsql');
+
+      const forceD1 = await (await handleWorkerApiRequest(
+        new Request('https://api.workers.dev/api/health'),
+        { ...bothEnv, SUBGRAFT_DB_DRIVER: 'd1' },
+        slimRuntime,
+      )).json();
+      assert.equal(forceD1.database, 'd1');
+      assert.equal(forceD1.defaultStorage, 'd1');
+    } finally {
+      d1.close();
+    }
+
+    // 2. Neon HTTP PostgreSQL on slim Workers backend (NO env.DB, NO postgres npm driver)
+    const neonEnv = {
+      SUBGRAFT_DATABASE_URL: 'postgresql://user:pass@ep-demo.us-east-2.aws.neon.tech/neondb?sslmode=require',
+      SUBGRAFT_PUBLIC: '0',
+      SUBGRAFT_ALLOWED_ORIGINS: '*',
+      SUBGRAFT_STORAGE_KEY: 'workers-neon-storage-key-at-least-32-chars',
+    };
+    const neonHealth = await (await handleWorkerApiRequest(new Request('https://api.workers.dev/api/health'), neonEnv, slimRuntime)).json();
+    assert.equal(neonHealth.database, 'postgres');
+    assert.equal(neonHealth.defaultStorage, 'postgres');
+
+    const neonPubRes = await handleWorkerApiRequest(
+      new Request('https://api.workers.dev/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client: 'clash',
+          config: createPreset('clash', 'simple'),
+          sources: [{ id: 's1', name: 'Demo', url: 'https://sub.example.com/feed' }],
+        }),
+      }),
+      neonEnv,
+      slimRuntime,
+    );
+    assert.equal(neonPubRes.status, 201);
+    const neonPub = await neonPubRes.json();
+    const neonPull = await handleWorkerApiRequest(new Request(neonPub.url), neonEnv, slimRuntime);
+    assert.equal(neonPull.status, 200);
+    assert.match(await neonPull.text(), /proxy-providers:/);
+    assert.ok(neonRequests > 0);
+
+    // 3. Slim Workers backend rejects non-Neon TCP PG URL & invalid driver with clear 503 messages
+    const nonNeonRes = await handleWorkerApiRequest(
+      new Request('https://api.workers.dev/api/health'),
+      {
+        SUBGRAFT_DATABASE_URL: 'postgresql://u:p@db.demo.supabase.co:5432/postgres',
+        SUBGRAFT_STORAGE_KEY: 'workers-non-neon-key-at-least-32-characters',
+      },
+      slimRuntime,
+    );
+    assert.equal(nonNeonRes.status, 503);
+    assert.match((await nonNeonRes.json()).error, /PostgreSQL TCP/);
+
+    const badDriverRes = await handleWorkerApiRequest(
+      new Request('https://api.workers.dev/api/health'),
+      {
+        SUBGRAFT_DB_DRIVER: 'sqlite',
+        SUBGRAFT_STORAGE_KEY: 'workers-bad-driver-key-at-least-32-characters',
+      },
+      slimRuntime,
+    );
+    assert.equal(badDriverRes.status, 503);
+    assert.match((await badDriverRes.json()).error, /d1、libsql 或 postgres/);
+
+    // 4. Full Workers runtime supports Cloudflare Hyperdrive / arbitrary PostgreSQL via stateless openPostgresDatabase
+    const pgSqlite = new DatabaseSync(':memory:');
+    pgSqlite.exec('PRAGMA foreign_keys = ON;');
+    let capturedPgOptions = null;
+    const fullRuntime = {
+      ...slimRuntime,
+      allowPostgresStorage: true,
+      openPostgresDatabase: async (opts) => {
+        capturedPgOptions = opts;
+        for (const sql of opts.schemaStatements) pgSqlite.exec(sql);
+        const exec = (sql, params = []) => {
+          const stmt = pgSqlite.prepare(sql);
+          return /^\s*SELECT\b/i.test(sql) ? stmt.all(...params) : (stmt.run(...params), []);
+        };
+        return {
+          all: async (sql, ...params) => exec(sql, params),
+          transaction: async (run) => {
+            pgSqlite.exec('BEGIN IMMEDIATE');
+            try {
+              const out = await run({ all: async (sql, ...params) => exec(sql, params) });
+              pgSqlite.exec('COMMIT');
+              return out;
+            } catch (err) {
+              pgSqlite.exec('ROLLBACK');
+              throw err;
+            }
+          },
+          close() {},
+        };
+      },
+    };
+    const hyperdriveEnv = {
+      HYPERDRIVE: { connectionString: 'postgresql://u:p@hyperdrive.internal:5432/subgraft' },
+      SUBGRAFT_PUBLIC: '0',
+      SUBGRAFT_STORAGE_KEY: 'workers-hyperdrive-key-at-least-32-characters',
+    };
+    const hdHealth = await (await handleWorkerApiRequest(new Request('https://api.workers.dev/api/health'), hyperdriveEnv, fullRuntime)).json();
+    assert.equal(hdHealth.database, 'postgres');
+    const hdPubRes = await handleWorkerApiRequest(
+      new Request('https://api.workers.dev/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client: 'clash',
+          config: createPreset('clash', 'simple'),
+          sources: [{ id: 's1', name: 'Demo', url: 'https://sub.example.com/feed' }],
+        }),
+      }),
+      hyperdriveEnv,
+      fullRuntime,
+    );
+    assert.equal(hdPubRes.status, 201);
+    assert.equal(capturedPgOptions.stateless, true);
+    assert.equal(capturedPgOptions.databaseUrl, hyperdriveEnv.HYPERDRIVE.connectionString);
+    pgSqlite.close();
+  } finally {
+    tursoDb.close();
+    neonDb.close();
+  }
+});
+
+
+test('openPostgresDatabase stateless mode initializes schema + RLS once and closes per-call connections cleanly', async () => {
+  const { openPostgresDatabase } = await import('../src/server/storage/postgres-db.mjs');
+  const { MAIN_SCHEMA_STATEMENTS } = await import('../.runtime/worker/d1-schema.mjs');
+  let created = 0;
+  let ended = 0;
+  const executed = [];
+  const fakeFactory = (_url, opts) => {
+    created++;
+    assert.equal(opts.max, 1);
+    const conn = {
+      async unsafe(sql, params = []) {
+        executed.push({ sql, params });
+        return [{ ok: 1 }];
+      },
+      async begin(fn) {
+        return fn(conn);
+      },
+      async end() {
+        ended++;
+      },
+    };
+    return conn;
+  };
+  const db = await openPostgresDatabase({
+    databaseUrl: 'postgresql://u:p@db.example:5432/subgraft',
+    schemaStatements: MAIN_SCHEMA_STATEMENTS,
+    stateless: true,
+    postgresFactory: fakeFactory,
+  });
+  assert.equal(created, 0);
+  const rows = await db.all('SELECT * FROM subgraft_lock WHERE id = ?', 1);
+  assert.deepEqual(rows, [{ ok: 1 }]);
+  assert.equal(created, 2);
+  assert.equal(ended, 2);
+  assert.ok(executed.some((e) => e.sql.includes('pg_advisory_xact_lock')));
+  assert.ok(executed.some((e) => e.sql === 'ALTER TABLE subgraft_publication ENABLE ROW LEVEL SECURITY'));
+  assert.ok(executed.some((e) => e.sql === 'SELECT * FROM subgraft_lock WHERE id = $1' && e.params[0] === 1));
+
+  // Second operation reuses cached init state without re-running DDL, and transaction locks subgraft_lock FOR UPDATE
+  await db.transaction((tx) => tx.all('UPDATE subgraft_lock SET flag = ? WHERE id = ?', 2, 1));
+  assert.equal(created, 3);
+  assert.equal(ended, 3);
+  assert.ok(executed.some((e) => e.sql === 'SELECT id FROM subgraft_lock WHERE id = 1 FOR UPDATE'));
+  assert.ok(executed.some((e) => e.sql === 'UPDATE subgraft_lock SET flag = $1 WHERE id = $2'));
 });
