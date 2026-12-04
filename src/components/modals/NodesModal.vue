@@ -30,7 +30,7 @@ const IMPORT_FORMAT_OPTIONS = [
 const IMPORT_PLACEHOLDERS = {
   uri: "每行粘贴一条节点分享链接（支持 vless://、vmess://、ss://、trojan://、hysteria2://、tuic:// 等）",
   base64: "粘贴 Base64 编码的节点订阅内容",
-  mihomo: "粘贴 Mihomo / Clash 节点配置（包含 proxies: 或节点列表）",
+  clash: "粘贴 Clash 节点配置（包含 proxies: 或节点列表）",
   singbox: "粘贴 sing-box 出站配置（包含 outbounds 数组或单节点 JSON）",
   xray: "粘贴 Xray 出站配置（包含 outbounds 数组或单节点 JSON）",
   loon: "粘贴 Loon [Proxy] 配置段或节点行",
@@ -41,7 +41,7 @@ const IMPORT_PLACEHOLDERS = {
 const IMPORT_ACCEPT = {
   uri: ".txt,.yaml,.yml,.json,.conf",
   base64: ".txt",
-  mihomo: ".yaml,.yml,.txt",
+  clash: ".yaml,.yml,.txt",
   singbox: ".json,.txt",
   xray: ".json,.txt",
   loon: ".conf,.txt",

@@ -46,7 +46,7 @@ import {
   validateRuleSourceUrl,
 } from "./shared.js";
 import { validate, validateEditor, validatePublishedArtifact } from "./validate.js";
-import { mihomoConfig, mihomoSubscriptions } from "./mihomo.js";
+import { clashConfig, clashSubscriptions } from "./clash.js";
 import { singboxConfig } from "./singbox.js";
 import { formatIniRemoteProxyLine, iniConfig, iniRemoteSubscriptions } from "./ios.js";
 import { formatNodeFile, mergeNodes, parseNodes } from "./nodes.js";
@@ -78,7 +78,7 @@ export {
   groupIncludedSubscriptions,
   groupSources,
   matchGroupNodes,
-  mihomoSubscriptions,
+  clashSubscriptions,
   iniRemoteSubscriptions,
   formatIniRemoteProxyLine,
 };
@@ -95,7 +95,7 @@ function mergeFragments(config, c, client) {
     let extra;
     try {
       extra =
-        client === "mihomo" ? YAML.parse(fragment) : parseJsonc(fragment);
+        client === "clash" ? YAML.parse(fragment) : parseJsonc(fragment);
     } catch (err) {
       throw sectionError(section, err.message);
     }
@@ -194,7 +194,7 @@ export function compile(
   const c = activeClientConfig(rawConfig);
   remoteSubscriptions = usesRemoteSubscriptions(client, rawConfig) && mode === "full" ? remoteSubscriptions : [];
   const activeRemote =
-    client === "mihomo"
+    client === "clash"
       ? remoteSubscriptions.filter(({ id }) => rawConfig?.remoteProviders?.[id]?.enabled !== false)
       : remoteSubscriptions;
   const clientManagedSubs = excludesSubscriptionNodes(client, rawConfig);
@@ -240,7 +240,7 @@ export function compile(
   try {
     const comments = createDisabledComments();
     let config, text;
-    if (client === "mihomo") config = mihomoConfig(c, rawConfig, comments, remoteSubscriptions, mode);
+    if (client === "clash") config = clashConfig(c, rawConfig, comments, remoteSubscriptions, mode);
     else if (client === "singbox") config = singboxConfig(c, rawConfig, comments, omittedGroups);
     else if (client === "xray")
       config = xrayConfig(c, { customRules, rawConfig, comments, mode });
@@ -330,7 +330,7 @@ export function compile(
           );
       }
       text =
-        client === "mihomo"
+        client === "clash"
           ? stringifyYamlWithComments(config, comments, { client })
           : stringifyJsonWithComments(config, comments, { client }) + "\n";
     } else {
@@ -367,7 +367,7 @@ export function compile(
             .join("\n\n") + "\n";
       }
     }
-    if (mode === "template" && client === "mihomo")
+    if (mode === "template" && client === "clash")
       text = "# 无订阅节点的基础模板\n" + text;
     const output = { ...report, text, extension: CLIENTS[client].ext, config };
     if (config) {

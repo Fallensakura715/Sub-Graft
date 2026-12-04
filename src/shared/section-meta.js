@@ -1,5 +1,5 @@
 const objectSections = {
-  mihomo: {
+  clash: {
     dns: "dns hosts",
     rules: "rules rule-providers sub-rules",
     groups: "proxy-groups proxy-providers proxies",
@@ -23,7 +23,7 @@ const objectSections = {
 };
 
 const generalSections = {
-  mihomo: [
+  clash: [
     "mode", "unified-delay", "log-level", "ipv6", "interface-name", "routing-mark",
     "geo-auto-update", "geo-update-interval", "geodata-mode", "geodata-loader", "geosite-matcher",
     "tcp-concurrent", "find-process-mode", "global-client-fingerprint", "global-ua", "etag-support",

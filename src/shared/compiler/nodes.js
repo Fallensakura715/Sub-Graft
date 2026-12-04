@@ -6,13 +6,13 @@ import {
   usesRemoteSubscriptions,
 } from "../model.js";
 import { parseXrayNodes } from "../xray.js";
-import { mihomoSubscriptions } from "./mihomo.js";
+import { clashSubscriptions } from "./clash.js";
 import { formatIniRemoteProxyLine, iniRemoteSubscriptions } from "./ios.js";
 import { SINGBOX_REMOVED_OUTBOUND_TYPES, parseIni } from "./shared.js";
 
 export function parseNodes(text, client) {
   if (client === "xray") return parseXrayNodes(text);
-  if (client === "mihomo") {
+  if (client === "clash") {
     const v = YAML.parse(text);
     const nodes = Array.isArray(v)
       ? v
@@ -166,8 +166,8 @@ export function formatNodeFile(
     const targetId = targetSub?.url ? targetSub.id : null;
     const localNodes = hasIndex ? [] : (manualNodes || []).map(stripNodeMeta);
 
-    if (client === "mihomo") {
-      const allProviders = mihomoSubscriptions(
+    if (client === "clash") {
+      const allProviders = clashSubscriptions(
         allSubs,
         config?.groups || [],
         config?.remoteProviders,
@@ -240,7 +240,7 @@ export function formatNodeFile(
 
   const cleanNodes = (nodes || []).map(stripNodeMeta);
   let text = "";
-  if (client === "mihomo") {
+  if (client === "clash") {
     text = YAML.stringify({ proxies: cleanNodes });
   } else if (client === "singbox" || client === "xray") {
     text = JSON.stringify({ outbounds: cleanNodes }, null, 2);

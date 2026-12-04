@@ -150,7 +150,7 @@ test("settings read the saved token per backend across client switches and reloa
   store.switchClient("singbox");
   assert.equal(store.savedSyncPublication.value.managementToken, homeToken);
   await store.claimPublication(loonToken);
-  store.switchClient("mihomo");
+  store.switchClient("clash");
   assert.equal(store.record.value.managementToken, homeToken);
   assert.deepEqual(store.savedSyncPublication.value, { client: "loon", managementToken: loonToken });
   await assert.rejects(store.claimPublication(homeToken), { code: "PUBLICATION_NOT_FOUND" });
@@ -290,7 +290,7 @@ test("published source snapshots restore source cards and merged client nodes", 
   const pullLink = "https://subgraft.example/s/" + "b".repeat(32);
   const node = { name: "Node", type: "ss", server: "proxy.example", _subIds: ["one"] };
   author.state.project.subscriptions = [{
-    id: "one", name: "Source", url: "https://nodes.example/feed", nodesByClient: { mihomo: [node] },
+    id: "one", name: "Source", url: "https://nodes.example/feed", nodesByClient: { clash: [node] },
     info: { upload: 64, download: 128, total: 1024 }, updatedAt: "2026-11-30T00:00:00.000Z",
   }];
   author.cfg.value.nodes = [node];
@@ -307,8 +307,8 @@ test("published source snapshots restore source cards and merged client nodes", 
   await author.publishConfig();
   assert.deepEqual(published.sources[0].nodes, [node]);
   await reader.claimPublication(token);
-  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.mihomo, [node]);
-  assert.equal(reader.state.project.subscriptions[0].nodeCounts.mihomo, 1);
+  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.clash, [node]);
+  assert.equal(reader.state.project.subscriptions[0].nodeCounts.clash, 1);
   assert.deepEqual(reader.cfg.value.nodes, [node]);
   assert.equal(reader.record.value.managementToken, token);
   assert.equal(reader.pullUrl.value, pullLink);
@@ -319,7 +319,7 @@ test("published source snapshots restore source cards and merged client nodes", 
   reader.state.project.subscriptions[0].nodesByClient = { loon: [{ name: "Other client" }] };
   reader.cfg.value.nodes = [localNode];
   await reader.syncPublication({ restoreSources: true });
-  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.mihomo, [node]);
+  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.clash, [node]);
   assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.loon, [{ name: "Other client" }]);
   assert.equal(reader.cfg.value.nodes[0].name, "Manual");
   assert.deepEqual(reader.cfg.value.nodes[1], node);
@@ -437,7 +437,7 @@ test("rule picker uses configured files and saves their selected order on confir
 
 test("template installation updates the requested client when client changes while loading", async () => {
   const store = createSubGraftStore();
-  const original = store.state.project.clients.mihomo;
+  const original = store.state.project.clients.clash;
   original.nodes = [{ name: "Retained node" }];
   let resolveResponse;
   const originalFetch = globalThis.fetch;
@@ -452,9 +452,9 @@ test("template installation updates the requested client when client changes whi
       ),
     );
     await pending;
-    assert.equal(store.state.project.clients.mihomo.templateId, "routing");
-    assert.equal(store.state.project.clients.mihomo.templateName, "完整分流+去广告");
-    assert.deepEqual(store.state.project.clients.mihomo.nodes, original.nodes);
+    assert.equal(store.state.project.clients.clash.templateId, "routing");
+    assert.equal(store.state.project.clients.clash.templateName, "完整分流+去广告");
+    assert.deepEqual(store.state.project.clients.clash.nodes, original.nodes);
     assert.equal(store.state.project.clients.loon.templateId, "simple");
   } finally {
     globalThis.fetch = originalFetch;
@@ -477,8 +477,8 @@ test("restoring the selected template preserves project sources and nodes, and i
     previewDraft: "old output",
   });
   t.mock.method(globalThis, "fetch", async (path) => {
-    assert.equal(path, "/presets/mihomo-routing.json");
-    return Response.json(createPreset("mihomo", "routing"));
+    assert.equal(path, "/presets/clash-routing.json");
+    return Response.json(createPreset("clash", "routing"));
   });
   try {
     await store.resetTemplate(selectedTemplate(store.state.project).id);
@@ -500,7 +500,7 @@ test("restoring the selected template preserves project sources and nodes, and i
 
 test("edit history supports grouped typing, undo, redo, and clearing future on new edits", () => {
   const history = createEditHistory();
-  const project = { client: "mihomo", rules: [{ id: "rule", values: "initial" }] };
+  const project = { client: "clash", rules: [{ id: "rule", values: "initial" }] };
   const input = "typing-group";
   history.record({ project });
   assert.equal(history.canUndo(), false);
@@ -528,14 +528,14 @@ test("edit history supports grouped typing, undo, redo, and clearing future on n
   // Undo once then make a new edit: future must clear
   assert.equal(history.undo().project.rules[0].values, "new value");
   assert.equal(history.canRedo(), true);
-  history.record({ project: { client: "mihomo", rules: [{ id: "rule", values: "branch" }] } });
+  history.record({ project: { client: "clash", rules: [{ id: "rule", values: "branch" }] } });
   assert.equal(history.canRedo(), false);
   assert.equal(history.redo(), undefined);
 });
 
 test("switching clients alone does not create a project undo step", () => {
   const history = createEditHistory(1);
-  history.record({ project: { client: "mihomo", subscriptions: [] } });
+  history.record({ project: { client: "clash", subscriptions: [] } });
   history.record({ project: { client: "singbox", subscriptions: [] } });
   assert.equal(history.undo(), undefined);
   history.record({
@@ -626,16 +626,16 @@ test("remote classification preserves native local rewrites and blank named remo
 
 test("unnamed rules display real fields without assigning a name", () => {
   const rule = { ...newRule(), values: "example.test\nsecond.example" };
-  assert.equal(ruleDisplayName(rule, "mihomo"), "example.test");
+  assert.equal(ruleDisplayName(rule, "clash"), "example.test");
   assert.equal(rule.name, "");
   assert.equal(
-    ruleDisplayName({ ...rule, name: "Manual title" }, "mihomo"),
+    ruleDisplayName({ ...rule, name: "Manual title" }, "clash"),
     "Manual title",
   );
   assert.equal(
     ruleDisplayName(
       { ...rule, type: "ruleset", sources: [{ tag: "geosite-test" }] },
-      "mihomo",
+      "clash",
     ),
     "geosite-test",
   );
@@ -712,10 +712,10 @@ test("saving a custom template stays on the current config page, peeking config 
     assert.equal(store.state.page, "dns");
     assert.equal(store.state.project.customTemplates.length, 1);
 
-    store.state.project.clients.mihomo.templateId = null;
+    store.state.project.clients.clash.templateId = null;
     store.navigate("config");
     assert.equal(store.state.appView, "config");
-    assert.equal(store.state.project.clients.mihomo.templateId, null);
+    assert.equal(store.state.project.clients.clash.templateId, null);
 
     // Prototype pollution guard on intermediate and leaf keys
     const target = {};
@@ -794,11 +794,11 @@ test("preview modal editing validates before saving, undo/redo shortcuts surface
     store.state.compileResult = {
       text: "old: 1\n",
       mode: "template",
-      client: "mihomo",
+      client: "clash",
       errors: [],
     };
     store.state.previewDraft = "old: 1\n";
-    store.openModal("preview-edit", "Mihomo.yaml · 编辑配置");
+    store.openModal("preview-edit", "Clash.yaml · 编辑配置");
 
     // Invalid draft stays in modal without mutating previewDraft or config (all local, zero network calls)
     t.mock.method(globalThis, "fetch", async (path) => {
@@ -853,12 +853,12 @@ test("home preview edits sync modified fields locally with zero network calls", 
   const store = createSubGraftStore();
   t.after(() => store.dispose());
   const initialPreview = {
-    client: "mihomo",
+    client: "clash",
     mode: "full",
     extension: "yaml",
     text: "log-level: info\nmixed-port: 7890\n",
   };
-  store.openModal("preview-edit", "Mihomo.yaml · 配置预览", { initialPreview });
+  store.openModal("preview-edit", "Clash.yaml · 配置预览", { initialPreview });
   const networkCalls = [];
   t.mock.method(globalThis, "fetch", async (path) => {
     networkCalls.push(path);
@@ -928,23 +928,23 @@ test("navigation location persists across reloads via sessionStorage and falls b
     reloaded.dispose();
   }
 
-  // Incompatible saved page (mitm on mihomo) falls back cleanly to general
+  // Incompatible saved page (mitm on clash) falls back cleanly to general
   mem.set(
     "subgraft-nav-v1",
-    JSON.stringify({ appView: "config", page: "mitm", client: "mihomo", tabs: {} }),
+    JSON.stringify({ appView: "config", page: "mitm", client: "clash", tabs: {} }),
   );
   const fallback = createSubGraftStore();
   try {
     assert.equal(fallback.state.appView, "config");
     assert.equal(fallback.state.page, "general");
-    assert.equal(fallback.state.project.client, "mihomo");
+    assert.equal(fallback.state.project.client, "clash");
   } finally {
     fallback.dispose();
   }
 });
 
 test("inbounds precedes groups without TUN prefix, Ctrl+S save keeps modal open, and syntax highlighter is lossless", async (t) => {
-  for (const client of ["mihomo", "singbox", "xray"]) {
+  for (const client of ["clash", "singbox", "xray"]) {
     const project = newProject();
     project.client = client;
     const nav = availableNavItems(project);
@@ -958,7 +958,7 @@ test("inbounds precedes groups without TUN prefix, Ctrl+S save keeps modal open,
   // In-place modal save (Ctrl+S) keeps modal open
   const store = createSubGraftStore();
   try {
-    store.state.compileResult = { text: "a: 1\n", mode: "template", client: "mihomo", errors: [] };
+    store.state.compileResult = { text: "a: 1\n", mode: "template", client: "clash", errors: [] };
     store.state.previewDraft = "a: 1\n";
     store.openModal("preview-edit", "编辑配置");
     t.mock.method(globalThis, "fetch", async () =>
@@ -994,7 +994,7 @@ test("savePrefs preserves compileResult without undo steps, full preview stays o
     store.state.compileResult = {
       text: "mode: rule\n",
       mode: "full",
-      client: "mihomo",
+      client: "clash",
       errors: [],
       warnings: [],
     };
@@ -1090,21 +1090,21 @@ test("fresh sessions lazily hydrate built-in presets from static JSON without po
   const store = createSubGraftStore();
   try {
     // Starts with lightweight fallback before async hydration
-    assert.equal(store.state.project.clients.mihomo.rules.length, 0);
-    const hydrated = await store.hydrateInitialPreset("mihomo");
+    assert.equal(store.state.project.clients.clash.rules.length, 0);
+    const hydrated = await store.hydrateInitialPreset("clash");
     assert.equal(hydrated, true);
-    assert.deepEqual(fetched, ["/presets/mihomo-simple.json"]);
-    assert.ok(store.state.project.clients.mihomo.rules.length > 0);
+    assert.deepEqual(fetched, ["/presets/clash-simple.json"]);
+    assert.ok(store.state.project.clients.clash.rules.length > 0);
     assert.equal(store.state.canUndo, false);
 
     // Second call is a no-op once hydrated
-    assert.equal(await store.hydrateInitialPreset("mihomo"), false);
+    assert.equal(await store.hydrateInitialPreset("clash"), false);
     assert.equal(fetched.length, 1);
 
     // Switching client triggers lazy on-demand hydration for that client only
     store.switchClient("loon");
     await store.hydrateInitialPreset("loon");
-    assert.deepEqual(fetched, ["/presets/mihomo-simple.json", "/presets/loon-simple.json"]);
+    assert.deepEqual(fetched, ["/presets/clash-simple.json", "/presets/loon-simple.json"]);
     assert.ok(store.state.project.clients.loon.rules.length > 0);
 
     // Editing a client before hydration completes cancels hydration for that client
@@ -1122,7 +1122,7 @@ test("fresh sessions lazily hydrate built-in presets from static JSON without po
 test("local editing compiles full configs with zero network calls, supports setInlineNodes with undo, and auto-hydrates uncached nodes", async (t) => {
   const store = createSubGraftStore();
   t.after(() => store.dispose());
-  store.state.project.clients.mihomo = createPreset("mihomo", "simple");
+  store.state.project.clients.clash = createPreset("clash", "simple");
   store.state.project.clients.singbox = createPreset("singbox", "simple");
   store.state.project.subscriptions = [
     { id: "sub1", name: "Alpha", url: "https://nodes.example/alpha" },
@@ -1142,7 +1142,7 @@ test("local editing compiles full configs with zero network calls, supports setI
           updatedAt: "2026-12-03T00:00:00.000Z",
           info: { upload: 1, download: 2, total: 100, expire: 1900000000 },
           conversions: {
-            mihomo: { nodes: [{ name: "HK-01", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
+            clash: { nodes: [{ name: "HK-01", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
             singbox: { nodes: [{ tag: "HK-01", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
             loon: { nodes: [{ name: "HK-01", _native: "HK-01 = shadowsocks,198.51.100.1,443,aes-128-gcm,\"pw\"" }], warnings: [] },
             quantumultx: { nodes: [{ name: "HK-01", _native: "shadowsocks=198.51.100.1:443, method=aes-128-gcm, password=pw, tag=HK-01" }], warnings: [] },
@@ -1155,7 +1155,7 @@ test("local editing compiles full configs with zero network calls, supports setI
     throw Error("Unexpected network call: " + url);
   });
 
-  // 1. Mihomo with inlineNodes OFF defaults to full preview with proxy-providers and ZERO network calls
+  // 1. Clash with inlineNodes OFF defaults to full preview with proxy-providers and ZERO network calls
   const remoteRes = await store.generatePreview(undefined, false);
   assert.deepEqual(remoteRes.errors, []);
   assert.equal(store.state.compileResult.mode, "full");
@@ -1190,8 +1190,8 @@ test("local editing compiles full configs with zero network calls, supports setI
   assert.match(sbRes.text, /"tag": "HK-01"/);
   assert.equal(sourceCalls, 1);
 
-  // 5. Switching back to Mihomo and toggling inlineNodes OFF/ON again makes ZERO network calls and supports Undo
-  store.switchClient("mihomo");
+  // 5. Switching back to Clash and toggling inlineNodes OFF/ON again makes ZERO network calls and supports Undo
+  store.switchClient("clash");
   store.setInlineNodes(false);
   assert.equal(store.cfg.value.inlineNodes, undefined);
   assert.equal(store.undo(), true);
@@ -1227,14 +1227,14 @@ test("manual node import remembers input text, syncs to all clients without leak
     name: "Alpha",
     url: "https://nodes.example/alpha",
     liveNodesByClient: {
-      mihomo: [{ name: "Sub-HK", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: ["sub-alpha"] }],
+      clash: [{ name: "Sub-HK", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: ["sub-alpha"] }],
       singbox: [{ tag: "Sub-HK", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw", _subIds: ["sub-alpha"] }],
       loon: [{ name: "Sub-HK", _native: "Sub-HK=shadowsocks,198.51.100.1,443,aes-128-gcm,\"pw\"", _subIds: ["sub-alpha"] }],
       quantumultx: [{ name: "Sub-HK", _native: "shadowsocks=198.51.100.1:443,method=aes-128-gcm,password=pw,tag=Sub-HK", _subIds: ["sub-alpha"] }],
       shadowrocket: [{ name: "Sub-HK", _native: "Sub-HK=ss,198.51.100.1,443,encrypt-method=aes-128-gcm,password=\"pw\"", _subIds: ["sub-alpha"] }],
       xray: [{ tag: "Sub-HK", protocol: "shadowsocks", settings: { servers: [{ address: "198.51.100.1", port: 443, method: "aes-128-gcm", password: "pw" }] }, _subIds: ["sub-alpha"] }],
     },
-    nodeCounts: { mihomo: 1, singbox: 1, loon: 1, quantumultx: 1, shadowrocket: 1, xray: 1 },
+    nodeCounts: { clash: 1, singbox: 1, loon: 1, quantumultx: 1, shadowrocket: 1, xray: 1 },
   });
 
   const manualUri = "ss://YWVzLTEyOC1nY206cGFzcw@198.51.100.99:443#Manual-VPS";
@@ -1249,7 +1249,7 @@ test("manual node import remembers input text, syncs to all clients without leak
           warnings: [],
           convertible: false,
           conversions: {
-            mihomo: { error: "无法解析" },
+            clash: { error: "无法解析" },
             singbox: { nodes: [{ tag: "SB-Only", type: "shadowsocks", server: "198.51.100.88", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
             loon: { error: "无法解析" },
             quantumultx: { error: "无法解析" },
@@ -1263,7 +1263,7 @@ test("manual node import remembers input text, syncs to all clients without leak
         warnings: [],
         convertible: true,
         conversions: {
-          mihomo: { nodes: [{ name: "Manual-VPS", type: "ss", server: "198.51.100.99", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
+          clash: { nodes: [{ name: "Manual-VPS", type: "ss", server: "198.51.100.99", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
           singbox: { nodes: [{ tag: "Manual-VPS", type: "shadowsocks", server: "198.51.100.99", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
           loon: { nodes: [{ name: "Manual-VPS", _native: "Manual-VPS=shadowsocks,198.51.100.99,443,aes-128-gcm,\"pw\"" }], warnings: [] },
           quantumultx: { nodes: [{ name: "Manual-VPS", _native: "shadowsocks=198.51.100.99:443,method=aes-128-gcm,password=pw,tag=Manual-VPS" }], warnings: [] },
@@ -1275,7 +1275,7 @@ test("manual node import remembers input text, syncs to all clients without leak
     throw Error("Unexpected network request: " + url);
   });
 
-  // 1. Import on Mihomo -> syncs to all 6 clients and remembers editor text without leaking to localStorage
+  // 1. Import on Clash -> syncs to all 6 clients and remembers editor text without leaking to localStorage
   await store.saveNodesFromEditor(manualUri, undefined, { mode: "import" });
   assert.equal(requests[0].allClients, true);
   for (const client of Object.keys(store.state.project.clients)) {
@@ -1291,10 +1291,10 @@ test("manual node import remembers input text, syncs to all clients without leak
   assert.equal((saved.get("subgraft-v1") || "").includes("Manual-VPS"), false);
 
   // 2. Policy groups selecting all nodes (SUBSCRIPTION_ALL_ID) automatically include Manual-VPS on every client
-  const mihomoPreview = await store.generatePreview("full", false);
-  assert.deepEqual(mihomoPreview.errors, []);
-  assert.match(mihomoPreview.text, /name: Manual-VPS/);
-  assert.match(mihomoPreview.text, /use:\s*\n\s*- Alpha/);
+  const clashPreview = await store.generatePreview("full", false);
+  assert.deepEqual(clashPreview.errors, []);
+  assert.match(clashPreview.text, /name: Manual-VPS/);
+  assert.match(clashPreview.text, /use:\s*\n\s*- Alpha/);
 
   store.switchClient("singbox");
   const singboxPreview = await store.generatePreview("full", false);
@@ -1304,10 +1304,10 @@ test("manual node import remembers input text, syncs to all clients without leak
   assert.ok(sbProxyGroup);
   assert.ok(sbProxyGroup.outbounds.includes("Sub-HK"));
 
-  // 3. Importing a sing-box-only JSON updates singbox without wiping Mihomo's manual nodes
+  // 3. Importing a sing-box-only JSON updates singbox without wiping Clash's manual nodes
   await store.saveNodesFromEditor('{"outbounds":[]}', undefined, { mode: "import" });
   assert.deepEqual(store.manualNodes("singbox").map((n) => n.tag), ["SB-Only"]);
-  assert.deepEqual(store.manualNodes("mihomo").map((n) => n.name), ["Manual-VPS"]);
+  assert.deepEqual(store.manualNodes("clash").map((n) => n.name), ["Manual-VPS"]);
 
   // 4. Undo restores previous manualNodesTextByClient and nodes
   assert.equal(store.undo(), true);
@@ -1354,7 +1354,7 @@ test("imported manual nodes remain visible in other clients' import modal even f
           warnings: [],
           convertible: true,
           conversions: {
-            mihomo: { nodes: [{ name: "TUIC-Node", type: "tuic", server: "198.51.100.55", port: 443 }], warnings: [] },
+            clash: { nodes: [{ name: "TUIC-Node", type: "tuic", server: "198.51.100.55", port: 443 }], warnings: [] },
             singbox: { nodes: [{ tag: "TUIC-Node", type: "tuic", server: "198.51.100.55", server_port: 443 }], warnings: [] },
             shadowrocket: { nodes: [{ name: "TUIC-Node", _native: "TUIC-Node=tuic,198.51.100.55,443" }], warnings: [] },
             xray: { error: "Xray 暂不支持参数或协议 tuic" },
@@ -1370,7 +1370,7 @@ test("imported manual nodes remain visible in other clients' import modal even f
           convertible: false,
           conversions: {
             singbox: { nodes: [{ tag: "WG-Only", type: "wireguard", server: "198.51.100.66", server_port: 51820 }], warnings: [] },
-            mihomo: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
+            clash: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
             xray: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
             loon: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
             quantumultx: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
@@ -1382,10 +1382,10 @@ test("imported manual nodes remain visible in other clients' import modal even f
     throw Error("Unexpected network request: " + url);
   });
 
-  // 1. Import TUIC in Mihomo -> unsupported clients (Xray, Loon, QX) still display imported text + reason
+  // 1. Import TUIC in Clash -> unsupported clients (Xray, Loon, QX) still display imported text + reason
   await store.saveNodesFromEditor(tuicUri, undefined, { mode: "import" });
   assert.equal(store.state.manualNodesText, tuicUri);
-  for (const supported of ["mihomo", "singbox", "shadowrocket"]) {
+  for (const supported of ["clash", "singbox", "shadowrocket"]) {
     const draft = await store.getManualImportDraft(supported);
     assert.equal(draft.text, tuicUri, supported);
     assert.equal(draft.error, "", supported);
@@ -1401,22 +1401,22 @@ test("imported manual nodes remain visible in other clients' import modal even f
   await store.saveNodesFromEditor("", undefined, { mode: "import" });
   store.switchClient("singbox");
   await store.saveNodesFromEditor(wgJson, undefined, { mode: "import" });
-  const mihomoDraft = await store.getManualImportDraft("mihomo");
-  assert.equal(mihomoDraft.text, wgJson);
-  assert.ok(mihomoDraft.error);
+  const clashDraft = await store.getManualImportDraft("clash");
+  assert.equal(clashDraft.text, wgJson);
+  assert.ok(clashDraft.error);
 
   // 3. Undo restores cleared state cleanly
   assert.equal(store.undo(), true);
   assert.equal(store.state.manualNodesText, "");
-  assert.equal((await store.getManualImportDraft("mihomo")).text, "");
+  assert.equal((await store.getManualImportDraft("clash")).text, "");
 
   // 4. Restored manual nodes on a single client (with empty manualNodesText) still surface in other clients' import draft
-  store.state.project.clients.mihomo.nodes = [
+  store.state.project.clients.clash.nodes = [
     { name: "Restored-HK", type: "ss", server: "198.51.100.77", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: [SUBSCRIPTION_MANUAL_ID] },
   ];
   const loonFallback = await store.getManualImportDraft("loon");
   assert.match(loonFallback.text, /Restored-HK/);
-  assert.equal(loonFallback.sourceClient, "mihomo");
+  assert.equal(loonFallback.sourceClient, "clash");
   assert.equal(loonFallback.canSync, true);
 });
 
@@ -1440,7 +1440,7 @@ test("publishConfig compiles final artifact in browser for remote and inline mod
   const store = createSubGraftStore();
   t.after(() => store.dispose());
 
-  store.state.project.clients.mihomo = createPreset("mihomo", "simple");
+  store.state.project.clients.clash = createPreset("clash", "simple");
   store.state.project.clients.singbox = createPreset("singbox", "simple");
   store.state.project.clients.loon = createPreset("loon", "simple");
   store.state.project.subscriptions = [
@@ -1454,12 +1454,12 @@ test("publishConfig compiles final artifact in browser for remote and inline mod
   ];
 
   // 1. nodeFileContent shows remote config when inlineNodes is OFF, and switches to inline when ON
-  const mhRemote = store.nodeFileContent("mihomo");
+  const mhRemote = store.nodeFileContent("clash");
   assert.equal(mhRemote.mode, "remote");
   assert.match(mhRemote.text, /proxy-providers:/);
   assert.match(mhRemote.text, /https:\/\/nodes\.example\/alpha/);
   await assert.rejects(
-    store.saveNodesFromEditor("proxies: []", undefined, { mode: "view", client: "mihomo" }),
+    store.saveNodesFromEditor("proxies: []", undefined, { mode: "view", client: "clash" }),
     /远程订阅模式/,
   );
 
@@ -1475,7 +1475,7 @@ test("publishConfig compiles final artifact in browser for remote and inline mod
           info: { upload: 10, download: 20, total: 1000, expire: 1800000000 },
           updatedAt: "2026-12-01T00:00:00.000Z",
           conversions: {
-            mihomo: { nodes: [{ name: "HK-01", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
+            clash: { nodes: [{ name: "HK-01", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
             singbox: { nodes: [{ tag: "HK-01", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
             xray: { nodes: [{ tag: "HK-01", protocol: "shadowsocks", settings: { servers: [{ address: "198.51.100.1", port: 443, method: "aes-128-gcm", password: "pw" }] } }], warnings: [] },
             loon: { nodes: [{ name: "HK-01", _native: "HK-01 = Shadowsocks,198.51.100.1,443,aes-128-gcm,\"pw\"" }], warnings: [] },
@@ -1494,12 +1494,12 @@ test("publishConfig compiles final artifact in browser for remote and inline mod
       });
     }
     if (url === "/api/publish/workspace") {
-      return Response.json({ clients: ["mihomo"] });
+      return Response.json({ clients: ["clash"] });
     }
     throw Error("Unexpected fetch: " + url);
   });
 
-  // 2. Remote-link Mihomo publish sends frontend-compiled YAML artifact with 0 /api/source fetches
+  // 2. Remote-link Clash publish sends frontend-compiled YAML artifact with 0 /api/source fetches
   await store.publishConfig();
   assert.equal(sourceFetches, 0);
   assert.equal(publishedPayloads.length, 1);
@@ -1515,10 +1515,10 @@ test("publishConfig compiles final artifact in browser for remote and inline mod
   assert.ok(sbArtifact.outbounds.some((o) => o.tag === "HK-01"));
   assert.equal(publishedPayloads[1].artifact.info.download, 20);
 
-  // 4. Turning Mihomo inlineNodes ON makes nodeFileContent("mihomo") show inline proxies
-  store.switchClient("mihomo");
+  // 4. Turning Clash inlineNodes ON makes nodeFileContent("clash") show inline proxies
+  store.switchClient("clash");
   store.setInlineNodes(true);
-  const mhInline = store.nodeFileContent("mihomo");
+  const mhInline = store.nodeFileContent("clash");
   assert.equal(mhInline.mode, "inline");
   assert.match(mhInline.text, /HK-01/);
   assert.doesNotMatch(mhInline.text, /proxy-providers:/);
@@ -1540,7 +1540,7 @@ test("saveNodesFromEditor sends explicit inputFormat, succeeds across compatible
         importedCount: 1,
         convertible: true,
         conversions: {
-          mihomo: { nodes: [{ name: "TUIC-1", type: "tuic", server: "198.51.100.55", port: 443 }], warnings: [] },
+          clash: { nodes: [{ name: "TUIC-1", type: "tuic", server: "198.51.100.55", port: 443 }], warnings: [] },
           singbox: { nodes: [{ tag: "TUIC-1", type: "tuic", server: "198.51.100.55", server_port: 443 }], warnings: [] },
           shadowrocket: { nodes: [{ name: "TUIC-1", _native: "TUIC-1=tuic,198.51.100.55,443" }], warnings: [] },
           xray: { error: "Xray 暂不支持参数或协议 tuic" },
@@ -1556,25 +1556,25 @@ test("saveNodesFromEditor sends explicit inputFormat, succeeds across compatible
   await store.saveNodesFromEditor(tuicUri, undefined, { mode: "import", inputFormat: "uri" });
   assert.equal(lastPayload.inputFormat, "uri");
   assert.equal(store.state.manualNodesInputFormat, "uri");
-  assert.equal(store.manualNodes("mihomo").length, 1);
+  assert.equal(store.manualNodes("clash").length, 1);
   assert.equal(store.manualNodes("singbox").length, 1);
   assert.equal(store.manualNodes("xray").length, 0);
   assert.match(store.state.manualNodesErrorsByClient.xray, /tuic/);
 
   // Inline client view shows imported node even while main page stays on xray
   assert.match(store.nodeFileContent("singbox").text, /TUIC-1/);
-  // Remote client view (Mihomo default) shows manual node in proxies section
-  assert.match(store.nodeFileContent("mihomo").text, /TUIC-1/);
+  // Remote client view (Clash default) shows manual node in proxies section
+  assert.match(store.nodeFileContent("clash").text, /TUIC-1/);
 
   // Undo/Redo preserves manualNodesInputFormat
   await store.saveNodesFromEditor("", undefined, { mode: "import", inputFormat: "base64" });
   assert.equal(store.state.manualNodesInputFormat, "base64");
   assert.equal(store.undo(), true);
   assert.equal(store.state.manualNodesInputFormat, "uri");
-  assert.equal(store.manualNodes("mihomo").length, 1);
+  assert.equal(store.manualNodes("clash").length, 1);
   assert.equal(store.redo(), true);
   assert.equal(store.state.manualNodesInputFormat, "base64");
-  assert.equal(store.manualNodes("mihomo").length, 0);
+  assert.equal(store.manualNodes("clash").length, 0);
 
   // Plain-text editor helpers handle format="text" cleanly
   const { tokenizeCode } = await import("../src/utils/editor-highlight.js");
@@ -1584,7 +1584,7 @@ test("saveNodesFromEditor sends explicit inputFormat, succeeds across compatible
   assert.deepEqual(newlineEdit("a: {", 4, 4, "text"), { start: 4, end: 4, text: "\n" });
 });
 
-test("Shadowrocket excludeSubscriptionNodes toggle and Mihomo remoteProviders support undo, template preservation, and source cleanup", async (t) => {
+test("Shadowrocket excludeSubscriptionNodes toggle and Clash remoteProviders support undo, template preservation, and source cleanup", async (t) => {
   const { createPreset } = await import("../src/server/presets.mjs");
   const store = createSubGraftStore();
   t.after(() => store.dispose());
@@ -1642,8 +1642,8 @@ test("Shadowrocket excludeSubscriptionNodes toggle and Mihomo remoteProviders su
   assert.equal(store.undo(), true);
   assert.equal(store.cfg.value.excludeSubscriptionNodes, true);
 
-  // Mihomo remoteProviders options + template preservation + reset + cleanup on deleteSource
-  store.switchClient("mihomo");
+  // Clash remoteProviders options + template preservation + reset + cleanup on deleteSource
+  store.switchClient("clash");
   store.setRemoteProviderOption("sub-1", "interval", 7200);
   store.setRemoteProviderOption("sub-1", "overrideUdp", "true");
   assert.equal(store.cfg.value.remoteProviders["sub-1"].interval, 7200);

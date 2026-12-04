@@ -233,7 +233,7 @@ test('Workers backend auto-initializes an empty D1 database, derives publicUrl f
     assert.deepEqual(health.storage, ['default', 's3']);
 
     // Publishing directly to an uninitialized empty D1 auto-creates tables and returns a live pull URL
-    const config = createPreset('mihomo', 'simple');
+    const config = createPreset('clash', 'simple');
     const pubRes = await handleWorkerApiRequest(
       new Request('https://api.workers.dev/api/publish', {
         method: 'POST',
@@ -242,7 +242,7 @@ test('Workers backend auto-initializes an empty D1 database, derives publicUrl f
           Origin: 'https://web.pages.dev',
         },
         body: JSON.stringify({
-          client: 'mihomo',
+          client: 'clash',
           config,
           sources: [{ id: 's1', name: 'Demo', url: 'https://sub.example.com/feed' }],
         }),
@@ -317,6 +317,7 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
       assert.ok(!files.some((f) => f.includes('private-protection')), name + ' leaked private-protection');
       assert.ok(!files.some((f) => /(^|\/)\.env(\.|$)/.test(f)), name + ' leaked .env');
       assert.ok(!files.some((f) => f === 'tests' || f.startsWith('tests/')), name + ' leaked tests/');
+      assert.ok(files.includes('LICENSE'), name + ' missing LICENSE');
     }
 
     // 1. deploy-workers-backend: zero frontend, zero postgres, zero schemas/section-sync, D1 auto-provision
@@ -390,6 +391,7 @@ test('Dockerfile, package.json, railway.json, compose files, workflows, and fron
   const { presetUrl } = await import('../src/utils/presets.js');
 
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.license, 'AGPL-3.0-or-later');
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['aws4', 'ipaddr.js', 'postgres', 'yaml']);
   assert.ok(pkg.devDependencies.vue && pkg.devDependencies['qrcode-generator']);
 
@@ -418,5 +420,5 @@ test('Dockerfile, package.json, railway.json, compose files, workflows, and fron
   assert.equal(parseBackendQueryParam('?backend=https://api.example.com/'), 'https://api.example.com');
   assert.equal(parseBackendQueryParam('?backend=https://api.example.com/extra/path'), '');
   assert.equal(parseBackendQueryParam('?backend=javascript:alert(1)'), '');
-  assert.equal(presetUrl('mihomo', 'simple'), '/presets/mihomo-simple.json');
+  assert.equal(presetUrl('clash', 'simple'), '/presets/clash-simple.json');
 });

@@ -17,8 +17,8 @@ function setGen(key, value) {
 }
 
 const activeTab = computed({
-  get: () => store.currentTab("mihomo-general", "core"),
-  set: (v) => store.setTab("mihomo-general", v),
+  get: () => store.currentTab("clash-general", "core"),
+  set: (v) => store.setTab("clash-general", v),
 });
 </script>
 
@@ -26,7 +26,7 @@ const activeTab = computed({
   <div>
     <UiTabs
       v-model="activeTab"
-      aria-label="Mihomo 常规设置"
+      aria-label="Clash 常规设置"
       :tabs="[
         ['core', '核心与连接'],
         ['sniffer', '域名嗅探'],
@@ -174,7 +174,7 @@ const activeTab = computed({
           </div>
 
           <UiDisclosure
-            disclosure-key="mihomo-geox-url"
+            disclosure-key="clash-geox-url"
             title="自定义 Geo 数据库下载地址 · geox-url"
           >
             <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
@@ -382,7 +382,7 @@ const activeTab = computed({
             />
           </div>
 
-          <UiDisclosure disclosure-key="mihomo-keepalive" title="TCP Keep-Alive 参数">
+          <UiDisclosure disclosure-key="clash-keepalive" title="TCP Keep-Alive 参数">
             <UiToggleRow
               label="禁用 Keep-Alive · disable-keep-alive"
               :model-value="Boolean(g.disableKeepAlive)"

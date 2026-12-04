@@ -34,7 +34,7 @@ function firstLine(value) {
   );
 }
 
-export function ruleDisplayName(item, client = "mihomo", kind = "rules") {
+export function ruleDisplayName(item, client = "clash", kind = "rules") {
   const name = String(item?.name ?? "").trim();
   if (name) return name;
   if (kind === "dns.policies")

@@ -1,5 +1,5 @@
 export const CLIENTS = {
-  mihomo: { name: "Mihomo", ext: "yaml", mitm: false, ruleSetNames: true, remoteSubscriptions: true },
+  clash: { name: "Clash", ext: "yaml", mitm: false, ruleSetNames: true, remoteSubscriptions: true },
   singbox: { name: "sing-box", ext: "json", mitm: false, ruleSetNames: true },
   xray: { name: "Xray", ext: "json", mitm: false },
   loon: { name: "Loon", ext: "conf", mitm: true, ruleSetNames: true, remoteSubscriptions: true },
@@ -173,7 +173,7 @@ export const SINGBOX_INBOUND_TYPES = [
   ["tproxy", "TProxy（Linux）"],
 ];
 
-export const MIHOMO_LISTENER_TYPES = [
+export const CLASH_LISTENER_TYPES = [
   ["mixed", "Mixed（HTTP + SOCKS）"],
   ["socks", "SOCKS5"],
   ["http", "HTTP"],
@@ -283,10 +283,10 @@ export function ruleTypesFor(client) {
     "ip_cidr",
     "port",
   ];
-  if (["mihomo", "singbox"].includes(client)) {
+  if (["clash", "singbox"].includes(client)) {
     supported.push("domain_regex", "process_name", "network", "protocol");
   }
-  if (client === "mihomo") supported.push("geosite");
+  if (client === "clash") supported.push("geosite");
   if (client === "singbox") supported.push("clash_mode");
   if (client !== "singbox") supported.push("geoip");
   if (["loon", "shadowrocket", "quantumultx"].includes(client))
@@ -325,7 +325,7 @@ export function selectedTemplate(project) {
 
 export function compatible(file, client) {
   const ext = file.ext.toLowerCase();
-  if (client === "mihomo")
+  if (client === "clash")
     return ["mrs", "yaml", "yml", "list", "txt"].includes(ext);
   if (client === "singbox") return ["srs", "json"].includes(ext);
   return ext === "list";

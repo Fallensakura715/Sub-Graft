@@ -8,7 +8,7 @@ import {
   defaultClient,
   hasBuiltinBackendDefault,
   newBuiltinBackend,
-  newMihomoListener,
+  newClashListener,
   newProject,
   newSingboxInbound,
   newXrayExtraInbound,
@@ -76,7 +76,7 @@ export function validateProject(p) {
     clean.preferences = {
       defaultClient: Object.hasOwn(CLIENTS, p.preferences.defaultClient)
         ? p.preferences.defaultClient
-        : "mihomo",
+        : "clash",
       defaultBackend: backends.some(
         (b) => b.url === p.preferences.defaultBackend,
       )
@@ -242,13 +242,13 @@ export function validateProject(p) {
               : defaults.inbounds,
           }
         : {}),
-      ...(id === "mihomo"
+      ...(id === "clash"
         ? {
             listeners: Array.isArray(saved.listeners)
               ? saved.listeners
                   .filter((item) => item && typeof item === "object")
                   .map((item, idx) => ({
-                    ...newMihomoListener(item.type || "mixed", idx + 1),
+                    ...newClashListener(item.type || "mixed", idx + 1),
                     ...item,
                     id: String(item.id || uid()),
                   }))

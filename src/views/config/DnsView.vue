@@ -3,7 +3,7 @@ import { useSubGraft } from "@/stores";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 import SingboxDns from "./dns/SingboxDns.vue";
-import MihomoDns from "./dns/MihomoDns.vue";
+import ClashDns from "./dns/ClashDns.vue";
 import XrayDns from "./dns/XrayDns.vue";
 import IosDns from "./dns/IosDns.vue";
 
@@ -15,7 +15,7 @@ const store = useSubGraft();
     <SectionHeader title="DNS" />
 
     <SingboxDns v-if="store.state.project.client === 'singbox'" />
-    <MihomoDns v-else-if="store.state.project.client === 'mihomo'" />
+    <ClashDns v-else-if="store.state.project.client === 'clash'" />
     <XrayDns v-else-if="store.state.project.client === 'xray'" />
     <IosDns v-else />
 

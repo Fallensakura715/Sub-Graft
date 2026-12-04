@@ -21,8 +21,8 @@ const c = computed(() => store.cfg.value);
 const d = computed(() => c.value.dns);
 
 const activeTab = computed({
-  get: () => store.currentTab("mihomo-dns", "general"),
-  set: (v) => store.setTab("mihomo-dns", v),
+  get: () => store.currentTab("clash-dns", "general"),
+  set: (v) => store.setTab("clash-dns", v),
 });
 
 const policyAddPos = computed(() =>
@@ -54,7 +54,7 @@ const resolverCounts = computed(() =>
   <div>
     <UiTabs
       v-model="activeTab"
-      aria-label="Mihomo DNS 配置"
+      aria-label="Clash DNS 配置"
       :tabs="[
         ['general', '常规'],
         ['resolvers', '解析器'],
@@ -71,7 +71,7 @@ const resolverCounts = computed(() =>
         >
           <div class="subgraft-collapse-inner" :inert="Boolean(d.enabled)">
             <div class="rounded-lg bg-accent-soft/75 px-3 py-2 text-xs leading-relaxed text-ink">
-              当前 Mihomo 内置 DNS 未启用，可在「常规 → 基础设置」中开启。
+              当前 Clash 内置 DNS 未启用，可在「常规 → 基础设置」中开启。
             </div>
           </div>
         </div>
@@ -119,7 +119,7 @@ const resolverCounts = computed(() =>
                 v-else
                 kind="dns.policies"
                 :item-id="entry.item.id"
-                :name="ruleDisplayName(entry.item, 'mihomo', 'dns.policies')"
+                :name="ruleDisplayName(entry.item, 'clash', 'dns.policies')"
                 :preview="entry.item.domains"
                 :target-badge="entry.item.servers ? entry.item.servers.split(/\r?\n/)[0] : ''"
                 :disabled="!isEntryEnabled(c, 'dns.policies', entry.item, entry.idx)"
@@ -175,7 +175,7 @@ const resolverCounts = computed(() =>
           title="基础设置"
           collapsible
           :open="Boolean(d.enabled)"
-          closed-note="已关闭 Mihomo 内置 DNS（dns.enable: false）；开启后可配置监听地址、FakeIP 与解析规则。"
+          closed-note="已关闭 Clash 内置 DNS（dns.enable: false）；开启后可配置监听地址、FakeIP 与解析规则。"
         >
           <template #action>
             <UiSwitch
@@ -225,7 +225,7 @@ const resolverCounts = computed(() =>
             @update:model-value="d.respectRules = $event; store.save({ markCustom: true })"
           />
 
-          <UiDisclosure disclosure-key="mihomo-dns-more" title="更多解析选项">
+          <UiDisclosure disclosure-key="clash-dns-more" title="更多解析选项">
             <UiToggleRow
               label="优先使用 HTTP/3 · prefer-h3"
               :model-value="Boolean(d.preferH3)"
@@ -333,7 +333,7 @@ const resolverCounts = computed(() =>
               <div class="px-1.5">
                 <div class="border-t border-line-subtle pt-2">
                   <UiDisclosure
-                    disclosure-key="mihomo-fallback-filter"
+                    disclosure-key="clash-fallback-filter"
                     title="Fallback 过滤规则 · fallback-filter"
                   >
                     <p v-if="!String(d.fallback || '').trim()" class="text-xs leading-relaxed text-muted">

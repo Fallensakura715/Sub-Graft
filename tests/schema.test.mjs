@@ -25,16 +25,16 @@ test("completions follow client, native section, protocol, value and schema kind
   const singbox = completion("singbox", "json", '{"route":{"rules":[{"action":"sniff","sni');
   assert.ok(singbox.fields.includes("sniffer"));
 
-  const yaml = completion("mihomo", "yaml", "dns:\n  fallback-filter:\n    geo");
+  const yaml = completion("clash", "yaml", "dns:\n  fallback-filter:\n    geo");
   assert.ok(yaml.fields.includes("geoip-code"));
   assert.ok(!yaml.fields.includes("fake-ip-range"));
 
-  const mihomoGeox = completion("mihomo", "yaml", "geox-url:\n  geo");
-  assert.ok(mihomoGeox.fields.includes("geoip"));
-  assert.ok(mihomoGeox.fields.includes("geosite"));
+  const clashGeox = completion("clash", "yaml", "geox-url:\n  geo");
+  assert.ok(clashGeox.fields.includes("geoip"));
+  assert.ok(clashGeox.fields.includes("geosite"));
 
-  const mihomoFp = completion("mihomo", "yaml", "global-client-fingerprint: ch");
-  assert.ok(mihomoFp.fields.includes("chrome"));
+  const clashFp = completion("clash", "yaml", "global-client-fingerprint: ch");
+  assert.ok(clashFp.fields.includes("chrome"));
 
   const qx = completion("quantumultx", "conf", "[dns]\nprefer");
   assert.equal(qx.insert("prefer-doh3"), "prefer-doh3");
@@ -68,11 +68,11 @@ test("sing-box presents both composed DNS rule and route rule forms", () => {
 test("Xray client presets, visual fields, routing rules, balancers and secrets compile cleanly", () => {
   const project = newProject();
   delete project.clients.xray;
-  Object.assign(project.clients.mihomo, { templateId: "routing", templateName: "分流" });
+  Object.assign(project.clients.clash, { templateId: "routing", templateName: "分流" });
   project.clients.singbox.templateName = "简洁默认";
   const migrated = validateProject(project);
   assert.equal(migrated.clients.xray.templateId, "simple");
-  assert.equal(migrated.clients.mihomo.templateName, "完整分流+去广告");
+  assert.equal(migrated.clients.clash.templateName, "完整分流+去广告");
   assert.equal(migrated.clients.singbox.templateName, "默认分流");
   assert.deepEqual(migrated.uiOrder.xray.inboundEntries, ["socks", "http", "tun", "dns"]);
   assert.ok(ruleTypesFor("xray").some(([t]) => t === "geosite"));
@@ -131,27 +131,27 @@ test("Xray client presets, visual fields, routing rules, balancers and secrets c
   assert.deepEqual(saved.nodes, []);
 });
 
-test("visualized schema fields compile accurately for Mihomo, sing-box, and iOS clients", () => {
-  // Mihomo
-  const mihomo = defaultClient("mihomo");
-  mihomo.templateId = "custom";
-  mihomo.general.mode = "global";
-  mihomo.general.findProcessMode = "always";
-  mihomo.general.tcpConcurrent = true;
-  mihomo.general.globalClientFingerprint = "chrome";
-  mihomo.general.snifferEnable = true;
-  mihomo.general.ntpEnable = true;
-  mihomo.general.geodataMode = true;
-  mihomo.general.geoxGeoip = "https://example.com/geoip.dat";
-  mihomo.dns.preferH3 = true;
-  mihomo.dns.cacheAlgorithm = "arc";
-  mihomo.dns.hosts = "dns.google = 8.8.8.8";
-  mihomo.inbound.httpPort = 7891;
-  mihomo.inbound.tun = true;
-  mihomo.inbound.gso = true;
-  mihomo.panel.enabled = true;
-  mihomo.panel.corsOrigins = "*";
-  const mOut = compile(mihomo, "mihomo");
+test("visualized schema fields compile accurately for Clash, sing-box, and iOS clients", () => {
+  // Clash
+  const clash = defaultClient("clash");
+  clash.templateId = "custom";
+  clash.general.mode = "global";
+  clash.general.findProcessMode = "always";
+  clash.general.tcpConcurrent = true;
+  clash.general.globalClientFingerprint = "chrome";
+  clash.general.snifferEnable = true;
+  clash.general.ntpEnable = true;
+  clash.general.geodataMode = true;
+  clash.general.geoxGeoip = "https://example.com/geoip.dat";
+  clash.dns.preferH3 = true;
+  clash.dns.cacheAlgorithm = "arc";
+  clash.dns.hosts = "dns.google = 8.8.8.8";
+  clash.inbound.httpPort = 7891;
+  clash.inbound.tun = true;
+  clash.inbound.gso = true;
+  clash.panel.enabled = true;
+  clash.panel.corsOrigins = "*";
+  const mOut = compile(clash, "clash");
   assert.deepEqual(mOut.errors, []);
   assert.equal(mOut.config.mode, "global");
   assert.equal(mOut.config["find-process-mode"], "always");
@@ -295,8 +295,8 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
   assert.ok(sbPanelSec.experimental?.clash_api);
   assert.equal(sbPanelSec.experimental?.cache_file, undefined);
 
-  // 2. Mihomo listeners, profile false, use providers, and singbox->mihomo nameserver-policy fix
-  const mh = createPreset("mihomo", "routing");
+  // 2. Clash listeners, profile false, use providers, and singbox->clash nameserver-policy fix
+  const mh = createPreset("clash", "routing");
   for (const policy of mh.dns.policies) {
     assert.doesNotMatch(policy.servers, /^Local-DNS/);
   }
@@ -314,7 +314,7 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
     username: "bob",
     password: "secret-mh-pass",
   });
-  const mhOut = compile(mh, "mihomo", { mode: "template" });
+  const mhOut = compile(mh, "clash", { mode: "template" });
   assert.deepEqual(mhOut.errors, []);
   assert.deepEqual(mhOut.config.profile, { "store-selected": false, "store-fake-ip": false });
   assert.deepEqual(mhOut.config["proxy-groups"][0].use, ["provider-a", "provider-b"]);
@@ -347,11 +347,11 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
 
   // 4. stripSecrets strips credentials from all new multi-inbound/listener arrays
   const stripped = stripSecrets({
-    clients: { singbox: sb, mihomo: mh, xray: xr },
+    clients: { singbox: sb, clash: mh, xray: xr },
     subscriptions: [],
   });
   assert.equal(stripped.clients.singbox.inbounds.find((i) => i.tag === "socks-extra").password, "");
-  assert.equal(stripped.clients.mihomo.listeners[0].password, "");
+  assert.equal(stripped.clients.clash.listeners[0].password, "");
   assert.equal(stripped.clients.xray.extraInbounds[0].password, "");
 
   // 5. Loon MitM enable = true & h2, Quantumult X policy interval/tolerance & disabled MITM
@@ -414,10 +414,10 @@ test("INI schemas and newly added client fields complete and compile cleanly", (
     assert.ok(srGeneral.fields.includes(key), "shadowrocket missing " + key);
   }
 
-  // Mihomo group icon & Xray DNS unexpectedIPs/timeoutMs
-  const mh = createPreset("mihomo", "simple");
+  // Clash group icon & Xray DNS unexpectedIPs/timeoutMs
+  const mh = createPreset("clash", "simple");
   mh.groups[0].icon = "https://example.com/icon.png";
-  const mhOut = compile(mh, "mihomo", { mode: "template" });
+  const mhOut = compile(mh, "clash", { mode: "template" });
   assert.deepEqual(mhOut.errors, []);
   assert.equal(mhOut.config["proxy-groups"][0].icon, "https://example.com/icon.png");
 

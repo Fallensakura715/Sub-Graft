@@ -6,7 +6,7 @@ import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
-import MihomoListenersPanel from "./MihomoListenersPanel.vue";
+import ClashListenersPanel from "./ClashListenersPanel.vue";
 
 const store = useSubGraft();
 const i = computed(() => store.cfg.value.inbound);
@@ -51,7 +51,7 @@ const i = computed(() => store.cfg.value.inbound);
 
       <UiToggleRow label="允许局域网连接 · allow-lan" :model-value="Boolean(i.allowLan)" @update:model-value="i.allowLan = $event; store.save({ markCustom: true })" />
 
-      <UiDisclosure disclosure-key="mihomo-inbound-more" title="独立端口与访问控制">
+      <UiDisclosure disclosure-key="clash-inbound-more" title="独立端口与访问控制">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField label="HTTP 端口 · port" :model-value="i.httpPort" type="number" placeholder="可选" @update:model-value="i.httpPort = $event" @typing="store.saveTyping('mi.hp', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="SOCKS5 端口 · socks-port" :model-value="i.socksPort" type="number" placeholder="可选" @update:model-value="i.socksPort = $event" @typing="store.saveTyping('mi.sp', { markCustom: true })" @commit="store.endEditGroup()" />
@@ -96,7 +96,7 @@ const i = computed(() => store.cfg.value.inbound);
       <UiToggleRow label="自动路由 · auto-route" :model-value="Boolean(i.autoRoute)" @update:model-value="i.autoRoute = $event; store.save({ markCustom: true })" />
       <UiToggleRow label="严格路由 · strict-route" :model-value="Boolean(i.strictRoute)" @update:model-value="i.strictRoute = $event; store.save({ markCustom: true })" />
 
-      <UiDisclosure disclosure-key="mihomo-tun-more" title="更多 TUN 参数">
+      <UiDisclosure disclosure-key="clash-tun-more" title="更多 TUN 参数">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField label="IPv4 网卡地址 · inet4-address" :model-value="i.inet4Address" placeholder="198.18.0.1/30（可选）" @update:model-value="i.inet4Address = $event" @typing="store.saveTyping('mi.i4', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField label="IPv6 网卡地址 · inet6-address" :model-value="i.inet6Address" placeholder="fdfe:dcba:9876::1/126（可选）" @update:model-value="i.inet6Address = $event" @typing="store.saveTyping('mi.i6', { markCustom: true })" @commit="store.endEditGroup()" />
@@ -112,6 +112,6 @@ const i = computed(() => store.cfg.value.inbound);
       </UiDisclosure>
     </UiPanel>
 
-    <MihomoListenersPanel />
+    <ClashListenersPanel />
   </div>
 </template>

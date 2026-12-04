@@ -18,7 +18,7 @@ export function availableNavItems(project) {
       ([id]) =>
         !(
           ["inbounds", "panel"].includes(id) &&
-          !["mihomo", "singbox", "xray"].includes(client)
+          !["clash", "singbox", "xray"].includes(client)
         ) && !(id === "mitm" && !CLIENTS[client].mitm),
     )
     .map((item) =>
@@ -28,7 +28,7 @@ export function availableNavItems(project) {
     );
 }
 
-export function sectionName(section, client = "mihomo") {
+export function sectionName(section, client = "clash") {
   return (
     {
       rules: "分流规则",

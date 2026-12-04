@@ -149,7 +149,7 @@ export function newSingboxInbound(type = "mixed", index = 1) {
 }
 
 
-export function newMihomoListener(type = "mixed", index = 1) {
+export function newClashListener(type = "mixed", index = 1) {
   if (type === "custom")
     return { id: uid(), type: "custom", enabled: true, name: "", values: "" };
   const ports = {
@@ -376,7 +376,7 @@ export function defaultClient(id) {
       },
     };
 
-  if (id === "mihomo")
+  if (id === "clash")
     return {
       ...base,
       general: {
@@ -769,7 +769,7 @@ export function newProject() {
   return {
     schemaVersion: 1,
     name: "SubGraft",
-    client: "mihomo",
+    client: "clash",
     uiOrder: {
       xray: {
         inboundEntries: ["socks", "http", "tun", "dns"],
