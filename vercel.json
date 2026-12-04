@@ -1,0 +1,29 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/subgraft.mjs": {
+      "includeFiles": "{src/server/storage/schema.sql,src/server/vendor/proxy-utils.esm.mjs}",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "/api/subgraft?__subgraft_path=:path*"
+    },
+    {
+      "source": "/s/:token",
+      "destination": "/api/subgraft?__subgraft_read=:token"
+    },
+    {
+      "source": "/",
+      "destination": "/api/subgraft?__subgraft_root=1"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cleanup",
+      "schedule": "0 3 * * *"
+    }
+  ]
+}

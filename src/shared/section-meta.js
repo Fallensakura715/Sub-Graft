@@ -1,0 +1,102 @@
+const objectSections = {
+  clash: {
+    dns: "dns hosts",
+    rules: "rules rule-providers sub-rules",
+    groups: "proxy-groups proxy-providers proxies",
+    inbounds: "mixed-port port socks-port redir-port tproxy-port allow-lan bind-address authentication skip-auth-prefixes lan-allowed-ips lan-disallowed-ips inbound-tfo inbound-mptcp tun listeners tunnels ss-config vmess-config tuic-server",
+    panel: "external-controller external-controller-tls external-controller-unix external-controller-pipe external-controller-routing-mark external-controller-cors external-doh-server external-ui external-ui-name external-ui-url secret tls",
+  },
+  singbox: {
+    dns: "dns",
+    rules: "route",
+    groups: "outbounds endpoints",
+    inbounds: "inbounds",
+    panel: "experimental",
+  },
+  xray: {
+    dns: "dns fakedns",
+    rules: "routing",
+    groups: "outbounds routing",
+    inbounds: "inbounds",
+    panel: "api metrics stats policy",
+  },
+};
+
+const generalSections = {
+  clash: [
+    "mode", "unified-delay", "log-level", "ipv6", "interface-name", "routing-mark",
+    "geo-auto-update", "geo-update-interval", "geodata-mode", "geodata-loader", "geosite-matcher",
+    "tcp-concurrent", "find-process-mode", "global-client-fingerprint", "global-ua", "etag-support",
+    "keep-alive-idle", "keep-alive-interval", "disable-keep-alive", "iptables", "experimental",
+    "geox-url", "clash-for-android", "profile", "ntp", "sniffer",
+  ],
+  singbox: [
+    "$schema", "log", "ntp", "certificate", "certificate_providers",
+    "http_clients", "network_namespaces", "services", "experimental",
+  ],
+  xray: ["log", "policy", "observatory", "burstObservatory", "reverse", "geodata", "version", "env"],
+  loon: ["General"],
+  quantumultx: ["general"],
+  shadowrocket: ["General"],
+};
+
+export const sharedSectionSubkeys = {
+  singbox: {
+    experimental: {
+      general: ["cache_file"],
+      panel: ["clash_api", "v2ray_api", "debug"],
+    },
+  },
+  xray: {
+    policy: {
+      general: ["levels"],
+      panel: ["system"],
+    },
+    routing: {
+      groups: ["balancers"],
+      rules: ["domainStrategy", "domainMatcher", "rules"],
+    },
+  },
+};
+
+const iniSections = {
+  loon: {
+    dns: ["General", "Host"],
+    rules: ["Rule", "Remote Rule"],
+    groups: ["Proxy", "Proxy Group", "Remote Proxy", "Remote Filter"],
+    mitm: ["MitM", "Rewrite", "Remote Rewrite", "Script", "Remote Script", "Plugin"],
+  },
+  quantumultx: {
+    dns: ["dns"],
+    rules: ["filter_local", "filter_remote"],
+    groups: ["policy", "server_local", "server_remote"],
+    mitm: ["mitm", "rewrite_local", "rewrite_remote", "task_local", "http_backend"],
+  },
+  shadowrocket: {
+    dns: ["General", "Host"],
+    rules: ["Rule", "Remote Rule"],
+    groups: ["Proxy", "Proxy Group", "Remote Proxy"],
+    mitm: ["MITM", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Script", "Plugin"],
+  },
+};
+
+export function isObjectConfig(client) {
+  return Object.hasOwn(objectSections, client);
+}
+
+export function configSectionKeys(client, section) {
+  if (section === "general") return generalSections[client] ?? [];
+  return objectSections[client]?.[section]?.split(" ") ?? iniSections[client]?.[section] ?? [];
+}
+
+export function configSectionHasKey(client, section, key) {
+  const normalize = isObjectConfig(client) ? (value) => value : (value) => value.toLowerCase();
+  const name = normalize(key);
+  if (configSectionKeys(client, section).some((k) => normalize(k) === name)) return true;
+  return (
+    section === "general" &&
+    !["dns", "rules", "groups", "inbounds", "panel", "mitm"].some((sec) =>
+      configSectionKeys(client, sec).some((k) => normalize(k) === name),
+    )
+  );
+}
