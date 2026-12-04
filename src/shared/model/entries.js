@@ -1,0 +1,126 @@
+import { fileTag, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID } from "./clients.js";
+import { clone, lines } from "./defaults.js";
+
+export const entryStateKey = (kind, item, index = 0) =>
+  kind +
+  ":" +
+  (item && typeof item === "object"
+    ? (item.id ?? item.tag ?? index)
+    : item || index);
+
+export const isEntryEnabled = (config, kind, item, index = 0) =>
+  item?.enabled !== false &&
+  config.entryEnabled?.[entryStateKey(kind, item, index)] !== false;
+
+export function activeClientConfig(config) {
+  const c = clone(config),
+    active = (kind) => (item, index) => isEntryEnabled(c, kind, item, index);
+  const disabledRuleSources = (c.rules || [])
+    .filter((item, index) => !active("rules")(item, index))
+    .flatMap((rule) => rule.sources || [])
+    .map(fileTag);
+  if (Array.isArray(c.rules)) c.rules = c.rules.filter(active("rules"));
+  if (Array.isArray(c.groups)) c.groups = c.groups.filter(active("groups"));
+  if (Array.isArray(c.balancers))
+    c.balancers = c.balancers.filter(active("balancers"));
+  if (Array.isArray(c.inbounds))
+    c.inbounds = c.inbounds.filter(active("inbounds"));
+  if (Array.isArray(c.listeners))
+    c.listeners = c.listeners.filter(active("listeners"));
+  if (Array.isArray(c.extraInbounds))
+    c.extraInbounds = c.extraInbounds.filter(active("extraInbounds"));
+  for (const kind of ["servers", "rules", "policies"])
+    if (Array.isArray(c.dns?.[kind]))
+      c.dns[kind] = c.dns[kind].filter(active("dns." + kind));
+  for (const key of Object.keys(c.nativeExtensionEntries || {}))
+    c.nativeExtensionEntries[key] = (c.nativeExtensionEntries[key] || []).filter(
+      active("extensions:" + key),
+    );
+  for (const path of [
+    "dns.servers",
+    "dns.nameservers",
+    "dns.defaultNameservers",
+    "dns.proxyNameservers",
+    "dns.directNameservers",
+    "dns.fallback",
+  ]) {
+    const key = path.slice(4);
+    if (typeof c.dns?.[key] === "string") {
+      const value = c.dns[key],
+        separator = /,\s/.test(value) ? ", " : "\n";
+      c.dns[key] = lines(value)
+        .filter(active("dns.textServers:" + path))
+        .join(separator);
+    }
+  }
+  if (c.mitm)
+    c.mitm.hostname = lines(c.mitm.hostname)
+      .filter((item, index) => isEntryEnabled(c, "mitm.hostnames", item, index))
+      .join("\n");
+  for (const [entry, key] of [
+    ["tun", "tun"],
+    ["mixed", "mixed"],
+    ["socks", "socks"],
+    ["http", "http"],
+    ["dns", "dnsInbound"],
+  ])
+    if (
+      c.inbound &&
+      key in c.inbound &&
+      !isEntryEnabled(c, "inbound.entries", entry)
+    )
+      c.inbound[key] = false;
+  if (c.nativeBase?.route?.rule_set) {
+    const retainedSources = new Set(
+      (c.rules || []).flatMap((rule) => (rule.sources || []).map(fileTag)),
+    );
+    const retainedDnsTags = new Set(
+      (c.dns?.rules || []).flatMap((rule) => {
+        if (rule.type === "rule_set") return lines(rule.values);
+        const rs = rule.nativeRule?.rule_set;
+        return Array.isArray(rs) ? rs : rs ? [rs] : [];
+      }),
+    );
+    c.nativeBase.route.rule_set = c.nativeBase.route.rule_set.filter(
+      (source) =>
+        !disabledRuleSources.includes(source.tag) ||
+        retainedSources.has(source.tag) ||
+        retainedDnsTags.has(source.tag),
+    );
+  }
+  return c;
+}
+
+export function nodeSubscriptionIds(node) {
+  if (Array.isArray(node?._subIds) && node._subIds.length) return node._subIds;
+  return node?._subId ? [node._subId] : [];
+}
+
+export function stripNodeMeta(node) {
+  if (!node || typeof node !== "object") return node;
+  const { _subId, _subIds, ...rest } = node;
+  return rest;
+}
+
+export function isManualNode(node) {
+  const ids = nodeSubscriptionIds(node);
+  return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID);
+}
+
+export function groupIncludedSubscriptions(g) {
+  if (Array.isArray(g?.includeSubscriptions)) return g.includeSubscriptions;
+  return g?.includeNodes ? [SUBSCRIPTION_ALL_ID] : [];
+}
+
+export function onlyManualNodes(nodes) {
+  return (nodes || []).filter(isManualNode);
+}
+
+export function withoutRemoteNodes(nodes, remoteSubscriptions) {
+  if (!remoteSubscriptions.length) return nodes;
+  const remoteIds = new Set(remoteSubscriptions.map(({ id }) => id));
+  return nodes.filter((node) => {
+    const ids = nodeSubscriptionIds(node);
+    return ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !remoteIds.has(id));
+  });
+}

@@ -1,0 +1,19 @@
+{
+  "name": "subgraft-workers-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "aws4": "1.13.2",
+    "ipaddr.js": "2.2.0",
+    "yaml": "2.8.1"
+  }
+}

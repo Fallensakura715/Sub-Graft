@@ -1,0 +1,661 @@
+import YAML from "yaml";
+import { getLocale, tx } from "../i18n.js";
+import {
+  CLIENTS,
+  REPOS,
+  SUBSCRIPTION_ALL_ID,
+  SUBSCRIPTION_MANUAL_ID,
+  fileTag,
+  groupIncludedSubscriptions,
+  lines,
+  nodeSubscriptionIds,
+} from "../model.js";
+export { groupIncludedSubscriptions };
+import { parseJsonc } from "./jsonc.js";
+
+export {
+  stripJsonComments,
+  parseJsonc,
+  stringifyJsonWithComments,
+} from "./jsonc.js";
+export {
+  parseIni,
+  parseIniWithComments,
+  validateConf,
+  mergeIni,
+} from "./ini.js";
+export {
+  createDisabledComments,
+  addArrayComment,
+  shiftArrayComments,
+  addMapComment,
+  addExtensionComment,
+  stringifyYamlWithComments,
+} from "./comments.js";
+export {
+  fullConfigSections,
+  sectionError,
+  deepMerge,
+  validateConfigText,
+  parseConfigSection,
+  validateConfigSection,
+  extractConfigSection,
+} from "./sections.js";
+
+export const ruleMap = {
+  domain: "DOMAIN",
+  domain_suffix: "DOMAIN-SUFFIX",
+  domain_keyword: "DOMAIN-KEYWORD",
+  domain_regex: "DOMAIN-REGEX",
+  geosite: "GEOSITE",
+  ip_cidr: "IP-CIDR",
+  port: "DST-PORT",
+  process_name: "PROCESS-NAME",
+  network: "NETWORK",
+  protocol: "PROTOCOL",
+  inbound_tag: "IN-NAME",
+  clash_mode: "MODE",
+  geoip: "GEOIP",
+  user_agent: "USER-AGENT",
+};
+
+export const tagAlias = (tag) =>
+  tag === "🟢 DIRECT" ? "DIRECT" : tag === "🔴 REJECT" ? "REJECT" : tag;
+
+export const optInt = (value) => {
+  if (value === "" || value === null || value === undefined) return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) && Number.isInteger(n) ? n : undefined;
+};
+
+const GO_DURATION_RE = /^(?:(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h))+$/i;
+
+export function parseDurationSeconds(v) {
+  if (v === "" || v === null || v === undefined) return undefined;
+  if (typeof v === "number")
+    return Number.isFinite(v) ? Math.round(v) : undefined;
+  const s = String(v).trim();
+  if (!s) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(s)) return Math.round(Number(s));
+  if (!GO_DURATION_RE.test(s)) return undefined;
+  let total = 0;
+  for (const [, num, unit] of s.matchAll(
+    /(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)/gi,
+  )) {
+    const n = Number(num);
+    const u = unit.toLowerCase();
+    if (u === "h") total += n * 3600;
+    else if (u === "m") total += n * 60;
+    else if (u === "s") total += n;
+    else if (u === "ms") total += n / 1000;
+    else if (u === "us" || u === "µs" || u === "μs") total += n / 1e6;
+    else if (u === "ns") total += n / 1e9;
+  }
+  return Math.round(total);
+}
+
+export function formatDuration(v, fallback = "300s") {
+  if (v === "" || v === null || v === undefined) return fallback;
+  if (typeof v === "number") {
+    return Number.isFinite(v) && v > 0 ? `${Math.round(v)}s` : fallback;
+  }
+  const s = String(v).trim();
+  if (!s) return fallback;
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    return Number.isFinite(n) && n > 0 ? `${Math.round(n)}s` : fallback;
+  }
+  if (GO_DURATION_RE.test(s)) return s;
+  return fallback;
+}
+
+export function parseHostsMap(text) {
+  const entries = {};
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const item = raw.trim();
+    if (!item || /^[#;]/.test(item)) continue;
+    const match = /^([^\s=:]+)\s*(?:=|:|\s+)\s*(.+)$/.exec(item);
+    if (!match) continue;
+    const [, host, target] = match;
+    const values = target
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (values.length === 1) entries[host] = values[0];
+    else if (values.length > 1) entries[host] = values;
+  }
+  return Object.keys(entries).length ? entries : null;
+}
+
+export const line = (v, label, locale = getLocale()) => {
+  v = String(v ?? "");
+  const fieldLabel = label ?? tx("字段", "Field", locale);
+  if (/[\r\n]/.test(v))
+    throw Error(tx(fieldLabel + "不能包含换行", fieldLabel + " cannot contain line breaks", locale));
+  return v;
+};
+
+export const atom = (v, label, locale = getLocale()) => {
+  v = line(v, label, locale);
+  const fieldLabel = label ?? tx("字段", "Field", locale);
+  if (/[=,]/.test(v))
+    throw Error(
+      tx(fieldLabel + "不能包含逗号或等号", fieldLabel + " cannot contain commas or equals signs", locale),
+    );
+  return v;
+};
+
+export const unique = (x) => [...new Set(x)];
+
+const MAX_NODE_REGEX_LENGTH = 256;
+
+function hasNestedQuantifier(body) {
+  let escaped = false;
+  let inClass = false;
+  const stack = [];
+  let lastClosedHasQuantifier = false;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (escaped) {
+      escaped = false;
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") {
+        inClass = false;
+        lastClosedHasQuantifier = false;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false });
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (ch === ")") {
+      const closed = stack.pop();
+      lastClosedHasQuantifier = Boolean(closed?.hasQuantifier);
+      if (lastClosedHasQuantifier && stack.length) {
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+      continue;
+    }
+    if (ch === "+" || ch === "*") {
+      if (lastClosedHasQuantifier) return true;
+      if (stack.length) stack[stack.length - 1].hasQuantifier = true;
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (ch === "{") {
+      const m = /^\{(\d+)(?:,(\d*))?\}/.exec(body.slice(i));
+      if (m) {
+        const min = Number(m[1]);
+        const hasComma = m[0].includes(",");
+        const max = m[2] ? Number(m[2]) : null;
+        const repeats = hasComma ? max === null || max > 1 : min > 1;
+        i += m[0].length - 1;
+        if (repeats) {
+          if (lastClosedHasQuantifier) return true;
+          if (stack.length) stack[stack.length - 1].hasQuantifier = true;
+        }
+        lastClosedHasQuantifier = false;
+        continue;
+      }
+    }
+    lastClosedHasQuantifier = false;
+  }
+  return false;
+}
+
+export function compileNodeRegex(pattern, locale = getLocale()) {
+  const raw = String(pattern || "").trim();
+  if (!raw) return null;
+  if (raw.length > MAX_NODE_REGEX_LENGTH) {
+    throw new Error(
+      tx(
+        `正则表达式过长（最多 ${MAX_NODE_REGEX_LENGTH} 个字符）`,
+        `Regular expression is too long (maximum ${MAX_NODE_REGEX_LENGTH} characters)`,
+        locale,
+      ),
+    );
+  }
+  let flags = "";
+  let body = raw;
+  const leading = /^\(\?([imsU]+)(?:-[imsU]+)?\)/.exec(body);
+  if (leading) {
+    for (const ch of leading[1]) {
+      if ((ch === "i" || ch === "m" || ch === "s") && !flags.includes(ch)) {
+        flags += ch;
+      }
+    }
+    body = body.slice(leading[0].length);
+  }
+  if (hasNestedQuantifier(body)) {
+    throw new Error(
+      tx(
+        `正则表达式包含危险的嵌套量词「${raw}」`,
+        `Regular expression contains unsafe nested quantifiers: "${raw}"`,
+        locale,
+      ),
+    );
+  }
+  try {
+    return new RegExp(body, flags);
+  } catch (err) {
+    throw new Error(
+      tx(
+        `正则表达式无效「${raw}」：${err.message}`,
+        `Invalid regular expression "${raw}": ${err.message}`,
+        locale,
+      ),
+    );
+  }
+}
+
+export function groupSources(g, subscriptions) {
+  const subIds = groupIncludedSubscriptions(g);
+  return subIds.includes(SUBSCRIPTION_ALL_ID)
+    ? subscriptions
+    : subIds.flatMap((id) => subscriptions.filter((source) => source.id === id));
+}
+
+export function matchGroupNodes(
+  group,
+  nodes,
+  nameOf = (node) => node?.name || node?.tag,
+  locale = getLocale(),
+) {
+  const subIds = groupIncludedSubscriptions(group);
+  if (!subIds.length || !nodes?.length) return [];
+  const include = compileNodeRegex(group.filter, locale);
+  const exclude = compileNodeRegex(group.excludeFilter, locale);
+  const all = subIds.includes(SUBSCRIPTION_ALL_ID);
+  return nodes.flatMap((node) => {
+    const ids = nodeSubscriptionIds(node);
+    if (!all && !(ids.length ? ids : [SUBSCRIPTION_MANUAL_ID]).some((id) => subIds.includes(id))) return [];
+    const name = nameOf(node);
+    return name && (!include || include.test(name)) && !exclude?.test(name) ? [name] : [];
+  });
+}
+
+export function members(g, c, locale = getLocale()) {
+  return unique([...matchGroupNodes(g, c.nodes, undefined, locale), ...(g.members || [])]);
+}
+
+const SINGBOX_BASIC_DIALER_JSON_KEYS = [
+  "detour",
+  "domain_resolver",
+  "network_strategy",
+  "connect_timeout",
+  "tcp_fast_open",
+  "udp_fragment",
+];
+
+const DIALER_JSON_KEYS = [
+  "detour",
+  "bind_interface",
+  "inet4_bind_address",
+  "inet6_bind_address",
+  "bind_address_no_port",
+  "protect_path",
+  "routing_mark",
+  "reuse_addr",
+  "netns",
+  "connect_timeout",
+  "tcp_fast_open",
+  "tcp_multi_path",
+  "disable_tcp_keep_alive",
+  "tcp_keep_alive",
+  "tcp_keep_alive_interval",
+  "udp_fragment",
+  "domain_resolver",
+  "network_strategy",
+  "network_type",
+  "fallback_network_type",
+  "fallback_delay",
+];
+
+export const SINGBOX_REMOVED_OUTBOUND_TYPES = new Set(["block", "dns"]);
+export const SINGBOX_SERVERLESS_OUTBOUND_TYPES = new Set(["tor", "bridge", "tailcat"]);
+export const SINGBOX_SERVERLESS_DNS_TYPES = new Set([
+  "fakeip",
+  "local",
+  "hosts",
+  "dhcp",
+  "mdns",
+  "resolved",
+  "tailscale",
+  "openconnect",
+  "openvpn",
+]);
+
+export const SINGBOX_DNS_RULE_MATCH_KEYS = [
+  "domain",
+  "domain_suffix",
+  "domain_keyword",
+  "domain_regex",
+  "ip_cidr",
+  "process_name",
+  "port",
+  "query_type",
+  "rule_set",
+  "clash_mode",
+  "network",
+  "protocol",
+];
+
+export const SINGBOX_ROUTE_RULE_MATCH_KEYS = [
+  "domain",
+  "domain_suffix",
+  "domain_keyword",
+  "domain_regex",
+  "ip_cidr",
+  "process_name",
+  "port",
+  "network",
+  "protocol",
+  "clash_mode",
+  "ip_is_private",
+  "rule_set",
+];
+
+export const SINGBOX_PROTOCOL_OUTBOUND_KEYS = [
+  "type",
+  "tag",
+  "server",
+  "server_port",
+  "username",
+  "password",
+  "uuid",
+  "method",
+  "network",
+  ...SINGBOX_BASIC_DIALER_JSON_KEYS,
+];
+
+export function classifySingboxRuleType(
+  rule,
+  matchKeys,
+  { allowRuleSetClashMode = false, fallback = "native" } = {},
+) {
+  if (!rule || typeof rule !== "object") return fallback;
+  if (rule.type === "logical") return fallback;
+  const matched = matchKeys.filter((k) => rule[k] !== undefined);
+  if (
+    allowRuleSetClashMode &&
+    matched.length === 2 &&
+    matched.includes("rule_set") &&
+    matched.includes("clash_mode")
+  ) {
+    return "rule_set";
+  }
+  return matched.length === 1 ? matched[0] : fallback;
+}
+
+export function extractSingboxDialerFields(
+  o = {},
+  tagAliasFn = (x) => x,
+  { basicOnly = false } = {},
+) {
+  const basic = {
+    detour: o.detour ? tagAliasFn(String(o.detour)) : "",
+    connectTimeout: o.connect_timeout ? String(o.connect_timeout) : "",
+    tcpFastOpen: Boolean(o.tcp_fast_open),
+    udpFragment: Boolean(o.udp_fragment),
+    domainResolver:
+      typeof o.domain_resolver === "string"
+        ? o.domain_resolver
+        : o.domain_resolver?.server
+          ? String(o.domain_resolver.server)
+          : "",
+    networkStrategy: o.network_strategy ? String(o.network_strategy) : "",
+  };
+  if (basicOnly) return basic;
+  const listJoin = (v) =>
+    Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : "";
+  return {
+    ...basic,
+    bindInterface: o.bind_interface ? String(o.bind_interface) : "",
+    inet4BindAddress: o.inet4_bind_address ? String(o.inet4_bind_address) : "",
+    inet6BindAddress: o.inet6_bind_address ? String(o.inet6_bind_address) : "",
+    bindAddressNoPort: Boolean(o.bind_address_no_port),
+    protectPath: o.protect_path ? String(o.protect_path) : "",
+    routingMark: o.routing_mark != null ? String(o.routing_mark) : "",
+    reuseAddr: Boolean(o.reuse_addr),
+    netns: o.netns ? String(o.netns) : "",
+    tcpMultiPath: Boolean(o.tcp_multi_path),
+    disableTcpKeepAlive: Boolean(o.disable_tcp_keep_alive),
+    tcpKeepAlive: o.tcp_keep_alive ? String(o.tcp_keep_alive) : "",
+    tcpKeepAliveInterval: o.tcp_keep_alive_interval
+      ? String(o.tcp_keep_alive_interval)
+      : "",
+    networkType: listJoin(o.network_type),
+    fallbackNetworkType: listJoin(o.fallback_network_type),
+    fallbackDelay: o.fallback_delay ? String(o.fallback_delay) : "",
+  };
+}
+
+export function applySingboxDialerFields(
+  obj,
+  g,
+  { outboundRef = (x) => x, dnsRef = (x) => x, basicOnly = false } = {},
+) {
+  const clearKeys = basicOnly ? SINGBOX_BASIC_DIALER_JSON_KEYS : DIALER_JSON_KEYS;
+  for (const key of clearKeys) delete obj[key];
+  if (g.detour) obj.detour = outboundRef(String(g.detour).trim());
+  if (g.connectTimeout) obj.connect_timeout = String(g.connectTimeout).trim();
+  if (g.tcpFastOpen) obj.tcp_fast_open = true;
+  if (g.udpFragment) obj.udp_fragment = true;
+  if (g.domainResolver)
+    obj.domain_resolver = dnsRef(String(g.domainResolver).trim());
+  if (g.networkStrategy)
+    obj.network_strategy = String(g.networkStrategy).trim();
+  if (basicOnly) return obj;
+  if (g.bindInterface) obj.bind_interface = String(g.bindInterface).trim();
+  if (g.inet4BindAddress)
+    obj.inet4_bind_address = String(g.inet4BindAddress).trim();
+  if (g.inet6BindAddress)
+    obj.inet6_bind_address = String(g.inet6BindAddress).trim();
+  if (g.bindAddressNoPort) obj.bind_address_no_port = true;
+  if (g.protectPath) obj.protect_path = String(g.protectPath).trim();
+  if (
+    g.routingMark !== "" &&
+    g.routingMark !== undefined &&
+    g.routingMark !== null
+  ) {
+    const n = optInt(g.routingMark);
+    obj.routing_mark = n !== undefined ? n : String(g.routingMark).trim();
+  }
+  if (g.reuseAddr) obj.reuse_addr = true;
+  if (g.netns) obj.netns = String(g.netns).trim();
+  if (g.tcpMultiPath) obj.tcp_multi_path = true;
+  if (g.disableTcpKeepAlive) obj.disable_tcp_keep_alive = true;
+  if (g.tcpKeepAlive) obj.tcp_keep_alive = String(g.tcpKeepAlive).trim();
+  if (g.tcpKeepAliveInterval)
+    obj.tcp_keep_alive_interval = String(g.tcpKeepAliveInterval).trim();
+  const netTypes = lines(g.networkType);
+  if (netTypes.length) obj.network_type = netTypes;
+  const fbNetTypes = lines(g.fallbackNetworkType);
+  if (fbNetTypes.length) obj.fallback_network_type = fbNetTypes;
+  if (g.fallbackDelay) obj.fallback_delay = String(g.fallbackDelay).trim();
+  return obj;
+}
+
+export function sources(c) {
+  const map = new Map();
+  for (const r of c.rules.filter((x) => x.enabled && x.type === "ruleset"))
+    for (const f of r.sources) map.set(fileTag(f), f);
+  return [...map].map(([tag, f]) => ({ tag, ...f }));
+}
+
+export function customRules(rule, client, locale = getLocale()) {
+  try {
+    const text = String(rule.values || "").trim();
+    if (!text) throw Error(tx("请填写配置内容", "Please enter configuration content", locale));
+    if (CLIENTS[client].ext === "json") {
+      const parsed = parseJsonc(text, locale),
+        items = Array.isArray(parsed) ? parsed : [parsed];
+      if (
+        !items.length ||
+        items.some(
+          (item) => !item || typeof item !== "object" || Array.isArray(item),
+        )
+      )
+        throw Error(
+          tx(
+            "JSON 规则须为规则对象或对象数组",
+            "JSON rules must be a rule object or an array of rule objects",
+            locale,
+          ),
+        );
+      return items;
+    }
+    const parsed = client === "clash" ? YAML.parse(text) : text;
+    const items = Array.isArray(parsed)
+      ? parsed
+      : typeof parsed === "string"
+        ? text.includes("\n")
+          ? text.split(/\r?\n/)
+          : [parsed]
+        : [];
+    if (!items.length || items.some((item) => typeof item !== "string"))
+      throw Error(
+        tx(
+          "规则须为原生规则行或 YAML 字符串列表",
+          "Rules must be native rule lines or a YAML list of strings",
+          locale,
+        ),
+      );
+    const rules = items
+      .map((item) => item.trim())
+      .filter((item) => item && !/^[#;]/.test(item));
+    if (
+      !rules.length ||
+      rules.some(
+        (item) =>
+          !item.includes(",") || /[\r\n]/.test(item) || item.startsWith("["),
+      )
+    )
+      throw Error(
+        tx(
+          "请填写包含匹配类型、匹配值和策略的规则行；完整配置段请使用页面底部的自定义配置",
+          "Enter rule lines with match type, value, and policy; use Custom Config at the bottom of the page for full config blocks",
+          locale,
+        ),
+      );
+    return rules;
+  } catch (error) {
+    const isGeneric =
+      !rule.name || rule.name === "自定义配置" || rule.name === "Custom Config";
+    throw Error(
+      !isGeneric
+        ? tx(
+            "自定义规则「" + rule.name + "」：" + error.message,
+            "Custom rule \"" + rule.name + "\": " + error.message,
+            locale,
+          )
+        : error.message,
+    );
+  }
+}
+
+const ALLOWED_RAW_GITHUB_PATHS = [
+  "/privacy-protection-tools/anti-ad.github.io/master/docs/mihomo.mrs",
+  "/privacy-protection-tools/anti-ad.github.io/master/docs/anti-ad-sing-box.srs",
+  "/DustinWin/ruleset_geodata/mihomo-ruleset/fakeip-filter.mrs",
+  "/DustinWin/ruleset_geodata/sing-box-ruleset/fakeip-filter.srs",
+];
+const ALLOWED_RAW_GITHUB_PREFIXES = [
+  "/Repcz/Tool/X/",
+  "/ddgksf2013/Filter/master/",
+  "/ddgksf2013/Filter/refs/heads/master/",
+  "/fmz200/wool_scripts/main/",
+];
+const ALLOWED_JSDELIVR_PREFIXES = [
+  "/gh/Repcz/Tool@X/",
+  "/gh/fmz200/wool_scripts@main/",
+];
+
+export function validateRuleSourceUrl(url, locale = getLocale()) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw Error(tx("规则集地址无效", "Invalid ruleset URL", locale));
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port) {
+    throw Error(tx("规则集地址须为 HTTPS", "Ruleset URL must use HTTPS", locale));
+  }
+  if (u.search || u.hash) {
+    throw Error(
+      tx(
+        "规则集地址不支持查询参数或片段",
+        "Ruleset URL does not support query parameters or fragments",
+        locale,
+      ),
+    );
+  }
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(u.pathname);
+  } catch {
+    throw Error(tx("规则集地址无效", "Invalid ruleset URL", locale));
+  }
+  if (
+    decodedPath.split("/").some((part) => part === ".." || part === ".") ||
+    decodedPath.includes("\\")
+  ) {
+    throw Error(
+      tx(
+        "规则集不属于已配置仓库",
+        "Ruleset does not belong to a configured repository",
+        locale,
+      ),
+    );
+  }
+  if (u.hostname === "testingcf.jsdelivr.net") {
+    if (!ALLOWED_JSDELIVR_PREFIXES.some((prefix) => u.pathname.startsWith(prefix))) {
+      throw Error(
+        tx(
+          "规则集不属于已配置仓库",
+          "Ruleset does not belong to a configured repository",
+          locale,
+        ),
+      );
+    }
+    return u.toString();
+  }
+  if (u.hostname !== "raw.githubusercontent.com") {
+    throw Error(
+      tx(
+        "仅允许已配置 GitHub 仓库中的原始规则地址",
+        "Only raw ruleset URLs from configured GitHub repositories are allowed",
+        locale,
+      ),
+    );
+  }
+  const ok =
+    ALLOWED_RAW_GITHUB_PATHS.includes(u.pathname) ||
+    ALLOWED_RAW_GITHUB_PREFIXES.some((prefix) => u.pathname.startsWith(prefix)) ||
+    REPOS.some((r) => u.pathname.startsWith("/" + r.owner + "/" + r.repo + "/" + r.branch + "/" + r.prefix));
+  if (!ok)
+    throw Error(
+      tx(
+        "规则集不属于已配置仓库",
+        "Ruleset does not belong to a configured repository",
+        locale,
+      ),
+    );
+  return u.toString();
+}
