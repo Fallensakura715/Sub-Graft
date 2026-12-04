@@ -1,4 +1,5 @@
 import { toRaw } from "vue";
+import { resolveLocale, tx } from "../../shared/i18n.js";
 import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
@@ -37,17 +38,21 @@ function stripNodeMeta(node) {
 
 export function createBackupController({
   state,
+  locale,
+  t,
   save,
   toast,
   markAllHydrated,
 }) {
+  const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
+  const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   function exportOrdinaryBackup() {
     download(
       "subgraft-project.json",
       JSON.stringify(stripSecrets(state.project), null, 2),
       "application/json",
     );
-    toast("普通项目备份已导出，敏感信息已排除。");
+    toast(tr("普通项目备份已导出，敏感信息已排除。", "Standard project backup exported (sensitive data excluded)."));
   }
 
   function buildFullBackupProject() {
@@ -99,13 +104,13 @@ export function createBackupController({
 
   function exportBase64Backup() {
     download("subgraft-backup-full.txt", createBase64Backup(), "text/plain");
-    toast("完整 Base64 备份已导出（含明文凭据，请妥善保管）。");
+    toast(tr("完整 Base64 备份已导出（含明文凭据，请妥善保管）。", "Full Base64 backup exported (contains plaintext credentials; keep it safe)."));
   }
 
   async function copyBase64Backup() {
     const encoded = createBase64Backup();
     await navigator.clipboard.writeText(encoded);
-    toast("完整 Base64 备份已复制（含明文凭据，请妥善保管）。");
+    toast(tr("完整 Base64 备份已复制（含明文凭据，请妥善保管）。", "Full Base64 backup copied (contains plaintext credentials; keep it safe)."));
     return encoded;
   }
 
@@ -146,13 +151,19 @@ export function createBackupController({
     save({ immediatePersist: true });
     toast(
       full
-        ? "完整 Base64 备份已导入，订阅链接、手动节点和客户端凭据已恢复。"
-        : "普通备份已导入。订阅和客户端凭据仍需重新填入。",
+        ? tr(
+            "完整 Base64 备份已导入，订阅链接、手动节点和客户端凭据已恢复。",
+            "Full Base64 backup imported. Subscription links, manual nodes, and client credentials restored.",
+          )
+        : tr(
+            "普通备份已导入。订阅和客户端凭据仍需重新填入。",
+            "Standard backup imported. Subscription links and client credentials must be re-entered.",
+          ),
     );
   }
 
   function importBackupText(rawText) {
-    const { data, format } = parseBackupText(rawText);
+    const { data, format } = parseBackupText(rawText, currentLocale());
     importParsedBackup(data, { full: format === "base64" });
     return { format };
   }

@@ -454,12 +454,11 @@ test('different client publications share one encrypted upstream snapshot across
     assert.match(await updated[2].text(), /Refreshed/);
     assert.equal(requests, 2);
 
-    const snapshots = await db.all('SELECT id, bytes FROM subgraft_source_snapshot');
+    const snapshots = await db.all('SELECT id, bytes, payload FROM subgraft_source_snapshot');
     assert.equal(snapshots.length, 1);
     const vault = await openVault({ key });
     assert.equal(snapshots[0].id, vault.sourceKey(addr));
-    const parts = await db.all('SELECT payload FROM subgraft_source_snapshot_part ORDER BY part');
-    const sealed = parts.map(({ payload }) => payload).join('');
+    const sealed = snapshots[0].payload;
     assert.equal(sealed.length, snapshots[0].bytes);
     assert.doesNotMatch(sealed, /Refreshed|proxy\.example/);
     assert.equal(vault.read(sealed, 'source:' + snapshots[0].id).text, sample(nodeName));
@@ -2270,4 +2269,427 @@ test('parseUserinfo and fetchSource handle edgetunnel PB quotas, floats, ms/ISO 
   assert.equal(fromStatus.info.download, Math.round(1.5 * 1024 ** 3));
   assert.equal(fromStatus.info.total, 100 * 1024 ** 3);
   assert.equal(fromStatus.info.expire, Math.floor(Date.parse('2027-06-01') / 1000));
+});
+
+
+test('simplified schema creates 5 SQLite tables without quota and migrates legacy 8-table databases idempotently', async () => {
+  const { createHash } = await import('node:crypto');
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'subgraft-migrate-'));
+  const sqlitePath = path.join(dir, 'legacy.sqlite');
+  const key = 'legacy-sqlite-migration-test-key-32-chars';
+  const sha = (value) => createHash('sha256').update(value).digest('hex');
+  try {
+    // 1. Fresh DB has exactly 5 tables and no quota table
+    const fresh = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
+    const freshTables = (await fresh.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'subgraft_%' ORDER BY name")).map((r) => r.name);
+    assert.deepEqual(freshTables, [
+      'subgraft_cleanup',
+      'subgraft_lock',
+      'subgraft_publication',
+      'subgraft_source_snapshot',
+      'subgraft_workspace',
+    ]);
+    await fresh.close();
+
+    // 2. Build a legacy 8-table SQLite database with workspace, legacy pub, publication_source, and 2-part snapshot
+    const vault = await openVault({ key, driver: 'sqlite', sqlitePath: ':memory:' });
+    const raw = new DatabaseSync(sqlitePath);
+    raw.exec(`
+      CREATE TABLE subgraft_lock (id INTEGER PRIMARY KEY, flag INTEGER NOT NULL);
+      INSERT INTO subgraft_lock (id, flag) VALUES (1, 0);
+      CREATE TABLE subgraft_publication (
+        id TEXT PRIMARY KEY,
+        read_digest TEXT UNIQUE NOT NULL,
+        manage_digest TEXT UNIQUE NOT NULL,
+        owner TEXT NOT NULL,
+        client TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        created BIGINT NOT NULL,
+        last_used BIGINT NOT NULL,
+        built BIGINT NOT NULL,
+        built_version INTEGER NOT NULL,
+        lease_until BIGINT NOT NULL,
+        lease TEXT NOT NULL,
+        binding TEXT NOT NULL,
+        config TEXT NOT NULL,
+        artifact TEXT NOT NULL,
+        bytes BIGINT NOT NULL,
+        source_count INTEGER NOT NULL
+      );
+      CREATE TABLE subgraft_workspace (
+        id TEXT PRIMARY KEY,
+        manage_digest TEXT UNIQUE NOT NULL,
+        owner TEXT NOT NULL,
+        touched BIGINT NOT NULL
+      );
+      CREATE TABLE subgraft_workspace_publication (
+        workspace_id TEXT NOT NULL REFERENCES subgraft_workspace (id) ON DELETE CASCADE,
+        client TEXT NOT NULL,
+        publication_id TEXT UNIQUE NOT NULL REFERENCES subgraft_publication (id) ON DELETE CASCADE,
+        PRIMARY KEY (workspace_id, client)
+      );
+      CREATE TABLE subgraft_source_snapshot (
+        id TEXT PRIMARY KEY,
+        version TEXT NOT NULL,
+        updated BIGINT NOT NULL,
+        lease TEXT NOT NULL,
+        lease_until BIGINT NOT NULL,
+        bytes BIGINT NOT NULL
+      );
+      CREATE TABLE subgraft_source_snapshot_part (
+        id TEXT NOT NULL REFERENCES subgraft_source_snapshot (id) ON DELETE CASCADE,
+        part INTEGER NOT NULL,
+        payload TEXT NOT NULL,
+        PRIMARY KEY (id, part)
+      );
+      CREATE TABLE subgraft_publication_source (
+        publication_id TEXT NOT NULL REFERENCES subgraft_publication (id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        PRIMARY KEY (publication_id, source_id)
+      );
+      CREATE TABLE subgraft_cleanup (
+        id TEXT PRIMARY KEY,
+        binding TEXT NOT NULL,
+        object_key TEXT NOT NULL,
+        due BIGINT NOT NULL,
+        attempts INTEGER NOT NULL
+      );
+    `);
+    const now = Date.now();
+    const wsToken = 'A'.repeat(32);
+    const wsReadToken = 'B'.repeat(32);
+    const legacyToken = 'C'.repeat(32);
+    const legacyReadToken = 'D'.repeat(32);
+    const snapId = vault.sourceKey(addr);
+    const snapSealed = vault.seal({
+      text: sample('MigratedNode'),
+      info: { upload: 1, download: 2, total: 10, expire: 1800000000 },
+      updatedAt: new Date(now).toISOString(),
+    }, 'source:' + snapId);
+    const splitAt = Math.floor(snapSealed.length / 2);
+    raw.prepare('INSERT INTO subgraft_source_snapshot (id, version, updated, lease, lease_until, bytes) VALUES (?, ?, ?, ?, 0, ?)')
+      .run(snapId, 'snap-v1', now, '', snapSealed.length);
+    raw.prepare('INSERT INTO subgraft_source_snapshot_part (id, part, payload) VALUES (?, ?, ?)')
+      .run(snapId, 0, snapSealed.slice(0, splitAt));
+    raw.prepare('INSERT INTO subgraft_source_snapshot_part (id, part, payload) VALUES (?, ?, ?)')
+      .run(snapId, 1, snapSealed.slice(splitAt));
+
+    const sbCfg = createPreset('singbox', 'simple');
+    const wsConfigBlob = vault.seal({ client: 'singbox', sources: [source('s1', 'Main')], config: sbCfg }, 'pub-ws:config');
+    const wsArtifactBlob = vault.seal({ text: JSON.stringify({ outbounds: [{ tag: 'CachedLegacy' }] }), extension: 'json', info: null, sourceStats: [] }, 'pub-ws:artifact');
+    const wsBinding = vault.seal({ storage: { type: 'default' }, readToken: wsReadToken }, 'pub-ws');
+    raw.prepare('INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)')
+      .run('ws-1', sha(wsToken), 'owner-1', now);
+    raw.prepare('INSERT INTO subgraft_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, 1)')
+      .run('pub-ws', sha(wsReadToken), sha('E'.repeat(32)), 'owner-1', 'singbox', now, now, now, '', wsBinding, wsConfigBlob, wsArtifactBlob, 100);
+    raw.prepare('INSERT INTO subgraft_workspace_publication (workspace_id, client, publication_id) VALUES (?, ?, ?)')
+      .run('ws-1', 'singbox', 'pub-ws');
+    raw.prepare('INSERT INTO subgraft_publication_source (publication_id, source_id, version) VALUES (?, ?, ?)')
+      .run('pub-ws', snapId, 'snap-v1');
+
+    const clashCfg = createPreset('clash', 'simple');
+    const legacyConfigBlob = vault.seal({ client: 'clash', sources: [], config: clashCfg }, 'pub-leg:config');
+    const legacyArtifactBlob = vault.seal({ text: 'port: 7890\n', extension: 'yaml', info: null, sourceStats: [] }, 'pub-leg:artifact');
+    const legacyBinding = vault.seal({ storage: { type: 'default' }, readToken: legacyReadToken }, 'pub-leg');
+    raw.prepare('INSERT INTO subgraft_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, 0)')
+      .run('pub-leg', sha(legacyReadToken), sha(legacyToken), 'owner-1', 'clash', now, now, now, '', legacyBinding, legacyConfigBlob, legacyArtifactBlob, 100);
+    raw.close();
+
+    // 3. Open via openDatabase -> triggers automatic migration
+    const migrated = await openDatabase({ driver: 'sqlite', sqlitePath });
+    const tables = (await migrated.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'subgraft_%' ORDER BY name")).map((r) => r.name);
+    assert.deepEqual(tables, [
+      'subgraft_cleanup',
+      'subgraft_lock',
+      'subgraft_publication',
+      'subgraft_source_snapshot',
+      'subgraft_workspace',
+    ]);
+    await migrated.close();
+
+    // 4. Re-opening is idempotent and server serves migrated cache/workspace/legacy pubs with 0 upstream hits
+    let upstreamHits = 0;
+    const app = createServer({
+      sqlitePath,
+      key,
+      refreshMs: 60000,
+      request: async () => { upstreamHits++; return good(sample('Unexpected')); },
+    });
+    const origin = await listen(app);
+    try {
+      // Dynamic cache hits using migrated source_versions + snapshot payload
+      const pullWs = await fetch(origin + '/s/' + wsReadToken);
+      assert.equal(pullWs.status, 200);
+      assert.match(await pullWs.text(), /CachedLegacy/);
+      assert.equal(upstreamHits, 0);
+
+      // Workspace draft decodes migrated snapshot nodes cleanly
+      const wsRes = await post(origin + '/api/publish/workspace', { includeDrafts: true }, wsToken);
+      assert.equal(wsRes.status, 200);
+      const wsBody = await wsRes.json();
+      assert.deepEqual(wsBody.clients, ['singbox']);
+      assert.equal(wsBody.drafts.singbox.sourceNodes[0].nodes[0].tag, 'MigratedNode');
+
+      // Legacy single-client token can still be inspected and imported into workspace
+      const legStatus = await (await post(origin + '/api/publish/status', { readToken: legacyReadToken }, legacyToken)).json();
+      assert.equal(legStatus.matches, true);
+      assert.equal(legStatus.client, 'clash');
+      const imported = await (await post(origin + '/api/publish/workspace', { legacyTokens: [legacyToken] }, wsToken)).json();
+      assert.deepEqual(imported.clients.sort(), ['clash', 'singbox']);
+      assert.deepEqual(imported.imported, [0]);
+    } finally {
+      await close(app);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Workers D1 migrates legacy 9-table schema into 6 tables and chunks oversized snapshots in subgraft_blob', async (t) => {
+  const { createHash } = await import('node:crypto');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { D1_SCHEMA_STATEMENTS } = await import('../.runtime/worker/d1-schema.mjs');
+  const { handleWorkerApiRequest, handleWorkerScheduled } = await import('../src/server/worker-core.mjs');
+  const sha = (value) => createHash('sha256').update(value).digest('hex');
+  const key = 'worker-migration-and-blob-chunking-key-32';
+
+  const createD1Harness = () => {
+    const rawDb = new DatabaseSync(':memory:');
+    rawDb.exec('PRAGMA foreign_keys = ON;');
+    const makeStmt = (sql, params = []) => ({
+      sql,
+      params,
+      bind(...next) { return makeStmt(sql, next); },
+      async all() {
+        const stmt = rawDb.prepare(sql);
+        return { results: /^\s*SELECT\b/i.test(sql) ? stmt.all(...params) : (stmt.run(...params), []) };
+      },
+      async first(col) {
+        const row = rawDb.prepare(sql).get(...params);
+        return !row ? null : col ? row[col] : row;
+      },
+      async run() { rawDb.prepare(sql).run(...params); return { success: true }; },
+    });
+    const fakeD1 = {
+      prepare: (sql) => makeStmt(sql),
+      async batch(stmts) {
+        rawDb.exec('BEGIN');
+        try {
+          const out = [];
+          for (const item of stmts) {
+            const stmt = rawDb.prepare(item.sql);
+            out.push(/^\s*SELECT\b/i.test(item.sql) ? { results: stmt.all(...item.params) } : (stmt.run(...item.params), { results: [] }));
+          }
+          rawDb.exec('COMMIT');
+          return out;
+        } catch (err) {
+          rawDb.exec('ROLLBACK');
+          throw err;
+        }
+      },
+    };
+    return { rawDb, fakeD1 };
+  };
+
+  // Part 1: Legacy 9-table D1 database migrates cleanly into 6 tables preserving objects, workspaces & snapshots
+  const legacy = createD1Harness();
+  const vault = await openVault({ key, driver: 'd1' });
+  legacy.rawDb.exec(`
+    CREATE TABLE subgraft_lock (id INTEGER PRIMARY KEY, flag INTEGER NOT NULL);
+    INSERT INTO subgraft_lock (id, flag) VALUES (1, 0);
+    CREATE TABLE subgraft_publication (
+      id TEXT PRIMARY KEY,
+      read_digest TEXT UNIQUE NOT NULL,
+      manage_digest TEXT UNIQUE NOT NULL,
+      owner TEXT NOT NULL,
+      client TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      created BIGINT NOT NULL,
+      last_used BIGINT NOT NULL,
+      built BIGINT NOT NULL,
+      built_version INTEGER NOT NULL,
+      lease_until BIGINT NOT NULL,
+      lease TEXT NOT NULL,
+      binding TEXT NOT NULL,
+      config TEXT NOT NULL,
+      artifact TEXT NOT NULL,
+      bytes BIGINT NOT NULL,
+      source_count INTEGER NOT NULL
+    );
+    CREATE TABLE subgraft_workspace (
+      id TEXT PRIMARY KEY,
+      manage_digest TEXT UNIQUE NOT NULL,
+      owner TEXT NOT NULL,
+      touched BIGINT NOT NULL
+    );
+    CREATE TABLE subgraft_workspace_publication (
+      workspace_id TEXT NOT NULL REFERENCES subgraft_workspace (id) ON DELETE CASCADE,
+      client TEXT NOT NULL,
+      publication_id TEXT UNIQUE NOT NULL REFERENCES subgraft_publication (id) ON DELETE CASCADE,
+      PRIMARY KEY (workspace_id, client)
+    );
+    CREATE TABLE subgraft_source_snapshot (
+      id TEXT PRIMARY KEY,
+      version TEXT NOT NULL,
+      updated BIGINT NOT NULL,
+      lease TEXT NOT NULL,
+      lease_until BIGINT NOT NULL,
+      bytes BIGINT NOT NULL
+    );
+    CREATE TABLE subgraft_source_snapshot_part (
+      id TEXT NOT NULL REFERENCES subgraft_source_snapshot (id) ON DELETE CASCADE,
+      part INTEGER NOT NULL,
+      payload TEXT NOT NULL,
+      PRIMARY KEY (id, part)
+    );
+    CREATE TABLE subgraft_publication_source (
+      publication_id TEXT NOT NULL REFERENCES subgraft_publication (id) ON DELETE CASCADE,
+      source_id TEXT NOT NULL,
+      version TEXT NOT NULL,
+      PRIMARY KEY (publication_id, source_id)
+    );
+    CREATE TABLE subgraft_cleanup (
+      id TEXT PRIMARY KEY,
+      binding TEXT NOT NULL,
+      object_key TEXT NOT NULL,
+      due BIGINT NOT NULL,
+      attempts INTEGER NOT NULL
+    );
+    CREATE TABLE subgraft_d1_object (
+      object_key TEXT NOT NULL,
+      part INTEGER NOT NULL,
+      payload TEXT NOT NULL,
+      PRIMARY KEY (object_key, part)
+    );
+  `);
+  const now = Date.now();
+  const wsToken = 'W'.repeat(32);
+  const readToken = 'R'.repeat(32);
+  const snapId = vault.sourceKey(addr);
+  const snapSealed = vault.seal({
+    text: sample('D1MigratedNode'),
+    info: null,
+    updatedAt: new Date(now).toISOString(),
+  }, 'source:' + snapId);
+  legacy.rawDb.prepare('INSERT INTO subgraft_source_snapshot (id, version, updated, lease, lease_until, bytes) VALUES (?, ?, ?, ?, 0, ?)')
+    .run(snapId, 'd1-snap-v1', now, '', snapSealed.length);
+  legacy.rawDb.prepare('INSERT INTO subgraft_source_snapshot_part (id, part, payload) VALUES (?, 0, ?)')
+    .run(snapId, snapSealed);
+
+  const cfgKey = 'subgraft/d1pub/config-abc:100';
+  const artKey = 'subgraft/d1pub/artifact-def:100';
+  const cfgSealed = vault.seal({ client: 'singbox', sources: [source('s1', 'Sub')], config: createPreset('singbox', 'simple') }, 'd1pub:config');
+  const artSealed = vault.seal({ text: JSON.stringify({ outbounds: [{ tag: 'D1CachedArtifact' }] }), extension: 'json', info: null, sourceStats: [] }, 'd1pub:artifact');
+  legacy.rawDb.prepare('INSERT INTO subgraft_d1_object (object_key, part, payload) VALUES (?, 0, ?)').run(cfgKey, cfgSealed);
+  legacy.rawDb.prepare('INSERT INTO subgraft_d1_object (object_key, part, payload) VALUES (?, 0, ?)').run(artKey, artSealed);
+  const d1Binding = vault.seal({ storage: { type: 'd1', defaultStorage: true }, readToken }, 'd1pub');
+  legacy.rawDb.prepare('INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)')
+    .run('d1-ws', sha(wsToken), 'd1-owner', now);
+  legacy.rawDb.prepare('INSERT INTO subgraft_publication (id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, config, artifact, bytes, source_count) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 1, 0, ?, ?, ?, ?, 200, 1)')
+    .run('d1pub', sha(readToken), sha('M'.repeat(32)), 'd1-owner', 'singbox', now, now, now, '', d1Binding, cfgKey, artKey);
+  legacy.rawDb.prepare('INSERT INTO subgraft_workspace_publication (workspace_id, client, publication_id) VALUES (?, ?, ?)')
+    .run('d1-ws', 'singbox', 'd1pub');
+  legacy.rawDb.prepare('INSERT INTO subgraft_publication_source (publication_id, source_id, version) VALUES (?, ?, ?)')
+    .run('d1pub', snapId, 'd1-snap-v1');
+
+  const runtime = {
+    initializeUtilities: () => ({ parse: () => [{ name: 'D1MigratedNode', type: 'ss' }], produce: (_proxies, target) => target === 'sing-box' ? JSON.stringify([{ tag: 'D1MigratedNode', type: 'shadowsocks', server: '1.1.1.1', server_port: 443, method: 'aes-128-gcm', password: 'pass' }]) : 'proxies: [{name: D1MigratedNode, type: ss, server: 1.1.1.1, port: 443, cipher: aes-128-gcm, password: pass}]' }),
+    schemaStatements: D1_SCHEMA_STATEMENTS,
+    allowPostgresStorage: false,
+  };
+  const legacyEnv = {
+    DB: legacy.fakeD1,
+    SUBGRAFT_PUBLIC: '0',
+    SUBGRAFT_REFRESH_SECONDS: '60',
+    SUBGRAFT_STORAGE_KEY: key,
+  };
+
+  try {
+    const pullRes = await handleWorkerApiRequest(new Request('https://api.workers.dev/s/' + readToken), legacyEnv, runtime);
+    assert.equal(pullRes.status, 200);
+    assert.match(await pullRes.text(), /D1CachedArtifact/);
+
+    const migratedTables = legacy.rawDb
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'subgraft_%' ORDER BY name")
+      .all()
+      .map((r) => r.name);
+    assert.deepEqual(migratedTables, [
+      'subgraft_blob',
+      'subgraft_cleanup',
+      'subgraft_lock',
+      'subgraft_publication',
+      'subgraft_source_snapshot',
+      'subgraft_workspace',
+    ]);
+
+    const draftRes = await handleWorkerApiRequest(new Request('https://api.workers.dev/api/publish/draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-SubGraft-Management': wsToken },
+      body: JSON.stringify({ client: 'singbox' }),
+    }), legacyEnv, runtime);
+    assert.equal(draftRes.status, 200);
+    const draftBody = await draftRes.json();
+    assert.equal(draftBody.sourceNodes[0].nodes[0].tag, 'D1MigratedNode');
+
+    // Part 2: Large (>256KB) D1 snapshot chunks into subgraft_blob, shrinks cleanly to inline, and cleans up blobs on expiry
+    const fresh = createD1Harness();
+    let payloadBody = 'ss://YWVzLTEyOC1nY206cGFzcw@proxy.example:443#Big\n'.repeat(7000);
+    assert.ok(payloadBody.length > 300 * 1024);
+    t.mock.method(globalThis, 'fetch', async (input) => {
+      const target = new URL(input);
+      if (target.hostname === '1.1.1.1') {
+        const type = Number(target.searchParams.get('type'));
+        return Response.json({ Status: 0, Answer: type === 1 ? [{ type: 1, data: '1.1.1.1' }] : [] });
+      }
+      return new Response(payloadBody, { status: 200 });
+    });
+    const freshEnv = {
+      DB: fresh.fakeD1,
+      SUBGRAFT_PUBLIC: '0',
+      SUBGRAFT_STORAGE_KEY: key,
+      SUBGRAFT_MAX_UPSTREAM_BYTES: String(1024 * 1024),
+    };
+    const bigRes = await handleWorkerApiRequest(new Request('https://api.workers.dev/api/source', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client: 'clash', sources: [source('big', 'Big')] }),
+    }), freshEnv, runtime);
+    assert.equal(bigRes.status, 200);
+    const bigBody = await bigRes.json();
+    assert.equal(bigBody.entries[0].error, undefined);
+    const [bigSnap] = fresh.rawDb.prepare('SELECT id, payload FROM subgraft_source_snapshot').all();
+    assert.match(bigSnap.payload, /^blob:snapshot:/);
+    const bigParts = fresh.rawDb.prepare('SELECT part FROM subgraft_blob WHERE object_key = ? ORDER BY part').all('snapshot:' + bigSnap.id);
+    assert.ok(bigParts.length >= 2);
+
+    // Expiring the chunked snapshot cleans up both snapshot row and subgraft_blob chunks
+    fresh.rawDb.prepare('UPDATE subgraft_source_snapshot SET updated = ?').run(Date.now() - 3 * 86400000);
+    await handleWorkerScheduled(freshEnv, runtime);
+    assert.deepEqual(fresh.rawDb.prepare('SELECT id FROM subgraft_source_snapshot').all(), []);
+    assert.deepEqual(fresh.rawDb.prepare('SELECT part FROM subgraft_blob WHERE object_key = ?').all('snapshot:' + bigSnap.id), []);
+
+    // Re-fetch large then shrink to small -> old blob chunks are deleted when transitioning to inline
+    await handleWorkerApiRequest(new Request('https://api.workers.dev/api/source', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client: 'clash', sources: [source('big', 'Big')] }),
+    }), freshEnv, runtime);
+    assert.ok(fresh.rawDb.prepare('SELECT part FROM subgraft_blob WHERE object_key = ?').all('snapshot:' + bigSnap.id).length >= 2);
+
+    payloadBody = sample('TinyNow');
+    const smallRes = await handleWorkerApiRequest(new Request('https://api.workers.dev/api/source', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client: 'clash', sources: [source('big', 'Big')], force: true }),
+    }), freshEnv, runtime);
+    assert.equal(smallRes.status, 200);
+    const [smallSnap] = fresh.rawDb.prepare('SELECT payload FROM subgraft_source_snapshot WHERE id = ?').all(bigSnap.id);
+    assert.doesNotMatch(smallSnap.payload, /^blob:/);
+    assert.deepEqual(fresh.rawDb.prepare('SELECT part FROM subgraft_blob WHERE object_key = ?').all('snapshot:' + bigSnap.id), []);
+    fresh.rawDb.close();
+  } finally {
+    legacy.rawDb.close();
+  }
 });

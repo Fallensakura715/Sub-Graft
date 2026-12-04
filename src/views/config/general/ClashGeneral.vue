@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
@@ -9,6 +10,7 @@ import UiField from "@/components/ui/UiField.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
 const store = useSubGraft();
+const { t } = useI18n();
 const c = computed(() => store.cfg.value);
 const g = computed(() => c.value.general || {});
 
@@ -20,18 +22,62 @@ const activeTab = computed({
   get: () => store.currentTab("clash-general", "core"),
   set: (v) => store.setTab("clash-general", v),
 });
+
+const generalTabs = computed(() => [
+  ["core", t("核心与连接", "Core & Connection")],
+  ["sniffer", t("域名嗅探", "Domain Sniffer")],
+  ["geo", t("Geo 与 NTP", "Geo & NTP")],
+]);
+
+const modeOptions = computed(() => [
+  ["rule", t("rule", "Rule")],
+  ["global", t("global", "Global")],
+  ["direct", t("direct", "Direct")],
+]);
+
+const findProcessOptions = computed(() => [
+  ["strict", t("strict", "Strict")],
+  ["always", t("always", "Always")],
+  ["off", t("off", "Off")],
+]);
+
+const logLevelOptions = computed(() => [
+  ["debug", t("debug", "Debug")],
+  ["info", t("info", "Info")],
+  ["warning", t("warning", "Warning")],
+  ["error", t("error", "Error")],
+  ["silent", t("silent", "Silent")],
+]);
+
+const geodataLoaderOptions = computed(() => [
+  ["standard", t("standard", "Standard")],
+  ["memconservative", t("memconservative", "Low Memory")],
+]);
+
+const geositeMatcherOptions = computed(() => [
+  ["succinct", t("succinct", "Succinct")],
+  ["mph", t("mph", "MPH")],
+]);
+
+const fingerprintOptions = computed(() => [
+  ["chrome", t("chrome", "Chrome")],
+  ["firefox", t("firefox", "Firefox")],
+  ["safari", t("safari", "Safari")],
+  ["ios", t("ios", "iOS")],
+  ["android", t("android", "Android")],
+  ["edge", t("edge", "Edge")],
+  ["360", "360"],
+  ["qq", t("qq", "QQ")],
+  ["random", t("random", "Random")],
+]);
 </script>
 
 <template>
   <div>
     <UiTabs
       v-model="activeTab"
-      aria-label="Clash 常规设置"
-      :tabs="[
-        ['core', '核心与连接'],
-        ['sniffer', '域名嗅探'],
-        ['geo', 'Geo 与 NTP'],
-      ]"
+      :aria-label="t('Clash 常规设置', 'Clash general settings')"
+      :tabs="generalTabs"
     />
 
     <Transition name="subgraft-tab" mode="out-in">
@@ -39,42 +85,42 @@ const activeTab = computed({
       <UiPanel
         v-if="activeTab === 'sniffer'"
         key="sniffer"
-        title="域名嗅探 · sniffer"
+        :title="t('域名嗅探 · sniffer', 'Domain Sniffer')"
         collapsible
         :open="Boolean(g.snifferEnable)"
       >
         <template #action>
           <UiSwitch
             :model-value="Boolean(g.snifferEnable)"
-            label="启用域名嗅探"
+            :label="t('启用域名嗅探', 'Enable Domain Sniffer')"
             @update:model-value="setGen('snifferEnable', $event); store.save({ markCustom: true })"
           />
         </template>
 
         <UiToggleRow
-          label="解析纯 IP 流量 · parse-pure-ip"
+          :label="t('解析纯 IP 流量 · parse-pure-ip', 'Parse Pure IP Traffic')"
           :model-value="g.snifferParsePureIp !== false"
           @update:model-value="setGen('snifferParsePureIp', $event); store.save({ markCustom: true })"
         />
         <UiToggleRow
-          label="强制 DNS 映射 · force-dns-mapping"
+          :label="t('强制 DNS 映射 · force-dns-mapping', 'Force DNS Mapping')"
           :model-value="g.snifferForceDnsMapping !== false"
           @update:model-value="setGen('snifferForceDnsMapping', $event); store.save({ markCustom: true })"
         />
         <UiToggleRow
-          label="覆盖目标地址 · override-destination"
+          :label="t('覆盖目标地址 · override-destination', 'Override Destination')"
           :model-value="Boolean(g.snifferOverrideDestination)"
           @update:model-value="setGen('snifferOverrideDestination', $event); store.save({ markCustom: true })"
         />
         <UiToggleRow
-          label="HTTP 覆盖目标地址 · sniff.HTTP.override-destination"
+          :label="t('HTTP 覆盖目标地址 · sniff.HTTP.override-destination', 'Override HTTP Destination')"
           :model-value="Boolean(g.snifferHttpOverrideDestination)"
           @update:model-value="setGen('snifferHttpOverrideDestination', $event); store.save({ markCustom: true })"
         />
 
         <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 pt-1 sm:grid-cols-2">
           <UiField
-            label="HTTP 嗅探端口"
+            :label="t('HTTP 嗅探端口', 'HTTP Sniff Ports')"
             :model-value="g.snifferHttpPorts"
             placeholder="80, 8080-8880"
             @update:model-value="setGen('snifferHttpPorts', $event)"
@@ -82,7 +128,7 @@ const activeTab = computed({
             @commit="store.endEditGroup()"
           />
           <UiField
-            label="TLS 嗅探端口"
+            :label="t('TLS 嗅探端口', 'TLS Sniff Ports')"
             :model-value="g.snifferTlsPorts"
             placeholder="443, 8443"
             @update:model-value="setGen('snifferTlsPorts', $event)"
@@ -90,7 +136,7 @@ const activeTab = computed({
             @commit="store.endEditGroup()"
           />
           <UiField
-            label="QUIC 嗅探端口"
+            :label="t('QUIC 嗅探端口', 'QUIC Sniff Ports')"
             :model-value="g.snifferQuicPorts"
             placeholder="443, 8443"
             @update:model-value="setGen('snifferQuicPorts', $event)"
@@ -98,7 +144,7 @@ const activeTab = computed({
             @commit="store.endEditGroup()"
           />
           <UiField
-            label="强制嗅探域名 · force-domain"
+            :label="t('强制嗅探域名 · force-domain', 'Force Sniff Domains')"
             :model-value="g.snifferForceDomain"
             area
             :rows="2"
@@ -109,7 +155,7 @@ const activeTab = computed({
             @commit="store.endEditGroup()"
           />
           <UiField
-            label="跳过嗅探域名 · skip-domain"
+            :label="t('跳过嗅探域名 · skip-domain', 'Skip Sniff Domains')"
             :model-value="g.snifferSkipDomain"
             area
             :rows="2"
@@ -124,25 +170,25 @@ const activeTab = computed({
 
       <!-- Geo & NTP tab -->
       <div v-else-if="activeTab === 'geo'" key="geo" class="space-y-3.5">
-        <UiPanel title="GeoData 数据库">
+        <UiPanel :title="t('GeoData 数据库', 'GeoData Database')">
           <UiToggleRow
-            label="启用 GeoData 模式 · geodata-mode"
+            :label="t('启用 GeoData 模式 · geodata-mode', 'Enable GeoData Mode')"
             :model-value="Boolean(g.geodataMode)"
             @update:model-value="setGen('geodataMode', $event); store.save({ markCustom: true })"
           />
           <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
             <UiField
-              label="加载器 · geodata-loader"
+              :label="t('加载器 · geodata-loader', 'Loader')"
               :model-value="g.geodataLoader || 'standard'"
-              :options="['standard', 'memconservative']"
+              :options="geodataLoaderOptions"
               inline
               @update:model-value="setGen('geodataLoader', $event)"
               @commit="store.save({ markCustom: true })"
             />
             <UiField
-              label="GeoSite 匹配器"
+              :label="t('GeoSite 匹配器', 'GeoSite Matcher')"
               :model-value="g.geositeMatcher || 'succinct'"
-              :options="['succinct', 'mph']"
+              :options="geositeMatcherOptions"
               inline
               @update:model-value="setGen('geositeMatcher', $event)"
               @commit="store.save({ markCustom: true })"
@@ -150,7 +196,7 @@ const activeTab = computed({
           </div>
 
           <UiToggleRow
-            label="自动更新 Geo 数据库 · geo-auto-update"
+            :label="t('自动更新 Geo 数据库 · geo-auto-update', 'Auto-Update Geo Databases')"
             :model-value="Boolean(g.geoAutoUpdate)"
             @update:model-value="setGen('geoAutoUpdate', $event); store.save({ markCustom: true })"
           />
@@ -158,7 +204,7 @@ const activeTab = computed({
             <div class="subgraft-collapse-inner" :inert="!g.geoAutoUpdate">
               <div class="px-0.5 pt-1 pb-1">
                 <UiField
-                  label="更新间隔（小时）"
+                  :label="t('更新间隔（小时）', 'Update Interval (hours)')"
                   :model-value="g.geoUpdateInterval ?? 24"
                   type="number"
                   inline
@@ -175,7 +221,7 @@ const activeTab = computed({
 
           <UiDisclosure
             disclosure-key="clash-geox-url"
-            title="自定义 Geo 数据库下载地址 · geox-url"
+            :title="t('自定义 Geo 数据库下载地址 · geox-url', 'Custom Geo Database URLs')"
           >
             <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
               <UiField
@@ -215,20 +261,20 @@ const activeTab = computed({
         </UiPanel>
 
         <UiPanel
-          title="NTP 时间同步 · ntp"
+          :title="t('NTP 时间同步 · ntp', 'NTP Time Sync')"
           collapsible
           :open="Boolean(g.ntpEnable)"
         >
           <template #action>
             <UiSwitch
               :model-value="Boolean(g.ntpEnable)"
-              label="启用 NTP 同步"
+              :label="t('启用 NTP 同步', 'Enable NTP Sync')"
               @update:model-value="setGen('ntpEnable', $event); store.save({ markCustom: true })"
             />
           </template>
           <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
             <UiField
-              label="NTP 服务器"
+              :label="t('NTP 服务器', 'NTP Server')"
               :model-value="g.ntpServer"
               placeholder="time.apple.com"
               @update:model-value="setGen('ntpServer', $event)"
@@ -236,7 +282,7 @@ const activeTab = computed({
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="端口"
+              :label="t('端口', 'Port')"
               :model-value="g.ntpPort ?? 123"
               type="number"
               placeholder="123"
@@ -245,7 +291,7 @@ const activeTab = computed({
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="同步间隔（分钟）"
+              :label="t('同步间隔（分钟）', 'Sync Interval (min)')"
               :model-value="g.ntpInterval ?? 30"
               type="number"
               @update:model-value="setGen('ntpInterval', $event)"
@@ -253,16 +299,16 @@ const activeTab = computed({
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="出站代理 · dialer-proxy"
+              :label="t('出站代理 · dialer-proxy', 'Dialer Proxy')"
               :model-value="g.ntpDialerProxy"
-              placeholder="留空直连"
+              :placeholder="t('留空直连', 'Direct if empty')"
               @update:model-value="setGen('ntpDialerProxy', $event)"
               @typing="store.saveTyping('g.ntpProxy', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
           </div>
           <UiToggleRow
-            label="写入系统时间 · write-to-system"
+            :label="t('写入系统时间 · write-to-system', 'Write to System Clock')"
             :model-value="Boolean(g.ntpWriteToSystem)"
             @update:model-value="setGen('ntpWriteToSystem', $event); store.save({ markCustom: true })"
           />
@@ -271,92 +317,82 @@ const activeTab = computed({
 
       <!-- Core tab -->
       <div v-else key="core" class="space-y-3.5">
-        <UiPanel title="运行模式与日志">
+        <UiPanel :title="t('运行模式与日志', 'Mode & Logging')">
           <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
             <UiField
-              label="运行模式 · mode"
+              :label="t('运行模式 · mode', 'Mode')"
               :model-value="g.mode || 'rule'"
-              :options="['rule', 'global', 'direct']"
+              :options="modeOptions"
               inline
               @update:model-value="setGen('mode', $event)"
               @commit="store.save({ markCustom: true })"
             />
             <UiField
-              label="进程匹配 · find-process-mode"
+              :label="t('进程匹配 · find-process-mode', 'Process Matching')"
               :model-value="g.findProcessMode || 'strict'"
-              :options="['strict', 'always', 'off']"
+              :options="findProcessOptions"
               inline
               @update:model-value="setGen('findProcessMode', $event)"
               @commit="store.save({ markCustom: true })"
             />
             <UiField
-              label="日志级别 · log-level"
+              :label="t('日志级别 · log-level', 'Log Level')"
               :model-value="c.logLevel === 'warn' ? 'warning' : c.logLevel || 'info'"
-              :options="['debug', 'info', 'warning', 'error', 'silent']"
+              :options="logLevelOptions"
               inline
               @update:model-value="c.logLevel = $event"
               @commit="store.save({ markCustom: true })"
             />
           </div>
           <UiToggleRow
-            label="启用 IPv6 · ipv6"
+            :label="t('启用 IPv6 · ipv6', 'Enable IPv6')"
             :model-value="Boolean(c.ipv6)"
             @update:model-value="c.ipv6 = $event; store.save({ markCustom: true })"
           />
           <UiToggleRow
-            label="统一延迟测速 · unified-delay"
+            :label="t('统一延迟测速 · unified-delay', 'Unified Delay Test')"
             :model-value="Boolean(g.unifiedDelay)"
             @update:model-value="setGen('unifiedDelay', $event); store.save({ markCustom: true })"
           />
           <UiToggleRow
-            label="TCP 并发连接 · tcp-concurrent"
+            :label="t('TCP 并发连接 · tcp-concurrent', 'TCP Concurrent Connections')"
             :model-value="Boolean(g.tcpConcurrent)"
             @update:model-value="setGen('tcpConcurrent', $event); store.save({ markCustom: true })"
           />
         </UiPanel>
 
-        <UiPanel title="状态持久化 · profile">
+        <UiPanel :title="t('状态持久化 · profile', 'State Persistence')">
           <UiToggleRow
-            label="记住手动选择的节点 · store-selected"
+            :label="t('记住手动选择的节点 · store-selected', 'Remember Selected Nodes')"
             :model-value="g.storeSelected !== false"
             @update:model-value="setGen('storeSelected', $event); store.save({ markCustom: true })"
           />
           <UiToggleRow
-            label="持久化 FakeIP 映射 · store-fake-ip"
+            :label="t('持久化 FakeIP 映射 · store-fake-ip', 'Persist FakeIP Mappings')"
             :model-value="g.storeFakeIp !== false"
             @update:model-value="setGen('storeFakeIp', $event); store.save({ markCustom: true })"
           />
           <UiToggleRow
-            label="外部资源 ETag 缓存 · etag-support"
+            :label="t('外部资源 ETag 缓存 · etag-support', 'ETag Caching for Remote Resources')"
             :model-value="g.etagSupport !== false"
             @update:model-value="setGen('etagSupport', $event); store.save({ markCustom: true })"
           />
         </UiPanel>
 
-        <UiPanel title="连接与指纹">
+        <UiPanel :title="t('连接与指纹', 'Connections & Fingerprint')">
           <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
             <UiField
-              label="全局 TLS 指纹 · global-client-fingerprint"
+              :label="t('全局 TLS 指纹 · global-client-fingerprint', 'Global TLS Fingerprint')"
               :model-value="g.globalClientFingerprint || ''"
-              :options="[
-                'chrome',
-                'firefox',
-                'safari',
-                'ios',
-                'android',
-                'edge',
-                '360',
-                'qq',
-                'random',
-              ]"
+              :options="fingerprintOptions"
               dropdown
               clearable
-              placeholder="不设置 (none)"
+              :placeholder="t('不设置 (none)', 'None')"
               @update:model-value="setGen('globalClientFingerprint', $event)"
               @commit="store.save({ markCustom: true })"
             />
             <UiField
-              label="全局 User-Agent"
+              :label="t('全局 User-Agent', 'Global User-Agent')"
               :model-value="g.globalUa"
               placeholder="clash.meta"
               @update:model-value="setGen('globalUa', $event)"
@@ -364,33 +400,36 @@ const activeTab = computed({
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="出站网卡 · interface-name"
+              :label="t('出站网卡 · interface-name', 'Outbound Interface')"
               :model-value="g.interfaceName"
-              placeholder="留空自动检测"
+              :placeholder="t('留空自动检测', 'Auto-detect if empty')"
               @update:model-value="setGen('interfaceName', $event)"
               @typing="store.saveTyping('g.iface', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="路由标记 · routing-mark"
+              :label="t('路由标记 · routing-mark', 'Routing Mark')"
               :model-value="g.routingMark"
               type="number"
-              placeholder="Linux 可选"
+              :placeholder="t('Linux 可选', 'Optional (Linux)')"
               @update:model-value="setGen('routingMark', $event)"
               @typing="store.saveTyping('g.mark', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
           </div>
 
-          <UiDisclosure disclosure-key="clash-keepalive" title="TCP Keep-Alive 参数">
+          <UiDisclosure
+            disclosure-key="clash-keepalive"
+            :title="t('TCP Keep-Alive 参数', 'TCP Keep-Alive Settings')"
+          >
             <UiToggleRow
-              label="禁用 Keep-Alive · disable-keep-alive"
+              :label="t('禁用 Keep-Alive · disable-keep-alive', 'Disable Keep-Alive')"
               :model-value="Boolean(g.disableKeepAlive)"
               @update:model-value="setGen('disableKeepAlive', $event); store.save({ markCustom: true })"
             />
             <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
               <UiField
-                label="空闲触发（秒）· keep-alive-idle"
+                :label="t('空闲触发（秒）· keep-alive-idle', 'Keep-Alive Idle (s)')"
                 :model-value="g.keepAliveIdle"
                 type="number"
                 placeholder="15"
@@ -399,7 +438,7 @@ const activeTab = computed({
                 @commit="store.endEditGroup()"
               />
               <UiField
-                label="探测间隔（秒）· keep-alive-interval"
+                :label="t('探测间隔（秒）· keep-alive-interval', 'Keep-Alive Interval (s)')"
                 :model-value="g.keepAliveInterval"
                 type="number"
                 placeholder="15"

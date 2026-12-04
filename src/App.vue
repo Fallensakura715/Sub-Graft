@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { provideSubGraft, shouldShowBackendPrompt } from "@/stores";
 import { builtinBackendAddress, hasBuiltinBackend, parseBackendQueryParam } from "@/utils/api.js";
+import { APP_NAME, APP_VERSION_TAG } from "@/utils/app-info.js";
 import { useDragSort } from "@/composables/use-drag-sort.js";
 import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 import AppTopbar from "@/components/layout/AppTopbar.vue";
@@ -87,11 +88,12 @@ const confirmBeforeUnload = (event) => {
 
 onMounted(() => {
   store.applyTheme();
+  store.applyLocale();
   void store.hydrateInitialPreset(store.state.project.client);
   const queryBackend = parseBackendQueryParam();
   const activeBackendOrigin =
     store.state.project.backend || (hasBuiltinBackend ? builtinBackendAddress : "");
-  const welcomeTitle = hasBuiltinBackend ? "选择后端" : "连接发布后端";
+  const welcomeTitle = hasBuiltinBackend ? store.t("选择后端", "Choose Backend") : store.t("连接发布后端", "Connect Publishing Backend");
   if (queryBackend && queryBackend !== activeBackendOrigin) {
     store.openModal("backend-welcome", welcomeTitle, { prefillUrl: queryBackend });
   } else if (!queryBackend && shouldShowBackendPrompt(store.state.project)) {
@@ -197,7 +199,7 @@ onBeforeUnmount(() => {
     <footer
       class="hidden flex-none pt-0.5 text-center text-xs leading-none tracking-wide text-muted select-none md:block"
     >
-      © 2026 SubGraft
+      Made with <span class="text-danger" role="img" aria-label="love">♥</span> © {{ APP_NAME }} <span class="tabular-nums">{{ APP_VERSION_TAG }}</span>
     </footer>
 
     <ModalHost />

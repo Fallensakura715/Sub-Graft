@@ -17,6 +17,7 @@ const SERVER_SHARED_FILES = Object.freeze([
   "model.js",
   "section-meta.js",
   "editor-themes.js",
+  "i18n.js",
   "xray.js",
 ]);
 
@@ -27,6 +28,7 @@ const SERVER_SHARED_DIRS = Object.freeze([
 
 const WORKERS_BACKEND_SERVER_FILES = Object.freeze([
   "handler.mjs",
+  "i18n.mjs",
   "publications.mjs",
   "protection-options.mjs",
   "repositories.mjs",
@@ -451,10 +453,13 @@ async function stageFrontend(rootDir, targetDir, rootPkg) {
   await writeText(
     path.join(targetDir, "vite.config.js"),
     [
+      'import { readFileSync } from "node:fs";',
       'import { fileURLToPath, URL } from "node:url";',
       'import { defineConfig, loadEnv } from "vite";',
       'import vue from "@vitejs/plugin-vue";',
       'import tailwindcss from "@tailwindcss/vite";',
+      "",
+      'const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));',
       "",
       "function normalizeBasePath(raw) {",
       '  const trimmed = String(raw || "").trim().replace(/^\\/+|\\/+$/g, "");',
@@ -468,6 +473,7 @@ async function stageFrontend(rootDir, targetDir, rootPkg) {
       "    plugins: [vue(), tailwindcss()],",
       "    define: {",
       "      __SUBGRAFT_TURNSTILE__: JSON.stringify(false),",
+      '      __SUBGRAFT_VERSION__: JSON.stringify(pkg.version || "0.1.0"),',
       "    },",
       "    resolve: {",
       "      alias: {",

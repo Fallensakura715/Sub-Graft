@@ -1,3 +1,4 @@
+import { getLocale, tx } from "../shared/i18n.js";
 import { ruleTypeLabel, uid } from "../shared/model.js";
 
 export function splitFieldLabel(text) {
@@ -34,22 +35,22 @@ function firstLine(value) {
   );
 }
 
-export function ruleDisplayName(item, client = "clash", kind = "rules") {
+export function ruleDisplayName(item, client = "clash", kind = "rules", locale = getLocale()) {
   const name = String(item?.name ?? "").trim();
   if (name) return name;
   if (kind === "dns.policies")
-    return firstLine(item.domains) || firstLine(item.servers) || "未指定域名";
+    return firstLine(item.domains) || firstLine(item.servers) || tx("未指定域名", "Unspecified Domain", locale);
   if (kind === "dns.rules") {
     if (item.type === "custom")
-      return firstLine(item.values) || "自定义 DNS 规则";
-    return firstLine(item.values) || item.type || "DNS 规则";
+      return firstLine(item.values) || tx("自定义 DNS 规则", "Custom DNS Rule", locale);
+    return firstLine(item.values) || item.type || tx("DNS 规则", "DNS Rule", locale);
   }
   if (item.type === "ruleset") {
     const source = item.sources?.[0];
-    return source?.name || source?.tag || source?.path || source?.url || "规则集";
+    return source?.name || source?.tag || source?.path || source?.url || tx("规则集", "Ruleset", locale);
   }
-  if (item.type === "custom") return firstLine(item.values) || "自定义配置";
-  if (item.type === "all") return "全部流量";
+  if (item.type === "custom") return firstLine(item.values) || tx("自定义配置", "Custom Config", locale);
+  if (item.type === "all") return tx("全部流量", "All Traffic", locale);
   const native = item.nativeRule;
   return (
     firstLine(item.values) ||
@@ -61,14 +62,14 @@ export function ruleDisplayName(item, client = "clash", kind = "rules") {
         native?.raw,
     ) ||
     (native?.ip_is_private
-      ? "私有 IP"
+      ? tx("私有 IP", "Private IP", locale)
       : item.type
-        ? ruleTypeLabel(item.type, client)
-        : "分流规则")
+        ? ruleTypeLabel(item.type, client, locale)
+        : tx("分流规则", "Routing Rule", locale))
   );
 }
 
-export const fragmentDisplayName = (item) =>
+export const fragmentDisplayName = (item, locale = getLocale()) =>
   String(item?.name ?? "").trim() ||
   firstLine(
     String(item?.values ?? "")
@@ -77,7 +78,7 @@ export const fragmentDisplayName = (item) =>
       .join("\n"),
   ) ||
   firstLine(item?.values) ||
-  "自定义配置";
+  tx("自定义配置", "Custom Config", locale);
 
 export const newConfigFragment = (values = "", name = "") => ({
   id: uid(),

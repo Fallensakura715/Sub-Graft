@@ -1,4 +1,5 @@
 import { markRaw, toRaw } from "vue";
+import { resolveLocale, tx } from "../../shared/i18n.js";
 import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
@@ -129,6 +130,8 @@ export function hydratePublishedSources(sources, client) {
 export function createSubscriptionController({
   state,
   cfg,
+  locale,
+  t,
   api,
   save,
   toast,
@@ -138,10 +141,14 @@ export function createSubscriptionController({
   requiredSiteKey,
   getChallenge,
 }) {
+  const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
+  const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   // Per-subscription in-flight deduplication shared by ensureSubscriptionNodes and refreshSources
   const inFlightSources = new Map();
   const requestApi = (path, data, base) =>
-    backendApi ? backendApi(path, data, undefined, base) : api(path, data, { base });
+    backendApi
+      ? backendApi(path, data, undefined, base)
+      : api(path, data, { base, locale: currentLocale() });
   const sourceFlightKey = (base, id, url) => JSON.stringify([base || "", id, url]);
 
   function hasUncachedSubscriptionSources(client = state.project.client) {
@@ -164,7 +171,12 @@ export function createSubscriptionController({
         typeof result.conversions === "object" &&
         Object.keys(result.conversions).length > 0;
       if (!result || (!hasConversions && result.error)) {
-        notices.push(source.name + "：" + (result?.error || "请先填写订阅链接"));
+        notices.push(
+          tr(
+            `${source.name}：${result?.error || "请先填写订阅链接"}`,
+            `${source.name}: ${result?.error || "Please enter a subscription URL first"}`,
+          ),
+        );
         continue;
       }
       const hasLiveCache = Array.isArray(subscriptionNodes(source, key)) && (source.info != null || !result.info);
@@ -188,7 +200,9 @@ export function createSubscriptionController({
       source.info = result.info;
       source.warnings = warnings;
       updatedAny = true;
-      for (const warning of warnings) notices.push(source.name + "：" + warning);
+      for (const warning of warnings) {
+        notices.push(tr(`${source.name}：${warning}`, `${source.name}: ${warning}`));
+      }
     }
     for (const client of touchedClients) {
       const config = project.clients[client];
@@ -280,7 +294,7 @@ export function createSubscriptionController({
       const outcome = settled[i];
       if (outcome.status === "rejected") {
         if (!silent) throw outcome.reason;
-        notices.push(outcome.reason?.message || "订阅获取失败");
+        notices.push(outcome.reason?.message || tr("订阅获取失败", "Failed to fetch subscription"));
         continue;
       }
       const value = outcome.value;
@@ -413,7 +427,7 @@ export function createSubscriptionController({
       return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !subIds.has(id));
     });
     const entries = [
-      { id: SUBSCRIPTION_MANUAL_ID, name: "手工节点", nodes: manual },
+      { id: SUBSCRIPTION_MANUAL_ID, name: tr("手工节点", "Manual Nodes"), nodes: manual },
       ...subs.map((rawSub) => {
         const sub = toRaw(rawSub);
         return {
@@ -430,7 +444,7 @@ export function createSubscriptionController({
   }
 
   function nodeFileContent(client = state.project.client, { index } = {}) {
-    if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+    if (!Object.hasOwn(CLIENTS, client)) throw Error(tr("未知客户端", "Unknown client"));
     const config = state.project.clients[client];
     const subs = state.project.subscriptions || [];
     const hasIndex = index !== undefined && index !== null;
@@ -487,7 +501,7 @@ export function createSubscriptionController({
 
   async function refreshSources(index) {
     const list = index === undefined ? [...state.project.subscriptions] : [state.project.subscriptions[index]].filter(Boolean);
-    if (!list.length) throw Error("请先添加订阅链接。");
+    if (!list.length) throw Error(tr("请先添加订阅链接。", "Please add a subscription link first."));
     const key = state.project.client;
     const project = state.project;
     const base = project.backend;
@@ -498,7 +512,7 @@ export function createSubscriptionController({
     try {
       const notices = [];
       for (const source of withoutUrl) {
-        notices.push(source.name + "：请先填写订阅链接");
+        notices.push(tr(`${source.name}：请先填写订阅链接`, `${source.name}: Please enter a subscription URL first`));
       }
       if (withUrl.length) {
         const result = await fetchSourcesShared({
@@ -516,7 +530,13 @@ export function createSubscriptionController({
         project.clients[key].nodeWarnings = notices;
       }
       save({ immediatePersist: true });
-      toast(notices.join("；") || `已更新 ${list.length} 个订阅，共 ${project.clients[key].nodes.length} 个节点。`);
+      toast(
+        notices.join(tr("；", "; ")) ||
+          tr(
+            `已更新 ${list.length} 个订阅，共 ${project.clients[key].nodes.length} 个节点。`,
+            `Updated ${list.length} subscription(s), ${project.clients[key].nodes.length} node(s) total.`,
+          ),
+      );
     } finally {
       if (index === undefined) state.refreshingAll = false;
       else if (!hasActiveFlightForSourceId(list[0].id)) state.refreshingSourceIds.delete(list[0].id);
@@ -529,18 +549,18 @@ export function createSubscriptionController({
     try {
       parsed = new URL(trimmedUrl);
     } catch {
-      throw Error("请填写有效的订阅链接。");
+      throw Error(tr("请填写有效的订阅链接。", "Please enter a valid subscription URL."));
     }
     if (!["http:", "https:"].includes(parsed.protocol))
-      throw Error("订阅链接需要使用 HTTP 或 HTTPS。");
+      throw Error(tr("订阅链接需要使用 HTTP 或 HTTPS。", "Subscription URL must use HTTP or HTTPS."));
     const used = new Set(state.project.subscriptions.filter((_, i) => i !== index).map((source) => String(source.name || "").normalize("NFC").toLowerCase()));
     let label = String(name || "").trim().normalize("NFC");
     if (!label) {
       let n = state.project.subscriptions.length + 1;
-      do { label = "订阅 " + n++; } while (used.has(label.toLowerCase()));
+      do { label = tr("订阅 ", "Subscription ") + n++; } while (used.has(label.toLowerCase()));
     }
-    if (label.length > 80) throw Error("订阅名称最多 80 个字符");
-    if (used.has(label.toLowerCase())) throw Error("订阅名称不能重复");
+    if (label.length > 80) throw Error(tr("订阅名称最多 80 个字符", "Subscription name can be at most 80 characters"));
+    if (used.has(label.toLowerCase())) throw Error(tr("订阅名称不能重复", "Subscription names must be unique"));
     const entry = { id: uid(), name: label, url: trimmedUrl };
     if (index >= 0) {
       const prev = state.project.subscriptions[index];
@@ -608,7 +628,7 @@ export function createSubscriptionController({
         }
         if (shouldClose) closeModal();
         save({ immediatePersist: true });
-        toast("已清空手动导入节点。");
+        toast(tr("已清空手动导入节点。", "Cleared manually imported nodes."));
         return;
       }
       const d = await requestApi(
@@ -666,7 +686,7 @@ export function createSubscriptionController({
             delete state.manualNodesTextByClient[client];
             delete state.manualNodesWarningsByClient[client];
             state.manualNodesErrorsByClient[client] =
-              converted?.error || "当前客户端暂不支持该节点协议";
+              converted?.error || tr("当前客户端暂不支持该节点协议", "This node protocol is not supported by the current client");
             state.editedSources.add(client);
             unsupportedClients.push(CLIENTS[client].name);
           } else if (
@@ -687,17 +707,33 @@ export function createSubscriptionController({
         d.nodes?.length ??
         (syncedClients.length ? conversions[syncedClients[0]]?.nodes?.length || 0 : 0);
       const warningText = (d.warnings || []).join(" ");
+      const warningSuffix = warningText ? (currentLocale() === "en" ? " " + warningText : warningText) : "";
       if (syncedClients.length > 1) {
         const suffix = unsupportedClients.length
-          ? `（${unsupportedClients.join("、")} 暂不支持）`
+          ? tr(`（${unsupportedClients.join("、")} 暂不支持）`, ` (unsupported on ${unsupportedClients.join(", ")})`)
           : "";
-        toast(`已导入 ${importedCount} 个节点并同步到多端${suffix}。` + warningText);
+        toast(
+          tr(
+            `已导入 ${importedCount} 个节点并同步到多端${suffix}。`,
+            `Imported ${importedCount} node(s) and synced across clients${suffix}.`,
+          ) + warningSuffix,
+        );
       } else if (syncedClients.length === 1) {
         const onlyName = CLIENTS[syncedClients[0]].name;
-        const suffix = unsupportedClients.length ? `（仅 ${onlyName} 支持）` : "";
-        toast(`已保存 ${importedCount} 个节点${suffix}。` + warningText);
+        const suffix = unsupportedClients.length
+          ? tr(`（仅 ${onlyName} 支持）`, ` (supported on ${onlyName} only)`)
+          : "";
+        toast(
+          tr(
+            `已保存 ${importedCount} 个节点${suffix}。`,
+            `Saved ${importedCount} node(s)${suffix}.`,
+          ) + warningSuffix,
+        );
       } else {
-        toast(`已保存 ${importedCount} 个节点。` + warningText);
+        toast(
+          tr(`已保存 ${importedCount} 个节点。`, `Saved ${importedCount} node(s).`) +
+            warningSuffix,
+        );
       }
       return;
     }
@@ -706,11 +742,11 @@ export function createSubscriptionController({
       targetClient && Object.hasOwn(CLIENTS, targetClient) ? targetClient : activeClient;
     const targetConfig = state.project.clients[resolvedClient];
     if (usesRemoteSubscriptions(resolvedClient, targetConfig)) {
-      throw Error("当前客户端处于远程订阅模式，节点文件为只读预览。");
+      throw Error(tr("当前客户端处于远程订阅模式，节点文件为只读预览。", "This client uses remote subscriptions; its node file is read-only."));
     }
     const sourceId = hasIndex ? state.project.subscriptions[index]?.id : null;
     if (hasIndex && !sourceId) {
-      throw Error("订阅不存在");
+      throw Error(tr("订阅不存在", "Subscription not found"));
     }
     if (!String(text || "").trim()) {
       if (!hasIndex) {
@@ -738,7 +774,7 @@ export function createSubscriptionController({
       state.editedSources.add(resolvedClient);
       if (shouldClose) closeModal();
       save({ immediatePersist: true });
-      toast("已清空节点。");
+      toast(tr("已清空节点。", "Cleared nodes."));
       return;
     }
 
@@ -795,14 +831,16 @@ export function createSubscriptionController({
     state.editedSources.add(resolvedClient);
     if (shouldClose) closeModal();
     save({ immediatePersist: true });
-    toast(`已保存 ${d.nodes.length} 个节点。` + (d.warnings || []).join(" "));
+    const warningText = (d.warnings || []).join(" ");
+    const warningSuffix = warningText ? (currentLocale() === "en" ? " " + warningText : warningText) : "";
+    toast(tr(`已保存 ${d.nodes.length} 个节点。`, `Saved ${d.nodes.length} node(s).`) + warningSuffix);
   }
 
   async function exportNodes(index, targetClient = state.project.client) {
     const client = Object.hasOwn(CLIENTS, targetClient) ? targetClient : state.project.client;
     const file = nodeFileContent(client, { index });
     if (!file.text.trim() || (file.mode === "inline" && !file.localCount)) {
-      throw Error("尚无节点或远程订阅，请先添加订阅或导入节点文件。");
+      throw Error(tr("尚无节点或远程订阅，请先添加订阅或导入节点文件。", "No nodes or remote subscriptions yet. Add a subscription or import a node file first."));
     }
     download(
       "nodes-" + client + "." + CLIENTS[client].ext,

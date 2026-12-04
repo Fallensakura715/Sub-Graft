@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS, excludesSubscriptionNodes } from "@/shared/model.js";
 import { sourceDates, sourceStats } from "@/utils/subscriptions.js";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -10,6 +11,7 @@ import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 
 const store = useSubGraft();
+const { t, locale, isEn } = useI18n();
 const listRef = ref(null);
 const sources = computed(() => store.state.project.subscriptions);
 const client = computed(() => store.state.project.client);
@@ -28,21 +30,22 @@ const hasSharedManualNodes = computed(
     ),
 );
 
-const sourceCards = computed(() =>
-  sources.value.map((s, index) => {
-    const st = sourceStats(s);
+const sourceCards = computed(() => {
+  const currentLocale = locale.value;
+  return sources.value.map((s, index) => {
+    const st = sourceStats(s, Date.now(), currentLocale);
     return {
       source: s,
       index,
       stats: {
         ...st,
         percent: st.percent === null ? null : Math.floor(st.percent),
-        dates: sourceDates(s),
+        dates: sourceDates(s, currentLocale),
         nodeCount: s.nodeCounts?.[client.value],
       },
     };
-  }),
-);
+  });
+});
 
 async function refresh(index) {
   try {
@@ -71,7 +74,7 @@ async function exportSourceNodes(index) {
         id="source-heading"
         class="flex items-center gap-2 text-md font-semibold text-ink-strong"
       >
-        <span>订阅源</span>
+        <span>{{ t("订阅源", "Subscription Sources") }}</span>
         <span class="subgraft-badge min-w-5 bg-segment-track text-muted">
           {{ sources.length }}
         </span>
@@ -90,16 +93,16 @@ async function exportSourceNodes(index) {
               :size="15"
               :class="store.state.refreshingAll ? 'animate-spin' : ''"
             />
-            <span>全部更新</span>
+            <span>{{ t("全部更新", "Refresh All") }}</span>
           </UiButton>
           <UiButton
             variant="soft-primary"
             size="sm"
             class="shadow-card"
-            @click="store.openModal('source', '添加订阅')"
+            @click="store.openModal('source', t('添加订阅', 'Add Subscription'))"
           >
             <UiIcon name="plus" :size="15" />
-            <span>添加订阅</span>
+            <span>{{ t("添加订阅", "Add Subscription") }}</span>
           </UiButton>
         </div>
       </Transition>
@@ -134,17 +137,17 @@ async function exportSourceNodes(index) {
           <div class="flex flex-none items-center gap-0.5" data-no-drag>
             <button
               type="button"
-              title="编辑订阅链接"
-              :aria-label="`编辑 ${s.name}`"
+              :title="t('编辑订阅链接', 'Edit subscription URL')"
+              :aria-label="isEn ? `Edit ${s.name}` : `编辑 ${s.name}`"
               class="inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong"
-              @click="store.openModal('source', '编辑订阅链接', { sourceId: s.id })"
+              @click="store.openModal('source', t('编辑订阅链接', 'Edit Subscription'), { sourceId: s.id })"
             >
               <UiIcon name="edit" :size="14" />
             </button>
             <button
               type="button"
-              title="更新订阅"
-              :aria-label="`更新 ${s.name}`"
+              :title="t('更新订阅', 'Refresh subscription')"
+              :aria-label="isEn ? `Refresh ${s.name}` : `更新 ${s.name}`"
               :disabled="store.state.refreshingSourceIds.has(s.id)"
               class="inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong disabled:opacity-45"
               @click="refresh(i)"
@@ -160,8 +163,8 @@ async function exportSourceNodes(index) {
                 <button
                   type="button"
                   :aria-expanded="open"
-                  aria-label="更多订阅操作"
-                  title="更多操作"
+                  :aria-label="t('更多订阅操作', 'More subscription actions')"
+                  :title="t('更多操作', 'More actions')"
                   :class="[
                     'inline-flex size-7 items-center justify-center rounded-sm border border-transparent bg-transparent transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong',
                     open ? 'bg-hover text-ink-strong' : 'text-muted',
@@ -176,9 +179,9 @@ async function exportSourceNodes(index) {
                   type="button"
                   role="menuitem"
                   class="subgraft-menu-item justify-start"
-                  @click="close(); store.openModal('nodes', `${s.name} · 节点文件`, { mode: 'view', index: i })"
+                  @click="close(); store.openModal('nodes', isEn ? `${s.name} · Nodes` : `${s.name} · 节点文件`, { mode: 'view', index: i })"
                 >
-                  查看 / 编辑节点文件
+                  {{ t("查看 / 编辑节点文件", "View / Edit Nodes") }}
                 </button>
                 <button
                   type="button"
@@ -186,7 +189,7 @@ async function exportSourceNodes(index) {
                   class="subgraft-menu-item justify-start"
                   @click="close(); exportSourceNodes(i)"
                 >
-                  导出节点
+                  {{ t("导出节点", "Export Nodes") }}
                 </button>
                 <button
                   type="button"
@@ -195,7 +198,7 @@ async function exportSourceNodes(index) {
                   @click="close(); store.deleteSource(i)"
                 >
                   <UiIcon name="trash" :size="14" />
-                  <span>删除订阅</span>
+                  <span>{{ t("删除订阅", "Delete Subscription") }}</span>
                 </button>
               </template>
             </UiDropdown>
@@ -209,8 +212,10 @@ async function exportSourceNodes(index) {
             role="img"
             :aria-label="
               stats.percent === null
-                ? '未知剩余流量'
-                : `剩余流量 ${stats.percent}%`
+                ? t('未知剩余流量', 'Remaining traffic unknown')
+                : isEn
+                  ? `Remaining traffic ${stats.percent}%`
+                  : `剩余流量 ${stats.percent}%`
             "
           >
             <circle
@@ -251,10 +256,10 @@ async function exportSourceNodes(index) {
             </strong>
             <div class="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs text-muted tabular-nums">
               <span class="whitespace-nowrap">
-                {{ stats.nodeCount === undefined ? "节点数待更新" : `${stats.nodeCount} 个节点` }}
+                {{ stats.nodeCount === undefined ? t("节点数待更新", "Nodes pending refresh") : isEn ? `${stats.nodeCount} ${stats.nodeCount === 1 ? 'node' : 'nodes'}` : `${stats.nodeCount} 个节点` }}
               </span>
-              <span v-if="stats.upload !== null" class="whitespace-nowrap" title="已上传流量">↑{{ stats.upload }}</span>
-              <span v-if="stats.download !== null" class="whitespace-nowrap" title="已下载流量">↓{{ stats.download }}</span>
+              <span v-if="stats.upload !== null" class="whitespace-nowrap" :title="t('已上传流量', 'Uploaded traffic')">↑{{ stats.upload }}</span>
+              <span v-if="stats.download !== null" class="whitespace-nowrap" :title="t('已下载流量', 'Downloaded traffic')">↓{{ stats.download }}</span>
             </div>
           </div>
         </div>
@@ -262,9 +267,9 @@ async function exportSourceNodes(index) {
         <div
           class="flex flex-wrap gap-x-2 gap-y-0.5 border-t border-line-subtle pt-1.5 text-xs text-muted tabular-nums"
         >
-          <span>更新 {{ stats.dates.updated }}</span>
-          <span :class="stats.expiry === '已到期' ? 'font-medium text-danger' : ''">
-            到期 {{ stats.dates.expires }}
+          <span>{{ isEn ? `Updated ${stats.dates.updated}` : `更新 ${stats.dates.updated}` }}</span>
+          <span :class="stats.expired ? 'font-medium text-danger' : ''">
+            {{ isEn ? `Expires ${stats.dates.expires}` : `到期 ${stats.dates.expires}` }}
           </span>
         </div>
       </article>
@@ -279,10 +284,10 @@ async function exportSourceNodes(index) {
           variant="primary"
           size="lg"
           class="rounded-xl px-6 text-base leading-none font-semibold"
-          @click="store.openModal('source', '添加订阅')"
+          @click="store.openModal('source', t('添加订阅', 'Add Subscription'))"
         >
           <UiIcon name="plus" :size="18" />
-          <span>添加订阅</span>
+          <span>{{ t("添加订阅", "Add Subscription") }}</span>
         </UiButton>
       </div>
       </UiEntryList>
@@ -295,10 +300,10 @@ async function exportSourceNodes(index) {
         <Transition name="subgraft-subtle-fade" mode="out-in">
           <span :key="`${store.cfg.value.nodes.length}:${manualCount}:${isManualOnlyClient}:${Boolean(manualImportError)}:${hasSharedManualNodes}`" class="inline-block">
             <template v-if="isManualOnlyClient">
-              仅嵌入 {{ manualCount }} 个手动节点（订阅节点在客户端配置）<template v-if="!manualCount && manualImportError"> · <span :title="manualImportError">导入节点当前端暂不支持</span></template>
+              {{ isEn ? `Embedding ${manualCount} manual ${manualCount === 1 ? 'node' : 'nodes'} only (subscriptions configured in client)` : `仅嵌入 ${manualCount} 个手动节点（订阅节点在客户端配置）` }}<template v-if="!manualCount && manualImportError"> · <span :title="manualImportError">{{ t("导入节点当前端暂不支持", "Imported nodes not supported on this client") }}</span></template>
             </template>
             <template v-else>
-              {{ store.cfg.value.nodes.length }} 个可用节点<template v-if="manualCount"> · 含 {{ manualCount }} 个导入节点</template><template v-else-if="manualImportError"> · <span :title="manualImportError">导入节点当前端暂不支持</span></template><template v-else-if="hasSharedManualNodes"> · 其他端已有导入节点</template>
+              {{ isEn ? `${store.cfg.value.nodes.length} available ${store.cfg.value.nodes.length === 1 ? 'node' : 'nodes'}` : `${store.cfg.value.nodes.length} 个可用节点` }}<template v-if="manualCount">{{ isEn ? ` · ${manualCount} imported` : ` · 含 ${manualCount} 个导入节点` }}</template><template v-else-if="manualImportError"> · <span :title="manualImportError">{{ t("导入节点当前端暂不支持", "Imported nodes not supported on this client") }}</span></template><template v-else-if="hasSharedManualNodes"> · {{ t("其他端已有导入节点", "Imported nodes exist on other clients") }}</template>
             </template>
           </span>
         </Transition>
@@ -306,17 +311,17 @@ async function exportSourceNodes(index) {
       <button
         type="button"
         class="inline-flex min-h-5.5 items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-muted transition-colors duration-150 ease-subgraft hover:text-accent"
-        @click="store.openModal('nodes', '全部 · 节点文件', { mode: 'view' })"
+        @click="store.openModal('nodes', t('全部 · 节点文件', 'All · Nodes'), { mode: 'view' })"
       >
         <UiIcon name="code" :size="13" />
-        <span>节点文件</span>
+        <span>{{ t("节点文件", "Node File") }}</span>
       </button>
       <button
         type="button"
         class="inline-flex min-h-5.5 items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-muted transition-colors duration-150 ease-subgraft hover:text-accent"
-        @click="store.openModal('nodes', '导入节点', { mode: 'import' })"
+        @click="store.openModal('nodes', t('导入节点', 'Import Nodes'), { mode: 'import' })"
       >
-        <span>导入节点</span>
+        <span>{{ t("导入节点", "Import Nodes") }}</span>
       </button>
     </div>
   </section>

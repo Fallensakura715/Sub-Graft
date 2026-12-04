@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, useId } from "vue";
 import { subscriptionNodes, useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
@@ -17,6 +18,7 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t, isEn } = useI18n();
 const search = ref("");
 const searchId = useId();
 
@@ -74,7 +76,8 @@ const showAllOption = computed(
     !query.value ||
     "全部节点".includes(query.value) ||
     "全部订阅".includes(query.value) ||
-    "all".includes(query.value),
+    "all nodes".includes(query.value) ||
+    "all subscriptions".includes(query.value),
 );
 
 const filteredSubscriptions = computed(() =>
@@ -92,7 +95,7 @@ const filteredManual = computed(
     showManualOption.value &&
     (!query.value ||
       "手动导入节点".includes(query.value) ||
-      "manual".includes(query.value)),
+      "manually imported nodes".includes(query.value)),
 );
 
 function subNodeCount(s) {
@@ -110,10 +113,12 @@ function isValidSub(id) {
 }
 
 function subLabel(id) {
-  if (id === SUBSCRIPTION_ALL_ID) return "全部节点";
-  if (id === SUBSCRIPTION_MANUAL_ID) return "手动导入节点";
+  if (id === SUBSCRIPTION_ALL_ID) return t("全部节点", "All Nodes");
+  if (id === SUBSCRIPTION_MANUAL_ID) return t("手动导入节点", "Manually Imported Nodes");
   const found = subById.value.get(id);
-  return found ? String(found.name || "").trim() || "未命名订阅" : "已删除订阅";
+  return found
+    ? String(found.name || "").trim() || t("未命名订阅", "Untitled Subscription")
+    : t("已删除订阅", "Deleted Subscription");
 }
 
 function subChipCount(id) {
@@ -151,25 +156,38 @@ const subscriptionItems = computed(() => selectedSubs.value.map((id) => ({
   invalid: !isValidSub(id),
   title:
     id === SUBSCRIPTION_ALL_ID
-      ? "包含全部订阅与手动导入节点（新增节点将自动加入）"
+      ? t("包含全部订阅与手动导入节点（新增节点将自动加入）", "Includes all subscriptions and manually imported nodes (new nodes are added automatically)")
       : isValidSub(id)
         ? ""
-        : "该订阅已被删除，建议移除",
+        : t("该订阅已被删除，建议移除", "This subscription was deleted and should be removed"),
 })));
 
 function parseText(value) {
   const idsByLabel = new Map([...textOptions.value].map(([id, label]) => [label, id]));
-  if (!idsByLabel.has("全部订阅")) idsByLabel.set("全部订阅", SUBSCRIPTION_ALL_ID);
+  for (const alias of ["全部订阅", "全部节点", "All Nodes", "All Subscriptions"]) {
+    if (!idsByLabel.has(alias)) idsByLabel.set(alias, SUBSCRIPTION_ALL_ID);
+  }
+  for (const alias of ["手动导入节点", "Manually Imported Nodes"]) {
+    if (!idsByLabel.has(alias)) idsByLabel.set(alias, SUBSCRIPTION_MANUAL_ID);
+  }
   const ids = new Set();
   for (const [index, raw] of value.split(/\r?\n/).entries()) {
     const label = raw.trim();
     if (!label) continue;
     const id = idsByLabel.get(label);
-    if (!id) throw Error(`第 ${index + 1} 行没有匹配的节点来源。`);
+    if (!id) {
+      throw Error(
+        isEn.value
+          ? `Line ${index + 1} does not match any node source.`
+          : `第 ${index + 1} 行没有匹配的节点来源。`,
+      );
+    }
     ids.add(id);
   }
   if (ids.has(SUBSCRIPTION_ALL_ID) && ids.size > 1) {
-    throw Error("选择「全部节点」时，请只保留这一行。");
+    throw Error(
+      t("选择「全部节点」时，请只保留这一行。", 'When selecting "All Nodes", keep only this single line.'),
+    );
   }
   return [...ids];
 }
@@ -221,13 +239,13 @@ function editFilter(key, value) {
 
 <template>
   <UiTagListEditor
-    label="节点来源"
+    :label="t('节点来源', 'Node Sources')"
     :items="subscriptionItems"
     :sort-zone="sortZone"
-    :count-label="isAllSelected ? '全部' : ''"
-    empty-label="选择订阅或手动导入节点作为筛选来源。"
+    :count-label="isAllSelected ? t('全部', 'All') : ''"
+    :empty-label="t('选择订阅或手动导入节点作为筛选来源。', 'Select subscriptions or manually imported nodes to include.')"
     :text="subscriptionText"
-    text-hint="每行一个节点来源。同名时保留名称后的 ID。"
+    :text-hint="t('每行一个节点来源。同名时保留名称后的 ID。', 'One node source per line. Keep the trailing ID when names collide.')"
     :parse-text="parseText"
     @edit="setSelected($event, true)"
     @commit="store.endEditGroup()"
@@ -243,7 +261,7 @@ function editFilter(key, value) {
               @click="toggle"
             >
               <UiIcon name="plus" :size="13" />
-              <span>选择来源</span>
+              <span>{{ t("选择来源", "Select Sources") }}</span>
               <UiIcon
                 name="chevron"
                 :size="11"
@@ -262,15 +280,15 @@ function editFilter(key, value) {
                 :name="searchId"
                 v-model="search"
                 type="text"
-                placeholder="搜索节点来源…"
-                aria-label="搜索节点来源"
+                :placeholder="t('搜索节点来源…', 'Search node sources...')"
+                :aria-label="t('搜索节点来源', 'Search node sources')"
                 class="subgraft-input min-h-8 text-xs"
               />
             </div>
             <div class="space-y-0.5">
               <!-- All nodes shortcut -->
               <template v-if="showAllOption">
-                <div class="subgraft-menu-heading">快捷范围</div>
+                <div class="subgraft-menu-heading">{{ t("快捷范围", "Quick Scope") }}</div>
                 <button
                   type="button"
                   role="menuitemcheckbox"
@@ -279,12 +297,12 @@ function editFilter(key, value) {
                   @click="toggleAll"
                 >
                   <span class="flex min-w-0 flex-1 items-center gap-2">
-                    <span class="min-w-0 flex-1 truncate">全部节点</span>
+                    <span class="min-w-0 flex-1 truncate">{{ t("全部节点", "All Nodes") }}</span>
                     <small
                       v-if="totalNodeCount"
                       class="flex-none text-xs font-normal text-muted tabular-nums"
                     >
-                      {{ totalNodeCount }} 节点
+                      {{ isEn ? `${totalNodeCount} ${totalNodeCount === 1 ? 'node' : 'nodes'}` : `${totalNodeCount} 节点` }}
                     </small>
                   </span>
                   <UiIcon v-if="isAllSelected" name="check" :size="14" class="shrink-0 text-accent" />
@@ -294,7 +312,7 @@ function editFilter(key, value) {
               <!-- Individual subscriptions -->
               <template v-if="filteredSubscriptions.length">
                 <div class="subgraft-menu-heading">
-                  已配置订阅（{{ subscriptions.length }}）
+                  {{ isEn ? `Configured Subscriptions (${subscriptions.length})` : `已配置订阅（${subscriptions.length}）` }}
                 </div>
                 <button
                   v-for="s in filteredSubscriptions"
@@ -306,12 +324,12 @@ function editFilter(key, value) {
                   @click="toggleSub(s.id)"
                 >
                   <span class="flex min-w-0 flex-1 items-center gap-2">
-                    <span class="min-w-0 flex-1 truncate">{{ s.name || "未命名订阅" }}</span>
+                    <span class="min-w-0 flex-1 truncate">{{ s.name || t("未命名订阅", "Untitled Subscription") }}</span>
                     <small
                       v-if="subNodeCount(s) !== null"
                       class="flex-none text-xs font-normal text-muted tabular-nums"
                     >
-                      {{ subNodeCount(s) }} 节点
+                      {{ isEn ? `${subNodeCount(s)} ${subNodeCount(s) === 1 ? 'node' : 'nodes'}` : `${subNodeCount(s)} 节点` }}
                     </small>
                   </span>
                   <UiIcon v-if="isAllSelected || selectedSet.has(s.id)" name="check" :size="14" class="shrink-0 text-accent" />
@@ -320,7 +338,7 @@ function editFilter(key, value) {
 
               <!-- Manual imported nodes -->
               <template v-if="filteredManual">
-                <div class="subgraft-menu-heading">本地导入</div>
+                <div class="subgraft-menu-heading">{{ t("本地导入", "Local Imports") }}</div>
                 <button
                   type="button"
                   role="menuitemcheckbox"
@@ -329,12 +347,12 @@ function editFilter(key, value) {
                   @click="toggleSub(SUBSCRIPTION_MANUAL_ID)"
                 >
                   <span class="flex min-w-0 flex-1 items-center gap-2">
-                    <span class="min-w-0 flex-1 truncate">手动导入节点</span>
+                    <span class="min-w-0 flex-1 truncate">{{ t("手动导入节点", "Manually Imported Nodes") }}</span>
                     <small
                       v-if="manualNodeCount"
                       class="flex-none text-xs font-normal text-muted tabular-nums"
                     >
-                      {{ manualNodeCount }} 节点
+                      {{ isEn ? `${manualNodeCount} ${manualNodeCount === 1 ? 'node' : 'nodes'}` : `${manualNodeCount} 节点` }}
                     </small>
                   </span>
                   <UiIcon v-if="isAllSelected || selectedSet.has(SUBSCRIPTION_MANUAL_ID)" name="check" :size="14" class="shrink-0 text-accent" />
@@ -345,13 +363,13 @@ function editFilter(key, value) {
                 v-if="!showAllOption && !filteredSubscriptions.length && !filteredManual"
                 class="px-2.5 py-3 text-center text-xs text-muted"
               >
-                没有匹配的节点来源
+                {{ t("没有匹配的节点来源", "No matching node sources") }}
               </p>
               <p
                 v-else-if="!subscriptions.length && !showManualOption"
                 class="px-2.5 py-2 text-xs text-muted"
               >
-                尚未添加订阅链接；选择「全部节点」后，新增订阅和手动导入节点将自动加入此策略组。
+                {{ t("尚未添加订阅链接；选择「全部节点」后，新增订阅和手动导入节点将自动加入此策略组。", 'No subscriptions added yet. Selecting "All Nodes" automatically includes future subscriptions and manually imported nodes.') }}
               </p>
             </div>
           </template>
@@ -360,16 +378,16 @@ function editFilter(key, value) {
   </UiTagListEditor>
   <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
     <UiField
-      label="节点名包含正则"
-      placeholder="例如 香港|HK"
+      :label="t('节点名包含正则', 'Include Regex')"
+      :placeholder="t('例如 香港|HK', 'e.g. HK|Hong Kong')"
       :model-value="group.filter"
       mono
       @update:model-value="editFilter('filter', $event)"
       @commit="store.endEditGroup()"
     />
     <UiField
-      label="节点名排除正则"
-      placeholder="例如 过期|Expire"
+      :label="t('节点名排除正则', 'Exclude Regex')"
+      :placeholder="t('例如 过期|Expire', 'e.g. Expired|Traffic')"
       :model-value="group.excludeFilter"
       mono
       @update:model-value="editFilter('excludeFilter', $event)"

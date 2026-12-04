@@ -1,12 +1,13 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import {
-  SINGBOX_ROUTE_ACTIONS,
   SINGBOX_SNIFF_PROTOCOLS,
   lines,
   ruleTypeLabel,
   ruleTypesFor,
+  singboxRouteActions,
 } from "@/shared/model.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
@@ -25,19 +26,41 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
-const types = computed(() => ruleTypesFor(client.value));
+const types = computed(() => ruleTypesFor(client.value, locale.value));
+const routeActionOptions = computed(() => singboxRouteActions(locale.value));
+
+const rejectMethodOptions = computed(() => [
+  ["default", t("default", "Default")],
+  ["drop", t("drop", "Drop")],
+  ["reply", t("reply", "Reply")],
+]);
+
+const resolveStrategyOptions = computed(() => [
+  ["as_is", t("as_is", "As Is")],
+  ["prefer_ipv4", t("prefer_ipv4", "Prefer IPv4")],
+  ["prefer_ipv6", t("prefer_ipv6", "Prefer IPv6")],
+  ["ipv4_only", t("ipv4_only", "IPv4 Only")],
+  ["ipv6_only", t("ipv6_only", "IPv6 Only")],
+]);
+
+const networkStrategyOptions = computed(() => [
+  ["default", t("default", "Default")],
+  ["fallback", t("fallback", "Fallback")],
+  ["hybrid", t("hybrid", "Hybrid")],
+]);
 
 const typeOptions = computed(() => {
   const rule = props.entry.item;
   const base =
     client.value === "singbox"
-      ? [...types.value, ["all", ruleTypeLabel("all", "singbox")]]
+      ? [...types.value, ["all", ruleTypeLabel("all", "singbox", locale.value)]]
       : types.value;
-  return base.some(([t]) => t === rule.type)
+  return base.some(([type]) => type === rule.type)
     ? base
-    : [[rule.type, ruleTypeLabel(rule.type, client.value)], ...base];
+    : [[rule.type, ruleTypeLabel(rule.type, client.value, locale.value)], ...base];
 });
 
 function setRuleAction(rule, nextAction) {
@@ -78,15 +101,15 @@ function setRuleClashMode(rule, value) {
     <template #controls>
       <UiSwitch
         :model-value="entry.enabled"
-        label="启用规则"
+        :label="t('启用规则', 'Enable rule')"
         @update:model-value="store.toggleItemEnabled('rules', entry.item, entry.idx, $event)"
       />
       <UiButton
         variant="danger"
         size="xs"
         icon-only
-        title="删除"
-        aria-label="删除规则"
+        :title="t('删除', 'Delete')"
+        :aria-label="t('删除规则', 'Delete rule')"
         @click="store.deleteRule(entry.item.id)"
       >
         <UiIcon name="trash" :size="14" />
@@ -97,7 +120,7 @@ function setRuleClashMode(rule, value) {
     <template v-if="client === 'singbox'">
       <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
         <UiField
-          label="匹配类型"
+          :label="t('匹配类型', 'Match Type')"
           :model-value="entry.item.type"
           :options="typeOptions"
           dropdown
@@ -105,34 +128,34 @@ function setRuleClashMode(rule, value) {
           @commit="store.save({ markCustom: true })"
         />
         <UiField
-          label="动作 · action"
+          :label="t('动作 · action', 'Action')"
           :model-value="entry.actionValue"
-          :options="SINGBOX_ROUTE_ACTIONS"
+          :options="routeActionOptions"
           dropdown
           clearable
-          placeholder="不填（默认路由）"
+          :placeholder="t('不填（默认路由）', 'Default (Route)')"
           @update:model-value="setRuleAction(entry.item, $event)"
         />
 
         <UiField
           v-if="entry.action === 'route' || entry.action === 'bypass'"
-          :label="entry.action === 'bypass' ? '绕过出站 · outbound' : '目标策略 · outbound'"
+          :label="entry.action === 'bypass' ? t('绕过出站 · outbound', 'Bypass Outbound') : t('目标策略 · outbound', 'Target Outbound')"
           :model-value="entry.item.policy === 'REJECT' ? '' : entry.item.policy || ''"
           :options="singboxOutboundOptions"
           dropdown
           inline
           wide
           :clearable="entry.action === 'bypass'"
-          :placeholder="entry.action === 'bypass' ? '不指定（默认）' : '选择目标策略'"
+          :placeholder="entry.action === 'bypass' ? t('不指定（默认）', 'Unspecified (Default)') : t('选择目标策略', 'Select target outbound')"
           @update:model-value="entry.item.policy = $event"
           @commit="store.save({ markCustom: true })"
         />
 
         <UiField
           v-else-if="entry.action === 'reject'"
-          label="拒绝方式 · method"
+          :label="t('拒绝方式 · method', 'Reject Method')"
           :model-value="entry.item.rejectMethod || ''"
-          :options="['default', 'drop', 'reply']"
+          :options="rejectMethodOptions"
           omit-value="default"
           inline
           compact
@@ -143,20 +166,20 @@ function setRuleClashMode(rule, value) {
         <template v-else-if="entry.action === 'sniff'">
           <div class="flex min-w-0 flex-col gap-1.5">
             <div class="inline-flex flex-wrap items-baseline gap-x-1 text-sm leading-snug font-medium text-ink">
-              <FormattedLabel text="嗅探协议 · sniffer" />
+              <FormattedLabel :text="t('嗅探协议 · sniffer', 'Sniff Protocols')" />
             </div>
             <UiMultiSelect
               :model-value="lines(entry.item.sniffer)"
               :options="SINGBOX_SNIFF_PROTOCOLS"
-              placeholder="留空嗅探全部协议"
-              aria-label="嗅探协议"
+              :placeholder="t('留空嗅探全部协议', 'Sniff all protocols if empty')"
+              :aria-label="t('嗅探协议', 'Sniff protocols')"
               @update:model-value="entry.item.sniffer = ($event || []).join('\n'); store.save({ markCustom: true })"
             />
           </div>
           <UiField
-            label="嗅探超时 · timeout"
+            :label="t('嗅探超时 · timeout', 'Sniff Timeout')"
             :model-value="entry.item.actionTimeout"
-            placeholder="例如 300ms（可选）"
+            :placeholder="t('例如 300ms（可选）', 'e.g. 300ms (optional)')"
             @update:model-value="entry.item.actionTimeout = $event"
             @typing="store.saveTyping(`rule-to:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
@@ -165,22 +188,22 @@ function setRuleClashMode(rule, value) {
 
         <template v-else-if="entry.action === 'resolve'">
           <UiField
-            label="DNS 服务器 · server"
+            :label="t('DNS 服务器 · server', 'DNS Server')"
             :model-value="entry.item.resolveServer || ''"
             :options="singboxDnsServerOptions"
             dropdown
             clearable
-            placeholder="使用默认解析器"
+            :placeholder="t('使用默认解析器', 'Use default resolver')"
             @update:model-value="entry.item.resolveServer = $event"
             @commit="store.save({ markCustom: true })"
           />
           <UiField
-            label="解析策略 · strategy"
+            :label="t('解析策略 · strategy', 'Resolution Strategy')"
             :model-value="entry.item.resolveStrategy || ''"
-            :options="['as_is', 'prefer_ipv4', 'prefer_ipv6', 'ipv4_only', 'ipv6_only']"
+            :options="resolveStrategyOptions"
             dropdown
             clearable
-            placeholder="默认 (as_is)"
+            :placeholder="t('默认 (as_is)', 'Default (As Is)')"
             @update:model-value="entry.item.resolveStrategy = $event"
             @commit="store.save({ markCustom: true })"
           />
@@ -188,44 +211,44 @@ function setRuleClashMode(rule, value) {
 
         <template v-else-if="entry.action === 'route-options'">
           <UiField
-            label="目标覆盖地址 · override_address"
+            :label="t('目标覆盖地址 · override_address', 'Override Address')"
             :model-value="entry.item.overrideAddress"
-            placeholder="例如 1.1.1.1（可选）"
+            :placeholder="t('例如 1.1.1.1（可选）', 'e.g. 1.1.1.1 (optional)')"
             @update:model-value="entry.item.overrideAddress = $event"
             @typing="store.saveTyping(`rule-oa:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
           <UiField
-            label="目标覆盖端口 · override_port"
+            :label="t('目标覆盖端口 · override_port', 'Override Port')"
             :model-value="entry.item.overridePort"
             type="number"
-            placeholder="例如 53（可选）"
+            :placeholder="t('例如 53（可选）', 'e.g. 53 (optional)')"
             @update:model-value="entry.item.overridePort = $event"
             @typing="store.saveTyping(`rule-op:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
           <UiField
-            label="网络策略 · network_strategy"
+            :label="t('网络策略 · network_strategy', 'Network Strategy')"
             :model-value="entry.item.networkStrategy || ''"
-            :options="['default', 'fallback', 'hybrid']"
+            :options="networkStrategyOptions"
             dropdown
             clearable
-            placeholder="默认 (default)"
+            :placeholder="t('默认 (default)', 'Default')"
             @update:model-value="entry.item.networkStrategy = $event"
             @commit="store.save({ markCustom: true })"
           />
           <UiField
-            label="回退延迟 · fallback_delay"
+            :label="t('回退延迟 · fallback_delay', 'Fallback Delay')"
             :model-value="entry.item.fallbackDelay"
-            placeholder="例如 300ms（可选）"
+            :placeholder="t('例如 300ms（可选）', 'e.g. 300ms (optional)')"
             @update:model-value="entry.item.fallbackDelay = $event"
             @typing="store.saveTyping(`rule-fd:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
           <UiField
-            label="UDP 超时 · udp_timeout"
+            :label="t('UDP 超时 · udp_timeout', 'UDP Timeout')"
             :model-value="entry.item.udpTimeout"
-            placeholder="例如 5m（可选）"
+            :placeholder="t('例如 5m（可选）', 'e.g. 5m (optional)')"
             @update:model-value="entry.item.udpTimeout = $event"
             @typing="store.saveTyping(`rule-ut:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
@@ -235,16 +258,16 @@ function setRuleClashMode(rule, value) {
 
       <UiField
         v-if="entry.item.type === 'ruleset'"
-        label="客户端模式 · clash_mode"
+        :label="t('客户端模式 · clash_mode', 'Client Mode')"
         :model-value="entry.item.nativeRule?.clash_mode || ''"
-        placeholder="留空匹配所有模式"
+        :placeholder="t('留空匹配所有模式', 'Match all modes if empty')"
         @update:model-value="setRuleClashMode(entry.item, $event)"
         @commit="store.endEditGroup()"
       />
 
       <UiToggleRow
         v-if="entry.action === 'reject'"
-        label="禁用自动丢弃 · no_drop"
+        :label="t('禁用自动丢弃 · no_drop', 'Disable Auto Drop')"
         :model-value="Boolean(entry.item.noDrop)"
         @update:model-value="entry.item.noDrop = $event; store.save({ markCustom: true })"
       />
@@ -253,7 +276,7 @@ function setRuleClashMode(rule, value) {
     <!-- Other clients: type + policy -->
     <div v-else class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
       <UiField
-        label="匹配类型"
+        :label="t('匹配类型', 'Match Type')"
         :model-value="entry.item.type"
         :options="typeOptions"
         dropdown
@@ -261,7 +284,7 @@ function setRuleClashMode(rule, value) {
         @commit="store.save({ markCustom: true })"
       />
       <UiField
-        label="目标策略"
+        :label="t('目标策略', 'Target Policy')"
         :model-value="entry.item.policy"
         :options="store.policies()"
         dropdown
@@ -274,19 +297,24 @@ function setRuleClashMode(rule, value) {
       <RuleSourcesEditor :rule="entry.item" />
       <UiToggleRow
         v-if="['clash', 'shadowrocket'].includes(client)"
-        label="不解析 IP · no-resolve"
+        :label="t('不解析 IP · no-resolve', 'Skip DNS Resolution')"
         :model-value="Boolean(entry.item.noResolve)"
         @update:model-value="entry.item.noResolve = $event; store.save({ markCustom: true })"
       />
     </template>
 
     <p v-else-if="entry.item.type === 'all'" class="text-xs text-muted">
-      不限定匹配条件，对所有经过此位置的流量执行选定动作（常用于 sniff / resolve）。
+      {{
+        t(
+          '不限定匹配条件，对所有经过此位置的流量执行选定动作（常用于 sniff / resolve）。',
+          'Matches all traffic reaching this position without conditions (commonly used for protocol sniffing or domain resolution).',
+        )
+      }}
     </p>
 
     <UiField
       v-else-if="entry.item.type !== 'native'"
-      :label="client === 'singbox' && entry.item.type === 'clash_mode' ? '客户端模式 · clash_mode' : '匹配值（每行一个）'"
+      :label="client === 'singbox' && entry.item.type === 'clash_mode' ? t('客户端模式 · clash_mode', 'Client Mode') : t('匹配值（每行一个）', 'Match Values (one per line)')"
       :model-value="entry.item.values"
       :area="client !== 'singbox' || entry.item.type !== 'clash_mode'"
       auto-grow

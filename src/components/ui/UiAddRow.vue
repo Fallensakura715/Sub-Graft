@@ -1,16 +1,21 @@
 <script setup>
+import { computed } from "vue";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiIcon from "./UiIcon.vue";
 import UiDropdown from "./UiDropdown.vue";
 
-defineProps({
-  label: { type: String, default: "在此添加" },
-  ariaLabel: { type: String, default: "在此添加条目" },
+const props = defineProps({
+  label: { type: String, default: "" },
+  ariaLabel: { type: String, default: "" },
   showFragmentMenu: { type: Boolean, default: false },
   sortZone: { type: String, default: "" },
   addIndex: { type: Number, default: 0 },
 });
 
 const emit = defineEmits(["add", "add-custom", "import-fragment"]);
+const { t } = useI18n();
+const resolvedLabel = computed(() => props.label || t("在此添加", "Add here"));
+const resolvedAriaLabel = computed(() => props.ariaLabel || t("在此添加条目", "Add item here"));
 </script>
 
 <template>
@@ -23,7 +28,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
     <button
       type="button"
       :data-drag-handle="sortZone ? '' : undefined"
-      :aria-label="ariaLabel"
+      :aria-label="resolvedAriaLabel"
       :class="[
         'flex min-h-9 flex-1 items-center justify-start gap-2 border-0 bg-transparent px-3 py-1.5 text-left text-sm font-medium text-accent transition-colors duration-150 ease-subgraft select-none hover:bg-accent-soft',
         sortZone ? 'cursor-grab touch-pan-y active:cursor-grabbing' : '',
@@ -37,7 +42,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
       >
         <UiIcon name="plus" :size="15" />
       </span>
-      <span>{{ label }}</span>
+      <span>{{ resolvedLabel }}</span>
     </button>
 
     <UiDropdown
@@ -51,8 +56,8 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
           type="button"
           data-no-drag
           :aria-expanded="open"
-          aria-label="自定义或导入片段"
-          title="自定义或导入片段"
+          :aria-label="t('自定义或导入片段', 'Custom or import snippet')"
+          :title="t('自定义或导入片段', 'Custom or import snippet')"
           :class="[
             'flex min-h-9 flex-none items-center gap-1 rounded-l-none rounded-r-lg border-0 border-l border-dashed border-accent-border/45 bg-transparent px-2.5 text-xs font-medium text-accent transition-colors duration-150 ease-subgraft hover:bg-accent-soft',
             open ? 'bg-accent-soft' : '',
@@ -60,7 +65,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
           @click="toggle"
         >
           <UiIcon name="code" :size="14" />
-          <span>片段</span>
+          <span>{{ t("片段", "Snippet") }}</span>
           <UiIcon
             name="chevron"
             :size="12"
@@ -80,7 +85,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
           @click="close(); emit('add-custom')"
         >
           <UiIcon name="code" :size="14" class="text-muted" />
-          <span>自定义配置片段</span>
+          <span>{{ t("自定义配置片段", "Custom Config Snippet") }}</span>
         </button>
         <button
           type="button"
@@ -89,7 +94,7 @@ const emit = defineEmits(["add", "add-custom", "import-fragment"]);
           @click="close(); emit('import-fragment')"
         >
           <UiIcon name="upload" :size="14" class="text-muted" />
-          <span>从文件导入片段…</span>
+          <span>{{ t("从文件导入片段…", "Import Snippet from File...") }}</span>
         </button>
       </template>
     </UiDropdown>

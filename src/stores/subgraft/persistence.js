@@ -1,4 +1,5 @@
 import { markRaw, toRaw } from "vue";
+import { normalizeLocale, saveSavedLocale, setLocale as setGlobalLocale } from "../../shared/i18n.js";
 import { SUBSCRIPTION_MANUAL_ID, nodeSubscriptionIds, stripSecrets } from "../../shared/model.js";
 import { createEditHistory } from "../../utils/history.js";
 import { availableNavItems } from "../../utils/nav.js";
@@ -33,6 +34,8 @@ export function createPersistenceController({
   state,
   cfg,
   prefs,
+  locale,
+  t = (zh) => zh,
   toast,
   scheduleCompile,
   unhydratedClients,
@@ -103,6 +106,25 @@ export function createPersistenceController({
           : "light"
         : mode;
     document.documentElement.dataset.theme = resolved;
+  }
+
+  function applyLocale() {
+    setGlobalLocale(locale.value);
+  }
+
+  function setLocale(next) {
+    const normalized = normalizeLocale(next);
+    state.project.preferences ??= defaultPreferences();
+    state.project.preferences.locale = normalized;
+    saveSavedLocale(normalized);
+    applyLocale();
+    savePrefs();
+    if (state.compileResult) scheduleCompile();
+    return normalized;
+  }
+
+  function toggleLocale() {
+    return setLocale(locale.value === "en" ? "zh-CN" : "en");
   }
 
   function snapshotNow() {
@@ -199,7 +221,7 @@ export function createPersistenceController({
       if (unhydratedClients) saveUnhydratedClients(unhydratedClients);
       persistDirty = false;
     } catch {
-      toast("浏览器存储不可用，请导出项目文件。");
+      toast(t("浏览器存储不可用，请导出项目文件。", "Browser storage is unavailable. Please export your project file."));
     }
   }
 
@@ -276,7 +298,9 @@ export function createPersistenceController({
 
     const { preview, ...projectState } = snapshot;
     const changedClient = state.project.client !== snapshot.project.client;
+    const activeLocale = state.project.preferences?.locale;
     projectState.project.preferences ??= defaultPreferences();
+    if (activeLocale) projectState.project.preferences.locale = activeLocale;
 
     const restoredSubs = projectState.project.subscriptions || [];
     for (const sub of restoredSubs) {
@@ -350,7 +374,7 @@ export function createPersistenceController({
     saveNavState(state);
     schedulePersist(true);
     syncHistoryFlags();
-    const actions = state.canUndo ? [{ label: "撤销", onClick: undo }] : [];
+    const actions = state.canUndo ? [{ label: t("撤销", "Undo"), onClick: undo }] : [];
     toast(label, { actions });
   }
 
@@ -358,7 +382,7 @@ export function createPersistenceController({
     flushHistory();
     const snapshot = history.undo();
     if (!snapshot) return false;
-    applyHistorySnapshot(snapshot, "已撤销上一步修改");
+    applyHistorySnapshot(snapshot, t("已撤销上一步修改", "Undid last change"));
     return true;
   }
 
@@ -366,7 +390,7 @@ export function createPersistenceController({
     flushHistory();
     const snapshot = history.redo();
     if (!snapshot) return false;
-    applyHistorySnapshot(snapshot, "已重做修改");
+    applyHistorySnapshot(snapshot, t("已重做修改", "Redid change"));
     return true;
   }
 
@@ -408,6 +432,9 @@ export function createPersistenceController({
 
   return {
     applyTheme,
+    applyLocale,
+    setLocale,
+    toggleLocale,
     checkpoint,
     replaceBaseline,
     endEditGroup,

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS, isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName } from "@/utils/format-label.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
@@ -20,6 +21,7 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t, locale, isEn } = useI18n();
 
 const format = computed(() => CLIENTS[store.state.project.client].ext);
 
@@ -33,7 +35,7 @@ const entries = computed(() => {
 
 <template>
   <UiEntryList
-    :aria-label="`${title} 自定义配置`"
+    :aria-label="isEn ? `${title} custom config` : `${title} 自定义配置`"
     class="space-y-2"
   >
     <UiEntryCard
@@ -41,7 +43,7 @@ const entries = computed(() => {
       :key="item.id"
       :kind="`extensions:${sectionKey}`"
       :item-id="item.id"
-      :name="fragmentDisplayName(item)"
+      :name="fragmentDisplayName(item, locale)"
       :disabled="!isEntryEnabled(store.cfg.value, `extensions:${sectionKey}`, item, originalIndex)"
       :sort-zone="`extensions:${sectionKey}`"
       :sort-index="originalIndex"
@@ -49,7 +51,7 @@ const entries = computed(() => {
       <template #controls>
         <UiSwitch
           :model-value="isEntryEnabled(store.cfg.value, `extensions:${sectionKey}`, item, originalIndex)"
-          label="启用条目"
+          :label="t('启用条目', 'Enable entry')"
           @update:model-value="
             store.toggleEntryEnabled(`extensions:${sectionKey}`, item, originalIndex, $event)
           "
@@ -58,8 +60,8 @@ const entries = computed(() => {
           variant="danger"
           size="xs"
           icon-only
-          title="删除"
-          aria-label="删除自定义片段"
+          :title="t('删除', 'Delete')"
+          :aria-label="t('删除自定义片段', 'Delete custom snippet')"
           @click="store.deleteNativeExtension(sectionKey, item.id)"
         >
           <UiIcon name="trash" :size="14" />
@@ -67,14 +69,14 @@ const entries = computed(() => {
       </template>
 
       <UiField
-        label="条目名称（选填）"
+        :label="t('条目名称（选填）', 'Name (optional)')"
         :model-value="item.name"
         @update:model-value="item.name = $event"
         @typing="store.saveTyping(`ext-name:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
       <div class="space-y-1.5">
-        <span class="block text-sm font-medium text-ink">配置片段</span>
+        <span class="block text-sm font-medium text-ink">{{ t("配置片段", "Config Snippet") }}</span>
         <CodeEditor
           :model-value="item.values"
           :format="format"

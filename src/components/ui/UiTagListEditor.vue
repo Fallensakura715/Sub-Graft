@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, useId, watch } from "vue";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiButton from "./UiButton.vue";
 import UiEntryList from "./UiEntryList.vue";
 import UiIcon from "./UiIcon.vue";
@@ -15,6 +16,7 @@ const props = defineProps({
   parseText: { type: Function, required: true },
 });
 const emit = defineEmits(["text-open", "edit", "commit", "remove"]);
+const { t, isEn } = useI18n();
 
 const textId = useId();
 const textMode = ref(false);
@@ -67,13 +69,13 @@ function onTextBlur() {
           v-if="!textMode && sortable"
           class="hidden text-xs font-normal text-muted sm:inline"
         >
-          · 拖动可排序
+          {{ t("· 拖动可排序", "· Drag to reorder") }}
         </span>
       </div>
       <div class="flex flex-none items-center gap-1.5">
         <UiButton variant="ghost" size="xs" @click="toggleMode">
           <UiIcon :name="textMode ? 'layers' : 'code'" :size="13" />
-          <span>{{ textMode ? "标签模式" : "文本模式" }}</span>
+          <span>{{ textMode ? t("标签模式", "Tag Mode") : t("文本模式", "Text Mode") }}</span>
         </UiButton>
         <slot name="actions" />
       </div>
@@ -105,7 +107,7 @@ function onTextBlur() {
         :data-sort-zone="sortable ? sortZone : undefined"
         :data-sort-index="sortable ? index : undefined"
         :data-drag-grid="sortable ? 'true' : undefined"
-        :title="item.title || (sortable ? '拖动可调整顺序' : item.label)"
+        :title="item.title || (sortable ? t('拖动可调整顺序', 'Drag to reorder') : item.label)"
         :class="[
           'subgraft-chip max-w-full',
           sortable ? 'cursor-grab select-none active:cursor-grabbing' : '',
@@ -122,7 +124,7 @@ function onTextBlur() {
         <button
           type="button"
           data-no-drag
-          :aria-label="`移除${item.label}`"
+          :aria-label="isEn ? `Remove ${item.label}` : `移除${item.label}`"
           class="inline-flex size-5 flex-none items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-subgraft hover:bg-danger-soft hover:text-danger"
           @click="emit('remove', index)"
         >

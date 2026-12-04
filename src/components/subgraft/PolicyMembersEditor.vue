@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, useId } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import {
   excludesSubscriptionNodes,
   lines,
@@ -20,6 +21,7 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t, isEn } = useI18n();
 const search = ref("");
 const searchId = useId();
 
@@ -37,7 +39,7 @@ const memberItems = computed(() => {
       label: name,
       key: `${name}:${occ}`,
       invalid,
-      title: invalid ? "未在当前策略组或节点中找到此名称" : "",
+      title: invalid ? t("未在当前策略组或节点中找到此名称", "Not found in current policy groups or nodes") : "",
     };
   });
 });
@@ -128,12 +130,28 @@ const canAddCustomSearch = computed(() => {
   return Boolean(raw) && !memberSet.value.has(raw) && !validSet.value.has(raw);
 });
 
+const emptyLabel = computed(() =>
+  t(
+    "暂无额外成员，可点击右侧「勾选成员」添加。",
+    'No additional members yet. Click "Pick Members" to add.',
+  ),
+);
+
 const placeholderText = computed(() =>
   client.value === "singbox"
-    ? "每行一个成员（DIRECT、策略组或节点名称；sing-box 1.13+ 不支持 REJECT）"
+    ? t(
+        "每行一个成员（DIRECT、策略组或节点名称；sing-box 1.13+ 不支持 REJECT）",
+        "One member per line (DIRECT, policy group, or node name; REJECT is not supported in sing-box 1.13+)",
+      )
     : !isObjectConfig(client.value)
-      ? "每行一个成员（DIRECT、REJECT、PROXY、策略组或节点名称）"
-      : "每行一个成员（DIRECT、REJECT、策略组或节点名称）",
+      ? t(
+          "每行一个成员（DIRECT、REJECT、PROXY、策略组或节点名称）",
+          "One member per line (DIRECT, REJECT, PROXY, policy group, or node name)",
+        )
+      : t(
+          "每行一个成员（DIRECT、REJECT、策略组或节点名称）",
+          "One member per line (DIRECT, REJECT, policy group, or node name)",
+        ),
 );
 
 function toggleMember(name) {
@@ -169,10 +187,10 @@ function editMembers(next) {
 
 <template>
   <UiTagListEditor
-    label="额外成员"
+    :label="t('额外成员', 'Additional Members')"
     :items="memberItems"
     :sort-zone="sortZone"
-    empty-label="暂无额外成员，可点击右侧「勾选成员」添加。"
+    :empty-label="emptyLabel"
     :text="members.join('\n')"
     :text-hint="placeholderText"
     :parse-text="lines"
@@ -191,7 +209,7 @@ function editMembers(next) {
               @click="toggle"
             >
               <UiIcon name="plus" :size="13" />
-              <span>勾选成员</span>
+              <span>{{ t("勾选成员", "Pick Members") }}</span>
               <UiIcon
                 name="chevron"
                 :size="11"
@@ -210,8 +228,8 @@ function editMembers(next) {
                 :name="searchId"
                 v-model="search"
                 type="text"
-                placeholder="搜索策略组或节点…"
-                aria-label="搜索成员"
+                :placeholder="t('搜索策略组或节点…', 'Search groups or nodes...')"
+                :aria-label="t('搜索成员', 'Search members')"
                 class="subgraft-input min-h-8 text-xs"
                 @keydown.enter.prevent="canAddCustomSearch && addCustomMember()"
               />
@@ -220,7 +238,7 @@ function editMembers(next) {
             <div class="space-y-0.5">
               <!-- Built-in policies -->
               <template v-if="filteredBuiltin.length">
-                <div class="subgraft-menu-heading">内置策略</div>
+                <div class="subgraft-menu-heading">{{ t("内置策略", "Built-in Policies") }}</div>
                 <button
                   v-for="name in filteredBuiltin"
                   :key="'bi:' + name"
@@ -238,7 +256,7 @@ function editMembers(next) {
               <!-- Other policy groups / outbounds -->
               <template v-if="filteredGroups.length">
                 <div class="subgraft-menu-heading">
-                  {{ client === "singbox" ? "其他出站与策略组" : "其他策略组" }}
+                  {{ client === "singbox" ? t("其他出站与策略组", "Other Outbounds & Groups") : t("其他策略组", "Other Policy Groups") }}
                 </div>
                 <button
                   v-for="name in filteredGroups"
@@ -257,7 +275,7 @@ function editMembers(next) {
               <!-- Individual nodes -->
               <template v-if="filteredNodes.length">
                 <div class="subgraft-menu-heading">
-                  可用节点（{{ nodeNames.length }}）
+                  {{ isEn ? `Available Nodes (${nodeNames.length})` : `可用节点（${nodeNames.length}）` }}
                 </div>
                 <button
                   v-for="name in filteredNodes"
@@ -281,14 +299,14 @@ function editMembers(next) {
                 @click="addCustomMember"
               >
                 <UiIcon name="plus" :size="14" />
-                <span class="truncate">添加自定义「{{ search.trim() }}」</span>
+                <span class="truncate">{{ isEn ? `Add custom "${search.trim()}"` : `添加自定义「${search.trim()}」` }}</span>
               </button>
 
               <p
                 v-if="!filteredBuiltin.length && !filteredGroups.length && !filteredNodes.length && !canAddCustomSearch"
                 class="px-2.5 py-3 text-center text-xs text-muted"
               >
-                没有匹配的策略组或节点
+                {{ t("没有匹配的策略组或节点", "No matching policy groups or nodes") }}
               </p>
             </div>
           </template>

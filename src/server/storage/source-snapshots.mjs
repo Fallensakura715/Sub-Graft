@@ -2,36 +2,41 @@ import { randomBytes } from 'node:crypto';
 import { fetchSource } from '../subscriptions.mjs';
 
 const partSize = 256 * 1024;
+const blobPrefix = 'blob:';
 const publicForceCooldownMs = 15000;
+const snapshotBlobKey = (id) => 'snapshot:' + id;
 
 export function createSourceSnapshots(options, charge, checkCapacity) {
   const active = new Map();
   const freshFor = Math.max(0, Number(options.refreshMs) || 0);
   const retention = Math.max(86400000, freshFor * 2);
 
-  async function read(tx, row, vault) {
-    if (!row?.version) return null;
-    const parts = await tx.all('SELECT payload FROM subgraft_source_snapshot_part WHERE id = ? ORDER BY part', row.id);
+  async function readPayload(runner, row) {
+    if (!row?.version || !row.payload) return null;
+    if (!row.payload.startsWith(blobPrefix)) return row.payload;
+    const parts = await runner.all(
+      'SELECT payload FROM subgraft_blob WHERE object_key = ? ORDER BY part',
+      row.payload.slice(blobPrefix.length),
+    );
     if (!parts.length) return null;
-    const sealed = parts.map(({ payload }) => payload).join('');
+    return parts.map(({ payload }) => payload).join('');
+  }
+
+  async function read(tx, row, vault) {
+    const sealed = await readPayload(tx, row);
+    if (!sealed) return null;
     return { ...vault.read(sealed, 'source:' + row.id), key: row.id, version: row.version };
   }
 
-  async function readJoined(db, key, vault) {
-    const rows = await db.all(
-      `SELECT s.id, s.version, s.updated, s.lease, s.lease_until, p.payload
-       FROM subgraft_source_snapshot AS s
-       LEFT JOIN subgraft_source_snapshot_part AS p ON p.id = s.id
-       WHERE s.id = ?
-       ORDER BY p.part`,
+  async function readFast(db, key, vault) {
+    const [row] = await db.all(
+      'SELECT id, version, updated, lease, lease_until, bytes, payload FROM subgraft_source_snapshot WHERE id = ?',
       key,
     );
-    if (!rows.length) return null;
-    const row = rows[0];
+    if (!row) return null;
     if (!row.version) return { row, snapshot: null };
-    const parts = rows.filter((item) => item.payload !== null && item.payload !== undefined);
-    if (!parts.length) return { row, snapshot: null };
-    const sealed = parts.map(({ payload }) => payload).join('');
+    const sealed = await readPayload(db, row);
+    if (!sealed) return { row, snapshot: null };
     return { row, snapshot: { ...vault.read(sealed, 'source:' + row.id), key: row.id, version: row.version } };
   }
 
@@ -49,7 +54,7 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
       return false;
     };
 
-    const fast = await readJoined(db, key, vault);
+    const fast = await readFast(db, key, vault);
     if (cachedOnly) return fast?.snapshot ?? null;
     if (fast?.snapshot && Number(fast.row.lease_until) <= now && isFresh(fast.row)) {
       return fast.snapshot;
@@ -64,8 +69,8 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
       }
       await charge?.(tx, now);
       const lease = randomBytes(24).toString('base64url');
-      await tx.all(`INSERT INTO subgraft_source_snapshot (id, version, updated, lease, lease_until, bytes)
-        VALUES (?, '', ?, ?, ?, 0) ON CONFLICT (id) DO UPDATE SET lease = excluded.lease, lease_until = excluded.lease_until`,
+      await tx.all(`INSERT INTO subgraft_source_snapshot (id, version, updated, lease, lease_until, bytes, payload)
+        VALUES (?, '', ?, ?, ?, 0, '') ON CONFLICT (id) DO UPDATE SET lease = excluded.lease, lease_until = excluded.lease_until`,
         key, now, lease, now + Math.max(15000, options.upstreamTimeout + 10000));
       return { lease };
     });
@@ -79,7 +84,7 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
         const [row] = await db.all('SELECT version, lease FROM subgraft_source_snapshot WHERE id = ?', key);
         if (row?.lease === slot.pending) continue;
         if (row && row.version !== slot.version) {
-          const completed = (await readJoined(db, key, vault))?.snapshot;
+          const completed = (await readFast(db, key, vault))?.snapshot;
           if (completed) return completed;
         }
         break;
@@ -95,13 +100,27 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
         const row = await lookup(tx);
         if (row?.lease !== lease) throw Error('上游订阅刷新已变化，请重试');
         await checkCapacity(tx, { change: sealed.length - Number(row.bytes) });
-        await tx.all('DELETE FROM subgraft_source_snapshot_part WHERE id = ?', key);
-        for (let offset = 0; offset < sealed.length; offset += partSize) {
-          await tx.all('INSERT INTO subgraft_source_snapshot_part (id, part, payload) VALUES (?, ?, ?)',
-            key, offset / partSize, sealed.slice(offset, offset + partSize));
+        const oldBlobKey = typeof row.payload === 'string' && row.payload.startsWith(blobPrefix)
+          ? row.payload.slice(blobPrefix.length)
+          : '';
+        const needsBlob = options.driver === 'd1' && sealed.length > partSize;
+        const blobKey = snapshotBlobKey(key);
+        if (oldBlobKey) {
+          await tx.all('DELETE FROM subgraft_blob WHERE object_key = ?', oldBlobKey);
         }
-        await tx.all('UPDATE subgraft_source_snapshot SET version = ?, updated = ?, bytes = ?, lease = ?, lease_until = 0 WHERE id = ?',
-          lease, Date.parse(value.updatedAt), sealed.length, '', key);
+        if (needsBlob && oldBlobKey !== blobKey) {
+          await tx.all('DELETE FROM subgraft_blob WHERE object_key = ?', blobKey);
+        }
+        if (needsBlob) {
+          for (let offset = 0; offset < sealed.length; offset += partSize) {
+            await tx.all('INSERT INTO subgraft_blob (object_key, part, payload) VALUES (?, ?, ?)',
+              blobKey, offset / partSize, sealed.slice(offset, offset + partSize));
+          }
+        }
+        await tx.all(
+          'UPDATE subgraft_source_snapshot SET version = ?, updated = ?, bytes = ?, payload = ?, lease = ?, lease_until = 0 WHERE id = ?',
+          lease, Date.parse(value.updatedAt), sealed.length, needsBlob ? blobPrefix + blobKey : sealed, '', key,
+        );
       });
       return { ...value, key, version: lease };
     })().catch(async (error) => {
@@ -116,8 +135,21 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
   }
 
   async function cleanup(tx, now) {
-    await tx.all(`DELETE FROM subgraft_source_snapshot WHERE id IN (
-      SELECT id FROM subgraft_source_snapshot WHERE updated <= ? AND lease_until <= ? LIMIT 50)`, now - retention, now);
+    const expired = await tx.all(
+      'SELECT id, payload FROM subgraft_source_snapshot WHERE updated <= ? AND lease_until <= ? LIMIT 50',
+      now - retention, now,
+    );
+    if (!expired.length) return;
+    const blobKeys = expired
+      .filter((row) => typeof row.payload === 'string' && row.payload.startsWith(blobPrefix))
+      .map((row) => row.payload.slice(blobPrefix.length));
+    if (blobKeys.length) {
+      const blobPlaceholders = blobKeys.map(() => '?').join(', ');
+      await tx.all(`DELETE FROM subgraft_blob WHERE object_key IN (${blobPlaceholders})`, ...blobKeys);
+    }
+    const ids = expired.map(({ id }) => id);
+    const placeholders = ids.map(() => '?').join(', ');
+    await tx.all(`DELETE FROM subgraft_source_snapshot WHERE id IN (${placeholders})`, ...ids);
   }
 
   return { get, cleanup };

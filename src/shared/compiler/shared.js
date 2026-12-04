@@ -1,4 +1,5 @@
 import YAML from "yaml";
+import { getLocale, tx } from "../i18n.js";
 import {
   CLIENTS,
   REPOS,
@@ -126,15 +127,21 @@ export function parseHostsMap(text) {
   return Object.keys(entries).length ? entries : null;
 }
 
-export const line = (v, label = "字段") => {
+export const line = (v, label, locale = getLocale()) => {
   v = String(v ?? "");
-  if (/[\r\n]/.test(v)) throw Error(label + "不能包含换行");
+  const fieldLabel = label ?? tx("字段", "Field", locale);
+  if (/[\r\n]/.test(v))
+    throw Error(tx(fieldLabel + "不能包含换行", fieldLabel + " cannot contain line breaks", locale));
   return v;
 };
 
-export const atom = (v, label) => {
-  v = line(v, label);
-  if (/[=,]/.test(v)) throw Error(label + "不能包含逗号或等号");
+export const atom = (v, label, locale = getLocale()) => {
+  v = line(v, label, locale);
+  const fieldLabel = label ?? tx("字段", "Field", locale);
+  if (/[=,]/.test(v))
+    throw Error(
+      tx(fieldLabel + "不能包含逗号或等号", fieldLabel + " cannot contain commas or equals signs", locale),
+    );
   return v;
 };
 
@@ -212,11 +219,17 @@ function hasNestedQuantifier(body) {
   return false;
 }
 
-export function compileNodeRegex(pattern) {
+export function compileNodeRegex(pattern, locale = getLocale()) {
   const raw = String(pattern || "").trim();
   if (!raw) return null;
   if (raw.length > MAX_NODE_REGEX_LENGTH) {
-    throw new Error(`正则表达式过长（最多 ${MAX_NODE_REGEX_LENGTH} 个字符）`);
+    throw new Error(
+      tx(
+        `正则表达式过长（最多 ${MAX_NODE_REGEX_LENGTH} 个字符）`,
+        `Regular expression is too long (maximum ${MAX_NODE_REGEX_LENGTH} characters)`,
+        locale,
+      ),
+    );
   }
   let flags = "";
   let body = raw;
@@ -230,12 +243,24 @@ export function compileNodeRegex(pattern) {
     body = body.slice(leading[0].length);
   }
   if (hasNestedQuantifier(body)) {
-    throw new Error(`正则表达式包含危险的嵌套量词「${raw}」`);
+    throw new Error(
+      tx(
+        `正则表达式包含危险的嵌套量词「${raw}」`,
+        `Regular expression contains unsafe nested quantifiers: "${raw}"`,
+        locale,
+      ),
+    );
   }
   try {
     return new RegExp(body, flags);
   } catch (err) {
-    throw new Error(`正则表达式无效「${raw}」：${err.message}`);
+    throw new Error(
+      tx(
+        `正则表达式无效「${raw}」：${err.message}`,
+        `Invalid regular expression "${raw}": ${err.message}`,
+        locale,
+      ),
+    );
   }
 }
 
@@ -246,11 +271,16 @@ export function groupSources(g, subscriptions) {
     : subIds.flatMap((id) => subscriptions.filter((source) => source.id === id));
 }
 
-export function matchGroupNodes(group, nodes, nameOf = (node) => node?.name || node?.tag) {
+export function matchGroupNodes(
+  group,
+  nodes,
+  nameOf = (node) => node?.name || node?.tag,
+  locale = getLocale(),
+) {
   const subIds = groupIncludedSubscriptions(group);
   if (!subIds.length || !nodes?.length) return [];
-  const include = compileNodeRegex(group.filter);
-  const exclude = compileNodeRegex(group.excludeFilter);
+  const include = compileNodeRegex(group.filter, locale);
+  const exclude = compileNodeRegex(group.excludeFilter, locale);
   const all = subIds.includes(SUBSCRIPTION_ALL_ID);
   return nodes.flatMap((node) => {
     const ids = nodeSubscriptionIds(node);
@@ -260,8 +290,8 @@ export function matchGroupNodes(group, nodes, nameOf = (node) => node?.name || n
   });
 }
 
-export function members(g, c) {
-  return unique([...matchGroupNodes(g, c.nodes), ...(g.members || [])]);
+export function members(g, c, locale = getLocale()) {
+  return unique([...matchGroupNodes(g, c.nodes, undefined, locale), ...(g.members || [])]);
 }
 
 const SINGBOX_BASIC_DIALER_JSON_KEYS = [
@@ -469,12 +499,12 @@ export function sources(c) {
   return [...map].map(([tag, f]) => ({ tag, ...f }));
 }
 
-export function customRules(rule, client) {
+export function customRules(rule, client, locale = getLocale()) {
   try {
     const text = String(rule.values || "").trim();
-    if (!text) throw Error("请填写配置内容");
+    if (!text) throw Error(tx("请填写配置内容", "Please enter configuration content", locale));
     if (CLIENTS[client].ext === "json") {
-      const parsed = parseJsonc(text),
+      const parsed = parseJsonc(text, locale),
         items = Array.isArray(parsed) ? parsed : [parsed];
       if (
         !items.length ||
@@ -482,7 +512,13 @@ export function customRules(rule, client) {
           (item) => !item || typeof item !== "object" || Array.isArray(item),
         )
       )
-        throw Error("JSON 规则须为规则对象或对象数组");
+        throw Error(
+          tx(
+            "JSON 规则须为规则对象或对象数组",
+            "JSON rules must be a rule object or an array of rule objects",
+            locale,
+          ),
+        );
       return items;
     }
     const parsed = client === "clash" ? YAML.parse(text) : text;
@@ -494,7 +530,13 @@ export function customRules(rule, client) {
           : [parsed]
         : [];
     if (!items.length || items.some((item) => typeof item !== "string"))
-      throw Error("规则须为原生规则行或 YAML 字符串列表");
+      throw Error(
+        tx(
+          "规则须为原生规则行或 YAML 字符串列表",
+          "Rules must be native rule lines or a YAML list of strings",
+          locale,
+        ),
+      );
     const rules = items
       .map((item) => item.trim())
       .filter((item) => item && !/^[#;]/.test(item));
@@ -506,13 +548,23 @@ export function customRules(rule, client) {
       )
     )
       throw Error(
-        "请填写包含匹配类型、匹配值和策略的规则行；完整配置段请使用页面底部的自定义配置",
+        tx(
+          "请填写包含匹配类型、匹配值和策略的规则行；完整配置段请使用页面底部的自定义配置",
+          "Enter rule lines with match type, value, and policy; use Custom Config at the bottom of the page for full config blocks",
+          locale,
+        ),
       );
     return rules;
   } catch (error) {
+    const isGeneric =
+      !rule.name || rule.name === "自定义配置" || rule.name === "Custom Config";
     throw Error(
-      rule.name && rule.name !== "自定义配置"
-        ? "自定义规则「" + rule.name + "」：" + error.message
+      !isGeneric
+        ? tx(
+            "自定义规则「" + rule.name + "」：" + error.message,
+            "Custom rule \"" + rule.name + "\": " + error.message,
+            locale,
+          )
         : error.message,
     );
   }
@@ -535,44 +587,75 @@ const ALLOWED_JSDELIVR_PREFIXES = [
   "/gh/fmz200/wool_scripts@main/",
 ];
 
-export function validateRuleSourceUrl(url) {
+export function validateRuleSourceUrl(url, locale = getLocale()) {
   let u;
   try {
     u = new URL(url);
   } catch {
-    throw Error("规则集地址无效");
+    throw Error(tx("规则集地址无效", "Invalid ruleset URL", locale));
   }
   if (u.protocol !== "https:" || u.username || u.password || u.port) {
-    throw Error("规则集地址须为 HTTPS");
+    throw Error(tx("规则集地址须为 HTTPS", "Ruleset URL must use HTTPS", locale));
   }
   if (u.search || u.hash) {
-    throw Error("规则集地址不支持查询参数或片段");
+    throw Error(
+      tx(
+        "规则集地址不支持查询参数或片段",
+        "Ruleset URL does not support query parameters or fragments",
+        locale,
+      ),
+    );
   }
   let decodedPath;
   try {
     decodedPath = decodeURIComponent(u.pathname);
   } catch {
-    throw Error("规则集地址无效");
+    throw Error(tx("规则集地址无效", "Invalid ruleset URL", locale));
   }
   if (
     decodedPath.split("/").some((part) => part === ".." || part === ".") ||
     decodedPath.includes("\\")
   ) {
-    throw Error("规则集不属于已配置仓库");
+    throw Error(
+      tx(
+        "规则集不属于已配置仓库",
+        "Ruleset does not belong to a configured repository",
+        locale,
+      ),
+    );
   }
   if (u.hostname === "testingcf.jsdelivr.net") {
     if (!ALLOWED_JSDELIVR_PREFIXES.some((prefix) => u.pathname.startsWith(prefix))) {
-      throw Error("规则集不属于已配置仓库");
+      throw Error(
+        tx(
+          "规则集不属于已配置仓库",
+          "Ruleset does not belong to a configured repository",
+          locale,
+        ),
+      );
     }
     return u.toString();
   }
   if (u.hostname !== "raw.githubusercontent.com") {
-    throw Error("仅允许已配置 GitHub 仓库中的原始规则地址");
+    throw Error(
+      tx(
+        "仅允许已配置 GitHub 仓库中的原始规则地址",
+        "Only raw ruleset URLs from configured GitHub repositories are allowed",
+        locale,
+      ),
+    );
   }
   const ok =
     ALLOWED_RAW_GITHUB_PATHS.includes(u.pathname) ||
     ALLOWED_RAW_GITHUB_PREFIXES.some((prefix) => u.pathname.startsWith(prefix)) ||
     REPOS.some((r) => u.pathname.startsWith("/" + r.owner + "/" + r.repo + "/" + r.branch + "/" + r.prefix));
-  if (!ok) throw Error("规则集不属于已配置仓库");
+  if (!ok)
+    throw Error(
+      tx(
+        "规则集不属于已配置仓库",
+        "Ruleset does not belong to a configured repository",
+        locale,
+      ),
+    );
   return u.toString();
 }

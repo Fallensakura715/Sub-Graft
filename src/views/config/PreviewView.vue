@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS, supportsRemoteSubscriptions } from "@/shared/model.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
@@ -11,11 +12,24 @@ import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 
 const store = useSubGraft();
+const { t } = useI18n();
 const diagListRef = ref(null);
 
 const clientMeta = computed(() => CLIENTS[store.state.project.client]);
 const supportsRemote = computed(() => supportsRemoteSubscriptions(store.state.project.client));
 const inlineNodes = computed(() => Boolean(store.cfg.value?.inlineNodes));
+
+const previewModeOptions = computed(() => [
+  ["template", t("模板预览", "Template Preview")],
+  ["full", t("完整配置", "Full Config")],
+]);
+
+const editorPlaceholder = computed(() =>
+  t(
+    "点击上方“模板预览”或“完整配置”。",
+    'Select "Template Preview" or "Full Config" above.',
+  ),
+);
 
 function toggleInlineNodes(value) {
   store.setInlineNodes(value);
@@ -44,7 +58,10 @@ function openEditModal() {
   if (!canEdit.value) return;
   store.openModal(
     "preview-edit",
-    `${clientMeta.value.name}.${clientMeta.value.ext} · 编辑配置`,
+    t(
+      `${clientMeta.value.name}.${clientMeta.value.ext} · 编辑配置`,
+      `${clientMeta.value.name}.${clientMeta.value.ext} · Edit Config`,
+    ),
   );
 }
 
@@ -68,15 +85,12 @@ function onDownload() {
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <!-- Top Header: Mode segmented control separated from primary export action -->
-    <SectionHeader title="完整配置" class="!mb-2.5 flex-none">
+    <SectionHeader :title="t('完整配置', 'Full Config')" class="!mb-2.5 flex-none">
       <template #actions>
         <UiSegmented
           :model-value="previewMode"
-          :options="[
-            ['template', '模板预览'],
-            ['full', '完整配置'],
-          ]"
-          label="预览模式"
+          :options="previewModeOptions"
+          :label="t('预览模式', 'Preview Mode')"
           :disabled="store.state.compileBusy"
           @update:model-value="switchPreviewMode"
         />
@@ -89,15 +103,15 @@ function onDownload() {
         <UiButton
           variant="primary"
           size="sm"
-          @click="store.openModal('export', '导出配置')"
+          @click="store.openModal('export', t('导出配置', 'Export Config'))"
         >
-          导出配置
+          {{ t('导出配置', 'Export Config') }}
         </UiButton>
       </template>
     </SectionHeader>
 
     <section
-      aria-label="配置文件"
+      :aria-label="t('配置文件', 'Configuration file')"
       class="subgraft-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <!-- File Bar with uniform borderless action buttons -->
@@ -114,7 +128,7 @@ function onDownload() {
             v-if="store.state.previewEdited"
             class="subgraft-badge ml-1 rounded-sm bg-badge-bg px-1.5 text-xs font-medium text-badge-ink"
           >
-            已手动修改
+            {{ t('已手动修改', 'Edited') }}
           </span>
         </h2>
 
@@ -122,12 +136,12 @@ function onDownload() {
           <div
             v-if="supportsRemote"
             class="mr-1 flex items-center gap-1.5 text-xs text-muted"
-            title="关闭时写入远程订阅链接；开启时内嵌全部订阅节点"
+            :title="t('关闭时写入远程订阅链接；开启时内嵌全部订阅节点', 'Off: write remote subscription links; On: embed all subscription nodes inline')"
           >
-            <span class="select-none">内嵌节点</span>
+            <span class="select-none">{{ t('内嵌节点', 'Inline Nodes') }}</span>
             <UiSwitch
               :model-value="inlineNodes"
-              label="内嵌节点"
+              :label="t('内嵌节点', 'Inline Nodes')"
               @update:model-value="toggleInlineNodes"
             />
           </div>
@@ -138,7 +152,7 @@ function onDownload() {
             @click="openEditModal"
           >
             <UiIcon name="edit" :size="13" />
-            <span>编辑</span>
+            <span>{{ t('编辑', 'Edit') }}</span>
           </UiButton>
 
           <UiButton
@@ -148,7 +162,7 @@ function onDownload() {
             @click="onCopy"
           >
             <UiIcon name="copy" :size="13" />
-            <span>复制</span>
+            <span>{{ t('复制', 'Copy') }}</span>
           </UiButton>
           <UiButton
             variant="ghost"
@@ -157,7 +171,7 @@ function onDownload() {
             @click="onDownload"
           >
             <UiIcon name="download" :size="13" />
-            <span>下载</span>
+            <span>{{ t('下载', 'Download') }}</span>
           </UiButton>
         </div>
       </div>
@@ -170,7 +184,7 @@ function onDownload() {
         >
           <ul
             ref="diagListRef"
-            aria-label="配置提示"
+            :aria-label="t('配置提示', 'Configuration notices')"
             class="m-0 grid max-h-28 list-none gap-px overflow-auto overscroll-contain bg-line-subtle p-0"
           >
           <li
@@ -179,7 +193,7 @@ function onDownload() {
             class="flex items-center gap-2 border-l-2 border-danger bg-danger-soft px-3 py-1.5 text-xs leading-snug break-words text-danger"
           >
             <strong class="subgraft-badge flex-none rounded-sm bg-danger/15 px-1.5 text-xs font-semibold text-danger">
-              错误
+              {{ t('错误', 'Error') }}
             </strong>
             <span class="min-w-0 flex-1">{{ issue.message }}</span>
             <UiButton
@@ -189,7 +203,7 @@ function onDownload() {
               class="flex-none text-danger hover:bg-danger/10 hover:text-danger"
               @click="store.jumpToValidationSection(issue.section)"
             >
-              <span>定位</span>
+              <span>{{ t('定位', 'Locate') }}</span>
               <UiIcon name="arrow" :size="12" />
             </UiButton>
           </li>
@@ -199,7 +213,7 @@ function onDownload() {
             class="flex items-center gap-2 border-l-2 border-accent bg-accent-soft/65 px-3 py-1.5 text-xs leading-snug break-words text-ink"
           >
             <strong class="subgraft-badge flex-none rounded-sm bg-accent-soft px-1.5 text-xs font-semibold text-accent">
-              提示
+              {{ t('提示', 'Note') }}
             </strong>
             <span class="min-w-0 flex-1">{{ msg }}</span>
           </li>
@@ -209,14 +223,14 @@ function onDownload() {
       </Transition>
 
       <CodeEditor
-        :model-value="store.state.compileBusy ? '正在生成配置…' : store.state.previewDraft"
+        :model-value="store.state.compileBusy ? t('正在生成配置…', 'Generating configuration...') : store.state.previewDraft"
         :format="clientMeta.ext"
         scope="preview"
         readonly
         :rows="24"
         tall
         class="!rounded-none !border-0"
-        placeholder="点击上方“模板预览”或“完整配置”。"
+        :placeholder="editorPlaceholder"
       />
     </section>
   </div>

@@ -104,13 +104,13 @@ export function editorDiagnostic(message, text) {
   const json = message.match(
     /position\s+(\d+)(?:\s+\(line\s+(\d+)\s+column\s+(\d+)\))?/i,
   );
-  const conf = message.match(/第\s*(\d+)\s*行/);
+  const conf = message.match(/第\s*(\d+)\s*行|\bline\s+(\d+)\b/i);
   let line = yaml
     ? Number(yaml[1])
     : json?.[2]
       ? Number(json[2])
       : conf
-        ? Number(conf[1])
+        ? Number(conf[1] || conf[2])
         : 0;
   let column = yaml ? Number(yaml[2]) : json?.[3] ? Number(json[3]) : 0;
   let rawOffset = json ? Number(json[1]) : null;
@@ -126,7 +126,9 @@ export function editorDiagnostic(message, text) {
     if (token) rawOffset = text.indexOf(token);
   }
   if (!line && rawOffset === null) {
-    const field = message.match(/此部分不包含配置字段：(.+)/)?.[1]?.trim();
+    const field = message
+      .match(/(?:此部分不包含配置字段：|does not (?:include|contain)[^:：]*[:：]\s*)(.+)/i)?.[1]
+      ?.trim();
     if (field)
       rawOffset =
         ['"' + field + '"', field + ":", "[" + field + "]"]

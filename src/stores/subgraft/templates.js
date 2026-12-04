@@ -1,3 +1,4 @@
+import { resolveLocale, tx } from "../../shared/i18n.js";
 import {
   BUILTIN_TEMPLATE_NAMES,
   CLIENTS,
@@ -6,6 +7,7 @@ import {
   publicTemplate,
   supportsOptionalSubscriptionNodes,
   supportsRemoteSubscriptions,
+  templateDisplayName,
   uid,
 } from "../../shared/model.js";
 import { fetchBuiltinPreset } from "../../utils/presets.js";
@@ -14,6 +16,8 @@ import { saveUnhydratedClients } from "./state.js";
 export function createTemplateController({
   state,
   cfg,
+  locale,
+  t,
   save,
   toast,
   navigate,
@@ -22,6 +26,8 @@ export function createTemplateController({
   replaceBaseline,
   scheduleCompile,
 }) {
+  const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
+  const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   const presetCache = new Map();
   const pendingHydrations = new Map();
 
@@ -59,7 +65,7 @@ export function createTemplateController({
     const client = state.project.client;
     markClientHydrated(client);
     const custom = state.project.customTemplates.some(
-      (t) => t.id === id && t.client === client,
+      (tpl) => tpl.id === id && tpl.client === client,
     );
     if (custom) {
       return applyTemplate(state.project, id);
@@ -130,7 +136,8 @@ export function createTemplateController({
     clearPreviewState(client);
     save({ immediatePersist: true });
     if (state.appView === "config" && installed?.templateName) {
-      toast("已切换模板「" + installed.templateName + "」。");
+      const displayName = templateDisplayName(installed.templateId, installed.templateName, currentLocale());
+      toast(tr("已切换模板「" + displayName + "」。", `Switched to template "${displayName}".`));
     }
   }
 
@@ -143,7 +150,7 @@ export function createTemplateController({
 
   function saveCustomTemplate(name) {
     const trimmed = String(name || "").trim();
-    if (!trimmed) throw Error("请填写模板名称");
+    if (!trimmed) throw Error(tr("请填写模板名称", "Please enter a template name"));
     const id = uid();
     state.project.customTemplates.push({
       id,
@@ -154,7 +161,7 @@ export function createTemplateController({
     cfg.value.templateId = id;
     cfg.value.templateName = trimmed;
     save({ immediatePersist: true });
-    toast("已保存并切换至模板「" + trimmed + "」。");
+    toast(tr("已保存并切换至模板「" + trimmed + "」。", `Saved and switched to template "${trimmed}".`));
   }
 
   function newBlankTemplate() {
@@ -167,7 +174,8 @@ export function createTemplateController({
   async function createFromTemplate(id) {
     const client = state.project.client;
     const installed = await installTemplate(id);
-    installed.templateName += " · 副本";
+    const displayName = templateDisplayName(installed.templateId, installed.templateName, currentLocale());
+    installed.templateName = displayName + tr(" · 副本", " · Copy");
     installed.templateId = "custom";
     clearPreviewState(client);
     save({ immediatePersist: true });

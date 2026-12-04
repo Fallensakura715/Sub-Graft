@@ -1,7 +1,9 @@
 <script setup>
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 
 const store = useSubGraft();
+const { t } = useI18n();
 </script>
 
 <template>
@@ -11,7 +13,7 @@ const store = useSubGraft();
     role="alert"
     class="mb-3.5 scroll-mt-5 rounded-lg border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-sm leading-relaxed text-danger"
   >
-    <strong class="font-semibold">配置检查未通过</strong>
+    <strong class="font-semibold">{{ t("配置检查未通过", "Configuration Validation Failed") }}</strong>
     <ul class="mt-1.5 mb-0 list-disc space-y-1 pl-5">
       <li v-for="(issue, idx) in store.validationIssues.value" :key="idx">
         <button

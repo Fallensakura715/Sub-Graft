@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { SUBSCRIPTION_ALL_ID, isEntryEnabled } from "@/shared/model.js";
 import {
   groupIncludedSubscriptions,
@@ -17,22 +18,23 @@ import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
 const store = useSubGraft();
+const { t, isEn } = useI18n();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const subscriptions = computed(() => store.state.project.subscriptions || []);
 const isInlineMode = computed(() => Boolean(c.value?.inlineNodes));
 
-const TRI_STATE_OPTIONS = [
-  ["", "默认"],
-  ["true", "开启"],
-  ["false", "关闭"],
-];
+const triStateOptions = computed(() => [
+  ["", t("默认", "Default")],
+  ["true", t("开启", "On")],
+  ["false", t("关闭", "Off")],
+]);
 
-const OVERRIDE_TRI_STATE_OPTIONS = [
-  ["", "不覆写"],
-  ["true", "开启"],
-  ["false", "关闭"],
-];
+const overrideTriStateOptions = computed(() => [
+  ["", t("不覆写", "No Override")],
+  ["true", t("开启", "On")],
+  ["false", t("关闭", "Off")],
+]);
 
 const clashProxyOptions = computed(() => [
   "DIRECT",
@@ -85,19 +87,26 @@ function referencingGroups(subId) {
 function providerSummary(sub, opt, groups) {
   const parts = [];
   if (!sub.url) {
-    parts.push("未填写链接");
+    parts.push(t("未填写链接", "No URL"));
   }
   if (groups.length) {
-    parts.push(`被 ${groups.length} 个策略组引用`);
+    parts.push(
+      t(
+        `被 ${groups.length} 个策略组引用`,
+        `Used by ${groups.length} ${groups.length === 1 ? "group" : "groups"}`,
+      ),
+    );
   } else {
-    parts.push("未被策略组引用");
+    parts.push(t("未被策略组引用", "Unused by groups"));
   }
   if (client.value === "clash") {
-    if (opt.interval) parts.push(`间隔 ${opt.interval}s`);
-    if (opt.proxy) parts.push(`代理 ${opt.proxy}`);
-    if (opt.healthCheckEnable === false) parts.push("关闭测速");
-    else if (opt.healthCheckInterval) parts.push(`测速 ${opt.healthCheckInterval}s`);
-    if (opt.filter || opt.excludeFilter || opt.excludeType) parts.push("含节点过滤");
+    if (opt.interval) parts.push(t(`间隔 ${opt.interval}s`, `Interval ${opt.interval}s`));
+    if (opt.proxy) parts.push(t(`代理 ${opt.proxy}`, `Proxy ${opt.proxy}`));
+    if (opt.healthCheckEnable === false) parts.push(t("关闭测速", "Health check off"));
+    else if (opt.healthCheckInterval) {
+      parts.push(t(`测速 ${opt.healthCheckInterval}s`, `Check ${opt.healthCheckInterval}s`));
+    }
+    if (opt.filter || opt.excludeFilter || opt.excludeType) parts.push(t("含节点过滤", "Filtered"));
     if (
       opt.overridePrefix ||
       opt.overrideSuffix ||
@@ -110,19 +119,19 @@ function providerSummary(sub, opt, groups) {
       opt.overrideInterfaceName ||
       opt.overrideRoutingMark !== undefined
     ) {
-      parts.push("含覆写参数");
+      parts.push(t("含覆写参数", "Overrides"));
     }
   } else if (client.value === "loon") {
-    if (opt.udp) parts.push(`udp=${opt.udp}`);
-    if (opt.fastOpen) parts.push(`fast-open=${opt.fastOpen}`);
-    if (opt.parserEnabled) parts.push(`parser=${opt.parserEnabled}`);
-    if (opt.imgUrl) parts.push("含图标");
+    if (opt.udp) parts.push(t(`udp=${opt.udp}`, `UDP ${opt.udp === "true" ? "on" : "off"}`));
+    if (opt.fastOpen) parts.push(t(`fast-open=${opt.fastOpen}`, `TFO ${opt.fastOpen === "true" ? "on" : "off"}`));
+    if (opt.parserEnabled) parts.push(t(`parser=${opt.parserEnabled}`, `Parser ${opt.parserEnabled === "true" ? "on" : "off"}`));
+    if (opt.imgUrl) parts.push(t("含图标", "Icon set"));
   } else if (client.value === "quantumultx") {
-    if (opt.updateInterval) parts.push(`间隔 ${opt.updateInterval}s`);
-    if (opt.optParser) parts.push(`opt-parser=${opt.optParser}`);
-    if (opt.udpRelay) parts.push(`udp-relay=${opt.udpRelay}`);
-    if (opt.viaInterface) parts.push(`接口 ${opt.viaInterface}`);
-    if (opt.serverTagRegex) parts.push("含节点过滤");
+    if (opt.updateInterval) parts.push(t(`间隔 ${opt.updateInterval}s`, `Interval ${opt.updateInterval}s`));
+    if (opt.optParser) parts.push(t(`opt-parser=${opt.optParser}`, `Parser ${opt.optParser === "true" ? "on" : "off"}`));
+    if (opt.udpRelay) parts.push(t(`udp-relay=${opt.udpRelay}`, `UDP ${opt.udpRelay === "true" ? "on" : "off"}`));
+    if (opt.viaInterface) parts.push(t(`接口 ${opt.viaInterface}`, `Interface ${opt.viaInterface}`));
+    if (opt.serverTagRegex) parts.push(t("含节点过滤", "Filtered"));
   }
   return parts.join(" · ");
 }
@@ -133,7 +142,7 @@ const providerCards = computed(() =>
     const groups = referencingGroups(sub.id);
     const tag = providerTagMap.value.get(sub.id) || sub.name || sub.id;
     const typeBadge = !sub.url
-      ? "待填链接"
+      ? t("待填链接", "URL Needed")
       : client.value === "clash"
         ? "proxy-provider"
         : client.value === "loon"
@@ -146,7 +155,7 @@ const providerCards = computed(() =>
       groups,
       enabled: opt.enabled !== false,
       customized: hasCustomOptions(sub.id),
-      displayName: String(sub.name || "").trim() || "未命名订阅",
+      displayName: String(sub.name || "").trim() || t("未命名订阅", "Untitled Subscription"),
       typeBadge,
       preview: providerSummary(sub, opt, groups),
     };
@@ -166,7 +175,12 @@ function setOpt(subId, field, value, { typing = false } = {}) {
       class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-warning-soft px-3.5 py-2.5 text-xs leading-relaxed text-ink"
     >
       <div class="min-w-0 flex-1">
-        当前已开启「内嵌节点」模式，订阅节点会直接内嵌进配置，不会输出远程代理集；关闭后以下参数将自动生效。
+        {{
+          t(
+            '当前已开启「内嵌节点」模式，订阅节点会直接内嵌进配置，不会输出远程代理集；关闭后以下参数将自动生效。',
+            '"Inline Nodes" mode is currently enabled, so subscription nodes are embedded directly instead of emitted as remote providers. Disable it for these settings to take effect.',
+          )
+        }}
       </div>
       <UiButton
         variant="default"
@@ -174,29 +188,34 @@ function setOpt(subId, field, value, { typing = false } = {}) {
         class="shrink-0"
         @click="store.setInlineNodes(false)"
       >
-        切换为远程订阅链接
+        {{ t('切换为远程订阅链接', 'Switch to Remote Links') }}
       </UiButton>
     </div>
 
     <!-- Empty state -->
     <div v-if="!providerCards.length" class="subgraft-empty space-y-2.5">
       <p>
-        尚未添加订阅链接。订阅页添加的订阅会自动同步到此处作为远程代理集，避免重复维护。
+        {{
+          t(
+            '尚未添加订阅链接。订阅页添加的订阅会自动同步到此处作为远程代理集，避免重复维护。',
+            'No subscriptions added yet. Subscriptions added on the Publish page sync here automatically as remote providers.',
+          )
+        }}
       </p>
       <div>
         <UiButton
           variant="soft-primary"
           size="sm"
-          @click="store.openModal('source', '添加订阅')"
+          @click="store.openModal('source', t('添加订阅', 'Add Subscription'))"
         >
           <UiIcon name="plus" :size="14" />
-          <span>添加订阅</span>
+          <span>{{ t('添加订阅', 'Add Subscription') }}</span>
         </UiButton>
       </div>
     </div>
 
     <!-- Bound subscription provider cards -->
-    <UiEntryList v-else aria-label="远程代理列表" class="flex flex-col gap-2">
+    <UiEntryList v-else :aria-label="t('远程代理列表', 'Remote providers')" class="flex flex-col gap-2">
       <UiEntryCard
         v-for="entry in providerCards"
         :key="entry.sub.id"
@@ -210,16 +229,16 @@ function setOpt(subId, field, value, { typing = false } = {}) {
         <template #controls>
           <UiSwitch
             :model-value="entry.enabled"
-            label="启用远程代理"
+            :label="t('启用远程代理', 'Enable remote provider')"
             @update:model-value="setOpt(entry.sub.id, 'enabled', $event)"
           />
           <UiButton
             variant="ghost"
             size="xs"
             icon-only
-            title="编辑订阅名称与链接"
-            :aria-label="`编辑 ${entry.displayName}`"
-            @click="store.openModal('source', '编辑订阅链接', { sourceId: entry.sub.id })"
+            :title="t('编辑订阅名称与链接', 'Edit subscription name and URL')"
+            :aria-label="t(`编辑 ${entry.displayName}`, `Edit ${entry.displayName}`)"
+            @click="store.openModal('source', t('编辑订阅链接', 'Edit Subscription'), { sourceId: entry.sub.id })"
           >
             <UiIcon name="edit" :size="14" />
           </UiButton>
@@ -229,13 +248,13 @@ function setOpt(subId, field, value, { typing = false } = {}) {
         <div class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line-subtle bg-canvas/70 px-3 py-2 text-xs">
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted">
             <span class="inline-flex items-center gap-1.5">
-              <span>导出标识</span>
+              <span>{{ t('导出标识', 'Export Tag') }}</span>
               <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-ink-strong">{{ entry.tag }}</code>
             </span>
             <span class="inline-flex min-w-0 items-center gap-1">
-              <span>引用策略组：</span>
+              <span>{{ t('引用策略组：', 'Referenced by:') }}</span>
               <span class="truncate text-ink">
-                {{ entry.groups.length ? entry.groups.join("、") : "暂无" }}
+                {{ entry.groups.length ? entry.groups.join(isEn ? ", " : "、") : t("暂无", "None") }}
               </span>
             </span>
           </div>
@@ -246,15 +265,15 @@ function setOpt(subId, field, value, { typing = false } = {}) {
               size="xs"
               @click="store.resetRemoteProvider(entry.sub.id)"
             >
-              恢复默认
+              {{ t('恢复默认', 'Reset Defaults') }}
             </UiButton>
             <UiButton
               variant="default"
               size="xs"
-              @click="store.openModal('source', '编辑订阅链接', { sourceId: entry.sub.id })"
+              @click="store.openModal('source', t('编辑订阅链接', 'Edit Subscription'), { sourceId: entry.sub.id })"
             >
               <UiIcon name="link" :size="12" />
-              <span>{{ entry.sub.url ? "编辑订阅" : "填写链接" }}</span>
+              <span>{{ entry.sub.url ? t('编辑订阅', 'Edit Subscription') : t('填写链接', 'Add URL') }}</span>
             </UiButton>
           </div>
         </div>
@@ -263,7 +282,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
         <template v-if="client === 'clash'">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UiField
-              label="更新间隔（秒）· interval"
+              :label="t('更新间隔（秒）· interval', 'Update Interval (s)')"
               :model-value="entry.opt.interval ?? ''"
               type="number"
               placeholder="3600"
@@ -271,26 +290,26 @@ function setOpt(subId, field, value, { typing = false } = {}) {
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="拉取代理 · proxy"
+              :label="t('拉取代理 · proxy', 'Fetch Proxy')"
               :model-value="entry.opt.proxy || ''"
               :options="clashProxyOptions"
               dropdown
               clearable
-              placeholder="默认直连"
+              :placeholder="t('默认直连', 'Direct by default')"
               @update:model-value="setOpt(entry.sub.id, 'proxy', $event)"
             />
             <UiField
-              label="缓存路径 · path"
+              :label="t('缓存路径 · path', 'Cache Path')"
               :model-value="entry.opt.path || ''"
-              placeholder="./proxy_providers/sub.yaml（可选）"
+              :placeholder="t('./proxy_providers/sub.yaml（可选）', './proxy_providers/sub.yaml (optional)')"
               @update:model-value="setOpt(entry.sub.id, 'path', $event, { typing: true })"
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="文件大小上限（字节）· size-limit"
+              :label="t('文件大小上限（字节）· size-limit', 'Max File Size (bytes)')"
               :model-value="entry.opt.sizeLimit ?? ''"
               type="number"
-              placeholder="不限制"
+              :placeholder="t('不限制', 'Unlimited')"
               @update:model-value="setOpt(entry.sub.id, 'sizeLimit', $event, { typing: true })"
               @commit="store.endEditGroup()"
             />
@@ -298,14 +317,14 @@ function setOpt(subId, field, value, { typing = false } = {}) {
 
           <div class="space-y-2 border-t border-line-subtle pt-2">
             <UiToggleRow
-              label="启用健康检查 · health-check.enable"
+              :label="t('启用健康检查 · health-check.enable', 'Enable Health Check')"
               :model-value="entry.opt.healthCheckEnable !== false"
               @update:model-value="setOpt(entry.sub.id, 'healthCheckEnable', $event)"
             />
             <template v-if="entry.opt.healthCheckEnable !== false">
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <UiField
-                  label="测速 URL · health-check.url"
+                  :label="t('测速 URL · health-check.url', 'Health Check URL')"
                   :model-value="entry.opt.healthCheckUrl || ''"
                   wide
                   placeholder="https://www.gstatic.com/generate_204"
@@ -313,7 +332,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  label="测速间隔（秒）· health-check.interval"
+                  :label="t('测速间隔（秒）· health-check.interval', 'Health Check Interval (s)')"
                   :model-value="entry.opt.healthCheckInterval ?? ''"
                   type="number"
                   placeholder="300"
@@ -321,7 +340,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  label="测速超时（ms）· health-check.timeout"
+                  :label="t('测速超时（ms）· health-check.timeout', 'Health Check Timeout (ms)')"
                   :model-value="entry.opt.healthCheckTimeout ?? ''"
                   type="number"
                   placeholder="5000"
@@ -329,7 +348,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  label="期望状态码 · health-check.expected-status"
+                  :label="t('期望状态码 · health-check.expected-status', 'Expected Status Code')"
                   :model-value="entry.opt.healthCheckExpectedStatus || ''"
                   placeholder="204"
                   @update:model-value="setOpt(entry.sub.id, 'healthCheckExpectedStatus', $event, { typing: true })"
@@ -337,7 +356,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
                 />
               </div>
               <UiToggleRow
-                label="惰性测速 · health-check.lazy"
+                :label="t('惰性测速 · health-check.lazy', 'Lazy Health Check')"
                 :model-value="entry.opt.healthCheckLazy !== false"
                 @update:model-value="setOpt(entry.sub.id, 'healthCheckLazy', $event)"
               />
@@ -346,124 +365,124 @@ function setOpt(subId, field, value, { typing = false } = {}) {
 
           <UiDisclosure
             :disclosure-key="`rp-adv-${entry.sub.id}`"
-            title="节点过滤、请求头与覆写参数"
+            :title="t('节点过滤、请求头与覆写参数', 'Node Filters, Headers & Overrides')"
           >
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <UiField
-                label="包含节点正则 · filter"
+                :label="t('包含节点正则 · filter', 'Include Nodes Regex')"
                 :model-value="entry.opt.filter || ''"
-                placeholder="可选正则"
+                :placeholder="t('可选正则', 'Optional regex')"
                 @update:model-value="setOpt(entry.sub.id, 'filter', $event, { typing: true })"
                 @commit="store.endEditGroup()"
               />
               <UiField
-                label="排除节点正则 · exclude-filter"
+                :label="t('排除节点正则 · exclude-filter', 'Exclude Nodes Regex')"
                 :model-value="entry.opt.excludeFilter || ''"
-                placeholder="可选正则"
+                :placeholder="t('可选正则', 'Optional regex')"
                 @update:model-value="setOpt(entry.sub.id, 'excludeFilter', $event, { typing: true })"
                 @commit="store.endEditGroup()"
               />
               <UiField
-                label="排除协议类型 · exclude-type"
+                :label="t('排除协议类型 · exclude-type', 'Exclude Protocols')"
                 :model-value="entry.opt.excludeType || ''"
-                placeholder="如 ss|http"
+                :placeholder="t('如 ss|http', 'e.g. ss|http')"
                 @update:model-value="setOpt(entry.sub.id, 'excludeType', $event, { typing: true })"
                 @commit="store.endEditGroup()"
               />
               <UiField
-                label="请求 User-Agent · header.User-Agent"
+                :label="t('请求 User-Agent · header.User-Agent', 'Request User-Agent')"
                 :model-value="entry.opt.userAgent || ''"
-                placeholder="如 clash.meta（可选）"
+                :placeholder="t('如 clash.meta（可选）', 'e.g. clash.meta (optional)')"
                 @update:model-value="setOpt(entry.sub.id, 'userAgent', $event, { typing: true })"
                 @commit="store.endEditGroup()"
               />
               <UiField
-                label="自定义请求头 · header（每行 Key: Value）"
+                :label="t('自定义请求头 · header（每行 Key: Value）', 'Custom Headers (Key: Value per line)')"
                 :model-value="entry.opt.headers || ''"
                 area
                 auto-grow
                 mono
                 :rows="2"
                 wide
-                placeholder="例如：Accept: */*"
+                :placeholder="t('例如：Accept: */*', 'e.g. Accept: */*')"
                 @update:model-value="setOpt(entry.sub.id, 'headers', $event, { typing: true })"
                 @commit="store.endEditGroup()"
               />
             </div>
 
             <div class="space-y-2.5 border-t border-line-subtle pt-2.5">
-              <div class="text-xs font-semibold text-muted">节点覆写 · override</div>
+              <div class="text-xs font-semibold text-muted">{{ t('节点覆写 · override', 'Node Overrides') }}</div>
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <UiField
-                  label="节点名前缀 · additional-prefix"
+                  :label="t('节点名前缀 · additional-prefix', 'Node Name Prefix')"
                   :model-value="entry.opt.overridePrefix || ''"
-                  placeholder="可选前缀"
+                  :placeholder="t('可选前缀', 'Optional prefix')"
                   @update:model-value="setOpt(entry.sub.id, 'overridePrefix', $event, { typing: true })"
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  label="节点名后缀 · additional-suffix"
+                  :label="t('节点名后缀 · additional-suffix', 'Node Name Suffix')"
                   :model-value="entry.opt.overrideSuffix || ''"
-                  placeholder="可选后缀"
+                  :placeholder="t('可选后缀', 'Optional suffix')"
                   @update:model-value="setOpt(entry.sub.id, 'overrideSuffix', $event, { typing: true })"
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  label="前置代理 · dialer-proxy"
+                  :label="t('前置代理 · dialer-proxy', 'Dialer Proxy')"
                   :model-value="entry.opt.overrideDialerProxy || ''"
-                  placeholder="节点或策略组名"
+                  :placeholder="t('节点或策略组名', 'Node or group name')"
                   @update:model-value="setOpt(entry.sub.id, 'overrideDialerProxy', $event, { typing: true })"
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  label="出口网卡 · interface-name"
+                  :label="t('出口网卡 · interface-name', 'Outbound Interface')"
                   :model-value="entry.opt.overrideInterfaceName || ''"
-                  placeholder="如 eth0"
+                  :placeholder="t('如 eth0', 'e.g. eth0')"
                   @update:model-value="setOpt(entry.sub.id, 'overrideInterfaceName', $event, { typing: true })"
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  label="路由标记 · routing-mark"
+                  :label="t('路由标记 · routing-mark', 'Routing Mark')"
                   :model-value="entry.opt.overrideRoutingMark ?? ''"
                   type="number"
-                  placeholder="可选整数"
+                  :placeholder="t('可选整数', 'Optional integer')"
                   @update:model-value="setOpt(entry.sub.id, 'overrideRoutingMark', $event, { typing: true })"
                   @commit="store.endEditGroup()"
                 />
               </div>
               <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <UiField
-                  label="UDP 转发 · udp"
+                  :label="t('UDP 转发 · udp', 'UDP Relay')"
                   :model-value="entry.opt.overrideUdp || ''"
-                  :options="OVERRIDE_TRI_STATE_OPTIONS"
+                  :options="overrideTriStateOptions"
                   compact
                   @update:model-value="setOpt(entry.sub.id, 'overrideUdp', $event)"
                 />
                 <UiField
-                  label="TCP Fast Open · tfo"
+                  :label="t('TCP Fast Open · tfo', 'TCP Fast Open')"
                   :model-value="entry.opt.overrideTfo || ''"
-                  :options="OVERRIDE_TRI_STATE_OPTIONS"
+                  :options="overrideTriStateOptions"
                   compact
                   @update:model-value="setOpt(entry.sub.id, 'overrideTfo', $event)"
                 />
                 <UiField
-                  label="多路径 TCP · mptcp"
+                  :label="t('多路径 TCP · mptcp', 'Multipath TCP')"
                   :model-value="entry.opt.overrideMptcp || ''"
-                  :options="OVERRIDE_TRI_STATE_OPTIONS"
+                  :options="overrideTriStateOptions"
                   compact
                   @update:model-value="setOpt(entry.sub.id, 'overrideMptcp', $event)"
                 />
                 <UiField
-                  label="跳过证书验证 · skip-cert-verify"
+                  :label="t('跳过证书验证 · skip-cert-verify', 'Skip Certificate Verification')"
                   :model-value="entry.opt.overrideSkipCertVerify || ''"
-                  :options="OVERRIDE_TRI_STATE_OPTIONS"
+                  :options="overrideTriStateOptions"
                   compact
                   @update:model-value="setOpt(entry.sub.id, 'overrideSkipCertVerify', $event)"
                 />
                 <UiField
-                  label="UDP over TCP · udp-over-tcp"
+                  :label="t('UDP over TCP · udp-over-tcp', 'UDP over TCP')"
                   :model-value="entry.opt.overrideUdpOverTcp || ''"
-                  :options="OVERRIDE_TRI_STATE_OPTIONS"
+                  :options="overrideTriStateOptions"
                   compact
                   @update:model-value="setOpt(entry.sub.id, 'overrideUdpOverTcp', $event)"
                 />
@@ -476,45 +495,45 @@ function setOpt(subId, field, value, { typing = false } = {}) {
         <template v-else-if="client === 'loon'">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UiField
-              label="图标地址 · img-url"
+              :label="t('图标地址 · img-url', 'Icon URL')"
               :model-value="entry.opt.imgUrl || ''"
               wide
-              placeholder="https://...（可选）"
+              :placeholder="t('https://...（可选）', 'https://... (optional)')"
               @update:model-value="setOpt(entry.sub.id, 'imgUrl', $event, { typing: true })"
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="UDP 转发 · udp"
+              :label="t('UDP 转发 · udp', 'UDP Relay')"
               :model-value="entry.opt.udp || ''"
-              :options="TRI_STATE_OPTIONS"
+              :options="triStateOptions"
               compact
               @update:model-value="setOpt(entry.sub.id, 'udp', $event)"
             />
             <UiField
-              label="TCP Fast Open · fast-open"
+              :label="t('TCP Fast Open · fast-open', 'TCP Fast Open')"
               :model-value="entry.opt.fastOpen || ''"
-              :options="TRI_STATE_OPTIONS"
+              :options="triStateOptions"
               compact
               @update:model-value="setOpt(entry.sub.id, 'fastOpen', $event)"
             />
             <UiField
-              label="VMess AEAD · vmess-aead"
+              :label="t('VMess AEAD · vmess-aead', 'VMess AEAD')"
               :model-value="entry.opt.vmessAead || ''"
-              :options="TRI_STATE_OPTIONS"
+              :options="triStateOptions"
               compact
               @update:model-value="setOpt(entry.sub.id, 'vmessAead', $event)"
             />
             <UiField
-              label="屏蔽 QUIC · block-quic"
+              :label="t('屏蔽 QUIC · block-quic', 'Block QUIC')"
               :model-value="entry.opt.blockQuic || ''"
-              :options="TRI_STATE_OPTIONS"
+              :options="triStateOptions"
               compact
               @update:model-value="setOpt(entry.sub.id, 'blockQuic', $event)"
             />
             <UiField
-              label="资源解析器 · parser-enabled"
+              :label="t('资源解析器 · parser-enabled', 'Resource Parser')"
               :model-value="entry.opt.parserEnabled || ''"
-              :options="TRI_STATE_OPTIONS"
+              :options="triStateOptions"
               compact
               @update:model-value="setOpt(entry.sub.id, 'parserEnabled', $event)"
             />
@@ -522,17 +541,17 @@ function setOpt(subId, field, value, { typing = false } = {}) {
 
           <UiDisclosure
             :disclosure-key="`rp-adv-${entry.sub.id}`"
-            title="更多原生参数"
+            :title="t('更多原生参数', 'More Native Parameters')"
           >
             <UiField
-              label="额外参数（每行 key=value）"
+              :label="t('额外参数（每行 key=value）', 'Extra Parameters (key=value per line)')"
               :model-value="entry.opt.extraParams || ''"
               area
               auto-grow
               mono
               :rows="2"
               wide
-              placeholder="例如：skip-cert-verify=true"
+              :placeholder="t('例如：skip-cert-verify=true', 'e.g. skip-cert-verify=true')"
               @update:model-value="setOpt(entry.sub.id, 'extraParams', $event, { typing: true })"
               @commit="store.endEditGroup()"
             />
@@ -543,54 +562,54 @@ function setOpt(subId, field, value, { typing = false } = {}) {
         <template v-else-if="client === 'quantumultx'">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UiField
-              label="更新间隔（秒）· update-interval"
+              :label="t('更新间隔（秒）· update-interval', 'Update Interval (s)')"
               :model-value="entry.opt.updateInterval ?? ''"
               type="number"
-              placeholder="默认（如 86400）"
+              :placeholder="t('默认（如 86400）', 'Default (e.g. 86400)')"
               @update:model-value="setOpt(entry.sub.id, 'updateInterval', $event, { typing: true })"
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="出口接口 / 策略 · via-interface"
+              :label="t('出口接口 / 策略 · via-interface', 'Exit Interface / Policy')"
               :model-value="entry.opt.viaInterface || ''"
-              placeholder="如 %TUN%（可选）"
+              :placeholder="t('如 %TUN%（可选）', 'e.g. %TUN% (optional)')"
               @update:model-value="setOpt(entry.sub.id, 'viaInterface', $event, { typing: true })"
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="图标地址 · img-url"
+              :label="t('图标地址 · img-url', 'Icon URL')"
               :model-value="entry.opt.imgUrl || ''"
               wide
-              placeholder="https://...（可选）"
+              :placeholder="t('https://...（可选）', 'https://... (optional)')"
               @update:model-value="setOpt(entry.sub.id, 'imgUrl', $event, { typing: true })"
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="节点名过滤正则 · server-tag-regex"
+              :label="t('节点名过滤正则 · server-tag-regex', 'Node Name Filter Regex')"
               :model-value="entry.opt.serverTagRegex || ''"
               wide
-              placeholder="可选正则"
+              :placeholder="t('可选正则', 'Optional regex')"
               @update:model-value="setOpt(entry.sub.id, 'serverTagRegex', $event, { typing: true })"
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="资源解析器 · opt-parser"
+              :label="t('资源解析器 · opt-parser', 'Resource Parser')"
               :model-value="entry.opt.optParser || ''"
-              :options="TRI_STATE_OPTIONS"
+              :options="triStateOptions"
               compact
               @update:model-value="setOpt(entry.sub.id, 'optParser', $event)"
             />
             <UiField
-              label="UDP 转发 · udp-relay"
+              :label="t('UDP 转发 · udp-relay', 'UDP Relay')"
               :model-value="entry.opt.udpRelay || ''"
-              :options="TRI_STATE_OPTIONS"
+              :options="triStateOptions"
               compact
               @update:model-value="setOpt(entry.sub.id, 'udpRelay', $event)"
             />
             <UiField
-              label="TCP Fast Open · fast-open"
+              :label="t('TCP Fast Open · fast-open', 'TCP Fast Open')"
               :model-value="entry.opt.fastOpen || ''"
-              :options="TRI_STATE_OPTIONS"
+              :options="triStateOptions"
               compact
               @update:model-value="setOpt(entry.sub.id, 'fastOpen', $event)"
             />
@@ -598,17 +617,17 @@ function setOpt(subId, field, value, { typing = false } = {}) {
 
           <UiDisclosure
             :disclosure-key="`rp-adv-${entry.sub.id}`"
-            title="更多原生参数"
+            :title="t('更多原生参数', 'More Native Parameters')"
           >
             <UiField
-              label="额外参数（每行 key=value）"
+              :label="t('额外参数（每行 key=value）', 'Extra Parameters (key=value per line)')"
               :model-value="entry.opt.extraParams || ''"
               area
               auto-grow
               mono
               :rows="2"
               wide
-              placeholder="例如：insert=false"
+              :placeholder="t('例如：insert=false', 'e.g. insert=false')"
               @update:model-value="setOpt(entry.sub.id, 'extraParams', $event, { typing: true })"
               @commit="store.endEditGroup()"
             />

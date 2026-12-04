@@ -1,4 +1,5 @@
 import YAML from "yaml";
+import { getLocale, tx } from "../i18n.js";
 import {
   CLIENTS,
   SINGBOX_DNS_ACTIONS,
@@ -53,27 +54,34 @@ function isValidPortSpec(val) {
   return true;
 }
 
-function collectGroupTags(c, client, addError) {
+function collectGroupTags(c, client, addError, locale = getLocale()) {
   const groupTags = [];
   for (const g of c.groups) {
     if (client === "singbox" && g.type === "custom") {
       try {
-        const parsed = parseJsonc(String(g.values || "").trim());
+        const parsed = parseJsonc(String(g.values || "").trim(), locale);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          addError("groups", "自定义出站须为 JSON 对象");
+          addError("groups", tx("自定义出站须为 JSON 对象", "Custom outbound must be a JSON object", locale));
         } else {
           if (SINGBOX_REMOVED_OUTBOUND_TYPES.has(parsed.type)) {
             addError(
               "groups",
-              `sing-box 1.13+ 已移除 ${parsed.type} 出站类型，请改用路由规则 action（如 action: "reject"）`,
+              tx(
+                `sing-box 1.13+ 已移除 ${parsed.type} 出站类型，请改用路由规则 action（如 action: "reject"）`,
+                `sing-box 1.13+ removed the "${parsed.type}" outbound type; use a route rule action instead (such as action: "reject")`,
+                locale,
+              ),
             );
           }
           const tag = String(parsed.tag || g.name || "").trim();
           if (tag) groupTags.push(tag);
-          else addError("groups", "自定义出站缺少 tag");
+          else addError("groups", tx("自定义出站缺少 tag", "Custom outbound is missing a tag", locale));
         }
       } catch (err) {
-        addError("groups", "自定义出站 JSON 无效：" + err.message);
+        addError(
+          "groups",
+          tx("自定义出站 JSON 无效：" + err.message, "Invalid custom outbound JSON: " + err.message, locale),
+        );
       }
       continue;
     }
@@ -82,25 +90,35 @@ function collectGroupTags(c, client, addError) {
   return groupTags;
 }
 
-function validateXray(c, balancerTags, addError) {
+function validateXray(c, balancerTags, addError, locale = getLocale()) {
   if (
     balancerTags.some((x) => !x) ||
     new Set(balancerTags).size !== balancerTags.length
   )
-    addError("groups", "负载均衡器标签不能为空或重复");
+    addError(
+      "groups",
+      tx("负载均衡器标签不能为空或重复", "Balancer tags cannot be empty or duplicated", locale),
+    );
   for (const b of c.balancers || []) {
-    const label = "负载均衡器 " + (b.tag || "未命名");
+    const label = tx("负载均衡器 " + (b.tag || "未命名"), "Balancer \"" + (b.tag || "Unnamed") + "\"", locale);
     if (!lines(b.selector).length && !groupIncludedSubscriptions(b).length)
-      addError("groups", label + " 缺少节点来源或出站前缀");
-    validateNodeFilters(b, label, addError);
+      addError(
+        "groups",
+        tx(
+          label + " 缺少节点来源或出站前缀",
+          label + " is missing node sources or outbound selector prefixes",
+          locale,
+        ),
+      );
+    validateNodeFilters(b, label, addError, locale);
   }
 
   if (c.inbound?.socks && !isValidPort(c.inbound.socksPort))
-    addError("inbounds", "SOCKS 端口必须是 1–65535");
+    addError("inbounds", tx("SOCKS 端口必须是 1–65535", "SOCKS port must be between 1 and 65535", locale));
   if (c.inbound?.http && !isValidPort(c.inbound.httpPort))
-    addError("inbounds", "HTTP 端口必须是 1–65535");
+    addError("inbounds", tx("HTTP 端口必须是 1–65535", "HTTP port must be between 1 and 65535", locale));
   if (c.inbound?.dnsInbound && !isValidPort(c.inbound.dnsPort))
-    addError("inbounds", "DNS 入站端口必须是 1–65535");
+    addError("inbounds", tx("DNS 入站端口必须是 1–65535", "DNS inbound port must be between 1 and 65535", locale));
 
   const xrayInTags = [];
   if (c.inbound?.socks)
@@ -114,41 +132,54 @@ function validateXray(c, balancerTags, addError) {
   for (const item of c.extraInbounds || []) {
     if (item.type === "custom") {
       try {
-        const parsed = parseJsonc(String(item.values || "").trim());
+        const parsed = parseJsonc(String(item.values || "").trim(), locale);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-          addError("inbounds", "自定义入站须为 JSON 对象");
+          addError("inbounds", tx("自定义入站须为 JSON 对象", "Custom inbound must be a JSON object", locale));
         else if (parsed.tag) xrayInTags.push(String(parsed.tag).trim());
       } catch (err) {
-        addError("inbounds", "自定义入站 JSON 无效：" + err.message);
+        addError(
+          "inbounds",
+          tx("自定义入站 JSON 无效：" + err.message, "Invalid custom inbound JSON: " + err.message, locale),
+        );
       }
       continue;
     }
     const tag = String(item.tag || "").trim();
-    if (!tag) addError("inbounds", "Xray 入站标签不能为空");
+    if (!tag) addError("inbounds", tx("Xray 入站标签不能为空", "Xray inbound tag cannot be empty", locale));
     else xrayInTags.push(tag);
     if (!isValidPort(item.port))
-      addError("inbounds", "入站 " + (tag || item.type) + " 端口必须是 1–65535");
+      addError(
+        "inbounds",
+        tx(
+          "入站 " + (tag || item.type) + " 端口必须是 1–65535",
+          "Inbound \"" + (tag || item.type) + "\" port must be between 1 and 65535",
+          locale,
+        ),
+      );
   }
   if (
     xrayInTags.some((t) => !t) ||
     new Set(xrayInTags).size !== xrayInTags.length
   )
-    addError("inbounds", "Xray 入站标签不能为空或重复");
+    addError(
+      "inbounds",
+      tx("Xray 入站标签不能为空或重复", "Xray inbound tags cannot be empty or duplicated", locale),
+    );
 }
 
-function validateRemoteProviders(c, client, addError) {
+function validateRemoteProviders(c, client, addError, locale = getLocale()) {
   if (!supportsRemoteSubscriptions(client)) return;
   const map = c.remoteProviders;
   if (!map || typeof map !== "object" || Array.isArray(map)) return;
   for (const [subId, opt] of Object.entries(map)) {
     if (!opt || typeof opt !== "object" || opt.enabled === false) continue;
-    const label = "远程代理 " + subId;
+    const label = tx("远程代理 " + subId, "Remote provider \"" + subId + "\"", locale);
     if (client === "clash") {
       for (const pattern of [opt.filter, opt.excludeFilter]) {
         try {
-          compileNodeRegex(pattern);
+          compileNodeRegex(pattern, locale);
         } catch (err) {
-          addError("groups", label + "：" + err.message);
+          addError("groups", tx(label + "：" + err.message, label + ": " + err.message, locale));
         }
       }
       if (opt.headers) {
@@ -156,16 +187,23 @@ function validateRemoteProviders(c, client, addError) {
           const trimmed = raw.trim();
           if (!trimmed) continue;
           if (!/^[^:\r\n]+\s*:/.test(trimmed)) {
-            addError("groups", label + " 请求头格式须为 Key: Value：" + trimmed);
+            addError(
+              "groups",
+              tx(
+                label + " 请求头格式须为 Key: Value：" + trimmed,
+                label + " header must use Key: Value format: " + trimmed,
+                locale,
+              ),
+            );
           }
         }
       }
     } else if (client === "quantumultx" || client === "loon") {
       if (client === "quantumultx" && opt.serverTagRegex) {
         try {
-          compileNodeRegex(opt.serverTagRegex);
+          compileNodeRegex(opt.serverTagRegex, locale);
         } catch (err) {
-          addError("groups", label + "：" + err.message);
+          addError("groups", tx(label + "：" + err.message, label + ": " + err.message, locale));
         }
       }
       if (opt.extraParams) {
@@ -173,7 +211,14 @@ function validateRemoteProviders(c, client, addError) {
           const trimmed = raw.trim();
           if (!trimmed) continue;
           if (/^\[.*\]$/.test(trimmed) || !/^[^=,\r\n]+\s*=/.test(trimmed)) {
-            addError("groups", label + " 额外参数格式须为 key=value：" + trimmed);
+            addError(
+              "groups",
+              tx(
+                label + " 额外参数格式须为 key=value：" + trimmed,
+                label + " extra parameter must use key=value format: " + trimmed,
+                locale,
+              ),
+            );
           }
         }
       }
@@ -181,20 +226,20 @@ function validateRemoteProviders(c, client, addError) {
   }
 }
 
-function validateNodeFilters(group, label, addError) {
+function validateNodeFilters(group, label, addError, locale = getLocale()) {
   let valid = true;
   for (const pattern of [group.filter, group.excludeFilter]) {
     try {
-      compileNodeRegex(pattern);
+      compileNodeRegex(pattern, locale);
     } catch (err) {
       valid = false;
-      addError("groups", label + "：" + err.message);
+      addError("groups", tx(label + "：" + err.message, label + ": " + err.message, locale));
     }
   }
   return valid;
 }
 
-function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError) {
+function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, locale = getLocale()) {
   const isGroupEntry = (g) =>
     client !== "singbox" || SINGBOX_GROUP_TYPES.has(g.type);
 
@@ -207,20 +252,36 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
         String(g.values || "").trim()
       ) {
         try {
-          const parsed = parseJsonc(String(g.values).trim());
+          const parsed = parseJsonc(String(g.values).trim(), locale);
           if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-            addError("groups", "出站 " + g.name + " 的额外 JSON 须为对象");
+            addError(
+              "groups",
+              tx(
+                "出站 " + g.name + " 的额外 JSON 须为对象",
+                "Extra JSON for outbound \"" + g.name + "\" must be an object",
+                locale,
+              ),
+            );
           }
         } catch (err) {
           addError(
             "groups",
-            "出站 " + g.name + " 的额外 JSON 无效：" + err.message,
+            tx(
+              "出站 " + g.name + " 的额外 JSON 无效：" + err.message,
+              "Invalid extra JSON for outbound \"" + g.name + "\": " + err.message,
+              locale,
+            ),
           );
         }
       }
       continue;
     }
-    const validFilters = validateNodeFilters(g, "策略组 " + g.name, addError);
+    const validFilters = validateNodeFilters(
+      g,
+      tx("策略组 " + g.name, "Policy group \"" + g.name + "\"", locale),
+      addError,
+      locale,
+    );
     if (
       client === "shadowrocket" &&
       (String(g.filter || "").includes(",") ||
@@ -231,24 +292,44 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
     ) {
       addError(
         "groups",
-        "策略组 " +
-          g.name +
-          "：Shadowrocket 的 policy-regex-filter 不能包含逗号（请改用 \\x2C 转义）",
+        tx(
+          "策略组 " +
+            g.name +
+            "：Shadowrocket 的 policy-regex-filter 不能包含逗号（请改用 \\x2C 转义）",
+          "Policy group \"" +
+            g.name +
+            "\": Shadowrocket policy-regex-filter cannot contain commas (escape with \\x2C instead)",
+          locale,
+        ),
       );
     }
-    if (mode === "full" && g.requireMembers && validFilters && !members(g, c).length)
-      addError("groups", "策略组 " + g.name + " 没有可用代理节点");
+    if (mode === "full" && g.requireMembers && validFilters && !members(g, c, locale).length)
+      addError(
+        "groups",
+        tx(
+          "策略组 " + g.name + " 没有可用代理节点",
+          "Policy group \"" + g.name + "\" has no available proxy nodes",
+          locale,
+        ),
+      );
     if (
       mode === "full" &&
       (client === "singbox" || client === "clash") &&
       validFilters &&
       (String(g.filter || "").trim() || String(g.excludeFilter || "").trim())
     ) {
-      const selectedMembers = members(g, c);
+      const selectedMembers = members(g, c, locale);
       const hasProvider = client === "clash" &&
         (lines(g.use).length > 0 || groupSources(g, remoteSubscriptions).length > 0);
       if (!selectedMembers.length && !hasProvider)
-        addError("groups", "策略组 " + g.name + " 没有匹配的节点或额外成员");
+        addError(
+          "groups",
+          tx(
+            "策略组 " + g.name + " 没有匹配的节点或额外成员",
+            "Policy group \"" + g.name + "\" has no matching nodes or extra members",
+            locale,
+          ),
+        );
       else if (
         client === "singbox" &&
         g.type === "select" &&
@@ -258,27 +339,50 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
       )
         addError(
           "groups",
-          "策略组 " + g.name + " 的默认成员不在筛选结果中：" + g.defaultMember,
+          tx(
+            "策略组 " + g.name + " 的默认成员不在筛选结果中：" + g.defaultMember,
+            "Default member \"" + g.defaultMember + "\" of policy group \"" + g.name + "\" is not in the filtered results",
+            locale,
+          ),
         );
     }
     for (const m of g.members || []) {
       if (client === "singbox" && m === "REJECT") {
         addError(
           "groups",
-          "sing-box 1.13+ 已移除 block 出站，策略组 " +
-            g.name +
-            " 不能包含 REJECT 成员；请在分流规则中直接使用 REJECT 动作",
+          tx(
+            "sing-box 1.13+ 已移除 block 出站，策略组 " +
+              g.name +
+              " 不能包含 REJECT 成员；请在分流规则中直接使用 REJECT 动作",
+            "sing-box 1.13+ removed the block outbound; policy group \"" +
+              g.name +
+              "\" cannot include REJECT as a member—use the REJECT action directly in routing rules",
+            locale,
+          ),
         );
       } else if (!outboundNameSet.has(m) && !nodeNameSet.has(m)) {
-        addError("groups", "策略组 " + g.name + " 的成员不存在：" + m);
+        addError(
+          "groups",
+          tx(
+            "策略组 " + g.name + " 的成员不存在：" + m,
+            "Policy group \"" + g.name + "\" references a missing member: " + m,
+            locale,
+          ),
+        );
       }
     }
     if (client === "singbox" && g.defaultMember === "REJECT") {
       addError(
         "groups",
-        "sing-box 1.13+ 已移除 block 出站，策略组 " +
-          g.name +
-          " 的默认成员不能为 REJECT",
+        tx(
+          "sing-box 1.13+ 已移除 block 出站，策略组 " +
+            g.name +
+            " 的默认成员不能为 REJECT",
+          "sing-box 1.13+ removed the block outbound; default member of policy group \"" +
+            g.name +
+            "\" cannot be REJECT",
+          locale,
+        ),
       );
     }
   }
@@ -290,7 +394,10 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
     done = new Set();
   function visit(name) {
     if (visiting.has(name)) {
-      addError("groups", "策略组循环引用：" + name);
+      addError(
+        "groups",
+        tx("策略组循环引用：" + name, "Circular policy group reference: " + name, locale),
+      );
       return;
     }
     if (done.has(name)) return;
@@ -303,7 +410,7 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
   for (const name of groupEntryByName.keys()) visit(name);
 }
 
-function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) {
+function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError, locale = getLocale()) {
   const singboxDnsTags = new Set(
     client === "singbox" ? (c.dns?.servers || []).map((s) => s.tag) : [],
   );
@@ -316,7 +423,7 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) 
   for (const r of c.rules.filter((r) => r.enabled)) {
     if (r.type === "custom") {
       try {
-        customRules(r, client);
+        customRules(r, client, locale);
       } catch (error) {
         addError("rules", error.message);
       }
@@ -325,16 +432,29 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) 
     if (client === "singbox") {
       const action = singboxRuleAction(r);
       if (!SINGBOX_VALID_ACTIONS.has(action))
-        addError("rules", "规则「" + r.name + "」的动作无效：" + action);
+        addError(
+          "rules",
+          tx(
+            "规则「" + r.name + "」的动作无效：" + action,
+            "Rule \"" + r.name + "\" has an invalid action: " + action,
+            locale,
+          ),
+        );
       if (action === "route" && !outboundNameSet.has(r.policy))
-        addError("rules", "规则「" + r.name + "」的策略不存在");
+        addError(
+          "rules",
+          tx("规则「" + r.name + "」的策略不存在", "Rule \"" + r.name + "\" references a missing policy", locale),
+        );
       if (
         action === "bypass" &&
         r.policy &&
         r.policy !== "REJECT" &&
         !outboundNameSet.has(r.policy)
       )
-        addError("rules", "规则「" + r.name + "」的策略不存在");
+        addError(
+          "rules",
+          tx("规则「" + r.name + "」的策略不存在", "Rule \"" + r.name + "\" references a missing policy", locale),
+        );
       if (
         action === "resolve" &&
         r.resolveServer &&
@@ -342,51 +462,92 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) 
       )
         addError(
           "rules",
-          "规则「" + r.name + "」的解析服务器不存在：" + r.resolveServer,
+          tx(
+            "规则「" + r.name + "」的解析服务器不存在：" + r.resolveServer,
+            "Rule \"" + r.name + "\" references a missing resolver server: " + r.resolveServer,
+            locale,
+          ),
         );
     } else if (!rulePolicySet.has(r.policy)) {
-      addError("rules", "规则「" + r.name + "」的策略不存在");
+      addError(
+        "rules",
+        tx("规则「" + r.name + "」的策略不存在", "Rule \"" + r.name + "\" references a missing policy", locale),
+      );
     }
     if (r.type === "ruleset" && !r.sources.length)
-      addError("rules", "规则「" + r.name + "」尚未选择规则集");
+      addError(
+        "rules",
+        tx("规则「" + r.name + "」尚未选择规则集", "Rule \"" + r.name + "\" has no ruleset selected", locale),
+      );
     if (r.type === "native" && !r.nativeRule)
-      addError("rules", "原生规则「" + r.name + "」缺少客户端规则对象");
+      addError(
+        "rules",
+        tx(
+          "原生规则「" + r.name + "」缺少客户端规则对象",
+          "Native rule \"" + r.name + "\" is missing the client rule object",
+          locale,
+        ),
+      );
     if (!allowedRuleTypes.has(r.type)) {
       addError(
         "rules",
         ruleMap[r.type] || r.type === "ruleset" || r.type === "all"
-          ? "当前客户端不支持规则类型：" + r.type
-          : "未知规则类型：" + r.type,
+          ? tx("当前客户端不支持规则类型：" + r.type, "Unsupported rule type for this client: " + r.type, locale)
+          : tx("未知规则类型：" + r.type, "Unknown rule type: " + r.type, locale),
       );
       continue;
     }
     const allowNoMatcher = client === "singbox" && r.type === "all";
     if (!allowNoMatcher && !["ruleset", "native"].includes(r.type) && !lines(r.values).length)
-      addError("rules", "规则「" + r.name + "」缺少匹配值");
+      addError(
+        "rules",
+        tx("规则「" + r.name + "」缺少匹配值", "Rule \"" + r.name + "\" is missing match values", locale),
+      );
     for (const f of r.sources || []) {
       if (!compatible(f, client))
-        addError("rules", f.path + " 不适用于 " + CLIENTS[client].name);
+        addError(
+          "rules",
+          tx(
+            f.path + " 不适用于 " + CLIENTS[client].name,
+            f.path + " is not compatible with " + CLIENTS[client].name,
+            locale,
+          ),
+        );
       try {
         if (new URL(f.url).protocol !== "https:")
-          addError("rules", "规则集地址须使用 HTTPS");
+          addError("rules", tx("规则集地址须使用 HTTPS", "Ruleset URL must use HTTPS", locale));
       } catch {
-        addError("rules", "规则集 URL 无效");
+        addError("rules", tx("规则集 URL 无效", "Invalid ruleset URL", locale));
       }
       if (
         client === "clash" &&
         f.ext === "mrs" &&
         (f.behavior || inferBehavior(f.path)) === "classical"
       )
-        addError("rules", "MRS 必须指定 domain 或 ipcidr 类型：" + f.path);
+        addError(
+          "rules",
+          tx(
+            "MRS 必须指定 domain 或 ipcidr 类型：" + f.path,
+            "MRS ruleset must specify domain or ipcidr behavior: " + f.path,
+            locale,
+          ),
+        );
     }
     if (r.type === "port" && lines(r.values).some((x) => !isValidPortSpec(x)))
-      addError("rules", "端口规则每行填写一个 1–65535 的整数");
+      addError(
+        "rules",
+        tx(
+          "端口规则每行填写一个 1–65535 的整数",
+          "Enter one port (1–65535) or port range per line",
+          locale,
+        ),
+      );
   }
 }
 
-function validateClashInbounds(c, addError) {
+function validateClashInbounds(c, addError, locale = getLocale()) {
   if (c.inbound?.mixed && !isValidPort(c.inbound.port))
-    addError("inbounds", "Mixed 端口必须是 1–65535");
+    addError("inbounds", tx("Mixed 端口必须是 1–65535", "Mixed port must be between 1 and 65535", locale));
   for (const [k, label] of [
     ["httpPort", "HTTP"],
     ["socksPort", "SOCKS5"],
@@ -395,7 +556,10 @@ function validateClashInbounds(c, addError) {
   ]) {
     const val = c.inbound?.[k];
     if (val !== "" && val !== undefined && val !== null && !isValidPort(val))
-      addError("inbounds", label + " 端口必须是 1–65535");
+      addError(
+        "inbounds",
+        tx(label + " 端口必须是 1–65535", label + " port must be between 1 and 65535", locale),
+      );
   }
   const listenerNames = [];
   for (const item of c.listeners || []) {
@@ -403,63 +567,91 @@ function validateClashInbounds(c, addError) {
       try {
         const parsed = YAML.parse(String(item.values || "").trim());
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-          addError("inbounds", "自定义监听入站须为 YAML 对象");
+          addError(
+            "inbounds",
+            tx("自定义监听入站须为 YAML 对象", "Custom listener inbound must be a YAML object", locale),
+          );
         else if (parsed.name) listenerNames.push(String(parsed.name).trim());
       } catch (err) {
-        addError("inbounds", "自定义监听入站 YAML 无效：" + err.message);
+        addError(
+          "inbounds",
+          tx("自定义监听入站 YAML 无效：" + err.message, "Invalid custom listener YAML: " + err.message, locale),
+        );
       }
       continue;
     }
     const name = String(item.name || "").trim();
-    if (!name) addError("inbounds", "监听入站名称不能为空");
+    if (!name) addError("inbounds", tx("监听入站名称不能为空", "Listener inbound name cannot be empty", locale));
     else listenerNames.push(name);
     if (!isValidPort(item.port))
       addError(
         "inbounds",
-        "监听入站 " + (name || item.type) + " 端口必须是 1–65535",
+        tx(
+          "监听入站 " + (name || item.type) + " 端口必须是 1–65535",
+          "Listener inbound \"" + (name || item.type) + "\" port must be between 1 and 65535",
+          locale,
+        ),
       );
     if (item.type === "tunnel" && !String(item.target || "").trim())
-      addError("inbounds", "Tunnel 入站 " + (name || "") + " 缺少转发目标 target");
+      addError(
+        "inbounds",
+        tx(
+          "Tunnel 入站 " + (name || "") + " 缺少转发目标 target",
+          "Tunnel inbound \"" + (name || "") + "\" is missing a target",
+          locale,
+        ),
+      );
   }
   if (new Set(listenerNames).size !== listenerNames.length)
-    addError("inbounds", "监听入站名称不能重复");
+    addError("inbounds", tx("监听入站名称不能重复", "Listener inbound names cannot be duplicated", locale));
 }
 
-function validateSingboxInbounds(c, addError) {
+function validateSingboxInbounds(c, addError, locale = getLocale()) {
   const sbTags = [];
   for (const item of c.inbounds || []) {
     if (item.type === "custom") {
       try {
-        const parsed = parseJsonc(String(item.values || "").trim());
+        const parsed = parseJsonc(String(item.values || "").trim(), locale);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-          addError("inbounds", "自定义入站须为 JSON 对象");
+          addError("inbounds", tx("自定义入站须为 JSON 对象", "Custom inbound must be a JSON object", locale));
         else {
           if (parsed.type === "tun" && "stack" in parsed)
             addError(
               "inbounds",
-              "请删除自定义 TUN 入站中的 stack，1.15 模板不输出该字段",
+              tx(
+                "请删除自定义 TUN 入站中的 stack，1.15 模板不输出该字段",
+                "Remove stack from the custom TUN inbound; sing-box 1.15 templates do not emit it",
+                locale,
+              ),
             );
           if (parsed.tag) sbTags.push(String(parsed.tag).trim());
         }
       } catch (err) {
-        addError("inbounds", "自定义入站 JSON 无效：" + err.message);
+        addError(
+          "inbounds",
+          tx("自定义入站 JSON 无效：" + err.message, "Invalid custom inbound JSON: " + err.message, locale),
+        );
       }
       continue;
     }
     const tag = String(item.tag || "").trim();
-    if (!tag) addError("inbounds", "入站标签不能为空");
+    if (!tag) addError("inbounds", tx("入站标签不能为空", "Inbound tag cannot be empty", locale));
     else sbTags.push(tag);
     if (item.type !== "tun" && !isValidPort(item.port))
       addError(
         "inbounds",
-        "入站 " + (tag || item.type) + " 端口必须是 1–65535",
+        tx(
+          "入站 " + (tag || item.type) + " 端口必须是 1–65535",
+          "Inbound \"" + (tag || item.type) + "\" port must be between 1 and 65535",
+          locale,
+        ),
       );
   }
   if (new Set(sbTags).size !== sbTags.length)
-    addError("inbounds", "入站标签不能重复");
+    addError("inbounds", tx("入站标签不能重复", "Inbound tags cannot be duplicated", locale));
 }
 
-function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning) {
+function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning, locale = getLocale()) {
   const tags = c.dns.servers.map((s) => s.tag);
   const dnsServerTags = new Set(tags);
   const dnsServerByTag = new Map(c.dns.servers.map((s) => [s.tag, s]));
@@ -468,44 +660,77 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning) {
     tags.some((x) => !x) ||
     dnsServerTags.size !== tags.length
   )
-    addError("dns", "DNS 服务器标签不能为空或重复");
-  if (!dnsServerTags.has(c.dns.final)) addError("dns", "DNS 默认服务器不存在");
+    addError("dns", tx("DNS 服务器标签不能为空或重复", "DNS server tags cannot be empty or duplicated", locale));
+  if (!dnsServerTags.has(c.dns.final))
+    addError("dns", tx("DNS 默认服务器不存在", "Default DNS server does not exist", locale));
   for (const s of c.dns.servers) {
     if (s.type === "fakeip" && !s.inet4 && !s.inet6)
-      addError("dns", "FakeIP 至少填写一个地址段");
+      addError("dns", tx("FakeIP 至少填写一个地址段", "FakeIP requires at least one address range", locale));
     if (!SINGBOX_SERVERLESS_DNS_TYPES.has(s.type) && !s.server)
-      addError("dns", "DNS 服务器 " + s.tag + " 缺少地址");
+      addError(
+        "dns",
+        tx(
+          "DNS 服务器 " + s.tag + " 缺少地址",
+          "DNS server \"" + s.tag + "\" is missing an address",
+          locale,
+        ),
+      );
     if (s.resolver && (!dnsServerTags.has(s.resolver) || s.resolver === s.tag))
-      addError("dns", "DNS 解析器不存在或引用自身：" + s.tag);
+      addError(
+        "dns",
+        tx(
+          "DNS 解析器不存在或引用自身：" + s.tag,
+          "DNS resolver does not exist or references itself: " + s.tag,
+          locale,
+        ),
+      );
     if (s.detour && !outboundNameSet.has(s.detour))
-      addError("dns", "DNS detour 策略不存在：" + s.detour);
+      addError(
+        "dns",
+        tx(
+          "DNS detour 策略不存在：" + s.detour,
+          "DNS detour policy does not exist: " + s.detour,
+          locale,
+        ),
+      );
   }
   for (const r of c.dns.rules) {
     if (r.type === "custom") {
       try {
-        customRules(r, "singbox");
+        customRules(r, "singbox", locale);
       } catch (error) {
         addError("dns", error.message);
       }
       continue;
     }
     if (r.action && !SINGBOX_VALID_DNS_ACTIONS.has(r.action))
-      addError("dns", "DNS 规则的动作无效：" + r.action);
+      addError(
+        "dns",
+        tx("DNS 规则的动作无效：" + r.action, "Invalid DNS rule action: " + r.action, locale),
+      );
     const dnsAction = r.action || "route";
     if ((dnsAction === "route" || dnsAction === "evaluate") && !dnsServerTags.has(r.server))
-      addError("dns", "DNS 规则的目标服务器不存在");
+      addError("dns", tx("DNS 规则的目标服务器不存在", "DNS rule target server does not exist", locale));
     if (r.type === "native") {
-      if (!r.nativeRule) addError("dns", "DNS 原生规则缺少客户端规则对象");
+      if (!r.nativeRule)
+        addError("dns", tx("DNS 原生规则缺少客户端规则对象", "Native DNS rule is missing the client rule object", locale));
     } else if (!lines(r.values).length) {
-      addError("dns", "DNS 规则缺少匹配内容");
+      addError("dns", tx("DNS 规则缺少匹配内容", "DNS rule is missing match criteria", locale));
     } else if (r.type === "port" && lines(r.values).some((x) => !isValidPortSpec(x))) {
-      addError("dns", "DNS 端口规则每行填写一个 1–65535 的整数或范围");
+      addError(
+        "dns",
+        tx(
+          "DNS 端口规则每行填写一个 1–65535 的整数或范围",
+          "Enter one port (1–65535) or port range per line for DNS port rules",
+          locale,
+        ),
+      );
     }
   }
   const hasFakeipRuleRef = c.dns.rules.some((r) => {
     if (r.type === "custom") {
       try {
-        return customRules(r, "singbox").some(
+        return customRules(r, "singbox", locale).some(
           (item) =>
             (!item.action || item.action === "route") &&
             dnsServerByTag.get(item.server)?.type === "fakeip",
@@ -520,27 +745,51 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning) {
     );
   });
   if (c.dns.servers.some((s) => s.type === "fakeip") && !hasFakeipRuleRef)
-    addWarning("dns", "FakeIP 服务器尚未被 DNS 规则引用。");
+    addWarning("dns", tx("FakeIP 服务器尚未被 DNS 规则引用。", "The FakeIP server is not referenced by any DNS rule yet.", locale));
   if (c.general?.ntpEnabled && c.general?.ntpDetour && !outboundNameSet.has(c.general.ntpDetour))
-    addError("general", "NTP 出站策略不存在：" + c.general.ntpDetour);
+    addError(
+      "general",
+      tx("NTP 出站策略不存在：" + c.general.ntpDetour, "NTP detour policy does not exist: " + c.general.ntpDetour, locale),
+    );
   if (
     c.general?.ntpEnabled &&
     c.general?.ntpDomainResolver &&
     !dnsServerTags.has(c.general.ntpDomainResolver)
   )
-    addError("general", "NTP 域名解析器不存在：" + c.general.ntpDomainResolver);
+    addError(
+      "general",
+      tx(
+        "NTP 域名解析器不存在：" + c.general.ntpDomainResolver,
+        "NTP domain resolver does not exist: " + c.general.ntpDomainResolver,
+        locale,
+      ),
+    );
   if (
     c.route?.defaultDomainResolver &&
     !dnsServerTags.has(c.route.defaultDomainResolver)
   )
-    addError("rules", "默认域名解析器不存在：" + c.route.defaultDomainResolver);
+    addError(
+      "rules",
+      tx(
+        "默认域名解析器不存在：" + c.route.defaultDomainResolver,
+        "Default domain resolver does not exist: " + c.route.defaultDomainResolver,
+        locale,
+      ),
+    );
   if (c.panel?.enabled && c.panel?.downloadDetour && !outboundNameSet.has(c.panel.downloadDetour))
-    addError("panel", "面板下载出站策略不存在：" + c.panel.downloadDetour);
+    addError(
+      "panel",
+      tx(
+        "面板下载出站策略不存在：" + c.panel.downloadDetour,
+        "Panel download detour policy does not exist: " + c.panel.downloadDetour,
+        locale,
+      ),
+    );
   if (!outboundNameSet.has(c.ruleDownload || "PROXY"))
-    addError("rules", "规则下载策略不存在");
+    addError("rules", tx("规则下载策略不存在", "Ruleset download policy does not exist", locale));
 }
 
-export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
+export function validate(c, client, mode = "template", { remoteSubscriptions = [], locale = getLocale() } = {}) {
   const issueMap = new Map();
   const warningMap = new Map();
   const addError = (section, message) => {
@@ -553,7 +802,7 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
   };
 
   if (!c.templateId)
-    addError("convert", "请先选择现成模板或创建自定义模板。");
+    addError("convert", tx("请先选择现成模板或创建自定义模板。", "Select a preset template or create a custom config first.", locale));
   if (
     mode === "full" &&
     client !== "xray" &&
@@ -561,9 +810,16 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
     !c.nodes?.length &&
     !remoteSubscriptions.length
   )
-    addWarning("preview", "当前尚未导入或获取订阅节点，已生成不含节点的完整配置。");
+    addWarning(
+      "preview",
+      tx(
+        "当前尚未导入或获取订阅节点，已生成不含节点的完整配置。",
+        "No subscription nodes have been imported or fetched yet; generated a full config without proxy nodes.",
+        locale,
+      ),
+    );
 
-  const groups = collectGroupTags(c, client, addError);
+  const groups = collectGroupTags(c, client, addError, locale);
   const balancerTags = (c.balancers || []).map((b) => String(b.tag || "").trim());
   const nodeNames = c.nodes.map((n) => n.name || n.tag);
   const nodeNameSet = new Set(nodeNames);
@@ -588,7 +844,7 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
   const rulePolicySet = new Set(rulePolicies);
 
   if (groups.some((x) => !x.trim()) || new Set(groups).size !== groups.length)
-    addError("groups", "策略组名称不能为空或重复");
+    addError("groups", tx("策略组名称不能为空或重复", "Policy group names cannot be empty or duplicated", locale));
   if (
     c.groups.some(
       (g) =>
@@ -597,57 +853,82 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
           (g.name === "DIRECT" && !(client === "singbox" && g.type === "direct"))),
     )
   )
-    addError("groups", "DIRECT / REJECT 是保留策略");
+    addError("groups", tx("DIRECT / REJECT 是保留策略", "DIRECT and REJECT are reserved policy names", locale));
   if (
     nodeNameSet.size !== nodeNames.length ||
     (client !== "xray" && nodeNames.some((n) => rulePolicySet.has(n)))
   )
-    addError("convert", "节点名称重复或与策略组冲突");
+    addError(
+      "convert",
+      tx("节点名称重复或与策略组冲突", "Duplicate node names or conflict with policy group names", locale),
+    );
 
-  if (client === "xray") validateXray(c, balancerTags, addError);
+  if (client === "xray") validateXray(c, balancerTags, addError, locale);
 
   if (client === "singbox" && c.final === "REJECT")
     addError(
       "rules",
-      "sing-box 1.13+ 已移除 block 出站，兜底策略不能为 REJECT",
+      tx(
+        "sing-box 1.13+ 已移除 block 出站，兜底策略不能为 REJECT",
+        "sing-box 1.13+ removed the block outbound; the final policy cannot be REJECT",
+        locale,
+      ),
     );
   else if (!outboundNameSet.has(c.final))
-    addError("rules", "兜底策略不存在：" + c.final);
+    addError("rules", tx("兜底策略不存在：" + c.final, "Final policy does not exist: " + c.final, locale));
 
-  validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError);
-  validateRemoteProviders(c, client, addError);
+  validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, locale);
+  validateRemoteProviders(c, client, addError, locale);
   for (const file of sources(c)) {
     try {
-      validateRuleSourceUrl(file.url);
+      validateRuleSourceUrl(file.url, locale);
     } catch (err) {
       addError("rules", err.message);
     }
   }
-  validateRules(c, client, { outboundNameSet, rulePolicySet }, addError);
+  validateRules(c, client, { outboundNameSet, rulePolicySet }, addError, locale);
 
-  if (client === "clash") validateClashInbounds(c, addError);
+  if (client === "clash") validateClashInbounds(c, addError, locale);
   if (client === "singbox") {
-    validateSingboxInbounds(c, addError);
-    validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning);
+    validateSingboxInbounds(c, addError, locale);
+    validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning, locale);
   }
 
   if (c.panel?.enabled && client !== "xray" && !c.panel.secret)
-    addWarning("panel", "面板 token 为空，请限制为本机访问或填写 token。");
+    addWarning(
+      "panel",
+      tx(
+        "面板 token 为空，请限制为本机访问或填写 token。",
+        "Panel secret is empty; restrict access to localhost or set a secret.",
+        locale,
+      ),
+    );
 
   if (c.mitm?.enabled) {
     const hasMitmExtensions = (c.nativeExtensionEntries?.mitm || []).some((entry) =>
       String(entry?.values || "").trim(),
     );
     if (!lines(c.mitm.hostname).length && !hasMitmExtensions)
-      addError("mitm", "MITM 主机名不能为空");
+      addError("mitm", tx("MITM 主机名不能为空", "MITM hostname cannot be empty", locale));
     if (!c.mitm.p12 || !c.mitm.passphrase)
       addWarning(
         "mitm",
-        "MITM 证书未完整填写，请在客户端生成、配置并信任证书。",
+        tx(
+          "MITM 证书未完整填写，请在客户端生成、配置并信任证书。",
+          "MITM certificate is incomplete; generate, configure, and trust the CA certificate in your client.",
+          locale,
+        ),
       );
   }
   if (mode === "template")
-    addWarning("preview", "无订阅节点的基础模板：生成完整配置前需填充节点。");
+    addWarning(
+      "preview",
+      tx(
+        "无订阅节点的基础模板：生成完整配置前需填充节点。",
+        "Base template without subscription nodes: add or fetch nodes before generating a full config.",
+        locale,
+      ),
+    );
   for (const w of c.nodeWarnings || []) addWarning("convert", w);
 
   const errorDetails = [...issueMap.values()];
@@ -660,26 +941,28 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
   };
 }
 
-export function validateEditor({ client, scope, text, section = "" } = {}) {
-  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+export function validateEditor({ client, scope, text, section = "", locale = getLocale() } = {}) {
+  if (!Object.hasOwn(CLIENTS, client)) throw Error(tx("未知客户端", "Unknown client", locale));
   let errors = [];
   if (scope === "section-preview") {
-    errors = validateConfigSection(client, String(section || ""), String(text || "")).errors;
+    errors = validateConfigSection(client, String(section || ""), String(text || ""), locale).errors;
   } else if (scope === "rule") {
     try {
-      customRules({ name: "自定义配置", values: String(text || "") }, client);
+      customRules({ name: "自定义配置", values: String(text || "") }, client, locale);
     } catch (error) {
       errors = [error.message];
     }
   } else if (scope === "dns-rule") {
     try {
-      const value = parseJsonc(String(text || ""));
+      const value = parseJsonc(String(text || ""), locale);
       if (
         !(Array.isArray(value)
           ? value.every((item) => item && typeof item === "object" && !Array.isArray(item))
           : value && typeof value === "object" && !Array.isArray(value))
       ) {
-        throw Error("JSON DNS 规则须为对象或对象数组");
+        throw Error(
+          tx("JSON DNS 规则须为对象或对象数组", "JSON DNS rules must be an object or an array of objects", locale),
+        );
       }
     } catch (error) {
       errors = [error.message];
@@ -692,20 +975,20 @@ export function validateEditor({ client, scope, text, section = "" } = {}) {
   ) {
     const trimmed = String(text || "").trim();
     try {
-      if (!trimmed) throw Error("配置片段不能为空");
+      if (!trimmed) throw Error(tx("配置片段不能为空", "Config fragment cannot be empty", locale));
       if (isObjectConfig(client)) {
-        const value = client === "clash" ? YAML.parse(trimmed) : parseJsonc(trimmed);
+        const value = client === "clash" ? YAML.parse(trimmed) : parseJsonc(trimmed, locale);
         if (!value || typeof value !== "object" || Array.isArray(value)) {
-          throw Error("配置片段必须是对象");
+          throw Error(tx("配置片段必须是对象", "Config fragment must be an object", locale));
         }
       } else {
-        validateConf(trimmed);
+        validateConf(trimmed, locale);
       }
     } catch (error) {
       errors = [error.message];
     }
   } else {
-    errors = validateConfigText(client, String(text || "")).errors;
+    errors = validateConfigText(client, String(text || ""), locale).errors;
   }
   return { errors };
 }
@@ -799,23 +1082,25 @@ const CANONICAL_JSON_KEYS = {
 
 const ARBITRARY_MAP_PARENT_KEYS = new Set(["headers", "hosts", "predefined"]);
 
-function assertCanonicalJsonKeys(node, canonicalMap, parentKey = "") {
+function assertCanonicalJsonKeys(node, canonicalMap, parentKey = "", locale = getLocale()) {
   if (!node || typeof node !== "object") return;
   if (ARBITRARY_MAP_PARENT_KEYS.has(parentKey)) return;
   if (Array.isArray(node)) {
-    for (const item of node) assertCanonicalJsonKeys(item, canonicalMap, parentKey);
+    for (const item of node) assertCanonicalJsonKeys(item, canonicalMap, parentKey, locale);
     return;
   }
   for (const [key, value] of Object.entries(node)) {
     const canonical = canonicalMap.get(key.toLowerCase());
     if (canonical && key !== canonical) {
-      throw Error("配置包含非规范大小写字段：" + key);
+      throw Error(
+        tx("配置包含非规范大小写字段：" + key, "Config contains non-canonical field casing: " + key, locale),
+      );
     }
-    assertCanonicalJsonKeys(value, canonicalMap, key);
+    assertCanonicalJsonKeys(value, canonicalMap, key, locale);
   }
 }
 
-export function assertSingbox115Config(config) {
+export function assertSingbox115Config(config, locale = getLocale()) {
   if (!config || typeof config !== "object") return;
   if (
     Array.isArray(config.inbounds) &&
@@ -825,7 +1110,11 @@ export function assertSingbox115Config(config) {
   ) {
     throw sectionError(
       "inbounds",
-      "请删除原生扩展中的 TUN stack，1.15 模板不输出该字段",
+      tx(
+        "请删除原生扩展中的 TUN stack，1.15 模板不输出该字段",
+        "Remove TUN stack from native extensions; sing-box 1.15 templates do not emit it",
+        locale,
+      ),
     );
   }
   if (Array.isArray(config.outbounds)) {
@@ -835,7 +1124,11 @@ export function assertSingbox115Config(config) {
     if (removed) {
       throw sectionError(
         "groups",
-        `sing-box 1.13+ 已移除 ${removed.type} 出站类型，请改用路由规则 action（如 action: "reject"）`,
+        tx(
+          `sing-box 1.13+ 已移除 ${removed.type} 出站类型，请改用路由规则 action（如 action: "reject"）`,
+          `sing-box 1.13+ removed the "${removed.type}" outbound type; use a route rule action instead (such as action: "reject")`,
+          locale,
+        ),
       );
     }
   }
@@ -935,30 +1228,36 @@ function isRestrictedHost(rawHostname) {
   return false;
 }
 
-function assertHttpUrl(value, label, policy = {}) {
+function assertHttpUrl(value, label, policy = {}, locale = getLocale()) {
   let parsed;
   try {
     parsed = new URL(String(value || "").trim());
   } catch {
-    throw Error(label + "地址无效");
+    throw Error(tx(label + "地址无效", label + " URL is invalid", locale));
   }
   if (policy?.publicMode) {
     if (parsed.protocol !== "https:") {
-      throw Error(label + "在公共模式下须使用 HTTPS");
+      throw Error(tx(label + "在公共模式下须使用 HTTPS", label + " must use HTTPS in public mode", locale));
     }
     if (parsed.port && parsed.port !== "443") {
-      throw Error(label + "在公共模式下仅允许默认 HTTPS 端口 443");
+      throw Error(
+        tx(
+          label + "在公共模式下仅允许默认 HTTPS 端口 443",
+          label + " only allows default HTTPS port 443 in public mode",
+          locale,
+        ),
+      );
     }
     if (parsed.username || parsed.password) {
-      throw Error(label + "不能包含用户名或密码");
+      throw Error(tx(label + "不能包含用户名或密码", label + " cannot contain a username or password", locale));
     }
     if (isRestrictedHost(parsed.hostname)) {
-      throw Error(label + "指向受限或内网地址");
+      throw Error(tx(label + "指向受限或内网地址", label + " points to a restricted or private address", locale));
     }
     return;
   }
   if (!["http:", "https:"].includes(parsed.protocol)) {
-    throw Error(label + "须使用 HTTP 或 HTTPS");
+    throw Error(tx(label + "须使用 HTTP 或 HTTPS", label + " must use HTTP or HTTPS", locale));
   }
 }
 
@@ -972,22 +1271,26 @@ function extractIniRemoteProxyUrl(rawLine) {
 }
 
 export function validatePublishedArtifact(client, text, policy = {}) {
-  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  const locale = policy?.locale ?? getLocale();
+  const remoteSubLabel = tx("远程订阅", "Remote subscription", locale);
+  if (!Object.hasOwn(CLIENTS, client)) throw Error(tx("未知客户端", "Unknown client", locale));
   if (typeof text !== "string" || !text.trim()) {
-    throw Error("发布的配置内容不能为空");
+    throw Error(tx("发布的配置内容不能为空", "Published config content cannot be empty", locale));
   }
   if (client === "clash") {
     let parsed;
     try {
       parsed = YAML.parse(text);
     } catch (err) {
-      throw Error("Clash 配置 YAML 语法无效：" + err.message);
+      throw Error(
+        tx("Clash 配置 YAML 语法无效：" + err.message, "Invalid Clash YAML syntax: " + err.message, locale),
+      );
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw Error("Clash 配置顶层必须是 YAML 对象");
+      throw Error(tx("Clash 配置顶层必须是 YAML 对象", "Clash config top level must be a YAML object", locale));
     }
     if (!Object.keys(parsed).some((key) => PUBLISHED_TOP_KEYS.clash.has(key))) {
-      throw Error("Clash 配置缺少有效字段");
+      throw Error(tx("Clash 配置缺少有效字段", "Clash config is missing valid fields", locale));
     }
     if (
       parsed["rule-providers"] &&
@@ -996,7 +1299,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
     ) {
       for (const provider of Object.values(parsed["rule-providers"])) {
         if (provider && typeof provider === "object" && provider.url !== undefined) {
-          validateRuleSourceUrl(provider.url);
+          validateRuleSourceUrl(provider.url, locale);
         }
       }
     }
@@ -1007,7 +1310,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
     ) {
       for (const provider of Object.values(parsed["proxy-providers"])) {
         if (provider && typeof provider === "object" && provider.url !== undefined) {
-          assertHttpUrl(provider.url, "远程订阅", policy);
+          assertHttpUrl(provider.url, remoteSubLabel, policy, locale);
         }
       }
     }
@@ -1016,49 +1319,73 @@ export function validatePublishedArtifact(client, text, policy = {}) {
     try {
       parsed = JSON.parse(text);
     } catch (err) {
-      throw Error(CLIENTS[client].name + " 配置必须是严格 JSON：" + err.message);
+      throw Error(
+        tx(
+          CLIENTS[client].name + " 配置必须是严格 JSON：" + err.message,
+          CLIENTS[client].name + " config must be strict JSON: " + err.message,
+          locale,
+        ),
+      );
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw Error(CLIENTS[client].name + " 配置顶层必须是 JSON 对象");
+      throw Error(
+        tx(
+          CLIENTS[client].name + " 配置顶层必须是 JSON 对象",
+          CLIENTS[client].name + " config top level must be a JSON object",
+          locale,
+        ),
+      );
     }
-    assertCanonicalJsonKeys(parsed, CANONICAL_JSON_KEYS[client]);
+    assertCanonicalJsonKeys(parsed, CANONICAL_JSON_KEYS[client], "", locale);
     if (!Object.keys(parsed).some((key) => PUBLISHED_TOP_KEYS[client].has(key))) {
-      throw Error(CLIENTS[client].name + " 配置缺少有效字段");
+      throw Error(
+        tx(
+          CLIENTS[client].name + " 配置缺少有效字段",
+          CLIENTS[client].name + " config is missing valid fields",
+          locale,
+        ),
+      );
     }
     if (client === "singbox") {
-      assertSingbox115Config(parsed);
+      assertSingbox115Config(parsed, locale);
       if (Array.isArray(parsed.route?.rule_set)) {
         for (const entry of parsed.route.rule_set) {
           if (entry && typeof entry === "object" && entry.url !== undefined) {
-            validateRuleSourceUrl(entry.url);
+            validateRuleSourceUrl(entry.url, locale);
           }
         }
       }
     }
   } else {
-    const sections = validateConf(text);
+    const sections = validateConf(text, locale);
     const allowed = PUBLISHED_INI_SECTIONS[client];
     const entries = Object.entries(sections);
     if (!entries.some(([name]) => allowed.has(name.toLowerCase()))) {
-      throw Error(CLIENTS[client].name + " 配置缺少有效配置段");
+      throw Error(
+        tx(
+          CLIENTS[client].name + " 配置缺少有效配置段",
+          CLIENTS[client].name + " config is missing valid sections",
+          locale,
+        ),
+      );
     }
     for (const [name, list] of entries) {
       const lower = name.toLowerCase();
       if (client === "quantumultx" && lower === "filter_remote") {
         for (const rawLine of list) {
           const url = rawLine.split(",")[0]?.trim();
-          if (url) validateRuleSourceUrl(url);
+          if (url) validateRuleSourceUrl(url, locale);
         }
       } else if (client === "loon" && lower === "remote rule") {
         for (const rawLine of list) {
           const url = rawLine.split(",")[0]?.trim();
-          if (url) validateRuleSourceUrl(url);
+          if (url) validateRuleSourceUrl(url, locale);
         }
       } else if (client === "shadowrocket" && lower === "rule") {
         for (const rawLine of list) {
           const parts = rawLine.split(",");
           if (/^rule-set$/i.test(parts[0]?.trim() || "") && parts[1]?.trim()) {
-            validateRuleSourceUrl(parts[1].trim());
+            validateRuleSourceUrl(parts[1].trim(), locale);
           }
         }
       } else if (client === "shadowrocket" && lower === "remote rule") {
@@ -1067,12 +1394,12 @@ export function validatePublishedArtifact(client, text, policy = {}) {
           const url = /^rule-set$/i.test(parts[0]?.trim() || "")
             ? parts[1]?.trim()
             : parts[0]?.trim();
-          if (url) validateRuleSourceUrl(url);
+          if (url) validateRuleSourceUrl(url, locale);
         }
       } else if (client === "quantumultx" && lower === "server_remote") {
         for (const rawLine of list) {
           const url = rawLine.split(",")[0]?.trim();
-          if (url) assertHttpUrl(url, "远程订阅", policy);
+          if (url) assertHttpUrl(url, remoteSubLabel, policy, locale);
         }
       } else if (
         (client === "loon" || client === "shadowrocket") &&
@@ -1080,7 +1407,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
       ) {
         for (const rawLine of list) {
           const url = extractIniRemoteProxyUrl(rawLine);
-          if (url) assertHttpUrl(url, "远程订阅", policy);
+          if (url) assertHttpUrl(url, remoteSubLabel, policy, locale);
         }
       }
     }

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS } from "@/shared/model.js";
 import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -8,6 +9,7 @@ import UiIcon from "@/components/ui/UiIcon.vue";
 import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
 const store = useSubGraft();
+const { t } = useI18n();
 const modalRef = ref(null);
 const editorRef = ref(null);
 const modalTitle = ref(store.state.modal.title);
@@ -77,7 +79,7 @@ async function saveEdit({ closeAfter = false } = {}) {
 async function refresh() {
   editErrors.value = [];
   await store.generateSectionPreview(store.state.previewSection);
-  store.toast("已重新生成本部分配置。");
+  store.toast(t("已重新生成本部分配置。", "Section config regenerated."));
 }
 
 async function resetOverride() {
@@ -87,13 +89,13 @@ async function resetOverride() {
   }
   store.save();
   await store.generateSectionPreview(store.state.previewSection);
-  store.toast("已恢复表单配置。");
+  store.toast(t("已恢复表单配置。", "Restored form-generated config."));
 }
 
 async function copy() {
   if (!store.state.sectionDraft) return;
   await navigator.clipboard.writeText(store.state.sectionDraft);
-  store.toast("本部分配置已复制。");
+  store.toast(t("本部分配置已复制。", "Section config copied."));
 }
 
 function discardAndClose() {
@@ -128,14 +130,14 @@ onBeforeUnmount(() => {
           size="sm"
           @click="resetOverride"
         >
-          恢复表单配置
+          {{ t("恢复表单配置", "Restore Form Config") }}
         </UiButton>
         <UiButton
           variant="ghost"
           size="sm"
           icon-only
-          title="重新生成"
-          aria-label="重新生成"
+          :title="t('重新生成', 'Regenerate')"
+          :aria-label="t('重新生成', 'Regenerate')"
           @click="refresh"
         >
           <UiIcon name="refresh" :size="15" />
@@ -145,8 +147,8 @@ onBeforeUnmount(() => {
           size="sm"
           icon-only
           :disabled="!store.state.sectionDraft"
-          title="复制"
-          aria-label="复制"
+          :title="t('复制', 'Copy')"
+          :aria-label="t('复制', 'Copy')"
           @click="copy"
         >
           <UiIcon name="copy" :size="15" />
@@ -159,11 +161,11 @@ onBeforeUnmount(() => {
         variant="soft-primary"
         size="sm"
         :disabled="!store.state.sectionDraft || previewErrors.length > 0"
-        title="修改本部分配置"
+        :title="t('修改本部分配置', 'Edit this section')"
         @click="beginEdit"
       >
         <UiIcon name="edit" :size="14" />
-        <span>修改</span>
+        <span>{{ t("修改", "Edit") }}</span>
       </UiButton>
     </template>
 
@@ -173,14 +175,14 @@ onBeforeUnmount(() => {
         :key="'e' + i"
         class="rounded-md border border-danger/25 bg-danger-soft px-3 py-1.5 text-xs text-danger"
       >
-        <strong class="mr-1.5 font-semibold">错误</strong>{{ msg }}
+        <strong class="mr-1.5 font-semibold">{{ t("错误", "Error") }}</strong>{{ msg }}
       </li>
       <li
         v-for="(msg, i) in warnings"
         :key="'w' + i"
         class="rounded-md bg-accent-soft/75 px-3 py-1.5 text-xs text-ink"
       >
-        <strong class="mr-1.5 font-semibold text-accent">提示</strong>{{ msg }}
+        <strong class="mr-1.5 font-semibold text-accent">{{ t("提示", "Notice") }}</strong>{{ msg }}
       </li>
     </ul>
 
@@ -193,7 +195,7 @@ onBeforeUnmount(() => {
       :readonly="!store.state.sectionEditMode"
       :rows="18"
       tall
-      placeholder="本部分暂无生成配置。"
+      :placeholder="t('本部分暂无生成配置。', 'No generated config for this section.')"
       @typing="editErrors = []"
       @save="saveEdit({ closeAfter: false })"
     />

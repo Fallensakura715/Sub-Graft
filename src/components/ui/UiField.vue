@@ -5,6 +5,7 @@ import UiSegmented from "./UiSegmented.vue";
 import UiSelect from "./UiSelect.vue";
 import UiIcon from "./UiIcon.vue";
 import { plainLabel } from "@/utils/format-label.js";
+import { useI18n } from "@/composables/use-i18n.js";
 
 const props = defineProps({
   label: { type: String, required: true },
@@ -29,6 +30,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(["update:modelValue", "typing", "commit"]);
+const { t } = useI18n();
 
 const fieldId = useId();
 const showSecret = ref(false);
@@ -213,8 +215,8 @@ function handleChoice(value) {
       />
       <button
         type="button"
-        :aria-label="showSecret ? '隐藏密码' : '显示密码'"
-        :title="showSecret ? '隐藏密码' : '显示密码'"
+        :aria-label="showSecret ? t('隐藏密码', 'Hide password') : t('显示密码', 'Show password')"
+        :title="showSecret ? t('隐藏密码', 'Hide password') : t('显示密码', 'Show password')"
         class="absolute right-1 inline-flex size-7 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong"
         @click="showSecret = !showSecret"
       >

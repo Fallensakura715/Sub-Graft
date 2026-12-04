@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, ref } from "vue";
+import { useI18n } from "@/composables/use-i18n.js";
 import { usePopover } from "@/composables/use-popover.js";
 import UiIcon from "./UiIcon.vue";
 import UiScrollbar from "./UiScrollbar.vue";
@@ -7,13 +8,15 @@ import UiScrollbar from "./UiScrollbar.vue";
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
   options: { type: Array, required: true }, // Array<string | [value, label]>
-  placeholder: { type: String, default: "留空使用默认" },
+  placeholder: { type: String, default: "" },
   ariaLabel: { type: String, default: "" },
   clearable: { type: Boolean, default: true },
   disabled: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(["update:modelValue"]);
+const { t, isEn } = useI18n();
+const resolvedPlaceholder = computed(() => props.placeholder || t("留空使用默认", "Leave blank for default"));
 
 const activeIndex = ref(0);
 const triggerRef = ref(null);
@@ -50,8 +53,8 @@ const overflowCount = computed(() => Math.max(0, selectedItems.value.length - 4)
 
 const summaryLabel = computed(() =>
   selectedItems.value.length
-    ? selectedItems.value.map((item) => item.label).join("、")
-    : props.placeholder,
+    ? selectedItems.value.map((item) => item.label).join(isEn.value ? ", " : "、")
+    : resolvedPlaceholder.value,
 );
 
 const showClear = computed(
@@ -135,7 +138,7 @@ function handleTriggerKeydown(event) {
       type="button"
       role="combobox"
       :aria-expanded="open && visible"
-      :aria-label="ariaLabel ? `${ariaLabel}：${summaryLabel}` : undefined"
+      :aria-label="ariaLabel ? (isEn ? `${ariaLabel}: ${summaryLabel}` : `${ariaLabel}：${summaryLabel}`) : undefined"
       :title="selectedItems.length ? summaryLabel : undefined"
       :disabled="disabled"
       :class="[
@@ -165,7 +168,7 @@ function handleTriggerKeydown(event) {
         </span>
       </span>
       <span v-else class="min-w-0 flex-1 truncate text-muted">
-        {{ placeholder }}
+        {{ resolvedPlaceholder }}
       </span>
 
       <UiIcon
@@ -183,8 +186,8 @@ function handleTriggerKeydown(event) {
       v-if="showClear"
       ref="clearBtnRef"
       type="button"
-      aria-label="清除全部选择"
-      title="清除（不填写）"
+      :aria-label="t('清除全部选择', 'Clear all selections')"
+      :title="t('清除（不填写）', 'Clear (omit)')"
       class="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong"
       @click.stop="clearAll"
     >

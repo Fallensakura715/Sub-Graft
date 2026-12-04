@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS, compatible, configuredRuleSources, fileTag } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -10,6 +11,7 @@ const props = defineProps({
   rule: { type: Object, required: true },
 });
 const store = useSubGraft();
+const { t, isEn } = useI18n();
 const client = computed(() => store.state.project.client);
 const canRename = computed(() => CLIENTS[client.value].ruleSetNames);
 const files = computed(() => props.rule.sources);
@@ -62,7 +64,11 @@ function parseText(value) {
     const originals = textFiles.get(url) || [];
     const count = counts.get(url) || 0;
     if (count >= Math.max(originals.length, 1)) {
-      throw Error(`第 ${index + 1} 行的规则集地址重复。`);
+      throw Error(
+        isEn.value
+          ? `Duplicate ruleset URL on line ${index + 1}.`
+          : `第 ${index + 1} 行的规则集地址重复。`,
+      );
     }
     counts.set(url, count + 1);
     const current = byUrl.get(url);
@@ -70,8 +76,20 @@ function parseText(value) {
     const file = match >= 0
       ? current.splice(match, 1)[0]
       : current?.shift() || originals[count] || configured.value.get(url);
-    if (!file) throw Error(`第 ${index + 1} 行的地址不在已添加的规则集中。`);
-    if (!canRename.value && tag) throw Error(`第 ${index + 1} 行只填写规则集地址。`);
+    if (!file) {
+      throw Error(
+        isEn.value
+          ? `URL on line ${index + 1} is not in the added rulesets.`
+          : `第 ${index + 1} 行的地址不在已添加的规则集中。`,
+      );
+    }
+    if (!canRename.value && tag) {
+      throw Error(
+        isEn.value
+          ? `Line ${index + 1} must contain only the ruleset URL.`
+          : `第 ${index + 1} 行只填写规则集地址。`,
+      );
+    }
     next.push(canRename.value && tag && tag !== sourceLabel(file) ? { ...file, tag } : file);
   }
   return next;
@@ -91,12 +109,12 @@ function removeFile(index) {
 
 <template>
   <UiTagListEditor
-    label="已选规则集"
+    :label="t('已选规则集', 'Selected Rulesets')"
     :items="items"
     :sort-zone="`rule-sources:${rule.id}`"
-    empty-label="尚未选择规则集。"
+    :empty-label="t('尚未选择规则集。', 'No rulesets selected yet.')"
     :text="text"
-    :text-hint="canRename ? '每行一个已添加的规则集地址，地址后用空格分隔标签。' : '每行一个已添加的规则集地址。'"
+    :text-hint="canRename ? t('每行一个已添加的规则集地址，地址后用空格分隔标签。', 'One added ruleset URL per line, followed by a space and optional tag.') : t('每行一个已添加的规则集地址。', 'One added ruleset URL per line.')"
     :parse-text="parseText"
     @text-open="rememberTextFiles"
     @edit="editFiles"
@@ -110,7 +128,7 @@ function removeFile(index) {
         @click="store.openRulePicker(rule.id)"
       >
         <UiIcon name="plus" :size="13" />
-        <span>选择规则集</span>
+        <span>{{ t("选择规则集", "Select Rulesets") }}</span>
       </UiButton>
     </template>
   </UiTagListEditor>

@@ -1,4 +1,5 @@
 import YAML from "yaml";
+import { getLocale, tx } from "../i18n.js";
 import {
   configSectionHasKey,
   isObjectConfig,
@@ -16,29 +17,29 @@ export function sectionError(section, message) {
   return err;
 }
 
-function assertSafeKeys(value) {
+function assertSafeKeys(value, locale = getLocale()) {
   if (!value || typeof value !== "object") return;
   if (Array.isArray(value)) {
-    for (const item of value) assertSafeKeys(item);
+    for (const item of value) assertSafeKeys(item, locale);
     return;
   }
   for (const [k, v] of Object.entries(value)) {
     if (k === "__proto__" || k === "prototype" || k === "constructor")
-      throw Error("原生扩展包含无效字段");
-    assertSafeKeys(v);
+      throw Error(tx("原生扩展包含无效字段", "Native extension contains an invalid field", locale));
+    assertSafeKeys(v, locale);
   }
 }
 
-export function deepMerge(a, b) {
+export function deepMerge(a, b, locale = getLocale()) {
   if (!b || typeof b !== "object" || Array.isArray(b)) {
-    assertSafeKeys(b);
+    assertSafeKeys(b, locale);
     return b;
   }
   const out =
     a && typeof a === "object" && !Array.isArray(a) ? { ...a } : {};
   for (const [k, v] of Object.entries(b)) {
     if (k === "__proto__" || k === "prototype" || k === "constructor")
-      throw Error("原生扩展包含无效字段");
+      throw Error(tx("原生扩展包含无效字段", "Native extension contains an invalid field", locale));
     if (v && typeof v === "object" && !Array.isArray(v)) {
       const baseVal = out[k];
       out[k] = deepMerge(
@@ -46,41 +47,49 @@ export function deepMerge(a, b) {
           ? baseVal
           : {},
         v,
+        locale,
       );
     } else {
-      assertSafeKeys(v);
+      assertSafeKeys(v, locale);
       out[k] = v;
     }
   }
   return out;
 }
 
-export function validateConfigText(client, text) {
+export function validateConfigText(client, text, locale = getLocale()) {
   try {
     if (isObjectConfig(client)) {
-      const parsed = client === "clash" ? YAML.parse(text) : parseJsonc(text);
+      const parsed = client === "clash" ? YAML.parse(text) : parseJsonc(text, locale);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-        throw Error("完整配置的顶层必须是对象");
-    } else validateConf(text);
+        throw Error(tx("完整配置的顶层必须是对象", "Top-level config must be an object", locale));
+    } else validateConf(text, locale);
     return { errors: [] };
   } catch (error) {
     return { errors: [error.message] };
   }
 }
 
-export function parseConfigSection(client, section, text) {
-  const errors = validateConfigText(client, text).errors;
+export function parseConfigSection(client, section, text, locale = getLocale()) {
+  const errors = validateConfigText(client, text, locale).errors;
   if (errors.length) throw sectionError(section, errors[0]);
   const parsed =
     client === "clash"
       ? YAML.parse(text)
       : isObjectConfig(client)
-        ? parseJsonc(text)
-        : parseIni(text);
+        ? parseJsonc(text, locale)
+        : parseIni(text, locale);
   if (!fullConfigSections.has(section)) {
     for (const key of Object.keys(parsed)) {
       if (!configSectionHasKey(client, section, key))
-        throw sectionError(section, "此部分不包含配置字段：" + key);
+        throw sectionError(
+          section,
+          tx(
+            "此部分不包含配置字段：" + key,
+            "This section does not contain config field: " + key,
+            locale,
+          ),
+        );
       const subkeys = sharedSectionSubkeys[client]?.[key]?.[section];
       if (
         subkeys &&
@@ -92,17 +101,21 @@ export function parseConfigSection(client, section, text) {
           if (!subkeys.includes(sub))
             throw sectionError(
               section,
-              "此部分不包含配置字段：" + key + "." + sub,
+              tx(
+                "此部分不包含配置字段：" + key + "." + sub,
+                "This section does not contain config field: " + key + "." + sub,
+                locale,
+              ),
             );
       }
     }
   }
-  return isObjectConfig(client) ? deepMerge({}, parsed) : parsed;
+  return isObjectConfig(client) ? deepMerge({}, parsed, locale) : parsed;
 }
 
-export function validateConfigSection(client, section, text) {
+export function validateConfigSection(client, section, text, locale = getLocale()) {
   try {
-    parseConfigSection(client, section, text);
+    parseConfigSection(client, section, text, locale);
     return { errors: [] };
   } catch (error) {
     return { errors: [error.message] };
@@ -122,7 +135,7 @@ function filterSectionWarnings(result, section) {
   };
 }
 
-export function extractConfigSection(result, client, section) {
+export function extractConfigSection(result, client, section, locale = getLocale()) {
   if (fullConfigSections.has(section)) return result;
   const scopedWarnings = filterSectionWarnings(result, section);
   if (result.errors?.length) return { ...result, ...scopedWarnings };
@@ -167,7 +180,7 @@ export function extractConfigSection(result, client, section) {
           });
     return { ...result, ...scopedWarnings, config, text };
   }
-  const sections = parseIniWithComments(result.text);
+  const sections = parseIniWithComments(result.text, locale);
   const text = Object.entries(sections)
     .filter(([name]) => configSectionHasKey(client, section, name))
     .map(

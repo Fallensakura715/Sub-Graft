@@ -1,7 +1,8 @@
+import { getLocale, tx } from "../i18n.js";
 import { configSectionKeys } from "../section-meta.js";
 import { hasApplicableComments } from "./comments.js";
 
-export function stripJsonComments(text) {
+export function stripJsonComments(text, locale = getLocale()) {
   const s = String(text ?? "");
   let out = "";
   let i = 0;
@@ -45,7 +46,7 @@ export function stripJsonComments(text) {
         if (s[i] === "\n" || s[i] === "\r") out += s[i];
         i++;
       }
-      if (!closed) throw new SyntaxError("未闭合的块注释 /*");
+      if (!closed) throw new SyntaxError(tx("未闭合的块注释 /*", "Unclosed block comment /*", locale));
       continue;
     }
     out += ch;
@@ -54,8 +55,8 @@ export function stripJsonComments(text) {
   return out;
 }
 
-export function parseJsonc(text) {
-  return JSON.parse(stripJsonComments(text));
+export function parseJsonc(text, locale = getLocale()) {
+  return JSON.parse(stripJsonComments(text, locale));
 }
 
 export function stringifyJsonWithComments(

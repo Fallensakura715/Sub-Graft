@@ -1,7 +1,8 @@
 import { computed, ref, toRaw } from "vue";
+import { resolveLocale, tx } from "../../shared/i18n.js";
 import { BUILTIN_TEMPLATE_NAMES, CLIENTS, clone, embedsSubscriptionNodes, publicTemplate, SUBSCRIPTION_MANUAL_ID, usesRemoteSubscriptions } from "../../shared/model.js";
 import { buildImportUrl } from "../../utils/subscriptions.js";
-import { hasActiveBackend, resolveApiBase, turnstileEnabled, turnstileUnavailable } from "../../utils/api.js";
+import { hasActiveBackend, resolveApiBase, turnstileEnabled, turnstileUnavailableText } from "../../utils/api.js";
 import { hydratePublishedSources, mergeSubscriptionNodes, subscriptionNodes, tagNodesWithSub } from "./subscriptions.js";
 
 const browserKey = "subgraft-browser-v2";
@@ -106,10 +107,12 @@ function publicationVersion({ client, config, sources }) {
 }
 
 export function createPublicationController({
-  state, cfg, prefs, api, toast, openModal, closeModal, switchClient, save,
+  state, cfg, prefs, locale, t, api, toast, openModal, closeModal, switchClient, save,
   markClientHydrated, isClientUnhydrated, compilePublishArtifact, ensureSubscriptionNodes, hasUncachedSubscriptionSources,
   replaceBaseline, scheduleCompile,
 }) {
+  const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
+  const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   const registry = ref(load(registryKey, {}));
   let pendingTokens = load(pendingTokensKey, {});
   const health = new Map();
@@ -184,7 +187,7 @@ export function createPublicationController({
   }
 
   async function backendApi(path, data, requestHeaders, base = state.project.backend) {
-    if (!hasActiveBackend(base)) throw Error("尚未配置发布后端，请先添加自定义后端地址");
+    if (!hasActiveBackend(base)) throw Error(tr("尚未配置发布后端，请先添加自定义后端地址", "No publishing backend configured. Please add a custom backend URL first."));
     if (!["/api/source", "/api/publish", "/api/storage/test", "/api/verify"].includes(path) || requestHeaders?.["X-SubGraft-Management"]) {
       return api(path, data, { base, headers: requestHeaders });
     }
@@ -207,13 +210,13 @@ export function createPublicationController({
   }
 
   async function backendInfo(base = state.project.backend, fresh = false) {
-    if (!hasActiveBackend(base)) throw Error("尚未配置发布后端，请先添加自定义后端地址");
+    if (!hasActiveBackend(base)) throw Error(tr("尚未配置发布后端，请先添加自定义后端地址", "No publishing backend configured. Please add a custom backend URL first."));
     const cached = health.get(base);
     if (!cached || fresh || Date.now() >= cached.expiresAt) {
       const entry = { expiresAt: Date.now() + HEALTH_TTL_MS, promise: null };
       entry.promise = backendApi("/api/health", undefined, undefined, base)
         .then((info) => {
-          if (!info.ok || info.version !== 2) throw Error("此地址未运行兼容的 SubGraft 后端");
+          if (!info.ok || info.version !== 2) throw Error(tr("此地址未运行兼容的 SubGraft 后端", "This URL is not running a compatible SubGraft backend"));
           entry.expiresAt = Date.now() + HEALTH_TTL_MS;
           return info;
         })
@@ -228,7 +231,7 @@ export function createPublicationController({
 
   function requiredSiteKey(info, base = state.project.backend) {
     if (!info.turnstileSiteKey || hasVerification(base)) return "";
-    if (!turnstileEnabled) throw Error(turnstileUnavailable);
+    if (!turnstileEnabled) throw Error(turnstileUnavailableText(currentLocale()));
     return info.turnstileSiteKey;
   }
 
@@ -238,10 +241,10 @@ export function createPublicationController({
     const previous = { ...state.modal };
     return new Promise((resolve, reject) => {
       const restore = () => previous.open ? openModal(previous.kind, previous.title, previous.props) : closeModal();
-      openModal("turnstile", "人机验证", {
+      openModal("turnstile", tr("人机验证", "Human Verification"), {
         siteKey,
         complete: (value) => { restore(); resolve(value); },
-        cancel: () => { restore(); reject(Error("已取消人机验证")); },
+        cancel: () => { restore(); reject(Error(tr("已取消人机验证", "Verification canceled"))); },
       });
     });
   }
@@ -323,9 +326,9 @@ export function createPublicationController({
 
   async function publishConfig(storage, challenge, { asNew = false, client: targetClient = state.project.client, silent = false } = {}) {
     if (hasPendingEditorEdits()) {
-      throw Error("请先保存各配置段的编辑。整篇预览修改可下载为文件");
+      throw Error(tr("请先保存各配置段的编辑。整篇预览修改可下载为文件", "Please save section edits first. Full preview edits can be downloaded as a file."));
     }
-    if (!Object.hasOwn(CLIENTS, targetClient)) throw Error("未知客户端");
+    if (!Object.hasOwn(CLIENTS, targetClient)) throw Error(tr("未知客户端", "Unknown client"));
     reloadPublicationRecords();
     const base = state.project.backend;
     const startScopeBackend = scopeBackendKey(base);
@@ -336,7 +339,7 @@ export function createPublicationController({
     const artifact = compilePublishArtifact
       ? await compilePublishArtifact(targetClient)
       : null;
-    if (scopeBackendKey() !== startScopeBackend) throw Error("当前项目或后端已切换");
+    if (scopeBackendKey() !== startScopeBackend) throw Error(tr("当前项目或后端已切换", "The active project or backend has changed"));
     const payload = configPayload({ client: targetClient });
     const pendingKey = workspaceKey(base);
     let management = workspaceToken.value || old?.managementToken;
@@ -348,7 +351,7 @@ export function createPublicationController({
         management = saved;
       }
     }
-    if (scopeBackendKey() !== startScopeBackend) throw Error("当前项目或后端已切换");
+    if (scopeBackendKey() !== startScopeBackend) throw Error(tr("当前项目或后端已切换", "The active project or backend has changed"));
     let newManagementToken;
     if (!management) {
       pendingTokens = { ...load(pendingTokensKey, pendingTokens) };
@@ -393,7 +396,7 @@ export function createPublicationController({
     }
     state.configRevision++;
     save({ prefsOnly: true });
-    if (!silent) toast(result.reused ? "已恢复订阅链接" : old ? "配置已更新" : "订阅链接已生成");
+    if (!silent) toast(result.reused ? tr("已恢复订阅链接", "Subscription link restored") : old ? tr("配置已更新", "Config updated") : tr("订阅链接已生成", "Subscription link created"));
     return value.url;
   }
 
@@ -409,7 +412,7 @@ export function createPublicationController({
     const client = targetClient;
     const old = publicationFor(client);
     const management = workspaceToken.value || old?.managementToken;
-    if (!management) throw Error("本浏览器没有该发布的管理凭据");
+    if (!management) throw Error(tr("本浏览器没有该发布的管理凭据", "This browser has no management credentials for this publication"));
     if (action === "rotate-management" && !workspaceToken.value) {
       const workspace = await openWorkspace(management, base, true);
       if (workspace) rememberWorkspace(management, base, workspace.importedTokens);
@@ -452,9 +455,9 @@ export function createPublicationController({
       saveRecord(currentKey, { ...old, url: result.url });
     }
     if (!silent) {
-      if (result.revoked) toast("已撤销链接");
-      else if (!result.managementToken) toast("已刷新订阅链接");
-      else toast(result.url ? "已刷新管理令牌和订阅链接" : "已刷新管理令牌");
+      if (result.revoked) toast(tr("已撤销链接", "Link revoked"));
+      else if (!result.managementToken) toast(tr("已刷新订阅链接", "Subscription link rotated"));
+      else toast(result.url ? tr("已刷新管理令牌和订阅链接", "Management token and subscription link rotated") : tr("已刷新管理令牌", "Management token rotated"));
     }
     return result.url || "";
   }
@@ -462,7 +465,7 @@ export function createPublicationController({
   async function publishAllPublished({ onlyDirty = true } = {}) {
     if (batchPublishing.value || syncing.value) return { updated: [], failed: [] };
     if (hasPendingEditorEdits()) {
-      throw Error("请先保存各配置段的编辑。整篇预览修改可下载为文件");
+      throw Error(tr("请先保存各配置段的编辑。整篇预览修改可下载为文件", "Please save section edits first. Full preview edits can be downloaded as a file."));
     }
     reloadPublicationRecords();
     const startScopeBackend = scopeBackendKey();
@@ -470,7 +473,7 @@ export function createPublicationController({
       ? updatablePublishedClients.value
       : publishedClients.value;
     if (!targets.length) {
-      toast("所有已发布客户端的配置均已是最新");
+      toast(tr("所有已发布客户端的配置均已是最新", "All published client configs are already up to date"));
       return { updated: [], failed: [] };
     }
     batchPublishing.value = true;
@@ -489,7 +492,7 @@ export function createPublicationController({
           silent: true,
         });
         if (scopeBackendKey() !== startScopeBackend) {
-          throw Error("当前项目或后端已切换");
+          throw Error(tr("当前项目或后端已切换", "The active project or backend has changed"));
         }
       }
       const updated = [];
@@ -508,7 +511,7 @@ export function createPublicationController({
             }
             updated.push({ client, name });
           } catch (err) {
-            failed.push({ client, name, error: err?.message || "更新失败" });
+            failed.push({ client, name, error: err?.message || tr("更新失败", "Update failed") });
           }
         }
       }
@@ -516,15 +519,22 @@ export function createPublicationController({
       if (!failed.length) {
         toast(
           updated.length === 1
-            ? `已更新 ${updated[0].name} 配置`
-            : `已更新全部 ${updated.length} 个客户端配置`,
+            ? tr(`已更新 ${updated[0].name} 配置`, `Updated ${updated[0].name} config`)
+            : tr(`已更新全部 ${updated.length} 个客户端配置`, `Updated all ${updated.length} client configs`),
         );
       } else if (updated.length) {
         toast(
-          `已更新 ${updated.length} 个配置，${failed.length} 个失败：${failed.map((item) => `${item.name}（${item.error}）`).join("；")}`,
+          tr(
+            `已更新 ${updated.length} 个配置，${failed.length} 个失败：${failed.map((item) => `${item.name}（${item.error}）`).join("；")}`,
+            `Updated ${updated.length} config(s), ${failed.length} failed: ${failed.map((item) => `${item.name} (${item.error})`).join("; ")}`,
+          ),
         );
       } else {
-        throw Error(failed.map((item) => `${item.name}：${item.error}`).join("；"));
+        throw Error(
+          failed
+            .map((item) => tr(`${item.name}：${item.error}`, `${item.name}: ${item.error}`))
+            .join(tr("；", "; ")),
+        );
       }
       return { updated, failed };
     } finally {
@@ -554,13 +564,13 @@ export function createPublicationController({
   }
 
   async function copyPullLink() {
-    if (!pullUrl.value) throw Error("请先生成订阅链接");
+    if (!pullUrl.value) throw Error(tr("请先生成订阅链接", "Please generate a subscription link first"));
     await navigator.clipboard.writeText(pullUrl.value);
-    toast("订阅链接已复制");
+    toast(tr("订阅链接已复制", "Subscription link copied"));
   }
 
   function importPullLink() {
-    if (!pullUrl.value) throw Error("请先生成订阅链接");
+    if (!pullUrl.value) throw Error(tr("请先生成订阅链接", "Please generate a subscription link first"));
     if (state.project.client === "xray") {
       const link = document.createElement("a");
       link.href = pullUrl.value;
@@ -664,7 +674,7 @@ export function createPublicationController({
       ...(knownVersion !== undefined && { knownVersion }),
     }, headers(managementToken), base);
     if (draft?.unchanged === true) return draft;
-    if (!Object.hasOwn(CLIENTS, draft.client) || !draft.config || !Array.isArray(draft.sources)) throw Error("发布配置无法同步");
+    if (!Object.hasOwn(CLIENTS, draft.client) || !draft.config || !Array.isArray(draft.sources)) throw Error(tr("发布配置无法同步", "Unable to sync published config"));
     return draft;
   }
 
@@ -859,7 +869,7 @@ export function createPublicationController({
       if (!state.previewEdited) {
         scheduleCompile?.();
       }
-      if (restoreSources) toast("已同步订阅来源和节点");
+      if (restoreSources) toast(tr("已同步订阅来源和节点", "Synced subscriptions and nodes"));
     } catch (err) {
       if (isCurrent() && err.code === "PUBLICATION_NOT_FOUND") {
         saveRecord(registryKeyForClient, { ...old, url: "", stale: true });
@@ -969,7 +979,7 @@ export function createPublicationController({
   }
 
   async function claimPublication(managementToken) {
-    if (!validToken(managementToken)) throw Error("请输入有效的管理令牌");
+    if (!validToken(managementToken)) throw Error(tr("请输入有效的管理令牌", "Please enter a valid management token"));
     const backend = state.project.backend;
     const currentKey = key.value;
     const knownToken = savedSyncPublication.value?.managementToken === managementToken;
@@ -980,9 +990,9 @@ export function createPublicationController({
     let allDrafts = [];
     if (workspace) {
       if (!clients.length) {
-        if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
+        if (key.value !== currentKey) throw Error(tr("当前项目、客户端或后端已切换", "The active project, client, or backend has changed"));
         rememberWorkspace(managementToken, backend, workspace.importedTokens);
-        toast("已保存管理令牌");
+        toast(tr("已保存管理令牌", "Management token saved"));
         return;
       }
       const rawBatch = Array.isArray(workspace.drafts)
@@ -1017,8 +1027,8 @@ export function createPublicationController({
       );
       allDrafts = [draft, ...otherDrafts];
     }
-    if (!allDrafts.length) throw Error("发布不存在或管理凭据无效");
-    if (key.value !== currentKey) throw Error("当前项目、客户端或后端已切换");
+    if (!allDrafts.length) throw Error(tr("发布不存在或管理凭据无效", "Publication not found or invalid management token"));
+    if (key.value !== currentKey) throw Error(tr("当前项目、客户端或后端已切换", "The active project, client, or backend has changed"));
     const activeDraft = allDrafts.find(({ client }) => client === state.project.client) || allDrafts[0];
     switchClient(activeDraft.client, { deferSave: true });
     const sources = new Map();
@@ -1077,7 +1087,7 @@ export function createPublicationController({
     }
     lastWorkspaceSyncedAt.set(scopeBackendKey(backend), syncedNow);
     save({ immediatePersist: true });
-    toast("已载入发布配置、订阅来源和节点");
+    toast(tr("已载入发布配置、订阅来源和节点", "Loaded published config, subscriptions, and nodes"));
   }
 
   return {

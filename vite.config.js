@@ -6,6 +6,7 @@ import vue from "@vitejs/plugin-vue";
 import tailwindcss from "@tailwindcss/vite";
 import { protectionRequested } from "./src/server/protection-options.mjs";
 
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 const turnstileWidget = new URL("./deploy/private-protection/TurnstileModal.vue", import.meta.url);
 
 function normalizeBasePath(raw) {
@@ -54,6 +55,7 @@ export default defineConfig(({ mode }) => {
     plugins: [vue(), tailwindcss(), optimizeStaticDist()],
     define: {
       __SUBGRAFT_TURNSTILE__: JSON.stringify(includesTurnstile(env)),
+      __SUBGRAFT_VERSION__: JSON.stringify(pkg.version || "0.1.0"),
     },
     resolve: {
       alias: {

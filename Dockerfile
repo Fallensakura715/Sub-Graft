@@ -14,7 +14,7 @@ WORKDIR /app
 COPY --chown=node:node package.json ./
 COPY --from=deps-prod --chown=node:node /app/node_modules ./node_modules
 COPY --from=backend-src --chown=node:node /app/src/server ./src/server
-COPY --chown=node:node src/shared/compiler.js src/shared/model.js src/shared/section-meta.js src/shared/editor-themes.js src/shared/xray.js ./src/shared/
+COPY --chown=node:node src/shared/compiler.js src/shared/model.js src/shared/section-meta.js src/shared/editor-themes.js src/shared/i18n.js src/shared/xray.js ./src/shared/
 COPY --chown=node:node src/shared/compiler ./src/shared/compiler
 COPY --chown=node:node src/shared/model ./src/shared/model
 RUN mkdir -p /data && chown node:node /data

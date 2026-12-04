@@ -1,12 +1,14 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { REPOS, compatible, configuredRuleSources } from "@/shared/model.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
 const store = useSubGraft();
+const { t } = useI18n();
 const pickingRule = Boolean(store.state.activeRuleId);
 const selectedUrls = ref(new Set(store.state.selectedFiles));
 watch(() => new Set(store.state.selectedFiles), (urls) => {
@@ -14,15 +16,15 @@ watch(() => new Set(store.state.selectedFiles), (urls) => {
 });
 
 const repoOptions = REPOS.map((r) => [r.id, r.label]);
-const extOptions = [
-  ["compatible", "当前客户端兼容"],
-  ["all", "全部格式"],
+const extOptions = computed(() => [
+  ["compatible", t("当前客户端兼容", "Compatible with Client")],
+  ["all", t("全部格式", "All Formats")],
   ["mrs", ".mrs"],
   ["srs", ".srs"],
   ["list", ".list"],
   ["json", ".json"],
   ["yaml", ".yaml"],
-];
+]);
 
 const currentRepo = computed(
   () => REPOS.find((r) => r.id === store.state.repoId) || REPOS[0],
@@ -120,14 +122,14 @@ function confirm() {
     open
     wide
     tall
-    :title="pickingRule ? '选择规则集' : '在线规则仓库'"
+    :title="pickingRule ? t('选择规则集', 'Select Rulesets') : t('在线规则仓库', 'Online Ruleset Repositories')"
     @close="store.closeModal()"
   >
     <section v-if="pickingRule" class="rounded-lg border border-line bg-surface">
       <div class="flex min-h-10 items-center justify-between border-b border-line-subtle px-3 py-2">
-        <h3 class="text-xs font-semibold text-ink-strong">已添加的规则集</h3>
+        <h3 class="text-xs font-semibold text-ink-strong">{{ t("已添加的规则集", "Configured Rulesets") }}</h3>
         <span class="subgraft-badge">
-          {{ configuredFiles.length }} 个
+          {{ t(`${configuredFiles.length} 个`, String(configuredFiles.length)) }}
         </span>
       </div>
       <div
@@ -153,7 +155,7 @@ function confirm() {
               <span class="ml-1.5 text-muted">{{ file.path }}</span>
             </span>
             <span class="subgraft-ext-tag">{{ file.ext }}</span>
-            <span v-if="!isCompatible && !selectedUrls.has(file.url)" class="shrink-0 text-muted">不兼容</span>
+            <span v-if="!isCompatible && !selectedUrls.has(file.url)" class="shrink-0 text-muted">{{ t("不兼容", "Incompatible") }}</span>
           </label>
           <a
             :href="file.url"
@@ -161,12 +163,12 @@ function confirm() {
             rel="noopener noreferrer"
             class="shrink-0 text-accent hover:underline"
           >
-            原文件 ↗
+            {{ t("原文件 ↗", "Raw File ↗") }}
           </a>
         </div>
       </div>
       <p v-else class="px-3 py-3 text-xs/5 text-muted">
-        尚未添加远程规则集。请在「在线规则集」中添加文件。
+        {{ t("尚未添加远程规则集。请在「在线规则集」中添加文件。", "No remote rulesets configured yet. Add files from Online Rulesets first.") }}
       </p>
     </section>
 
@@ -178,7 +180,7 @@ function confirm() {
             :model-value="store.state.repoId"
             :options="repoOptions"
             size="sm"
-            aria-label="选择规则仓库"
+            :aria-label="t('选择规则仓库', 'Select ruleset repository')"
             @update:model-value="onRepoChange"
           />
         </div>
@@ -188,7 +190,7 @@ function confirm() {
           :disabled="store.state.repoBusy"
           @click="store.loadRepo()"
         >
-          {{ store.state.repoBusy ? "读取中…" : "读取仓库" }}
+          {{ store.state.repoBusy ? t("读取中…", "Loading…") : t("读取仓库", "Load Repository") }}
         </UiButton>
         <a
           :href="githubUrl"
@@ -196,7 +198,7 @@ function confirm() {
           rel="noopener noreferrer"
           class="ml-auto text-xs text-accent hover:underline"
         >
-          在 GitHub 打开原目录 ↗
+          {{ t("在 GitHub 打开原目录 ↗", "Open Directory on GitHub ↗") }}
         </a>
       </div>
 
@@ -207,8 +209,8 @@ function confirm() {
           v-model="store.state.repoSearch"
           data-no-enter-submit
           type="text"
-          placeholder="搜索文件名或目录…"
-          aria-label="搜索规则集"
+          :placeholder="t('搜索文件名或目录…', 'Search file or directory…')"
+          :aria-label="t('搜索规则集', 'Search rulesets')"
           class="subgraft-input min-h-8 flex-1 text-xs"
         />
         <div class="w-40">
@@ -216,19 +218,19 @@ function confirm() {
             v-model="store.state.repoExt"
             :options="extOptions"
             size="sm"
-            aria-label="文件类型"
+            :aria-label="t('文件类型', 'File format')"
           />
         </div>
       </div>
 
       <p class="rounded-md bg-canvas px-3 py-1.5 text-xs text-muted">
-        选择多个文件后，创建一条包含多个规则集的规则。
+        {{ t("选择多个文件后，创建一条包含多个规则集的规则。", "Select multiple files to create a single rule referencing all selected rulesets.") }}
       </p>
     </div>
 
     <!-- Results -->
     <div v-if="store.state.repoBusy" class="py-8 text-center text-sm text-muted">
-      正在读取 GitHub 仓库文件树…
+      {{ t("正在读取 GitHub 仓库文件树…", "Loading GitHub repository file tree…") }}
     </div>
     <div
       v-else-if="store.state.repoError"
@@ -241,20 +243,20 @@ function confirm() {
         rel="noopener noreferrer"
         class="mt-1 inline-block underline"
       >
-        在 GitHub 打开原目录 ↗
+        {{ t("在 GitHub 打开原目录 ↗", "Open Directory on GitHub ↗") }}
       </a>
     </div>
     <div
       v-else-if="!store.state.repoLoaded"
       class="py-8 text-center text-sm text-muted"
     >
-      点击“读取仓库”获取文件列表。不会自动下载全部规则文件。
+      {{ t("点击“读取仓库”获取文件列表。不会自动下载全部规则文件。", 'Click "Load Repository" to fetch the file list. Rule files are not downloaded automatically.') }}
     </div>
     <div v-else class="space-y-2">
       <div class="text-xs text-muted">
         {{ currentRepo.label }} / {{ store.state.repoFolder }} ·
-        {{ filteredFiles.length }} 个匹配文件
-        <span v-if="filteredFiles.length > 250">· 当前显示前 250 个，请搜索缩小范围</span>
+        {{ t(`${filteredFiles.length} 个匹配文件`, `${filteredFiles.length} matching file(s)`) }}
+        <span v-if="filteredFiles.length > 250">{{ t("· 当前显示前 250 个，请搜索缩小范围", "· Showing first 250 — search to narrow results") }}</span>
       </div>
 
       <div class="flex flex-wrap gap-1.5">
@@ -263,7 +265,7 @@ function confirm() {
           size="sm"
           @click="openFolder(parentFolder)"
         >
-          ↑ 上级目录
+          {{ t("↑ 上级目录", "↑ Parent Folder") }}
         </UiButton>
         <UiButton
           v-for="qf in quickFolders"
@@ -306,7 +308,7 @@ function confirm() {
               <span class="ml-1.5 text-muted">{{ f.path }}</span>
             </span>
             <span class="subgraft-ext-tag">{{ f.ext }}</span>
-            <span v-if="!isCompatible" class="shrink-0 text-muted">不兼容</span>
+            <span v-if="!isCompatible" class="shrink-0 text-muted">{{ t("不兼容", "Incompatible") }}</span>
           </label>
           <a
             :href="f.url"
@@ -314,23 +316,23 @@ function confirm() {
             rel="noopener noreferrer"
             class="shrink-0 text-accent hover:underline"
           >
-            原文件 ↗
+            {{ t("原文件 ↗", "Raw File ↗") }}
           </a>
         </div>
       </div>
       <div v-else class="py-6 text-center text-xs text-muted">
-        没有符合筛选条件的文件。
+        {{ t("没有符合筛选条件的文件。", "No files match your filter.") }}
       </div>
     </div>
     </template>
 
     <template #footer>
       <span class="mr-auto text-xs font-medium text-muted">
-        已选 {{ selectedUrls.size }} 个文件
+        {{ t(`已选 ${selectedUrls.size} 个文件`, `${selectedUrls.size} selected`) }}
       </span>
-      <UiButton @click="store.closeModal()">取消</UiButton>
+      <UiButton @click="store.closeModal()">{{ t("取消", "Cancel") }}</UiButton>
       <UiButton variant="primary" @click="confirm">
-        {{ pickingRule ? "确认选择" : "添加到规则" }}
+        {{ pickingRule ? t("确认选择", "Confirm Selection") : t("添加到规则", "Add to Rules") }}
       </UiButton>
     </template>
   </UiModal>

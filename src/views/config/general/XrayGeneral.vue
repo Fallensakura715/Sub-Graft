@@ -1,12 +1,14 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
 
 const store = useSubGraft();
+const { t } = useI18n();
 const c = computed(() => store.cfg.value);
 const g = computed(() => c.value.general || {});
 
@@ -17,10 +19,10 @@ function setGen(key, value) {
 
 <template>
   <div class="space-y-4">
-    <UiPanel title="日志 · log">
+    <UiPanel :title="t('日志 · log', 'Logging')">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
-          label="日志级别 · loglevel"
+          :label="t('日志级别 · loglevel', 'Log Level')"
           :model-value="c.logLevel === 'warn' ? 'warning' : c.logLevel || 'warning'"
           :options="[
             ['debug', 'debug'],
@@ -34,7 +36,7 @@ function setGen(key, value) {
           @commit="store.save({ markCustom: true })"
         />
         <UiField
-          label="地址脱敏 · maskAddress"
+          :label="t('地址脱敏 · maskAddress', 'Mask Addresses')"
           :model-value="g.maskAddress || ''"
           :options="['none', 'quarter', 'half', 'full']"
           omit-value="none"
@@ -43,33 +45,33 @@ function setGen(key, value) {
           @commit="store.save({ markCustom: true })"
         />
         <UiField
-          label="访问日志路径 · access"
+          :label="t('访问日志路径 · access', 'Access Log Path')"
           :model-value="g.logAccess"
-          placeholder="留空输出到标准输出"
+          :placeholder="t('留空输出到标准输出', 'Leave empty for stdout')"
           @update:model-value="setGen('logAccess', $event)"
           @typing="store.saveTyping('xg.access', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="错误日志路径 · error"
+          :label="t('错误日志路径 · error', 'Error Log Path')"
           :model-value="g.logError"
-          placeholder="留空输出到标准错误"
+          :placeholder="t('留空输出到标准错误', 'Leave empty for stderr')"
           @update:model-value="setGen('logError', $event)"
           @typing="store.saveTyping('xg.error', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
       </div>
       <UiToggleRow
-        label="记录 DNS 查询日志 · dnsLog"
+        :label="t('记录 DNS 查询日志 · dnsLog', 'Log DNS Queries')"
         :model-value="Boolean(g.dnsLog)"
         @update:model-value="setGen('dnsLog', $event); store.save({ markCustom: true })"
       />
     </UiPanel>
 
-    <UiPanel title="连接策略 · policy (level 0)">
+    <UiPanel :title="t('连接策略 · policy (level 0)', 'Connection Policy')">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
-          label="握手超时（秒）· handshake"
+          :label="t('握手超时（秒）· handshake', 'Handshake Timeout (s)')"
           :model-value="g.policyHandshake ?? 4"
           type="number"
           placeholder="4"
@@ -78,7 +80,7 @@ function setGen(key, value) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="空闲超时（秒）· connIdle"
+          :label="t('空闲超时（秒）· connIdle', 'Idle Timeout (s)')"
           :model-value="g.policyConnIdle ?? 300"
           type="number"
           placeholder="300"
@@ -87,7 +89,7 @@ function setGen(key, value) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="上行关闭等待（秒）· uplinkOnly"
+          :label="t('上行关闭等待（秒）· uplinkOnly', 'Uplink Close Delay (s)')"
           :model-value="g.policyUplinkOnly ?? 2"
           type="number"
           placeholder="2"
@@ -96,7 +98,7 @@ function setGen(key, value) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="下行关闭等待（秒）· downlinkOnly"
+          :label="t('下行关闭等待（秒）· downlinkOnly', 'Downlink Close Delay (s)')"
           :model-value="g.policyDownlinkOnly ?? 5"
           type="number"
           placeholder="5"
@@ -105,13 +107,13 @@ function setGen(key, value) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="连接缓冲区（KB）· bufferSize"
+          :label="t('连接缓冲区（KB）· bufferSize', 'Connection Buffer Size (KB)')"
           :model-value="g.policyBufferSize"
           type="number"
           inline
           wide
           narrow
-          placeholder="留空使用内核默认"
+          :placeholder="t('留空使用内核默认', 'Leave empty for core default')"
           @update:model-value="setGen('policyBufferSize', $event)"
           @typing="store.saveTyping('xg.buf', { markCustom: true })"
           @commit="store.endEditGroup()"
@@ -120,22 +122,22 @@ function setGen(key, value) {
     </UiPanel>
 
     <UiPanel
-      title="节点连接观测 · observatory"
+      :title="t('节点连接观测 · observatory', 'Connection Observatory')"
       collapsible
       :open="Boolean(g.observatoryEnabled)"
-      note="为 leastPing / leastLoad 负载均衡提供周期测速数据。"
+      :note="t('为 leastPing / leastLoad 负载均衡提供周期测速数据。', 'Provides periodic latency data for leastPing and leastLoad balancers.')"
     >
       <template #action>
         <UiSwitch
           :model-value="Boolean(g.observatoryEnabled)"
-          label="启用连接观测"
+          :label="t('启用连接观测', 'Enable Observatory')"
           @update:model-value="setGen('observatoryEnabled', $event); store.save({ markCustom: true })"
         />
       </template>
 
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
-          label="观测模式"
+          :label="t('观测模式', 'Observatory Mode')"
           :model-value="g.observatoryMode || 'observatory'"
           :options="['observatory', 'burstObservatory']"
           inline
@@ -143,7 +145,7 @@ function setGen(key, value) {
           @commit="store.save({ markCustom: true })"
         />
         <UiField
-          label="探测 URL"
+          :label="t('探测 URL', 'Probe URL')"
           :model-value="g.observatoryProbeUrl"
           placeholder="https://www.gstatic.com/generate_204"
           @update:model-value="setGen('observatoryProbeUrl', $event)"
@@ -151,7 +153,7 @@ function setGen(key, value) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          label="探测间隔"
+          :label="t('探测间隔', 'Probe Interval')"
           :model-value="g.observatoryProbeInterval"
           placeholder="1m"
           @update:model-value="setGen('observatoryProbeInterval', $event)"
@@ -170,7 +172,7 @@ function setGen(key, value) {
         >
           <div class="grid grid-cols-1 gap-3 px-0.5 pt-0.5 pb-1 sm:grid-cols-2">
             <UiField
-              label="采样次数 · samplingCount"
+              :label="t('采样次数 · samplingCount', 'Sampling Count')"
               :model-value="g.burstSamplingCount ?? 3"
               type="number"
               @update:model-value="setGen('burstSamplingCount', $event)"
@@ -178,7 +180,7 @@ function setGen(key, value) {
               @commit="store.endEditGroup()"
             />
             <UiField
-              label="单次超时 · timeout"
+              :label="t('单次超时 · timeout', 'Probe Timeout')"
               :model-value="g.burstTimeout"
               placeholder="5s"
               @update:model-value="setGen('burstTimeout', $event)"
@@ -190,12 +192,12 @@ function setGen(key, value) {
       </div>
 
       <UiField
-        label="观测出站前缀 · subjectSelector（每行一个）"
+        :label="t('观测出站前缀 · subjectSelector（每行一个）', 'Observed Outbound Prefixes (one per line)')"
         :model-value="g.observatorySubjectSelector"
         area
         :rows="2"
         wide
-        placeholder="例如 proxy"
+        :placeholder="t('例如 proxy', 'e.g. proxy')"
         @update:model-value="setGen('observatorySubjectSelector', $event)"
         @typing="store.saveTyping('xg.subSel', { markCustom: true })"
         @commit="store.endEditGroup()"
@@ -211,7 +213,7 @@ function setGen(key, value) {
         >
           <div class="px-0.5 pb-0.5">
             <UiToggleRow
-              label="并发测速 · enableConcurrency"
+              :label="t('并发测速 · enableConcurrency', 'Concurrent Probing')"
               :model-value="Boolean(g.observatoryConcurrency)"
               @update:model-value="setGen('observatoryConcurrency', $event); store.save({ markCustom: true })"
             />

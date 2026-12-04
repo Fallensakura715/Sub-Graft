@@ -1,4 +1,5 @@
 import YAML from "yaml";
+import { getLocale, tx } from "../i18n.js";
 import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
@@ -87,7 +88,7 @@ export {
   formatIniRemoteProxyLine,
 };
 
-function mergeFragments(config, c, client) {
+function mergeFragments(config, c, client, locale = getLocale()) {
   const sections = Object.entries(c.nativeExtensionEntries || {})
     .flatMap(([section, entries]) =>
       (entries || []).map((entry) => [section, entry.values]),
@@ -99,14 +100,21 @@ function mergeFragments(config, c, client) {
     let extra;
     try {
       extra =
-        client === "clash" ? YAML.parse(fragment) : parseJsonc(fragment);
+        client === "clash" ? YAML.parse(fragment) : parseJsonc(fragment, locale);
     } catch (err) {
       throw sectionError(section, err.message);
     }
     if (!extra || typeof extra !== "object" || Array.isArray(extra))
-      throw sectionError(section, "各配置页的原生扩展必须是对象片段");
+      throw sectionError(
+        section,
+        tx(
+          "各配置页的原生扩展必须是对象片段",
+          "Native extensions on each config page must be object fragments",
+          locale,
+        ),
+      );
     try {
-      next = deepMerge(next, extra);
+      next = deepMerge(next, extra, locale);
     } catch (err) {
       throw sectionError(section, err.message);
     }
@@ -114,7 +122,7 @@ function mergeFragments(config, c, client) {
   return next;
 }
 
-function appendDisabledIniExtensions(text, rawConfig, client) {
+function appendDisabledIniExtensions(text, rawConfig, client, locale = getLocale()) {
   const disabledEntries = [];
   for (const [sec, entries] of Object.entries(
     rawConfig?.nativeExtensionEntries || {},
@@ -126,7 +134,7 @@ function appendDisabledIniExtensions(text, rawConfig, client) {
     }
   }
   if (!disabledEntries.length) return text;
-  const sections = parseIniWithComments(text);
+  const sections = parseIniWithComments(text, locale);
   const existingKeyFor = (name) =>
     Object.keys(sections).find((k) => k.toLowerCase() === name.toLowerCase()) ||
     name;
@@ -140,7 +148,7 @@ function appendDisabledIniExtensions(text, rawConfig, client) {
     return q ? "general" : "General";
   };
   for (const [sec, values] of disabledEntries) {
-    const parsed = parseIni(values);
+    const parsed = parseIni(values, locale);
     const names = Object.keys(parsed).filter(Boolean);
     if (names.length) {
       for (const name of names) {
@@ -191,9 +199,9 @@ function clearOverriddenComments(comments, client, section) {
 export function compile(
   rawInput,
   client,
-  { mode = "template", remoteSubscriptions = [] } = {},
+  { mode = "template", remoteSubscriptions = [], locale = getLocale() } = {},
 ) {
-  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  if (!Object.hasOwn(CLIENTS, client)) throw Error(tx("未知客户端", "Unknown client", locale));
   const rawConfig = rawInput;
   const c = activeClientConfig(rawConfig);
   remoteSubscriptions = usesRemoteSubscriptions(client, rawConfig) && mode === "full" ? remoteSubscriptions : [];
@@ -224,7 +232,7 @@ export function compile(
       )
         continue;
       try {
-        if (!members(group, c).length) omittedGroups.add(group.name);
+        if (!members(group, c, locale).length) omittedGroups.add(group.name);
       } catch {
         // Group validation reports invalid filters.
       }
@@ -238,20 +246,21 @@ export function compile(
   }
   const report = validate(c, client, mode, {
     remoteSubscriptions: activeRemote,
+    locale,
   });
   if (report.errors.length)
     return { ...report, text: "", extension: CLIENTS[client].ext };
   try {
     const comments = createDisabledComments();
     let config, text;
-    if (client === "clash") config = clashConfig(c, rawConfig, comments, remoteSubscriptions, mode);
-    else if (client === "singbox") config = singboxConfig(c, rawConfig, comments, omittedGroups);
+    if (client === "clash") config = clashConfig(c, rawConfig, comments, remoteSubscriptions, mode, locale);
+    else if (client === "singbox") config = singboxConfig(c, rawConfig, comments, omittedGroups, locale);
     else if (client === "xray")
-      config = xrayConfig(c, { customRules, rawConfig, comments, mode });
-    else text = iniConfig(c, client, rawConfig, remoteSubscriptions, mode);
+      config = xrayConfig(c, { customRules, rawConfig, comments, mode, locale });
+    else text = iniConfig(c, client, rawConfig, remoteSubscriptions, mode, locale);
 
     if (config) {
-      config = mergeFragments(config, c, client);
+      config = mergeFragments(config, c, client, locale);
       for (const [sec, entries] of Object.entries(
         rawConfig?.nativeExtensionEntries || {},
       )) {
@@ -263,7 +272,7 @@ export function compile(
         }
       }
       for (const [section, value] of Object.entries(c.sectionOverrides || {})) {
-        const extra = parseConfigSection(client, section, value);
+        const extra = parseConfigSection(client, section, value, locale);
         clearOverriddenComments(comments, client, section);
         if (fullConfigSections.has(section)) config = extra;
         else {
@@ -302,9 +311,13 @@ export function compile(
           .map((node) => node?.tag)
           .filter(Boolean);
         if (new Set(tags).size !== tags.length)
-          throw sectionError("groups", "Xray 出站标签重复");
+          throw sectionError("groups", tx("Xray 出站标签重复", "Duplicate Xray outbound tags", locale));
         if (mode === "full" && !(config.outbounds || []).some(isXrayNode)) {
-          const msg = "当前尚未导入 Xray 节点，已生成不含代理节点的完整配置。";
+          const msg = tx(
+            "当前尚未导入 Xray 节点，已生成不含代理节点的完整配置。",
+            "No Xray nodes have been imported yet; generated a full config without proxy nodes.",
+            locale,
+          );
           if (!report.warnings.includes(msg)) {
             report.warnings.push(msg);
             (report.warningDetails ??= []).push({
@@ -315,7 +328,7 @@ export function compile(
         }
       }
       if (client === "singbox") {
-        assertSingbox115Config(config);
+        assertSingbox115Config(config, locale);
       }
       text =
         client === "clash"
@@ -330,18 +343,18 @@ export function compile(
         )
         .filter(([, v]) => String(v || "").trim())) {
         try {
-          text = mergeIni(text, fragment);
+          text = mergeIni(text, fragment, locale);
         } catch (err) {
           throw sectionError(section, err.message);
         }
       }
-      text = appendDisabledIniExtensions(text, rawConfig, client);
+      text = appendDisabledIniExtensions(text, rawConfig, client, locale);
       for (const [section, value] of Object.entries(c.sectionOverrides || {})) {
-        const extra = parseConfigSection(client, section, value);
+        const extra = parseConfigSection(client, section, value, locale);
         const sections = fullConfigSections.has(section)
           ? {}
           : Object.fromEntries(
-              Object.entries(parseIniWithComments(text)).filter(
+              Object.entries(parseIniWithComments(text, locale)).filter(
                 ([name]) => !configSectionHasKey(client, section, name),
               ),
             );
@@ -356,7 +369,7 @@ export function compile(
       }
     }
     if (mode === "template" && client === "clash")
-      text = "# 无订阅节点的基础模板\n" + text;
+      text = tx("# 无订阅节点的基础模板\n", "# Base template without subscription nodes\n", locale) + text;
     const output = { ...report, text, extension: CLIENTS[client].ext, config };
     if (config) {
       Object.defineProperty(output, "_disabledComments", {
@@ -381,9 +394,9 @@ export function compileSection(
   rawInput,
   client,
   section,
-  { remoteSubscriptions = [] } = {},
+  { remoteSubscriptions = [], locale = getLocale() } = {},
 ) {
-  if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
+  if (!Object.hasOwn(CLIENTS, client)) throw Error(tx("未知客户端", "Unknown client", locale));
   const effectiveRemote =
     ["groups", "preview"].includes(section) && usesRemoteSubscriptions(client, rawInput)
       ? remoteSubscriptions
@@ -392,6 +405,6 @@ export function compileSection(
     rawInput?.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, rawInput)
       ? "full"
       : "template";
-  const result = compile(rawInput, client, { mode, remoteSubscriptions: effectiveRemote });
-  return extractConfigSection(result, client, String(section || ""));
+  const result = compile(rawInput, client, { mode, remoteSubscriptions: effectiveRemote, locale });
+  return extractConfigSection(result, client, String(section || ""), locale);
 }

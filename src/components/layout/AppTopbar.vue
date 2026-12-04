@@ -1,28 +1,31 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
-import { CLIENTS, selectedTemplate } from "@/shared/model.js";
+import { useI18n } from "@/composables/use-i18n.js";
+import { CLIENTS, selectedTemplate, templateDisplayName } from "@/shared/model.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import TemplateMenu from "@/components/subgraft/TemplateMenu.vue";
 
 const store = useSubGraft();
+const { t, locale, isEn, toggleLocale } = useI18n();
 
-const tabs = [
-  ["convert", "link", "订阅发布"],
-  ["config", "layers", "配置页面"],
-  ["settings", "settings", "设置"],
-];
+const tabs = computed(() => [
+  ["convert", "link", t("订阅发布", "Publish")],
+  ["config", "layers", t("配置页面", "Configure")],
+  ["settings", "settings", t("设置", "Settings")],
+]);
 
 const clientOptions = computed(() =>
   Object.entries(CLIENTS).map(([id, c]) => [id, c.name]),
 );
 
-const currentTpl = computed(() => selectedTemplate(store.state.project));
+const currentTpl = computed(() => selectedTemplate(store.state.project, locale.value));
 
 const activeTemplateLabel = computed(() =>
-  currentTpl.value?.name || store.cfg.value.templateName || "自定义配置",
+  currentTpl.value?.name ||
+  templateDisplayName(store.cfg.value.templateId, store.cfg.value.templateName, locale.value),
 );
 
 const indicatorClass = computed(() => {
@@ -30,7 +33,6 @@ const indicatorClass = computed(() => {
   if (store.state.appView === "settings") return "translate-x-[calc(200%+4px)]";
   return "translate-x-0";
 });
-
 </script>
 
 <template>
@@ -52,7 +54,7 @@ const indicatorClass = computed(() => {
             client-picker
             bare
             size="sm"
-            aria-label="切换客户端"
+            :aria-label="t('切换客户端', 'Switch client')"
             @update:model-value="store.switchClient($event)"
           />
         </div>
@@ -63,7 +65,7 @@ const indicatorClass = computed(() => {
               <button
                 type="button"
                 :aria-expanded="open"
-                :aria-label="`当前模板：${activeTemplateLabel}`"
+                :aria-label="t(`当前模板：${activeTemplateLabel}`, `Current template: ${activeTemplateLabel}`)"
                 :class="[
                   'flex h-[42px] max-w-full items-center gap-1 rounded-full border border-glass-border bg-glass px-3.5 text-xs font-medium shadow-capsule backdrop-blur-xl transition-colors duration-150 ease-subgraft',
                   open
@@ -87,7 +89,7 @@ const indicatorClass = computed(() => {
     <!-- Desktop centered capsule group / Mobile floating bottom dock + top-right pill -->
     <div class="relative flex items-center justify-center max-md:contents">
       <nav
-        aria-label="主导航"
+        :aria-label="t('主导航', 'Main navigation')"
         class="relative isolate grid w-[min(352px,100%)] max-w-full grid-cols-3 gap-0.5 rounded-full border border-glass-border bg-glass p-1 shadow-capsule backdrop-blur-xl max-md:col-span-2 max-md:row-start-3 max-md:mt-2 max-md:w-[min(calc(100%-24px),368px)] max-md:justify-self-center"
       >
         <span
@@ -116,19 +118,28 @@ const indicatorClass = computed(() => {
         </button>
       </nav>
 
-      <!-- Floating GitHub pill adjacent to tab bar (top-right floating on mobile) -->
+      <!-- Floating Language + GitHub pill adjacent to tab bar (top-right floating on mobile) -->
       <div
         role="group"
-        aria-label="项目链接"
-        class="inline-flex items-center gap-0.5 rounded-full border border-glass-border bg-glass shadow-capsule backdrop-blur-xl max-md:col-start-2 max-md:row-start-1 max-md:mr-3 max-md:h-[42px] max-md:self-center max-md:justify-self-end md:absolute md:top-1/2 md:left-[calc(100%+10px)] md:-translate-y-1/2 md:p-1"
+        :aria-label="t('语言与项目链接', 'Language and project links')"
+        class="inline-flex items-center gap-0.5 rounded-full border border-glass-border bg-glass shadow-capsule backdrop-blur-xl max-md:col-start-2 max-md:row-start-1 max-md:mr-3 max-md:h-[42px] max-md:self-center max-md:justify-self-end max-md:p-0.5 md:absolute md:top-1/2 md:left-[calc(100%+10px)] md:-translate-y-1/2 md:p-1"
       >
+        <button
+          type="button"
+          :title="isEn ? '切换为中文' : 'Switch to English'"
+          :aria-label="isEn ? '切换为中文' : 'Switch to English'"
+          class="subgraft-desktop-control inline-flex w-8 items-center justify-center rounded-full text-ink/75 transition-colors duration-150 ease-subgraft hover:bg-hover/80 hover:text-ink-strong active:scale-95 max-md:size-9"
+          @click="toggleLocale()"
+        >
+          <UiIcon name="languages" :size="15" />
+        </button>
         <a
           href="https://github.com/Fallensakura715/Sub-Graft"
           target="_blank"
           rel="noopener noreferrer"
           title="GitHub"
           aria-label="GitHub"
-          class="subgraft-desktop-control inline-flex w-8 items-center justify-center rounded-full text-ink/75 transition-colors duration-150 ease-subgraft hover:bg-hover/80 hover:text-ink-strong active:scale-95 max-md:size-10"
+          class="subgraft-desktop-control inline-flex w-8 items-center justify-center rounded-full text-ink/75 transition-colors duration-150 ease-subgraft hover:bg-hover/80 hover:text-ink-strong active:scale-95 max-md:size-9"
         >
           <UiIcon name="github" :size="15" />
         </a>

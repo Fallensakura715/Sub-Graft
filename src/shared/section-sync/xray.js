@@ -1,3 +1,4 @@
+import { tx } from "../i18n.js";
 import { XRAY_EXTRA_INBOUND_TYPES, uid, newXrayExtraInbound } from "../model.js";
 import { XRAY_NON_PROXY_PROTOCOLS } from "../xray.js";
 import { boolVal, hostsStr, intVal, listStr } from "./helpers.js";
@@ -256,7 +257,7 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
         return {
           ...newXrayExtraInbound("custom", idx + 1),
           id: existing?.id || uid(),
-          name: inb.tag || inb.protocol || "自定义入站",
+          name: inb.tag || inb.protocol || tx("自定义入站", "Custom Inbound"),
           values: JSON.stringify(inb, null, 2),
         };
       }

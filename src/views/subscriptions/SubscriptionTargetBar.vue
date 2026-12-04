@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onActivated, ref } from "vue";
 import { useSubGraft } from "@/stores";
-import { CLIENTS } from "@/shared/model.js";
+import { backendDisplayName, CLIENTS, templateDisplayName } from "@/shared/model.js";
+import { useI18n } from "@/composables/use-i18n.js";
 import { hasBuiltinBackend } from "@/utils/api.js";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -13,6 +14,7 @@ import TemplateMenu from "@/components/subgraft/TemplateMenu.vue";
 const CLIENT_ENTRIES = Object.entries(CLIENTS);
 
 const store = useSubGraft();
+const { t, locale, isEn } = useI18n();
 const clientGridRef = ref(null);
 const clientBtnRefs = new Map();
 
@@ -37,7 +39,7 @@ const backends = computed(() => {
   const list = [...store.prefs.value.backends];
   const current = store.state.project.backend;
   if ((hasBuiltinBackend || current) && !list.some((b) => b.url === current)) {
-    list.push({ url: current, name: "当前后端" });
+    list.push({ url: current, name: t("当前后端", "Current Backend") });
   }
   return list;
 });
@@ -47,18 +49,18 @@ const hasSelectedBackend = computed(() =>
 );
 
 const backendName = computed(() => {
-  if (!hasSelectedBackend.value) return "未配置后端";
-  return (
-    backends.value.find((b) => b.url === store.state.project.backend)?.name ||
-    "发布后端"
-  );
+  if (!hasSelectedBackend.value) return t("未配置后端", "No Backend");
+  const found = backends.value.find((b) => b.url === store.state.project.backend);
+  return found ? backendDisplayName(found, locale.value) : t("发布后端", "Backend");
 });
 
-const templateName = computed(() => store.cfg.value.templateName);
+const templateName = computed(() =>
+  templateDisplayName(store.cfg.value.templateId, store.cfg.value.templateName, locale.value),
+);
 
 function newFromTemplate(close) {
   close();
-  store.openModal("template-picker", "选择一个模板作为起点");
+  store.openModal("template-picker", t("选择一个模板作为起点", "Choose a Starting Template"));
 }
 </script>
 
@@ -66,12 +68,12 @@ function newFromTemplate(close) {
   <!-- Target Client Picker -->
   <section class="flex-none">
     <div class="mb-2 flex items-center justify-between">
-      <h2 class="text-md font-semibold text-ink-strong">目标客户端</h2>
+      <h2 class="text-md font-semibold text-ink-strong">{{ t("目标客户端", "Target Client") }}</h2>
     </div>
     <div
       ref="clientGridRef"
       role="group"
-      aria-label="目标客户端"
+      :aria-label="t('目标客户端', 'Target client')"
       class="relative isolate grid grid-cols-6 gap-2 max-[1050px]:grid-cols-3 max-md:grid-cols-3 max-[420px]:grid-cols-2"
     >
       <span
@@ -115,7 +117,7 @@ function newFromTemplate(close) {
   </section>
 
   <!-- Conversion Toolbar -->
-  <section aria-label="发布选项" class="min-w-0">
+  <section :aria-label="t('发布选项', 'Publishing options')" class="min-w-0">
     <div
       class="subgraft-panel flex min-w-0 items-center gap-1.5 p-1.5 max-md:grid max-md:grid-cols-2"
     >
@@ -125,13 +127,13 @@ function newFromTemplate(close) {
           <button
             type="button"
             :aria-expanded="open"
-            :aria-label="`发布后端：${backendName}`"
+            :aria-label="isEn ? `Publishing backend: ${backendName}` : `发布后端：${backendName}`"
             :data-open="open ? 'true' : 'false'"
             class="subgraft-toolbar-btn flex h-9.5 w-full min-w-0 items-center gap-2 rounded-lg border-0 px-3 text-left transition-[background-color,box-shadow,color] duration-150 ease-subgraft"
             @click="toggle"
           >
             <UiIcon name="server" :size="15" class="flex-none text-muted" />
-            <span class="flex-none text-xs font-medium text-muted">后端</span>
+            <span class="flex-none text-xs font-medium text-muted">{{ t("后端", "Backend") }}</span>
             <strong
               :title="backendName"
               :class="[
@@ -152,8 +154,8 @@ function newFromTemplate(close) {
           </button>
         </template>
         <template #menu="{ close }">
-          <div class="subgraft-menu-heading">发布后端</div>
-          <p v-if="!backends.length" class="px-2.5 py-1.5 text-xs text-muted">尚未配置发布后端</p>
+          <div class="subgraft-menu-heading">{{ t("发布后端", "Publishing Backend") }}</div>
+          <p v-if="!backends.length" class="px-2.5 py-1.5 text-xs text-muted">{{ t("尚未配置发布后端", "No backend configured yet") }}</p>
           <button
             v-for="b in backends"
             :key="b.url"
@@ -172,7 +174,7 @@ function newFromTemplate(close) {
               store.save({ immediatePersist: true });
             "
           >
-            <span class="truncate">{{ b.name }}</span>
+            <span class="truncate">{{ backendDisplayName(b, locale) }}</span>
             <UiIcon
               v-if="b.url === store.state.project.backend"
               name="check"
@@ -185,9 +187,9 @@ function newFromTemplate(close) {
               type="button"
               role="menuitem"
               class="subgraft-menu-item justify-start"
-              @click="close(); store.openModal('backend', '添加自定义后端', { index: -1 })"
+              @click="close(); store.openModal('backend', t('添加自定义后端', 'Add Custom Backend'), { index: -1 })"
             >
-              添加后端
+              {{ t("添加后端", "Add Backend") }}
             </button>
             <button
               type="button"
@@ -195,7 +197,7 @@ function newFromTemplate(close) {
               class="subgraft-menu-item justify-start"
               @click="close(); store.navigate('settings')"
             >
-              管理后端
+              {{ t("管理后端", "Manage Backends") }}
             </button>
           </div>
         </template>
@@ -212,13 +214,13 @@ function newFromTemplate(close) {
           <button
             type="button"
             :aria-expanded="open"
-            :aria-label="`配置模板：${templateName}`"
+            :aria-label="isEn ? `Config template: ${templateName}` : `配置模板：${templateName}`"
             :data-open="open ? 'true' : 'false'"
             class="subgraft-toolbar-btn flex h-9.5 w-full min-w-0 items-center gap-2 rounded-lg border-0 px-3 text-left transition-[background-color,box-shadow,color] duration-150 ease-subgraft"
             @click="toggle"
           >
             <UiIcon name="layers" :size="15" class="flex-none text-muted" />
-            <span class="flex-none text-xs font-medium text-muted">模板</span>
+            <span class="flex-none text-xs font-medium text-muted">{{ t("模板", "Template") }}</span>
             <span class="relative min-w-0 flex-1 overflow-hidden">
               <Transition name="subgraft-subtle-fade" mode="out-in">
                 <strong
@@ -250,7 +252,7 @@ function newFromTemplate(close) {
                   class="subgraft-menu-item justify-start"
                   @click="close(); store.newBlankTemplate()"
                 >
-                  新建空白模板
+                  {{ t("新建空白模板", "New Blank Template") }}
                 </button>
                 <button
                   type="button"
@@ -258,7 +260,7 @@ function newFromTemplate(close) {
                   class="subgraft-menu-item justify-start"
                   @click="newFromTemplate(close)"
                 >
-                  基于模板新建
+                  {{ t("基于模板新建", "New from Template") }}
                 </button>
                 <button
                   type="button"
@@ -266,7 +268,7 @@ function newFromTemplate(close) {
                   class="subgraft-menu-item justify-start"
                   @click="close(); store.navigate('settings')"
                 >
-                  管理模板
+                  {{ t("管理模板", "Manage Templates") }}
                 </button>
               </div>
             </template>
@@ -281,7 +283,7 @@ function newFromTemplate(close) {
         @click="store.navigate('config', 'general')"
       >
         <UiIcon name="edit" :size="14" />
-        <span>编辑配置</span>
+        <span>{{ t("编辑配置", "Edit Config") }}</span>
       </UiButton>
     </div>
   </section>

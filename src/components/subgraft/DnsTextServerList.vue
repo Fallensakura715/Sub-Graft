@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { entryStateKey, isEntryEnabled } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
@@ -16,6 +17,7 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
+const { t } = useI18n();
 const draftValues = ref({});
 const savedRowIds = ref([]);
 const pendingRowId = ref(null);
@@ -225,7 +227,7 @@ function deleteRow(row) {
           v-if="entry.isAdd"
           :sort-zone="pendingIndex !== null ? '' : kind"
           :add-index="addPos"
-          aria-label="添加 DNS 服务器"
+          :aria-label="t('添加 DNS 服务器', 'Add DNS server')"
           @add="addPending"
         />
 
@@ -233,8 +235,8 @@ function deleteRow(row) {
           v-else
           :kind="kind"
           :item-id="entry.item.rowId"
-          :name="(draftValues[entry.item.rowId] ?? entry.item.value) || '新 DNS 服务器'"
-          :preview="entry.item.value ? '' : '填写解析器地址'"
+          :name="(draftValues[entry.item.rowId] ?? entry.item.value) || t('新 DNS 服务器', 'New DNS Server')"
+          :preview="entry.item.value ? '' : t('填写解析器地址', 'Enter resolver address')"
           :disabled="entry.item.value ? !isEntryEnabled(store.cfg.value, kind, entry.item.value, entry.item.rawIdx) : false"
           :sort-zone="entry.item.isPending ? '' : kind"
           :sort-index="entry.item.isPending ? undefined : entry.item.rawIdx"
@@ -243,15 +245,15 @@ function deleteRow(row) {
             <UiSwitch
               v-if="entry.item.value"
               :model-value="isEntryEnabled(store.cfg.value, kind, entry.item.value, entry.item.rawIdx)"
-              label="启用条目"
+              :label="t('启用条目', 'Enable entry')"
               @update:model-value="store.toggleEntryEnabled(kind, entry.item.value, entry.item.rawIdx, $event)"
             />
             <UiButton
               variant="danger"
               size="xs"
               icon-only
-              title="删除"
-              aria-label="删除 DNS 服务器"
+              :title="t('删除', 'Delete')"
+              :aria-label="t('删除 DNS 服务器', 'Delete DNS server')"
               @click="deleteRow(entry.item)"
             >
               <UiIcon name="trash" :size="14" />
@@ -259,13 +261,13 @@ function deleteRow(row) {
           </template>
 
           <label class="flex flex-col gap-1.5">
-            <span class="text-sm font-medium text-ink">服务器地址</span>
+            <span class="text-sm font-medium text-ink">{{ t("服务器地址", "Server Address") }}</span>
             <input
               :id="`dns-srv-${path}-${entry.item.rowId}`"
               :name="`dns-srv-${path}-${entry.item.rowId}`"
               type="text"
               :value="draftValues[entry.item.rowId] ?? entry.item.value"
-              placeholder="例如 https://1.1.1.1/dns-query"
+              :placeholder="t('例如 https://1.1.1.1/dns-query', 'e.g. https://1.1.1.1/dns-query')"
               class="subgraft-input"
               @input="draftValues[entry.item.rowId] = $event.target.value"
               @change="commitRow(entry.item, $event.target.value)"

@@ -1,4 +1,5 @@
 import { markRaw, toRaw } from "vue";
+import { resolveLocale, tx } from "../../shared/i18n.js";
 import {
   SUBSCRIPTION_MANUAL_ID,
   clone,
@@ -34,12 +35,16 @@ function loadSectionSync() {
 export function createPreviewController({
   state,
   cfg,
+  locale,
+  t,
   ensureSubscriptionNodes,
   hasUncachedSubscriptionSources,
   toast,
   save,
   closeModal,
 }) {
+  const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
+  const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   let compileTimer = null;
   let compileSeq = 0;
   let sectionPreviewSeq = 0;
@@ -86,7 +91,7 @@ export function createPreviewController({
         : withoutRemoteNodes(existingNodes, remoteSubscriptions);
       config.nodes = mergeNodes(
         client,
-        [{ id: SUBSCRIPTION_MANUAL_ID, name: "手工节点", nodes: manual }],
+        [{ id: SUBSCRIPTION_MANUAL_ID, name: tr("手工节点", "Manual Nodes"), nodes: manual }],
         reserved,
       );
     } else {
@@ -97,7 +102,7 @@ export function createPreviewController({
         return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !subIds.has(id));
       });
       const entries = [
-        { id: SUBSCRIPTION_MANUAL_ID, name: "手工节点", nodes: manual },
+        { id: SUBSCRIPTION_MANUAL_ID, name: tr("手工节点", "Manual Nodes"), nodes: manual },
         ...subs.map((rawSub) => {
           const sub = toRaw(rawSub);
           return {
@@ -116,9 +121,10 @@ export function createPreviewController({
 
   function compileLocal(client, rawConfig, { mode = "template", configText } = {}) {
     const { config, remoteSubscriptions } = prepareCompileInput(client, rawConfig, mode);
-    const result = compile(config, client, { mode, remoteSubscriptions });
+    const loc = currentLocale();
+    const result = compile(config, client, { mode, remoteSubscriptions, locale: loc });
     if (configText !== undefined) {
-      const checked = validateConfigText(client, String(configText));
+      const checked = validateConfigText(client, String(configText), loc);
       result.errors = [...result.errors, ...checked.errors];
       result.errorDetails = [
         ...(result.errorDetails || []),
@@ -194,7 +200,7 @@ export function createPreviewController({
       state.previewEdited = false;
       state.committedPreview = undefined;
       state.previewVerified = "";
-      if (notify && !result.errors?.length) toast("配置已生成。");
+      if (notify && !result.errors?.length) toast(tr("配置已生成。", "Config generated."));
       return result;
     } catch (error) {
       if (seq !== compileSeq) return null;
@@ -227,7 +233,7 @@ export function createPreviewController({
       if (key !== state.project.client) return null;
       sourceErrors = fetched.errors || [];
       if (sourceErrors.length && !(state.project.clients[key]?.nodes?.length)) {
-        throw Error(sourceErrors.join("；"));
+        throw Error(sourceErrors.join(tr("；", "; ")));
       }
     }
     const result = compileLocal(key, state.project.clients[key], { mode: "full" });
@@ -251,11 +257,11 @@ export function createPreviewController({
     if (needsNodes) {
       const fetched = await ensureSubscriptionNodes({ client, force: false, silent: true });
       if (state.project.publicationScope !== scope || state.project.backend !== base) {
-        throw Error("当前项目或后端已切换");
+        throw Error(tr("当前项目或后端已切换", "The active project or backend has changed"));
       }
       if (fetched.errors?.length && !state.project.clients[client]?.nodes?.length) {
         const structural = compileLocal(client, state.project.clients[client], { mode: "template" });
-        if (structural.errors?.length) throw Error(structural.errors.join("；"));
+        if (structural.errors?.length) throw Error(structural.errors.join(tr("；", "; ")));
         return null;
       }
     }
@@ -263,10 +269,10 @@ export function createPreviewController({
     if (compiled.errors?.length || !compiled.text) {
       if (embedsSubs && activeSubs.length > 0 && !(state.project.clients[client]?.nodes?.length)) {
         const structural = compileLocal(client, state.project.clients[client], { mode: "template" });
-        if (structural.errors?.length) throw Error(structural.errors.join("；"));
+        if (structural.errors?.length) throw Error(structural.errors.join(tr("；", "; ")));
         return null;
       }
-      throw Error(compiled.errors?.join("；") || "配置生成失败");
+      throw Error(compiled.errors?.join(tr("；", "; ")) || tr("配置生成失败", "Failed to generate config"));
     }
     const text =
       compiled.extension === "json"
@@ -301,7 +307,7 @@ export function createPreviewController({
     const key = state.project.client;
     const preview = initialPreview ?? state.compileResult;
     if (!preview?.text || (preview.client && preview.client !== key)) {
-      throw Error("请先生成配置预览");
+      throw Error(tr("请先生成配置预览", "Please generate a config preview first"));
     }
     const mode = preview.mode || "template";
     const text = nextText !== undefined ? String(nextText) : state.previewDraft;
@@ -311,6 +317,7 @@ export function createPreviewController({
     const result = syncSectionToConfig(key, "preview", text, prepared, remoteSubscriptions, {
       baselineText: baselineText ?? preview.text,
       mode,
+      locale: currentLocale(),
     });
     if (key !== state.project.client) return result;
     if (result.errors?.length) {
@@ -345,8 +352,8 @@ export function createPreviewController({
     if (shouldClose) closeModal();
     toast(
       result.exactMatch === false
-        ? "配置修改已同步保存（已保留额外自定义字段）。"
-        : "配置修改已同步到表单并保存。",
+        ? tr("配置修改已同步保存（已保留额外自定义字段）。", "Config edits synced and saved (extra custom fields preserved).")
+        : tr("配置修改已同步到表单并保存。", "Config edits synced to form and saved."),
     );
     return savedPreview;
   }
@@ -375,7 +382,7 @@ export function createPreviewController({
       }
       const mode = hasPreviewSources(client) ? "full" : "template";
       const { config: prepared, remoteSubscriptions } = prepareCompileInput(client, cfg.value, mode);
-      const result = compileSection(prepared, client, section, { remoteSubscriptions });
+      const result = compileSection(prepared, client, section, { remoteSubscriptions, locale: currentLocale() });
       if (
         seq !== sectionPreviewSeq ||
         client !== state.project.client ||
@@ -408,7 +415,7 @@ export function createPreviewController({
     const mode = hasPreviewSources(client) ? "full" : "template";
     const { config: prepared, remoteSubscriptions } = prepareCompileInput(client, cfg.value, mode);
     const sectionRemote = ["groups", "preview"].includes(section) ? remoteSubscriptions : [];
-    const result = syncSectionToConfig(client, section, nextText, prepared, sectionRemote);
+    const result = syncSectionToConfig(client, section, nextText, prepared, sectionRemote, { locale: currentLocale() });
     if (result.errors?.length) return result;
     state.sectionBaseline = nextText;
     const current = cfg.value;
@@ -432,8 +439,8 @@ export function createPreviewController({
     if (shouldClose) closeModal();
     toast(
       result.exactMatch
-        ? "本部分配置已同步到表单并保存。"
-        : "本部分配置已同步保存（已保留额外自定义字段）。",
+        ? tr("本部分配置已同步到表单并保存。", "Section edits synced to form and saved.")
+        : tr("本部分配置已同步保存（已保留额外自定义字段）。", "Section edits synced and saved (extra custom fields preserved)."),
     );
     return result;
   }
@@ -445,7 +452,7 @@ export function createPreviewController({
       (state.previewDraft !== state.compileResult.text &&
         state.previewVerified !== state.previewDraft)
     ) {
-      throw Error("请先生成有效配置");
+      throw Error(tr("请先生成有效配置", "Please generate a valid config first"));
     }
     download(
       state.project.client +
@@ -467,12 +474,12 @@ export function createPreviewController({
       (state.previewDraft !== state.compileResult.text &&
         state.previewVerified !== state.previewDraft)
     ) {
-      throw Error("请先生成有效配置");
+      throw Error(tr("请先生成有效配置", "Please generate a valid config first"));
     }
     await navigator.clipboard.writeText(
       state.previewDraft || state.compileResult.text,
     );
-    toast("配置已复制。");
+    toast(tr("配置已复制。", "Config copied."));
   }
 
   function dispose() {

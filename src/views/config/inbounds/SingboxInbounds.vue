@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName, withAddRow } from "@/utils/format-label.js";
 import { readUpload } from "@/utils/backup.js";
@@ -11,6 +12,7 @@ import CustomFragmentCard from "@/components/subgraft/CustomFragmentCard.vue";
 import SingboxInboundCard from "./SingboxInboundCard.vue";
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
 const c = computed(() => store.cfg.value);
 
 const inboundsList = computed(() =>
@@ -52,7 +54,7 @@ const inboundEntries = computed(() =>
 
 function openAddInboundModal() {
   ensureInboundsArray();
-  store.openModal("add-item", "添加 sing-box 入站", {
+  store.openModal("add-item", t("添加 sing-box 入站", "Add sing-box Inbound"), {
     target: "singbox-inbound",
     index: inboundAddPos.value,
   });
@@ -74,8 +76,8 @@ async function importCustom() {
 
 <template>
   <UiPanel
-    title="入站监听 · inbounds"
-    note="管理 Mixed、TUN、SOCKS5、HTTP 等入站，拖动条目可调整顺序。"
+    :title="t('入站监听 · inbounds', 'Inbounds')"
+    :note="t('管理 Mixed、TUN、SOCKS5、HTTP 等入站，拖动条目可调整顺序。', 'Manage Mixed, TUN, SOCKS5, HTTP, and other inbounds. Drag entries to reorder.')"
     list
   >
     <div class="flex flex-col gap-2">
@@ -85,7 +87,7 @@ async function importCustom() {
             v-if="entry.isAdd"
             sort-zone="inbounds"
             :add-index="inboundAddPos"
-            aria-label="在此添加入站"
+            :aria-label="t('在此添加入站', 'Add inbound here')"
             show-fragment-menu
             @add="openAddInboundModal"
             @add-custom="addCustomInbound"
@@ -97,7 +99,7 @@ async function importCustom() {
             kind="inbounds"
             :item="entry.item"
             :index="entry.idx"
-            :name="fragmentDisplayName(entry.item)"
+            :name="fragmentDisplayName(entry.item, locale)"
             type-badge="JSON"
             :enabled="isEntryEnabled(c, 'inbounds', entry.item, entry.idx)"
             sort-zone="inbounds"
@@ -105,8 +107,8 @@ async function importCustom() {
             scope="inbound"
             section="inbounds"
             typing-prefix="sbi"
-            switch-label="启用入站"
-            delete-label="删除入站"
+            :switch-label="t('启用入站', 'Enable inbound')"
+            :delete-label="t('删除入站', 'Delete inbound')"
             @toggle="toggleInboundEnabled(entry.item, entry.idx, $event)"
             @delete="deleteInbound(entry.idx)"
           />
@@ -124,7 +126,12 @@ async function importCustom() {
 
       <Transition name="subgraft-fade">
         <div v-if="!inboundsList.length" class="subgraft-empty">
-          还没有配置入站。点击上方「在此添加」创建 Mixed、TUN、SOCKS5、HTTP 等入站。
+          {{
+            t(
+              '还没有配置入站。点击上方「在此添加」创建 Mixed、TUN、SOCKS5、HTTP 等入站。',
+              'No inbounds configured yet. Click "Add here" above to create Mixed, TUN, SOCKS5, HTTP, or other inbounds.',
+            )
+          }}
         </div>
       </Transition>
     </div>

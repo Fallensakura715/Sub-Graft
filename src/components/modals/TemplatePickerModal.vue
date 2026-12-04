@@ -1,15 +1,17 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { templatesFor } from "@/shared/model.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
 const store = useSubGraft();
-const builtIn = computed(() => templatesFor(store.state.project.client));
+const { t, locale } = useI18n();
+const builtIn = computed(() => templatesFor(store.state.project.client, locale.value));
 const custom = computed(() =>
   store.state.project.customTemplates.filter(
-    (t) => t.client === store.state.project.client,
+    (tpl) => tpl.client === store.state.project.client,
   ),
 );
 
@@ -23,39 +25,39 @@ async function pick(id) {
 </script>
 
 <template>
-  <UiModal open title="选择一个模板作为起点" @close="store.closeModal()">
+  <UiModal open :title="t('选择一个模板作为起点', 'Choose a Starter Template')" @close="store.closeModal()">
     <div class="space-y-1">
       <div class="subgraft-menu-heading">
-        内置模板
+        {{ t("内置模板", "Built-in Templates") }}
       </div>
       <button
-        v-for="t in builtIn"
-        :key="t.id"
+        v-for="tpl in builtIn"
+        :key="tpl.id"
         type="button"
         class="subgraft-menu-item min-h-9"
-        @click="pick(t.id)"
+        @click="pick(tpl.id)"
       >
-        <span>{{ t.name }}</span>
+        <span>{{ tpl.name }}</span>
       </button>
 
       <template v-if="custom.length">
         <div class="subgraft-menu-heading mt-2">
-          我的模板
+          {{ t("我的模板", "My Templates") }}
         </div>
         <button
-          v-for="t in custom"
-          :key="t.id"
+          v-for="tpl in custom"
+          :key="tpl.id"
           type="button"
           class="subgraft-menu-item min-h-9"
-          @click="pick(t.id)"
+          @click="pick(tpl.id)"
         >
-          <span>{{ t.name }}</span>
+          <span>{{ tpl.name }}</span>
         </button>
       </template>
     </div>
 
     <template #footer>
-      <UiButton @click="store.closeModal()">取消</UiButton>
+      <UiButton @click="store.closeModal()">{{ t("取消", "Cancel") }}</UiButton>
     </template>
   </UiModal>
 </template>

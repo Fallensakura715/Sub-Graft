@@ -25,15 +25,15 @@
   </p>
 </div>
 
-SubGraft 编辑结构化配置并编译为 Clash YAML、sing-box 1.15 JSON、Loon CONF、Quantumult X CONF、Shadowrocket CONF 或 Xray JSON。每个客户端均有「完整分流+去广告」和「默认分流」两套独立模板。选中模板会载入该模板的配置。自己的配置可保存为个人模板。
+SubGraft 编辑结构化配置并编译为 Clash YAML、sing-box 1.15 JSON、Loon CONF、Quantumult X CONF、Shadowrocket CONF 或 Xray JSON。每个客户端均有「完整分流+去广告」和「默认分流」两套内置配置模板。选中模板会载入该模板的配置。自己的配置可保存为个人模板。
 
 ## 一键部署
 
-支持 **纯后端**、**纯前端** 与 **前后端合并（Full）** 三种物理拆包形态：纯后端不安装前端依赖、不打包静态资源；纯前端不含任何 Serverless Function。
-
-> **说明**：`deploy-*` 精简部署分支由 GitHub Actions（`.github/workflows/deploy-branches.yml`）在推送 `main` 或发布 `v*` 标签时自动同步；Docker 镜像由 `.github/workflows/docker.yml` 自动构建并推送到 GHCR（`linux/amd64` / `linux/arm64`）。
+支持 **纯后端**、**纯前端** 与 **前后端合并（Full）** 三种拆包形态：纯后端不安装前端依赖、不打包静态资源；纯前端不含任何 Serverless Function。
 
 ### 一键部署入口
+
+存储方式可以通过设置环境变量自由组合，以下是推荐的组合以及懒人部署版：
 
 | 形态       | 平台                        | 体积特点                                | 一键部署                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | -------- | ------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -43,7 +43,7 @@ SubGraft 编辑结构化配置并编译为 Clash YAML、sing-box 1.15 JSON、Loo
 | **仅后端**  | Railway (Docker)          | 零构建拉取镜像或精简 Dockerfile               | 见下方 [Railway (Docker)](#railway-docker)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **仅前端**  | Cloudflare Workers Assets | 纯静态 `dist/`，0 个 Worker 函数           | [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Fallensakura715/Sub-Graft/tree/deploy-frontend)                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | **仅前端**  | Vercel 静态托管               | 纯静态 `dist/`，0 个 Serverless Function | [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FFallensakura715%2FSub-Graft%2Ftree%2Fdeploy-frontend&project-name=subgraft-web&repository-name=subgraft-web)                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| **仅前端**  | GitHub Pages              | 自动适配仓库子路径                           | Fork 后手动运行 Actions 中的 **Deploy Static Frontend to GitHub Pages**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| **仅前端**  | GitHub Pages              | 自动适配仓库子路径                           | Fork 本项目后手动运行 Actions 中的 **Deploy Static Frontend to GitHub Pages**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | **合并全栈** | Cloudflare Workers + D1   | 前端静态资源 + Worker API，D1 自动建表         | [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Fallensakura715/Sub-Graft/tree/deploy-workers-full)                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | **合并全栈** | Vercel + PostgreSQL       | Vite 前端 + Node Function             | [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FFallensakura715%2FSub-Graft&project-name=subgraft&repository-name=subgraft&env=SUBGRAFT_STORAGE_KEY,SUBGRAFT_PUBLIC&envDescription=SUBGRAFT_STORAGE_KEY%20%E5%A1%AB%E5%86%99%E8%87%B3%E5%B0%91%2032%20%E4%BD%8D%E9%9A%8F%E6%9C%BA%E5%AF%86%E9%92%A5%EF%BC%9BSUBGRAFT_PUBLIC%20%E8%87%AA%E7%94%A8%E5%A1%AB%200&stores=%5B%7B%22type%22%3A%22postgres%22%7D%5D)                                                                                                                                                                       |
 | **合并全栈** | Railway (Docker)          | Dockerfile 构建，内置 `/api/health` 探活   | [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/github?repo=https://github.com/Fallensakura715/Sub-Graft)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -89,17 +89,18 @@ pnpm start:backend  # 仅启动纯后端 API
 
 ## 安全与脱敏
 
-- **统一敏感信息脱敏**：本地存储、普通项目备份和公开模板统一通过 `src/shared/model/secrets.js` 剔除上游订阅地址、节点、敏感键值、管理密码、入站/出站凭据与 MITM 证书口令。完整迁移请使用带口令的 AES-256-GCM 加密备份。
+- **统一敏感信息脱敏**：本地存储、普通项目备份和公开模板统一通过 `src/shared/model/secrets.js` 剔除上游订阅地址、节点、敏感键值、管理密码、入站/出站凭据与 MITM 证书口令。完整迁移请使用 Base64 备份（非加密）。
 - **规则集与上游地址校验**：远程规则集拉取仅允许白名单 GitHub 仓库路径，并拒绝路径穿越与查询参数；上游订阅拉取强制公开地址与重定向校验。
 - **CSP 与访问防护**：Node、Vercel、Cloudflare Workers 及静态托管 `public/_headers` 统一返回严格 CSP（阻止内联脚本与 `<style>` 标签，仅允许运行时动态 `style` 属性）及 `Referrer-Policy: no-referrer`。限流和 Turnstile 的源码位于 `deploy/private-protection/`，启用后覆盖全部高开销 `/api/*` 接口；默认公开构建的 Vercel 函数、Worker、精简部署分支与 Docker 镜像均不包含私有防护模块，发布数量和存储容量上限仍由核心服务执行。启用方法见[部署防护说明](deploy/private-protection/README.md)。
 
 ## 存储
 
-| 选择 | 配置和产物的存放位置 |
-| --- | --- |
-| 默认 | 使用部署者配置的发布主库。可设置 `SUBGRAFT_DEFAULT_DATABASE_URL` 指定独立 PostgreSQL 库，或设置 `SUBGRAFT_DEFAULT_STORAGE=s3` 使用部署者配置的私有桶 |
-| S3 兼容 API | 用户填写端点、私有桶、区域和访问密钥，支持 R2 和 Supabase Storage |
-| PostgreSQL 数据库 URL | 用户填写包含数据库名、角色和密码的连接 URL（Workers 精简纯后端分支默认关闭以减小体积） |
+| 选择                 | 配置和产物的存放位置                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| 默认                 | 使用部署者配置的发布主库。可设置 `SUBGRAFT_DEFAULT_DATABASE_URL` 指定独立 PostgreSQL 库，或设置 `SUBGRAFT_DEFAULT_STORAGE=s3` 使用部署者配置的私有桶 |
+| S3 兼容 API          | 用户填写端点、私有桶、区域和访问密钥，支持 R2 和 Supabase Storage                                                                      |
+| PostgreSQL 数据库 URL | 用户填写包含数据库名、角色和密码的连接 URL（Workers 精简纯后端分支默认关闭以减小体积）                                                                |
+| D1                 | 仅 Cloudflare Workers 部署方式支持，数据数据存放于 Cloudflare D1                                                                |
 
 主库保存发布索引、令牌摘要和加密后的连接凭据。配置、上游订阅和产物在保存前加密。远端存储切换保留链接。撤销、过期和迁移产生的远端对象由清理任务重试删除。请为发布后端分配专用桶或前缀的读、写、删权限。用户自带存储与主库发布共享发布名额。使用公共后端编译时，后端可在运行时读取节点和配置。
 
@@ -133,7 +134,7 @@ pnpm start:backend  # 仅启动纯后端 API
   3. `SUBGRAFT_PUBLIC_URL` 默认自动读取 Vercel 平台域名（`VERCEL_PROJECT_PRODUCTION_URL` / `VERCEL_URL`），绑定自定义域名后按需填写即可；`CRON_SECRET` 用于每日 `/api/cleanup` 定时任务鉴权。
 - **高级防护**：自用合并部署可在 Vercel Production 环境设置 `SUBGRAFT_PROTECTION=1`、`SUBGRAFT_RATE_LIMIT=1`、`SUBGRAFT_TURNSTILE=1`、`TURNSTILE_SITE_KEY` 和 `TURNSTILE_SECRET_KEY` 后重新部署（公开部署入口和精简分支均不包含 `deploy/private-protection/`）。
 
-## Docker（GHCR 预构建镜像）
+## Docker / Docker Compose
 
 GHCR 自动发布双架构（`linux/amd64`、`linux/arm64`）镜像：
 
@@ -176,6 +177,12 @@ docker build --target full -t subgraft:latest .      # 合并全栈
 
 SubGraft 使用固定版本的 Sub-Store 官方独立模块，并为 Xray 节点转换出站配置。同名节点在合并时追加来源名，同一来源重名时追加序号。许可、源码与校验值见 `src/server/vendor/NOTICE.md`。
 
-## 开源协议
+## License
 
 本项目基于 [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE) 开源发布。第三方组件与图标许可说明分别见 [src/server/vendor/NOTICE.md](src/server/vendor/NOTICE.md) 与 [public/client-icons/SOURCES.md](public/client-icons/SOURCES.md)。
+
+## Credits
+
+- [Sub-Store](https://github.com/sub-store-org/Sub-Store)
+- [GUI-for-Cores](https://github.com/GUI-for-Cores)
+- [Linux Do](https://linux.do)

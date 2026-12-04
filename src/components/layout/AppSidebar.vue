@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
+import { useI18n } from "@/composables/use-i18n.js";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
-import { CLIENTS, selectedTemplate } from "@/shared/model.js";
+import { CLIENTS, selectedTemplate, templateDisplayName } from "@/shared/model.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
@@ -10,6 +11,7 @@ import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 import TemplateMenu from "@/components/subgraft/TemplateMenu.vue";
 
 const store = useSubGraft();
+const { t, locale } = useI18n();
 const sidebarScrollRef = ref(null);
 const navRef = ref(null);
 const itemRefs = new Map();
@@ -22,7 +24,7 @@ function setItemRef(id, el) {
 const indicator = useSlidingIndicator(
   navRef,
   () => itemRefs.get(store.state.page) || null,
-  () => [store.state.page, store.state.project.client, store.navList.value.length],
+  () => [store.state.page, store.state.project.client, store.navList.value.length, locale.value],
 );
 
 const clientOptions = computed(() =>
@@ -35,10 +37,11 @@ const groupCount = computed(() =>
     : store.cfg.value.groups.length,
 );
 
-const currentTpl = computed(() => selectedTemplate(store.state.project));
+const currentTpl = computed(() => selectedTemplate(store.state.project, locale.value));
 
 const activeTemplateLabel = computed(() =>
-  currentTpl.value?.name || store.cfg.value.templateName || "自定义配置",
+  currentTpl.value?.name ||
+  templateDisplayName(store.cfg.value.templateId, store.cfg.value.templateName, locale.value),
 );
 
 function navCount(id) {
@@ -58,7 +61,7 @@ function ensureActiveVisible() {
 }
 
 watch(
-  () => [store.state.page, store.state.project.client, store.navList.value.length],
+  () => [store.state.page, store.state.project.client, store.navList.value.length, locale.value],
   ensureActiveVisible,
   { flush: "post" },
 );
@@ -82,7 +85,7 @@ onMounted(ensureActiveVisible);
         :options="clientOptions"
         client-picker
         bare
-        aria-label="切换客户端"
+        :aria-label="t('切换客户端', 'Switch client')"
         @update:model-value="store.switchClient($event)"
       />
     </div>
@@ -90,7 +93,7 @@ onMounted(ensureActiveVisible);
     <div class="relative min-w-0 flex-1 md:flex-none">
       <nav
         ref="navRef"
-        aria-label="配置栏目"
+        :aria-label="t('配置栏目', 'Configuration sections')"
         class="relative isolate flex min-w-0 gap-1 overflow-x-auto md:grid md:gap-0.5 md:overflow-visible"
       >
         <span
@@ -141,8 +144,8 @@ onMounted(ensureActiveVisible);
           <button
             type="button"
             :aria-expanded="open"
-            :aria-label="`当前模板：${activeTemplateLabel}`"
-            :title="`切换或管理模板：${activeTemplateLabel}`"
+            :aria-label="t(`当前模板：${activeTemplateLabel}`, `Current template: ${activeTemplateLabel}`)"
+            :title="t(`切换或管理模板：${activeTemplateLabel}`, `Switch or manage template: ${activeTemplateLabel}`)"
             :class="[
               'subgraft-desktop-control relative flex w-full items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 text-left text-sm transition-colors duration-150 ease-subgraft',
               open

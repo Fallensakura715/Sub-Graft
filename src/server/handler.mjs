@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
@@ -8,13 +9,16 @@ import {
   validateRuleSourceUrl,
 } from '../shared/compiler.js';
 import { listRepository } from './repositories.mjs';
+import { DEFAULT_LOCALE, parseAcceptLanguage } from '../shared/i18n.js';
 import { CLIENTS, activeClientConfig, usesRemoteSubscriptions } from '../shared/model.js';
+import { translateServerPayload } from './i18n.mjs';
 import { parseUpstream, parseUpstreamAll, userinfoHeader } from './subscriptions.mjs';
 import { createPublications, secretsEqual, serviceError, validToken } from './publications.mjs';
 
 const MAX = 12 * 1024 * 1024;
 const brotliAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
+const requestLocale = new AsyncLocalStorage();
 
 export function selectEncoding(acceptEncoding) {
   if (typeof acceptEncoding !== 'string') return '';
@@ -87,45 +91,49 @@ function subscriptionSources(data) {
   return Array.isArray(data.sources) ? data.sources : [];
 }
 
-async function compileRequest(data) {
+async function compileRequest(data, locale = requestLocale.getStore() || DEFAULT_LOCALE) {
   if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
   if (!data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少客户端配置');
   const active = activeClientConfig(data.config);
-  for (const file of sources(active)) validateRuleSourceUrl(file.url);
+  for (const file of sources(active)) validateRuleSourceUrl(file.url, locale);
   if (data.structuralOnly) {
-    return validate(active, data.client, 'template');
+    return validate(active, data.client, 'template', { locale });
   }
   const mode = data.mode === 'full' ? 'full' : 'template';
   const remoteSubscriptions = mode === 'full' && usesRemoteSubscriptions(data.client, data.config)
     ? subscriptionSources(data)
     : [];
-  return compile(data.config, data.client, { mode, remoteSubscriptions });
+  return compile(data.config, data.client, { mode, remoteSubscriptions, locale });
 }
 
 export function createHandler(options) {
-  const publications = createPublications(options, (data) => compileRequest(data));
+  const publications = createPublications(options, (data) => compileRequest(data, requestLocale.getStore() || DEFAULT_LOCALE));
   const handler = async (req, res) => {
+    const locale = parseAcceptLanguage(req.headers?.['accept-language']);
+    const sendJson = (status, value, extraHeaders) =>
+      json(res, status, translateServerPayload(value, locale), extraHeaders);
+    return requestLocale.run(locale, async () => {
     try {
       const rawUrl = req.url;
       if (typeof rawUrl !== 'string' || !rawUrl.startsWith('/') || rawUrl.startsWith('//') || rawUrl.startsWith('/\\')) {
-        return json(res, 400, { error: '请求地址无效' });
+        return sendJson(400, { error: '请求地址无效' });
       }
       const host = req.headers.host || '127.0.0.1';
       const scheme = req.socket?.encrypted || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
       const requestOrigin = scheme + '://' + host;
       const base = new URL(requestOrigin);
       if (base.pathname !== '/' || base.search || base.hash) {
-        return json(res, 400, { error: '请求地址无效' });
+        return sendJson(400, { error: '请求地址无效' });
       }
       const url = new URL(rawUrl, base);
       if (url.origin !== base.origin) {
-        return json(res, 400, { error: '请求地址无效' });
+        return sendJson(400, { error: '请求地址无效' });
       }
       const publicUrl = options.publicUrl || requestOrigin;
       const ip = options.clientIp?.(req) || req.socket?.remoteAddress || 'local';
       const profile = url.pathname.match(/^\/s\/([A-Za-z0-9_-]{32})$/);
       if (url.pathname.startsWith('/s/') && req.method === 'GET') {
-        if (!profile) return json(res, 404, { error: '订阅链接不存在或已撤销' });
+        if (!profile) return sendJson(404, { error: '订阅链接不存在或已撤销' });
         const artifact = await publications.pull(profile[1], ip);
         const artifactTypes = { json: 'application/json', yaml: 'application/yaml', conf: 'text/plain' };
         const type = Object.hasOwn(artifactTypes, artifact.extension) ? artifactTypes[artifact.extension] : 'text/plain';
@@ -150,7 +158,7 @@ export function createHandler(options) {
       if (url.pathname.startsWith('/api/')) {
         if (req.method === 'GET' && url.pathname === '/api/cleanup' &&
             secretsEqual(req.headers.authorization, options.cronSecret && 'Bearer ' + options.cronSecret)) {
-          return json(res, 200, await publications.cleanup());
+          return sendJson(200, await publications.cleanup());
         }
         const origin = req.headers.origin;
         const allowAnyOrigin = options.allowedOrigins.includes('*');
@@ -159,12 +167,12 @@ export function createHandler(options) {
           ? origin === 'https://' + host
           : origin === 'http://' + host || origin === 'https://' + host;
         if (!trustedOrigin && ((origin && !sameHostOrigin && origin !== publicUrl) || req.headers['sec-fetch-site'] === 'cross-site')) {
-          return json(res, 403, { error: '拒绝跨站请求' });
+          return sendJson(403, { error: '拒绝跨站请求' });
         }
         if (trustedOrigin) {
           res.setHeader('Access-Control-Allow-Origin', allowAnyOrigin ? '*' : origin);
           res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-SubGraft-Management, X-SubGraft-Browser');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept-Language, X-SubGraft-Management, X-SubGraft-Browser');
           if (!allowAnyOrigin) res.setHeader('Vary', 'Origin');
           if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
         }
@@ -172,7 +180,7 @@ export function createHandler(options) {
           const userStorage = options.allowUserStorage
             ? ['s3', ...(options.allowPostgresStorage === false ? [] : ['postgres'])]
             : [];
-          return json(res, 200, {
+          return sendJson(200, {
             ok: true, name: 'SubGraft', mode: options.serveStatic ? 'full' : 'backend', version: 2, publicUrl,
             database: options.driver, refreshSeconds: options.refreshMs / 1000,
             unusedDays: options.unusedMs / 86400000, neverPulledDays: options.unbuiltMs / 86400000,
@@ -186,8 +194,7 @@ export function createHandler(options) {
         }
         if (req.method === 'GET' && url.pathname === '/api/rules') {
           await publications.chargeApi(ip);
-          return json(
-            res,
+          return sendJson(
             200,
             await listRepository(
               url.searchParams.get('repo'),
@@ -202,10 +209,10 @@ export function createHandler(options) {
           const data = await body(req);
 
           if (url.pathname === '/api/verify' && options.protection?.verifyChallenge) {
-            return json(res, 200, await publications.verifyBrowser(data, ip, req.headers['x-subgraft-browser']));
+            return sendJson(200, await publications.verifyBrowser(data, ip, req.headers['x-subgraft-browser']));
           }
           if (url.pathname === '/api/source') {
-            return json(res, 200, await publications.fetchSources(data, ip, req.headers['x-subgraft-browser']));
+            return sendJson(200, await publications.fetchSources(data, ip, req.headers['x-subgraft-browser']));
           }
           if (url.pathname === '/api/parse-nodes') {
             await publications.chargeApi(ip);
@@ -218,17 +225,17 @@ export function createHandler(options) {
                   compact: data.compact === true,
                 })
               : await parseUpstream(data.text, data.client, options.loadUtilities);
-            return json(res, 200, parsed);
+            return sendJson(200, parsed);
           }
           const management = req.headers['x-subgraft-management'];
           if (url.pathname === '/api/storage/test') {
-            return json(res, 200, await publications.testStorage(data, ip, req.headers['x-subgraft-browser']));
+            return sendJson(200, await publications.testStorage(data, ip, req.headers['x-subgraft-browser']));
           }
           if (url.pathname === '/api/publish') {
             const browser = req.headers['x-subgraft-browser'];
             const owner = createHash('sha256').update(validToken(browser) ? browser : ip).digest('hex');
             const result = await publications.publish(data, { management, owner, ip, browser });
-            return json(res, result.readToken && !result.reused ? 201 : 200, {
+            return sendJson(result.readToken && !result.reused ? 201 : 200, {
               ...result, ...(result.readToken && { url: publicUrl + '/s/' + result.readToken }),
             });
           }
@@ -248,13 +255,13 @@ export function createHandler(options) {
                   ),
                 }
               : result;
-            return json(res, 200, { ...enriched, ...(enriched.readToken && { url: publicUrl + '/s/' + enriched.readToken }) });
+            return sendJson(200, { ...enriched, ...(enriched.readToken && { url: publicUrl + '/s/' + enriched.readToken }) });
           }
         }
-        return json(res, 404, { error: '接口不存在' });
+        return sendJson(404, { error: '接口不存在' });
       }
 
-      if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: '不支持该请求' });
+      if (!['GET', 'HEAD'].includes(req.method)) return sendJson(405, { error: '不支持该请求' });
       if (options.serveStatic) return await options.serveStatic(req, res, url);
       if (url.pathname === '/') {
         const payload = JSON.stringify({
@@ -272,17 +279,18 @@ export function createHandler(options) {
         });
         return res.end(req.method === 'HEAD' ? undefined : payload);
       }
-      return json(res, 404, { error: '文件不存在' });
+      return sendJson(404, { error: '文件不存在' });
     } catch (error) {
       const status = error.status || (error.code === 'ENOENT' ? 404 : error.code === 'ERR_INVALID_URL' ? 400 : error.code ? 503 : 400);
       if (status === 429 || status === 503) res.setHeader('Retry-After', '60');
-      json(res, status, {
+      sendJson(status, {
         ...(error.publicCode && { code: error.publicCode }),
         error: status === 404 && !error.status ? '文件不存在'
           : status >= 500 && !error.status ? '服务暂不可用'
           : error.code === 'ERR_INVALID_URL' ? '请求地址无效' : error.message,
       });
     }
+    });
   };
   return Object.assign(handler, { cleanup: publications.cleanup, close: publications.close });
 }

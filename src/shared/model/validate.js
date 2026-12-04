@@ -15,6 +15,7 @@ import {
   uid,
 } from "./defaults.js";
 import { EDITOR_THEMES } from "../editor-themes.js";
+import { SUPPORTED_LOCALES, tx } from "../i18n.js";
 
 function normalizeBackendOrigin(value) {
   if (typeof value !== "string") return "";
@@ -44,7 +45,7 @@ export function validateProject(p) {
     typeof p.clients !== "object" ||
     Array.isArray(p.clients)
   )
-    throw Error("不是有效的 SubGraft 项目");
+    throw Error(tx("不是有效的 SubGraft 项目", "Not a valid SubGraft project"));
   const clean = newProject();
   clean.name = String(p.name || clean.name).slice(0, 120);
   clean.client = p.client;
@@ -109,6 +110,9 @@ export function validateProject(p) {
       ...(EDITOR_THEMES.some(([id]) => id === editorTheme)
         ? { editorTheme }
         : {}),
+      ...(SUPPORTED_LOCALES.includes(p.preferences.locale)
+        ? { locale: p.preferences.locale }
+        : {}),
       backends,
     };
   }
@@ -153,7 +157,7 @@ export function validateProject(p) {
         ? { ...rawSaved }
         : null;
     if (!saved || !Array.isArray(saved.rules) || !Array.isArray(saved.groups))
-      throw Error("缺少客户端配置：" + id);
+      throw Error(tx("缺少客户端配置：" + id, "Missing client configuration: " + id));
     delete saved.advanced;
     delete saved.nativeExtensions;
     delete saved.nativeIni;
