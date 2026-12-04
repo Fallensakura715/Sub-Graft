@@ -1,6 +1,17 @@
 import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 
+function parseSqlStatements(sql) {
+  return sql
+    .split(';')
+    .map((part) => part
+      .split(/\r?\n/)
+      .filter((line) => !line.trim().startsWith('--'))
+      .join('\n')
+      .trim())
+    .filter(Boolean);
+}
+
 const source = await readFile(new URL('../server/vendor/proxy-utils.esm.mjs', import.meta.url));
 const hash = '02bf720da79b1840fa5fcef2ad7d2ef5ebaeb9e9712f7f5ccfb6d6c0e85e1a69';
 if (createHash('sha256').update(source).digest('hex') !== hash) throw Error('节点转换模块校验失败');
@@ -21,6 +32,20 @@ const embedded = sanitized.replace(exportRe, 'return { parse: $1, produce: $2 };
 const output = new URL('../../.runtime/worker/', import.meta.url);
 await mkdir(output, { recursive: true });
 await writeFile(new URL('proxy-utils.mjs', output), `export function initializeUtilities() {\n${prelude}${embedded}\n}\n`);
+
+const [mainSchema, d1ObjectsSchema] = await Promise.all([
+  readFile(new URL('../server/storage/schema.sql', import.meta.url), 'utf8'),
+  readFile(new URL('../../deploy/d1-objects.sql', import.meta.url), 'utf8'),
+]);
+const statements = [
+  ...parseSqlStatements(mainSchema),
+  ...parseSqlStatements(d1ObjectsSchema),
+];
+await writeFile(
+  new URL('d1-schema.mjs', output),
+  `export const D1_SCHEMA_STATEMENTS = ${JSON.stringify(statements, null, 2)};\n`,
+);
+
 const protection = new URL('../../deploy/private-protection/index.mjs', import.meta.url);
 const hasProtection = await access(protection).then(() => true, (error) => {
   if (error.code === 'ENOENT') return false;

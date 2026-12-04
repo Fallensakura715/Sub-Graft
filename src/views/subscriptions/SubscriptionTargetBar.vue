@@ -2,6 +2,7 @@
 import { computed, onActivated, ref } from "vue";
 import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
+import { hasBuiltinBackend } from "@/utils/api.js";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -34,17 +35,24 @@ onActivated(() => {
 
 const backends = computed(() => {
   const list = [...store.prefs.value.backends];
-  if (!list.some((b) => b.url === store.state.project.backend)) {
-    list.push({ url: store.state.project.backend, name: "当前后端" });
+  const current = store.state.project.backend;
+  if ((hasBuiltinBackend || current) && !list.some((b) => b.url === current)) {
+    list.push({ url: current, name: "当前后端" });
   }
   return list;
 });
 
-const backendName = computed(
-  () =>
-    backends.value.find((b) => b.url === store.state.project.backend)?.name ||
-    "发布后端",
+const hasSelectedBackend = computed(() =>
+  Boolean(store.state.project.backend || hasBuiltinBackend),
 );
+
+const backendName = computed(() => {
+  if (!hasSelectedBackend.value) return "未配置后端";
+  return (
+    backends.value.find((b) => b.url === store.state.project.backend)?.name ||
+    "发布后端"
+  );
+});
 
 const templateName = computed(() => store.cfg.value.templateName);
 
@@ -126,7 +134,10 @@ function newFromTemplate(close) {
             <span class="flex-none text-xs font-medium text-muted">后端</span>
             <strong
               :title="backendName"
-              class="min-w-0 flex-1 truncate text-sm font-semibold text-ink-strong"
+              :class="[
+                'min-w-0 flex-1 truncate text-sm font-semibold',
+                hasSelectedBackend ? 'text-ink-strong' : 'text-muted',
+              ]"
             >
               {{ backendName }}
             </strong>
@@ -142,6 +153,7 @@ function newFromTemplate(close) {
         </template>
         <template #menu="{ close }">
           <div class="subgraft-menu-heading">发布后端</div>
+          <p v-if="!backends.length" class="px-2.5 py-1.5 text-xs text-muted">尚未配置发布后端</p>
           <button
             v-for="b in backends"
             :key="b.url"

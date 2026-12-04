@@ -71,11 +71,25 @@ async function importBackup() {
         <div class="flex flex-col gap-1.5">
           <span class="text-sm font-medium text-ink">默认后端</span>
           <UiSelect
+            v-if="backendOptions.length"
             :model-value="store.prefs.value.defaultBackend"
             :options="backendOptions"
             aria-label="默认后端"
             @update:model-value="setPreference('defaultBackend', $event)"
           />
+          <div
+            v-else
+            class="flex min-h-9 items-center justify-between gap-2 rounded-md border border-line-control/75 bg-input px-3 py-1 text-sm text-muted"
+          >
+            <span class="truncate">未配置后端</span>
+            <UiButton
+              variant="soft-primary"
+              size="sm"
+              @click="store.openModal('backend', '添加自定义后端', { index: -1 })"
+            >
+              添加后端
+            </UiButton>
+          </div>
         </div>
       </div>
       <p class="mt-2.5 text-xs leading-relaxed text-muted">

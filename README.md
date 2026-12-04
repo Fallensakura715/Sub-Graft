@@ -2,6 +2,34 @@
 
 SubGraft 编辑结构化配置并编译为 Mihomo YAML、sing-box 1.15 JSON、Loon CONF、Quantumult X CONF、Shadowrocket CONF 或 Xray JSON。每个客户端均有「完整分流+去广告」和「默认分流」两套独立模板。选中模板会载入该模板的配置。自己的配置可保存为个人模板。
 
+## 一键部署
+
+支持 **纯后端**、**纯前端** 与 **前后端合并（Full）** 三种物理拆包形态：纯后端不安装前端依赖、不打包静态资源；纯前端不含任何 Serverless Function。
+
+> **说明**：`deploy-*` 精简部署分支由 GitHub Actions（`.github/workflows/deploy-branches.yml`）在推送 `main` 或发布 `v*` 标签时自动同步；Docker 镜像由 `.github/workflows/docker.yml` 自动构建并推送到 GHCR（`linux/amd64` / `linux/arm64`）。
+
+### 一键部署入口
+
+| 形态 | 平台 | 体积特点 | 一键部署 |
+| --- | --- | --- | --- |
+| **仅后端** | Cloudflare Workers + D1 | 无前端、无 `postgres` 依赖、D1 自动建表 | [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Fallensakura715/Sub-Graft/tree/deploy-workers-backend) |
+| **仅后端** | Vercel + PostgreSQL | 无 Vite、无 `dist/`、单精简 Function | [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FFallensakura715%2FSub-Graft%2Ftree%2Fdeploy-vercel-backend&project-name=subgraft-backend&repository-name=subgraft-backend&env=SUBGRAFT_STORAGE_KEY,SUBGRAFT_ALLOWED_ORIGINS,SUBGRAFT_PUBLIC&envDescription=SUBGRAFT_STORAGE_KEY%20%E5%A1%AB%E5%86%99%E8%87%B3%E5%B0%91%2032%20%E4%BD%8D%E9%9A%8F%E6%9C%BA%E5%AF%86%E9%92%A5%EF%BC%9BSUBGRAFT_ALLOWED_ORIGINS%20%E5%A1%AB%E5%89%8D%E7%AB%AF%E5%9F%9F%E5%90%8D%E6%88%96%20*%EF%BC%9BSUBGRAFT_PUBLIC%20%E8%87%AA%E7%94%A8%E5%A1%AB%200&stores=%5B%7B%22type%22%3A%22postgres%22%7D%5D) |
+| **仅后端** | Docker / GHCR | 仅 4 个后端依赖，无前端与 Schema | `ghcr.io/fallensakura715/sub-graft:backend` / [docker-compose.backend.yml](docker-compose.backend.yml) |
+| **仅后端** | Railway (Docker) | 零构建拉取镜像或精简 Dockerfile | 见下方 [Railway (Docker)](#railway-docker) |
+| **仅前端** | Cloudflare Workers Assets | 纯静态 `dist/`，0 个 Worker 函数 | [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Fallensakura715/Sub-Graft/tree/deploy-frontend) |
+| **仅前端** | Vercel 静态托管 | 纯静态 `dist/`，0 个 Serverless Function | [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FFallensakura715%2FSub-Graft%2Ftree%2Fdeploy-frontend&project-name=subgraft-web&repository-name=subgraft-web) |
+| **仅前端** | GitHub Pages | 自动适配仓库子路径 | Fork 后手动运行 Actions 中的 **Deploy Static Frontend to GitHub Pages** |
+| **合并全栈** | Cloudflare Workers + D1 | 前端静态资源 + Worker API，D1 自动建表 | [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Fallensakura715/Sub-Graft/tree/deploy-workers-full) |
+| **合并全栈** | Vercel + PostgreSQL | Vite 前端 + Node Function | [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FFallensakura715%2FSub-Graft&project-name=subgraft&repository-name=subgraft&env=SUBGRAFT_STORAGE_KEY,SUBGRAFT_PUBLIC&envDescription=SUBGRAFT_STORAGE_KEY%20%E5%A1%AB%E5%86%99%E8%87%B3%E5%B0%91%2032%20%E4%BD%8D%E9%9A%8F%E6%9C%BA%E5%AF%86%E9%92%A5%EF%BC%9BSUBGRAFT_PUBLIC%20%E8%87%AA%E7%94%A8%E5%A1%AB%200&stores=%5B%7B%22type%22%3A%22postgres%22%7D%5D) |
+| **合并全栈** | Railway (Docker) | Dockerfile 构建，内置 `/api/health` 探活 | [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/github?repo=https://github.com/Fallensakura715/Sub-Graft) |
+| **合并全栈** | Docker / GHCR | 多阶段精简镜像，默认内置 SQLite | `ghcr.io/fallensakura715/sub-graft:latest` / [docker-compose.yml](docker-compose.yml) |
+
+### 纯前端连接自建后端
+
+- 纯前端部署默认启用 `VITE_SUBGRAFT_FRONTEND_ONLY=1`：首次打开页面会自动弹出连接向导，直接填写你的 Workers / Vercel / Docker / Railway 后端地址即可使用。
+- 支持通过 URL 参数 `https://你的前端域名/?backend=https://你的后端域名` 快速预填后端地址（经弹窗确认后生效）。
+- 如需将纯前端固定绑定到指定后端，构建时设置 `VITE_SUBGRAFT_BACKEND_URL` 和可选的 `VITE_SUBGRAFT_BACKEND_NAME` 即可。
+
 ## 本地运行
 
 需要 Node.js 24.11 或更新版本及 pnpm 11.25。
@@ -11,12 +39,13 @@ pnpm install --frozen-lockfile
 pnpm dev
 pnpm test
 pnpm build
-pnpm start
+pnpm start          # 合并全栈（API + 前端）
+pnpm start:backend  # 仅启动纯后端 API
 ```
 
-开发和生产页面默认位于 `http://127.0.0.1:3210`。开发环境的 API 监听 3211，由 Vite 代理。部署选项见 `.env.example`。本地可复制成 `.env`，`pnpm dev` 和 `pnpm start` 会在启动时读取。修改 `.env` 后重启 SubGraft。发布主库及本地加密密钥默认写入 `.runtime`。备份 SQLite 文件时应同时备份相邻的 `.key` 或部署环境中的加密密钥。
+开发和生产页面默认位于 `http://127.0.0.1:3210`。开发环境的 API 监听 3211，由 Vite 代理。部署选项见 `.env.example`。本地可复制成 `.env`，`pnpm dev`、`pnpm start` 和 `pnpm start:backend` 会在启动时读取。修改 `.env` 后重启 SubGraft。发布主库及本地加密密钥默认写入 `.runtime`。备份 SQLite 文件时应同时备份相邻的 `.key` 或部署环境中的加密密钥。
 
-`VITE_SUBGRAFT_BACKEND_NAME` 和 `VITE_SUBGRAFT_BACKEND_URL` 设置内置后端的公开名称和 API 站点地址。URL 填 HTTP(S) 站点地址，例如 `https://api.example.com`。变量留空时，名称显示为「内置后端」，地址使用当前页面的站点地址。Vite 在开发启动或构建时读取这两个变量。如果前端与 API 使用不同站点，在后端的 `SUBGRAFT_ALLOWED_ORIGINS` 中加入前端站点地址。
+`VITE_SUBGRAFT_BACKEND_NAME` 和 `VITE_SUBGRAFT_BACKEND_URL` 设置内置后端的公开名称和 API 站点地址。URL 填 HTTP(S) 站点地址，例如 `https://api.example.com`。变量留空时，合并模式默认使用当前页面的站点地址；若同时设置 `VITE_SUBGRAFT_FRONTEND_ONLY=1`，则不注入内置后端，进入纯前端模式。如果前端与 API 使用不同站点，在后端的 `SUBGRAFT_ALLOWED_ORIGINS` 中加入前端站点地址（支持逗号分隔、自动去除末尾斜杠，纯后端也可设为 `*`）。
 
 首次打开页面时可以选择内置后端或填写自定义后端。确认使用内置后端时，页面会根据后端设置显示人机验证。勾选「不再提示」并完成选择后，下次直接进入首页。需要验证的操作会在点击时提示，例如刷新远程订阅、远程预览和首次生成拉取链接。
 
@@ -29,15 +58,15 @@ pnpm start
 
 更新订阅时，后端对每个上游链接拉取一次，并加密保存一份订阅原文及流量信息。六端的节点列表从同一份快照按各端兼容的协议转换。Mihomo、Loon 和 Quantumult X 的发布配置保留上游订阅链接，由客户端直接拉取。Mihomo 策略组通过 use 引用 proxy-providers。sing-box、Shadowrocket 和 Xray 的发布配置包含转换后的节点。各客户端的手工导入节点均写入配置。可以在策略组或 Xray 的负载均衡器中选择节点来源，并按节点名称填写包含和排除正则。后端支持 Base64 节点订阅，节点导入也可粘贴 Base64 内容。客户端统计头会在只有一个来源且上游提供统计时透传。
 
-生成链接或更新配置时，后端加密保存拉取令牌、上游链接和发布配置。打开或刷新网页时，已关联的发布自动同步链接、订阅和流量信息。网页同步、预览及客户端拉取都会复用近 60 秒内的上游快照。较长的 `SUBGRAFT_REFRESH_SECONDS` 设置会延长复用时间。点击「更新订阅」可立即刷新快照。
+生成链接或更新配置时，后端加密保存拉取令牌、上游链接和发布配置。打开或刷新网页时，已关联的发布自动同步链接、订阅和流量信息。网页同步、预览及客户端拉取都会复用缓存窗口内的上游快照（自用模式默认 `SUBGRAFT_REFRESH_SECONDS=0` 即时刷新，公共模式默认 60 秒）。点击「更新订阅」可立即刷新快照。
 
-每份发布保留当前配置及最近一次成功产物。生成失败时，有成功产物可供回退。首次构建失败返回 503。公共版默认复用最近 60 秒的成功产物。快照更新后，客户端下次拉取时会使用新快照生成配置。所有拉取响应均使用 `Cache-Control: no-store`。
+每份发布保留当前配置及最近一次成功产物。生成失败时，有成功产物可供回退。首次构建失败返回 503。所有拉取响应均使用 `Cache-Control: no-store`。
 
 ## 安全与脱敏
 
 - **统一敏感信息脱敏**：本地存储、普通项目备份和公开模板统一通过 `src/shared/model/secrets.js` 剔除上游订阅地址、节点、敏感键值、管理密码、入站/出站凭据与 MITM 证书口令。完整迁移请使用带口令的 AES-256-GCM 加密备份。
 - **规则集与上游地址校验**：远程规则集拉取仅允许白名单 GitHub 仓库路径，并拒绝路径穿越与查询参数；上游订阅拉取强制公开地址与重定向校验。
-- **CSP 与访问防护**：Node、Vercel 与 Cloudflare Workers 入口统一返回严格 CSP（阻止内联脚本与 `<style>` 标签，仅允许运行时动态 `style` 属性）及 `Referrer-Policy: no-referrer`。限流和 Turnstile 的源码位于 `deploy/private-protection/`，启用后覆盖全部高开销 `/api/*` 接口；默认公开构建的 Vercel 函数、Worker 与 Docker 镜像均不包含私有防护模块，发布数量和存储容量上限仍由核心服务执行。启用方法见[部署防护说明](deploy/private-protection/README.md)。
+- **CSP 与访问防护**：Node、Vercel、Cloudflare Workers 及静态托管 `public/_headers` 统一返回严格 CSP（阻止内联脚本与 `<style>` 标签，仅允许运行时动态 `style` 属性）及 `Referrer-Policy: no-referrer`。限流和 Turnstile 的源码位于 `deploy/private-protection/`，启用后覆盖全部高开销 `/api/*` 接口；默认公开构建的 Vercel 函数、Worker、精简部署分支与 Docker 镜像均不包含私有防护模块，发布数量和存储容量上限仍由核心服务执行。启用方法见[部署防护说明](deploy/private-protection/README.md)。
 
 ## 存储
 
@@ -45,7 +74,7 @@ pnpm start
 | --- | --- |
 | 默认 | 使用部署者配置的发布主库。可设置 `SUBGRAFT_DEFAULT_DATABASE_URL` 指定独立 PostgreSQL 库，或设置 `SUBGRAFT_DEFAULT_STORAGE=s3` 使用部署者配置的私有桶 |
 | S3 兼容 API | 用户填写端点、私有桶、区域和访问密钥，支持 R2 和 Supabase Storage |
-| PostgreSQL 数据库 URL | 用户填写包含数据库名、角色和密码的连接 URL |
+| PostgreSQL 数据库 URL | 用户填写包含数据库名、角色和密码的连接 URL（Workers 精简纯后端分支默认关闭以减小体积） |
 
 主库保存发布索引、令牌摘要和加密后的连接凭据。配置、上游订阅和产物在保存前加密。远端存储切换保留链接。撤销、过期和迁移产生的远端对象由清理任务重试删除。请为发布后端分配专用桶或前缀的读、写、删权限。用户自带存储与主库发布共享发布名额。使用公共后端编译时，后端可在运行时读取节点和配置。
 
@@ -55,46 +84,68 @@ pnpm start
 
 添加或编辑后端时，「测试连接」和「保存并使用」会验证所选发布存储。独立数据库和对象存储使用临时对象检查写入、读回和删除权限。
 
-发送存储凭据应使用 HTTPS。加密使用 AES-256-GCM，部署密钥用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` 生成。密钥应存入部署平台的 Secrets，并在重部署时保留。
+发送存储凭据应使用 HTTPS。加密使用 AES-256-GCM，`SUBGRAFT_STORAGE_KEY` 支持以下任一格式：
 
-## Vercel + Supabase
+- 32 字节 Base64（例如 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`）
+- 64 位 Hex（例如 `openssl rand -hex 32`）
+- 任意长度不少于 32 个字符的高熵随机字符串（内部通过 HKDF-SHA256 派生 32 字节密钥）
 
-1. 创建 Supabase 项目。将专用服务端数据库连接地址配置为 `SUBGRAFT_DATABASE_URL`，可使用兼容 IPv4 的 Supabase 会话连接池。设置 `SUBGRAFT_DB_DRIVER=postgres`。主库迁移位于 `src/server/storage/schema.sql`，服务启动时执行建表，并在 Postgres 上为发布相关表启用行级安全策略。连接角色需要建表与增删改查权限。
-2. 在 Vercel 导入原仓库或 fork。仓库的 `vercel.mjs` 会构建 Vite 页面和 Node.js Function（服务端运行时仅加载轻量的 `src/shared/section-meta.js`，不打包前端编辑器大体积 JSON Schema）。设置 `SUBGRAFT_PUBLIC_URL`、`SUBGRAFT_STORAGE_KEY` 和 `CRON_SECRET`。每日清理任务使用平台提供的 Bearer 认证。
-3. `/s/<token>` 由同一个 Vercel Function 处理。旧部署可将原公开域名直接接到 Vercel 并移除旧 Worker 路由。保留 PostgreSQL 主库、加密密钥和公开域名即可沿用原拉取链接。拉取路径包含读令牌，配置日志转发时应排除该路径及认证头。
-4. 按 `.env.example` 调整配额。公共模式默认每个浏览器最多 6 份发布，全站最多 500 份。未成功拉取的发布默认保留 7 天，成功拉取后的闲置期限默认 30 天。自带存储可设 `SUBGRAFT_ALLOW_USER_STORAGE=0` 关闭。
-5. 前端与发布后端分开部署时，在 `SUBGRAFT_ALLOWED_ORIGINS` 填入前端 HTTPS 源地址，用逗号分隔。在「设置 → 发布后端」管理服务地址及默认存储。
-
-自用项目可以在 Vercel 的 Production 环境设置 `SUBGRAFT_PROTECTION=1`、`SUBGRAFT_RATE_LIMIT=1`、`SUBGRAFT_TURNSTILE=1`、`TURNSTILE_SITE_KEY` 和 `TURNSTILE_SECRET_KEY`，再触发一次部署。将生产域名加到 Turnstile 小组件的允许主机名。之后推送生产分支会自动构建带防护的版本。公开部署入口只需提供核心服务变量。
+密钥应存入部署平台的 Secrets，并在重部署时保留。
 
 ## Cloudflare Workers + D1
 
-`workers.js` 处理 `/api/*`、`/s/*` 及定时清理，`wrangler.toml` 将 `dist/` 作为静态页面一起部署。服务端与 Worker 运行时仅依赖轻量的 `src/shared/section-meta.js`，不打包前端编辑器自动补全 Schema。D1 仅在此部署方式中用作发布主库。Node、Docker 和 Vercel 继续使用原有数据库配置。
+- **一键部署（推荐）**：直接点击上方 **Workers 仅后端** 或 **Workers 合并全栈** 按钮。Cloudflare 会自动创建并绑定名为 `DB` 的 D1 数据库；**首次收到请求时自动完成建表，无需手动执行 SQL**；`SUBGRAFT_PUBLIC_URL` 可留空（默认自动取 Worker 访问域名）。部署完成后只需在 Worker 的 Secrets 中设置 `SUBGRAFT_STORAGE_KEY` 即可使用。
+- **本地 CLI 部署**：
+  - 合并版：`pnpm dlx wrangler deploy`（使用 `wrangler.toml`，自动执行 `pnpm build && node src/scripts/prepare-worker.mjs`）
+  - 仅后端：`pnpm dlx wrangler deploy -c wrangler.backend.toml`（使用 `workers.backend.js`，不含前端静态资源和 `postgres` 依赖）
+  - 如需手动初始化或查看 SQL：主表位于 `src/server/storage/schema.sql`，D1 分块对象表位于 `deploy/d1-objects.sql`。
 
-1. 安装项目依赖，运行 `pnpm dlx wrangler d1 create subgraft`，将返回的 `database_id` 填入 `wrangler.toml`，绑定名保留 `DB`。
-2. 连续执行以下命令初始化数据库。用 `--local` 替换 `--remote` 可初始化本地数据库。
+## Vercel + PostgreSQL
 
-   ```sh
-   pnpm dlx wrangler d1 execute DB --remote --file src/server/storage/schema.sql
-   pnpm dlx wrangler d1 execute DB --remote --file deploy/d1-objects.sql
-   ```
+- **一键部署（推荐）**：点击上方 **Vercel 仅后端**（`deploy-vercel-backend` 分支，无 Vite、无 `dist/`）或 **Vercel 合并全栈** 按钮：
+  1. 在向导中添加 PostgreSQL 数据库集成（后端自动兼容 `SUBGRAFT_DATABASE_URL`、`POSTGRES_URL` 与 `DATABASE_URL`，首次启动自动建表并开启 RLS）。
+  2. 填写 `SUBGRAFT_STORAGE_KEY`（≥32 字符随机密钥或 32 字节 Base64），自用设 `SUBGRAFT_PUBLIC=0`；纯后端设置 `SUBGRAFT_ALLOWED_ORIGINS`（前端域名或 `*`）。
+  3. `SUBGRAFT_PUBLIC_URL` 默认自动读取 Vercel 平台域名（`VERCEL_PROJECT_PRODUCTION_URL` / `VERCEL_URL`），绑定自定义域名后按需填写即可；`CRON_SECRET` 用于每日 `/api/cleanup` 定时任务鉴权。
+- **高级防护**：自用合并部署可在 Vercel Production 环境设置 `SUBGRAFT_PROTECTION=1`、`SUBGRAFT_RATE_LIMIT=1`、`SUBGRAFT_TURNSTILE=1`、`TURNSTILE_SITE_KEY` 和 `TURNSTILE_SECRET_KEY` 后重新部署（公开部署入口和精简分支均不包含 `deploy/private-protection/`）。
 
-   已有 D1 部署升级时，重新执行第一条命令创建订阅快照及配置管理表。
+## Docker（GHCR 预构建镜像）
 
-3. 在 `wrangler.toml` 的 `[vars]` 中设置 `SUBGRAFT_PUBLIC_URL` 为实际 HTTPS 域名。使用 `pnpm dlx wrangler secret put SUBGRAFT_STORAGE_KEY` 保存存储密钥。仅通过 Cron 清理时可留空 `CRON_SECRET`。本地开发用 `.dev.vars`，并以本地地址访问 `/api/*`。
-4. 执行 `pnpm build` 和 `pnpm dlx wrangler deploy`。本地使用 `pnpm dlx wrangler dev`。Wrangler 会在打包前运行 `src/scripts/prepare-worker.mjs`，校验并生成内嵌的 Sub-Store 模块。
+GHCR 自动发布双架构（`linux/amd64`、`linux/arm64`）镜像：
 
-## Docker
+- **合并全栈版**：`ghcr.io/fallensakura715/sub-graft:latest`（以及 `:full`、`:vX.Y.Z`）
+- **纯后端精简版**：`ghcr.io/fallensakura715/sub-graft:backend`（以及 `:vX.Y.Z-backend`，无前端静态资源与开发依赖，默认 `SUBGRAFT_ALLOWED_ORIGINS=*`）
 
 ```sh
-docker build -t subgraft .
-docker volume create subgraft
-docker run --rm -p 127.0.0.1:3210:3210 -v subgraft:/data --name subgraft subgraft
+# 一行启动纯后端（SQLite 自动建表并生成持久化密钥，无需额外环境变量）
+docker run -d --restart unless-stopped -p 127.0.0.1:3210:3210 -v subgraft-data:/data \
+  --name subgraft-backend ghcr.io/fallensakura715/sub-graft:backend
+
+# 一行启动合并全栈版
+docker run -d --restart unless-stopped -p 127.0.0.1:3210:3210 -v subgraft-data:/data \
+  --name subgraft ghcr.io/fallensakura715/sub-graft:latest
 ```
 
-`Dockerfile` 采用多阶段构建，运行镜像仅包含构建产物与服务端运行时（`dist/`、`public/defaults/`、`src/server/`、`src/shared/`、`package.json`、`node_modules/`），并通过 `.dockerignore` 排除本地缓存、测试、文档及无关部署文件。
+也可直接使用仓库自带的 `docker-compose.backend.yml`（纯后端）或 `docker-compose.yml`（全栈）：
 
-升级现有部署时，在 `-v` 中继续使用原来的数据卷名。通过 `docker build --build-arg` 传入内置后端的两个 `VITE_SUBGRAFT_BACKEND_*` 变量，运行时后端配置可通过 `docker run --env-file .env` 传入。继续将 `SUBGRAFT_SQLITE_PATH` 设置在挂载目录，或者切到 PostgreSQL。公开访问时在反向代理启用 HTTPS，并关闭拉取路径和认证头的访问日志。
+```sh
+docker compose -f docker-compose.backend.yml up -d   # 纯后端
+docker compose up -d                                 # 合并全栈
+```
+
+本地自构建支持多 Target：
+
+```sh
+docker build --target backend -t subgraft:backend .  # 纯后端（不安装前端依赖、不构建 dist）
+docker build --target full -t subgraft:latest .      # 合并全栈
+```
+
+## Railway (Docker)
+
+- **合并全栈一键部署**：点击顶部 **Deploy on Railway** 按钮，Railway 会读取 `railway.json` 与多阶段 `Dockerfile` 自动构建并通过 `/api/health` 探活。
+- **纯后端一键部署（两种方式）**：
+  1. **零构建直接部署 GHCR 镜像（推荐）**：在 Railway 新建服务选择 **Deploy a Docker Image**，镜像填 `ghcr.io/fallensakura715/sub-graft:backend`，挂载 Volume 到 `/data` 并生成公网域名即可（已默认 `SUBGRAFT_ALLOWED_ORIGINS=*`）。
+  2. **从 GitHub 源码构建**：在 Railway 中添加环境变量 `RAILWAY_DOCKERFILE_PATH=deploy/docker/Dockerfile.backend`（或直接连接 `deploy-docker-backend` 分支），构建时不会下载前端依赖或打包静态页面。
+- Railway 平台会自动注入 `PORT` 与 `RAILWAY_PUBLIC_DOMAIN`（自动推导 `SUBGRAFT_PUBLIC_URL`）；挂载 Volume 到 `/data` 可直接用 SQLite，或附加 Railway PostgreSQL 插件（自动识别 `DATABASE_URL`）。
 
 ## 节点解析
 

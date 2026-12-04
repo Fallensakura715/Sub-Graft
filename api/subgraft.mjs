@@ -11,6 +11,8 @@ export default function subgraft(req, res) {
     req.url = '/api/' + route + incoming.search;
   } else if (incoming.pathname === '/api/subgraft' && read !== null) {
     req.url = '/s/' + (/^[A-Za-z0-9_-]{32}$/.test(read) ? read : 'invalid');
+  } else if (incoming.pathname === '/api/subgraft' && incoming.searchParams.has('__subgraft_root')) {
+    req.url = '/';
   }
   return handler(req, res);
 }

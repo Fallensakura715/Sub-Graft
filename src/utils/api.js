@@ -15,6 +15,17 @@ export function parseBackendAddress(value) {
   return url;
 }
 
+export function parseBackendQueryParam(search = globalThis.location?.search || "") {
+  if (!search || typeof search !== "string") return "";
+  try {
+    const raw = new URLSearchParams(search).get("backend");
+    if (!raw || !raw.trim()) return "";
+    return parseBackendAddress(raw).origin;
+  } catch {
+    return "";
+  }
+}
+
 function configuredApiOrigin() {
   const value = import.meta.env?.VITE_SUBGRAFT_BACKEND_URL?.trim();
   if (!value) return "";
@@ -26,14 +37,26 @@ function configuredApiOrigin() {
 
 const defaultApiOrigin = configuredApiOrigin();
 const currentOrigin = globalThis.location?.origin || "";
-export const builtinBackendAddress = defaultApiOrigin || currentOrigin;
+export const frontendOnlyMode =
+  import.meta.env?.VITE_SUBGRAFT_FRONTEND_ONLY === "1" && !defaultApiOrigin;
+export const isFrontendOnly = () =>
+  import.meta.env?.VITE_SUBGRAFT_FRONTEND_ONLY === "1" && !configuredApiOrigin();
+export const hasBuiltinBackend = !frontendOnlyMode;
+export const builtinBackendAddress = defaultApiOrigin || (hasBuiltinBackend ? currentOrigin : "");
+
+export function hasActiveBackend(base = "") {
+  return Boolean(String(base || "").trim() || hasBuiltinBackend);
+}
 
 export function resolveApiBase(base = "") {
   const origin = base || defaultApiOrigin;
   return origin === currentOrigin && !base ? "" : origin;
 }
 
-export async function apiRequest(path, data, { base = '', headers = {} } = {}) {
+export async function apiRequest(path, data, { base = "", headers = {} } = {}) {
+  if (!hasActiveBackend(base)) {
+    throw Error("尚未配置发布后端，请先添加自定义后端地址");
+  }
   const res = await fetch(
     resolveApiBase(base) + path,
     data

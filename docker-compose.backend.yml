@@ -1,0 +1,20 @@
+services:
+  subgraft-backend:
+    image: ghcr.io/fallensakura715/sub-graft:backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3210:3210"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3210"
+      SUBGRAFT_SQLITE_PATH: /data/subgraft.sqlite
+      SUBGRAFT_ALLOWED_ORIGINS: ${SUBGRAFT_ALLOWED_ORIGINS:-*}
+      # SUBGRAFT_PUBLIC_URL: https://api.example.com
+      # SUBGRAFT_STORAGE_KEY: ""
+      # SUBGRAFT_DATABASE_URL: ""
+      # SUBGRAFT_PUBLIC: "0"
+    volumes:
+      - subgraft-data:/data
+
+volumes:
+  subgraft-data:

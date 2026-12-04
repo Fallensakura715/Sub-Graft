@@ -1,7 +1,10 @@
 .git
+.github
 .gitignore
 .dockerignore
 Dockerfile
+docker-compose*.yml
+railway.json
 .runtime
 .pnpm-store
 .vercel
@@ -19,8 +22,9 @@ api
 README.md
 AGENTS.md
 vercel.mjs
-workers.js
-wrangler.toml
+vercel.json
+workers*.js
+wrangler*.toml
 .env
 .env.*
 !.env.example

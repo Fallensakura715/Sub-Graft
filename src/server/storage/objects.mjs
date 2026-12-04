@@ -1,15 +1,33 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { createConnection } from 'node:net';
-import { once } from 'node:events';
 import path from 'node:path';
 import aws4 from 'aws4';
-import postgres from 'postgres';
-import { upstreamRequest, upstreamUrl, publicAddress } from '../upstream.mjs';
+import { upstreamRequest, upstreamUrl } from '../upstream.mjs';
+
+export function deriveStorageKey(raw) {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value) return null;
+  if (/^[A-Za-z0-9+/]{43}=?$/.test(value)) {
+    const bytes = Buffer.from(value, 'base64');
+    if (bytes.length === 32 && bytes.toString('base64').replace(/=+$/, '') === value.replace(/=+$/, '')) {
+      return bytes;
+    }
+  }
+  if (/^[0-9a-fA-F]{64}$/.test(value)) {
+    return Buffer.from(value, 'hex');
+  }
+  if (value.length >= 32) {
+    return Buffer.from(
+      hkdfSync('sha256', Buffer.from(value, 'utf8'), Buffer.from('subgraft-storage-key-v1'), Buffer.from('aes-256-gcm'), 32),
+    );
+  }
+  return null;
+}
 
 export async function openVault({ key, sqlitePath, driver, publicMode }) {
-  let material = key && Buffer.from(key, 'base64');
-  if (!material && !publicMode && driver === 'sqlite') {
+  let material = key ? deriveStorageKey(key) : null;
+  if (!material && !key && !publicMode && driver === 'sqlite') {
     if (sqlitePath === ':memory:') material = randomBytes(32);
     else {
       const filename = sqlitePath + '.key';
@@ -19,7 +37,9 @@ export async function openVault({ key, sqlitePath, driver, publicMode }) {
       material = await readFile(filename);
     }
   }
-  if (material?.length !== 32) throw Error('SUBGRAFT_STORAGE_KEY 必须为 Base64 编码的 32 字节密钥');
+  if (material?.length !== 32) {
+    throw Error('SUBGRAFT_STORAGE_KEY 须为 32 字节 Base64/Hex 密钥，或至少 32 个字符的随机密钥');
+  }
   return {
     sourceKey(url) {
       return createHmac('sha256', material).update('subgraft-source\0').update(url).digest('hex');
@@ -84,7 +104,10 @@ export function normalizeBinding(input, options) {
   if (input.mode === 'environment' && options.environmentStorage) return options.environmentStorage;
   if (!options.allowUserStorage) throw Error('此后端未启用自带存储');
   const type = input.mode === 'user' ? input.type : input.mode;
-  if (type === 'postgres') return postgresBinding(input, options);
+  if (type === 'postgres') {
+    if (options.allowPostgresStorage === false) throw Error('此后端未启用 PostgreSQL 存储');
+    return postgresBinding(input, options);
+  }
   if (type !== 's3') throw Error('存储类型无效');
   const { url } = upstreamUrl(input.endpoint, { publicMode: options.publicMode, allowHosts: options.policy.allowHosts });
   const value = {
@@ -107,42 +130,10 @@ export function normalizeBinding(input, options) {
 export function createObjectStorage(options) {
   async function request(binding, method, key, body) {
     if (binding.type === 'postgres') {
-      const connectionOptions = { prepare: false, max: 1, connect_timeout: 5 };
-      const sql = binding.databaseUrl ? postgres(binding.databaseUrl, connectionOptions) : postgres({
-        ...connectionOptions,
-        host: binding.host, port: binding.port, database: binding.database || 'postgres', user: binding.user, password: binding.password,
-        ssl: { rejectUnauthorized: true, servername: binding.host },
-        socket: async () => {
-          const signal = AbortSignal.timeout(5000);
-          const pinned = await (options.resolvePublicAddress
-            ? options.resolvePublicAddress(binding.host, signal)
-            : publicAddress(binding.host, false, signal));
-          const socket = createConnection({ host: pinned.address, port: binding.port });
-          try {
-            await once(socket, 'connect', { signal });
-            socket.host = binding.host;
-            return socket;
-          } catch (error) {
-            socket.destroy();
-            throw error;
-          }
-        },
-      });
-      try {
-        if (method === 'PUT') {
-          await sql`INSERT INTO public.subgraft_objects (object_key, payload) VALUES (${key}, ${body}) ON CONFLICT (object_key) DO UPDATE SET payload = EXCLUDED.payload`;
-        } else if (method === 'DELETE') {
-          await sql`DELETE FROM public.subgraft_objects WHERE object_key = ${key}`;
-        } else {
-          const maxBytes = Math.max(options.maxConfigBytes, options.maxArtifactBytes) * 3;
-          const [row] = await sql`SELECT payload FROM public.subgraft_objects WHERE object_key = ${key} AND octet_length(payload) <= ${maxBytes}`;
-          if (!row) throw Error();
-          return row.payload;
-        }
-      } catch {
-        throw Error('PostgreSQL 发布存储操作失败');
-      } finally { await sql.end({ timeout: 1 }); }
-      return;
+      if (typeof options.postgresRequest !== 'function') {
+        throw Error('此后端未启用 PostgreSQL 存储');
+      }
+      return options.postgresRequest(binding, method, key, body);
     }
     const endpoint = new URL(binding.endpoint);
     const objectPath = endpoint.pathname.replace(/\/$/, '') + '/' + binding.bucket + '/' + key;

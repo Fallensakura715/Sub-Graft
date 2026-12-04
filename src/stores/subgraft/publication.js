@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { BUILTIN_TEMPLATE_NAMES, CLIENTS, clone, publicTemplate, SUBSCRIPTION_MANUAL_ID } from "../../shared/model.js";
 import { buildImportUrl } from "../../utils/subscriptions.js";
-import { resolveApiBase, turnstileEnabled, turnstileUnavailable } from "../../utils/api.js";
+import { hasActiveBackend, resolveApiBase, turnstileEnabled, turnstileUnavailable } from "../../utils/api.js";
 import { hydratePublishedSources, mergeSubscriptionNodes, subscriptionNodes, tagNodesWithSub } from "./subscriptions.js";
 
 const browserKey = "subgraft-browser-v2";
@@ -86,8 +86,9 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
   }
 
   const workspaceKey = (base = state.project.backend) => JSON.stringify(["workspace", resolveApiBase(base)]);
-  const workspaceToken = computed(() => registry.value[workspaceKey()]?.managementToken || "");
+  const workspaceToken = computed(() => (hasActiveBackend(state.project.backend) ? registry.value[workspaceKey()]?.managementToken || "" : ""));
   function publicationFor(client) {
+    if (!hasActiveBackend(state.project.backend)) return undefined;
     const publication = registry.value[recordKey(client)];
     if (!workspaceToken.value || publication?.managementToken === workspaceToken.value) return publication;
   }
@@ -97,6 +98,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
     return published && !published.stale ? [[client, name]] : [];
   }));
   const savedSyncPublication = computed(() => {
+    if (!hasActiveBackend(state.project.backend)) return undefined;
     if (workspaceToken.value) return { managementToken: workspaceToken.value };
     const clientsByKey = new Map(Object.keys(CLIENTS).map((client) => [recordKey(client), client]));
     const saved = Object.entries(registry.value).findLast(([entry, publication]) =>
@@ -124,6 +126,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
   }
 
   async function backendApi(path, data, requestHeaders, base = state.project.backend) {
+    if (!hasActiveBackend(base)) throw Error("尚未配置发布后端，请先添加自定义后端地址");
     if (!["/api/source", "/api/publish", "/api/storage/test", "/api/verify"].includes(path) || requestHeaders?.["X-SubGraft-Management"]) {
       return api(path, data, { base, headers: requestHeaders });
     }
@@ -146,6 +149,7 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
   }
 
   async function backendInfo(base = state.project.backend, fresh = false) {
+    if (!hasActiveBackend(base)) throw Error("尚未配置发布后端，请先添加自定义后端地址");
     if (!health.has(base) || fresh) {
       const result = backendApi("/api/health", undefined, undefined, base).then((info) => {
         if (!info.ok || info.version !== 2) throw Error("此地址未运行兼容的 SubGraft 后端");
@@ -485,12 +489,12 @@ export function createPublicationController({ state, cfg, prefs, api, toast, ope
 
   async function syncPublication({ restoreSources = false, refresh = false } = {}) {
     const request = ++latestSync;
+    const backend = state.project.backend;
     const old = record.value;
-    if (!old || old.stale) {
+    if (!hasActiveBackend(backend) || !old || old.stale) {
       syncing.value = false;
       return;
     }
-    const backend = state.project.backend;
     const currentKey = key.value;
     const registryKeyForClient = recordKey();
     const client = state.project.client;

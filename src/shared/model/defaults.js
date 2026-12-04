@@ -20,6 +20,13 @@ export const newBuiltinBackend = () => ({
   storage: "default",
 });
 
+export function hasBuiltinBackendDefault() {
+  return !(
+    import.meta.env?.VITE_SUBGRAFT_FRONTEND_ONLY === "1" &&
+    !import.meta.env?.VITE_SUBGRAFT_BACKEND_URL?.trim()
+  );
+}
+
 export const lines = (v) =>
   String(v ?? "")
     .split(/[\n,]/)
