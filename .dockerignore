@@ -1,0 +1,10 @@
+.git
+.gitignore
+.dockerignore
+Dockerfile
+railway.json
+README.md
+node_modules
+.runtime
+.env
+.env.*

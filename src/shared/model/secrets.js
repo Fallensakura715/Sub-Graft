@@ -1,0 +1,260 @@
+import { clone } from "./defaults.js";
+
+const SENSITIVE_KEY_PATTERN =
+  "api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key(?:[_-]?passphrase)?|pre[_-]?shared[_-]?key|preshared[_-]?key|ca[_-]?p12|ca[_-]?passphrase|obfs[_-]?password|token|secret|password|passphrase|uuid|psk|users|accounts|authentication|authorization|auth(?:[_-]?str)?|credentials?|p12|pass";
+
+export const SENSITIVE_TEXT_RE = new RegExp(
+  `(?:^|[\\s,{[\\-_"'(?&])["']?(?:${SENSITIVE_KEY_PATTERN})["']?\\s*[:=]|[a-z][a-z0-9+.-]*:\\/\\/[^\\s/@"']+:[^\\s/@"']+@|\\bbearer\\s+\\S+|(?:^|[\\s,{[])["']?clients["']?\\s*:`,
+  "i",
+);
+
+const SENSITIVE_PEM_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
+const SENSITIVE_INI_SECTION_RE =
+  /^\s*\[(?:server_local|server_remote|proxy|remote\s+proxy)\]\s*$/im;
+const SENSITIVE_PROXY_PROVIDERS_RE = /(?:^|[\s{,])["']?proxy-providers["']?\s*:/i;
+const SENSITIVE_HEADER_LINE_RE =
+  /^\s*(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)\s*:/i;
+const SENSITIVE_OBJECT_KEY_RE = new RegExp(
+  `^(?:${SENSITIVE_KEY_PATTERN}|username|user|clients|proxy-providers)$`,
+  "i",
+);
+
+const DNS_LIST_TEXT_KEYS = new Set([
+  "servers",
+  "nameservers",
+  "defaultNameservers",
+  "proxyNameservers",
+  "directNameservers",
+  "fallback",
+]);
+
+function stripSensitiveDnsText(value, allowCommaSplit = false) {
+  if (typeof value !== "string" || !hasSensitiveText(value)) return value;
+  if (value.includes("\n")) {
+    const kept = value
+      .split(/\r?\n/)
+      .filter((row) => !hasSensitiveText(row))
+      .join("\n");
+    return hasSensitiveText(kept) ? "" : kept;
+  }
+  if (allowCommaSplit && value.includes(",")) {
+    const kept = value
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part && !hasSensitiveText(part))
+      .join(", ");
+    return hasSensitiveText(kept) ? "" : kept;
+  }
+  return "";
+}
+
+export function hasSensitiveText(value) {
+  return (
+    typeof value === "string" &&
+    (SENSITIVE_TEXT_RE.test(value) ||
+      SENSITIVE_PEM_RE.test(value) ||
+      SENSITIVE_INI_SECTION_RE.test(value) ||
+      SENSITIVE_PROXY_PROVIDERS_RE.test(value))
+  );
+}
+
+export function stripSensitiveObject(value) {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    for (let idx = 0; idx < value.length; idx++) {
+      const item = value[idx];
+      if (item && typeof item === "object") stripSensitiveObject(item);
+      else if (typeof item === "string" && SENSITIVE_PEM_RE.test(item)) {
+        value[idx] = "";
+      }
+    }
+    return value;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (SENSITIVE_OBJECT_KEY_RE.test(key)) {
+      delete value[key];
+      continue;
+    }
+    if (item && typeof item === "object") {
+      stripSensitiveObject(item);
+    } else if (typeof item === "string" && SENSITIVE_PEM_RE.test(item)) {
+      value[key] = "";
+    }
+  }
+  return value;
+}
+
+function stripClientSecrets(rawClient) {
+  if (!rawClient || typeof rawClient !== "object") return rawClient;
+  const {
+    nodes: _nodes,
+    nodeWarnings: _nodeWarnings,
+    sectionOverrides: _sectionOverrides,
+    advanced: _advanced,
+    nativeExtensions: _nativeExtensions,
+    nativeIni: _nativeIni,
+    ...rest
+  } = rawClient;
+  const c = clone(rest);
+  c.nodes = [];
+  c.nodeWarnings = [];
+  c.sectionOverrides = {};
+  for (const entries of Object.values(c.nativeExtensionEntries || {})) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (hasSensitiveText(entry?.values)) entry.values = "";
+    }
+  }
+  if (Array.isArray(c.groups)) {
+    for (const g of c.groups) {
+      if (!g || typeof g !== "object") continue;
+      if ("password" in g) g.password = "";
+      if ("uuid" in g) g.uuid = "";
+      if ("username" in g) g.username = "";
+      if (g.nativeObject && typeof g.nativeObject === "object") {
+        stripSensitiveObject(g.nativeObject);
+      }
+      if (hasSensitiveText(g.values)) {
+        g.values = "";
+      }
+    }
+  }
+  if (c.general && "updateUrl" in c.general) c.general.updateUrl = "";
+  if (c.panel && "secret" in c.panel) c.panel.secret = "";
+  if (c.inbound) {
+    if ("password" in c.inbound) c.inbound.password = "";
+    if ("username" in c.inbound) c.inbound.username = "";
+    if ("socksPassword" in c.inbound) c.inbound.socksPassword = "";
+    if ("socksUsername" in c.inbound) c.inbound.socksUsername = "";
+    if ("httpPassword" in c.inbound) c.inbound.httpPassword = "";
+    if ("httpUsername" in c.inbound) c.inbound.httpUsername = "";
+  }
+  for (const listKey of ["inbounds", "listeners", "extraInbounds"]) {
+    if (!Array.isArray(c[listKey])) continue;
+    for (const item of c[listKey]) {
+      if (!item || typeof item !== "object") continue;
+      if ("password" in item) item.password = "";
+      if ("username" in item) item.username = "";
+      if (item.native && typeof item.native === "object") {
+        stripSensitiveObject(item.native);
+      }
+      if (hasSensitiveText(item.values)) item.values = "";
+    }
+  }
+  if (c.dns && typeof c.dns === "object") {
+    for (const [key, val] of Object.entries(c.dns)) {
+      if (typeof val === "string") {
+        c.dns[key] = stripSensitiveDnsText(val, DNS_LIST_TEXT_KEYS.has(key));
+      }
+    }
+    if (Array.isArray(c.dns.servers)) {
+      for (const srv of c.dns.servers) {
+        if (!srv || typeof srv !== "object") continue;
+        if (srv.native && typeof srv.native === "object") {
+          stripSensitiveObject(srv.native);
+        }
+        for (const field of ["address", "server", "path", "predefined", "hostsPath"]) {
+          if (typeof srv[field] === "string") {
+            srv[field] = stripSensitiveDnsText(srv[field], false);
+          }
+        }
+      }
+    }
+    if (Array.isArray(c.dns.policies)) {
+      for (const pol of c.dns.policies) {
+        if (!pol || typeof pol !== "object") continue;
+        if (typeof pol.servers === "string") {
+          pol.servers = stripSensitiveDnsText(pol.servers, true);
+        }
+        if (typeof pol.domains === "string") {
+          pol.domains = stripSensitiveDnsText(pol.domains, true);
+        }
+      }
+    }
+    if (Array.isArray(c.dns.rules)) {
+      for (const rule of c.dns.rules) {
+        if (!rule || typeof rule !== "object") continue;
+        if (rule.nativeRule && typeof rule.nativeRule === "object") {
+          stripSensitiveObject(rule.nativeRule);
+        }
+        if (typeof rule.values === "string" && hasSensitiveText(rule.values)) {
+          rule.values = "";
+        }
+      }
+    }
+  }
+  if (c.nativeBase && typeof c.nativeBase === "object") {
+    stripSensitiveObject(c.nativeBase);
+  }
+  if (
+    c.remoteProviders &&
+    typeof c.remoteProviders === "object" &&
+    !Array.isArray(c.remoteProviders)
+  ) {
+    for (const opt of Object.values(c.remoteProviders)) {
+      if (!opt || typeof opt !== "object") continue;
+      if (typeof opt.headers === "string" && opt.headers.trim()) {
+        opt.headers = opt.headers
+          .split(/\r?\n/)
+          .filter((row) => !hasSensitiveText(row) && !SENSITIVE_HEADER_LINE_RE.test(row))
+          .join("\n");
+      }
+      if (hasSensitiveText(opt.extraParams)) opt.extraParams = "";
+      if (hasSensitiveText(opt.userAgent)) opt.userAgent = "";
+    }
+  }
+  if (c.mitm) {
+    c.mitm.p12 = "";
+    c.mitm.passphrase = "";
+  }
+  return c;
+}
+
+export function stripSecrets(project) {
+  if (!project || typeof project !== "object") return clone(project);
+  const {
+    subscriptions: rawSubscriptions,
+    clients: rawClients,
+    customTemplates: rawCustomTemplates,
+    ...rest
+  } = project;
+  const p = clone(rest);
+  p.subscriptions = (rawSubscriptions || []).map((s) => {
+    if (!s || typeof s !== "object") return s;
+    const {
+      url: _url,
+      nodes: _nodes,
+      nodesByClient: _nodesByClient,
+      liveNodesByClient: _liveNodes,
+      warnings: _warnings,
+      info: _info,
+      ...subRest
+    } = s;
+    return {
+      ...clone(subRest),
+      url: "",
+      nodesByClient: {},
+    };
+  });
+  p.clients = Object.fromEntries(
+    Object.entries(rawClients || {}).map(([id, client]) => [
+      id,
+      stripClientSecrets(client),
+    ]),
+  );
+  if (Array.isArray(rawCustomTemplates)) {
+    p.customTemplates = rawCustomTemplates.map((t) => {
+      if (!t || typeof t !== "object") return t;
+      const { config, ...tplRest } = t;
+      return {
+        ...clone(tplRest),
+        config: publicTemplate(config),
+      };
+    });
+  }
+  return p;
+}
+
+export function publicTemplate(c) {
+  return stripSecrets({ clients: { x: c }, subscriptions: [] }).clients.x;
+}
