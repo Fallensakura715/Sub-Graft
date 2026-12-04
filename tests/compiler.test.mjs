@@ -9,7 +9,7 @@ import {compile,compileSection,deepMerge,sources,validateConfigText,validateConf
 import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,defaultClient,hasSensitiveText,newProject,newRule,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
 import {syncSectionToConfig} from '../src/shared/section-sync.js';
 
-const clients=['mihomo','singbox','loon','quantumultx','shadowrocket'];
+const clients=['clash','singbox','loon','quantumultx','shadowrocket'];
 
 test('entry switches omit disabled rules, groups, DNS entries, and native extensions from compiled output',()=>{
   const config=createPreset('singbox','routing'), rule=newRule(), group={...config.groups[0],id:'disabled-group',name:'Disabled group'},
@@ -62,7 +62,7 @@ test('MITM native extension switches comment out disabled rewrite and script ent
 });
 
 test('client catalog exposes independent routing and simple templates without Surge',()=>{
-  assert.deepEqual(Object.keys(CLIENTS),['mihomo','singbox','xray','loon','quantumultx','shadowrocket']);
+  assert.deepEqual(Object.keys(CLIENTS),['clash','singbox','xray','loon','quantumultx','shadowrocket']);
   for(const client of clients)for(const mode of ['routing','simple']){
     const config=createPreset(client,mode);
     assert.equal(config.templateId,mode);
@@ -141,9 +141,9 @@ test('sing-box combines rule_set and scalar clash_mode in route and DNS rules', 
   ));
 });
 
-test('Mihomo conversion uses its own YAML fields and preserves default groups and rules',()=>{
-  const config=createPreset('mihomo','routing');
-  const result=compile(config,'mihomo',{mode:'template'});
+test('Clash conversion uses its own YAML fields and preserves default groups and rules',()=>{
+  const config=createPreset('clash','routing');
+  const result=compile(config,'clash',{mode:'template'});
   assert.deepEqual(result.errors,[]);
   assert.equal(result.extension,'yaml');
   assert.ok(result.config.dns['fake-ip-range']);
@@ -161,10 +161,10 @@ test('Mihomo conversion uses its own YAML fields and preserves default groups an
 
 test('default projects start lightweight and native presets filter regions at export', () => {
   const project = newProject();
-  for (const client of ['mihomo', 'singbox']) {
+  for (const client of ['clash', 'singbox']) {
     assert.deepEqual(compile(project.clients[client], client).errors, []);
     const simple = compile(createPreset(client, 'simple'), client).config;
-    if (client === 'mihomo') assert.ok(!('external-controller-cors' in simple));
+    if (client === 'clash') assert.ok(!('external-controller-cors' in simple));
     else {
       assert.ok(!('access_control_allow_origin' in simple.experimental.clash_api));
       assert.ok(!('access_control_allow_private_network' in simple.experimental.clash_api));
@@ -185,9 +185,9 @@ test('default projects start lightweight and native presets filter regions at ex
 });
 
 test('native JSON/YAML extension entries merge into the relevant client output',()=>{
-  const mihomo=createPreset('mihomo','routing');
-  mihomo.nativeExtensionEntries.dns=[{id:'ext-dns',name:'DNS 覆盖',values:'dns:\n  nameserver:\n    - https://9.9.9.9/dns-query\nprofile:\n  store-selected: true'}];
-  const yaml=compile(mihomo,'mihomo',{mode:'template'});
+  const clash=createPreset('clash','routing');
+  clash.nativeExtensionEntries.dns=[{id:'ext-dns',name:'DNS 覆盖',values:'dns:\n  nameserver:\n    - https://9.9.9.9/dns-query\nprofile:\n  store-selected: true'}];
+  const yaml=compile(clash,'clash',{mode:'template'});
   assert.deepEqual(yaml.errors,[]);
   assert.deepEqual(yaml.config.dns.nameserver,['https://9.9.9.9/dns-query']);
   assert.equal(yaml.config.profile['store-selected'],true);
@@ -273,7 +273,7 @@ test('custom rules retain their position, native syntax, and disabled state for 
     const json=client==='singbox';
     const first={...newRule(),type:'domain',values:'before.example',policy:'DIRECT'};
     const last={...newRule(),type:'domain',values:'after.example',policy:'DIRECT'};
-    const values=json?'[{"domain":["custom.example"],"action":"reject"},{"domain":["second.example"],"action":"route","outbound":"DIRECT"}]':client==='mihomo'?'- DOMAIN,custom.example,REJECT\n- DOMAIN,second.example,DIRECT':(client==='quantumultx'?'host':'DOMAIN')+',custom.example,REJECT\n'+(client==='quantumultx'?'host':'DOMAIN')+',second.example,DIRECT';
+    const values=json?'[{"domain":["custom.example"],"action":"reject"},{"domain":["second.example"],"action":"route","outbound":"DIRECT"}]':client==='clash'?'- DOMAIN,custom.example,REJECT\n- DOMAIN,second.example,DIRECT':(client==='quantumultx'?'host':'DOMAIN')+',custom.example,REJECT\n'+(client==='quantumultx'?'host':'DOMAIN')+',second.example,DIRECT';
     config.rules=[first,{...newRule(),type:'custom',name:'手写规则',values},last,{...newRule(),type:'custom',enabled:false,values:'invalid'}];
     const result=compile(config,client);
     assert.deepEqual(result.errors,[],client);
@@ -285,10 +285,10 @@ test('custom rules retain their position, native syntax, and disabled state for 
   }
 });
 
-test('Mihomo custom rules accept unprefixed multiline native rules',()=>{
-  const config=defaultClient('mihomo');config.templateId='custom';
+test('Clash custom rules accept unprefixed multiline native rules',()=>{
+  const config=defaultClient('clash');config.templateId='custom';
   config.rules=[{...newRule(),type:'custom',values:'DOMAIN,one.example,DIRECT\nDOMAIN,two.example,REJECT'}];
-  const result=compile(config,'mihomo');
+  const result=compile(config,'clash');
   assert.deepEqual(result.errors,[]);
   assert.deepEqual(result.config.rules.slice(0,2),['DOMAIN,one.example,DIRECT','DOMAIN,two.example,REJECT']);
 });
@@ -315,17 +315,17 @@ test('rule choices show supported client field names without a custom rule optio
     const domain=types.find(([type])=>type==='domain')[1];
     const field=client==='singbox'?'domain':client==='quantumultx'?'host':'DOMAIN';
     assert.match(domain,new RegExp('^'+field+'（[^）]+）$'));
-    if(!['mihomo','singbox'].includes(client))assert.ok(!types.some(([type])=>type==='process_name'));
+    if(!['clash','singbox'].includes(client))assert.ok(!types.some(([type])=>type==='process_name'));
   }
 });
 
 test('multiple native YAML, JSON, and CONF fragments are validated and compiled in order',()=>{
-  const mihomo=createPreset('mihomo','routing');
-  mihomo.nativeExtensionEntries.dns=[
+  const clash=createPreset('clash','routing');
+  clash.nativeExtensionEntries.dns=[
     {id:'first',name:'上游',values:'dns:\n  nameserver:\n    - https://9.9.9.9/dns-query'},
     {id:'second',name:'缓存',values:'profile:\n  store-selected: true'},
   ];
-  const yaml=compile(mihomo,'mihomo');
+  const yaml=compile(clash,'clash');
   assert.deepEqual(yaml.errors,[]);
   assert.deepEqual(yaml.config.dns.nameserver,['https://9.9.9.9/dns-query']);
   assert.equal(yaml.config.profile['store-selected'],true);
@@ -344,8 +344,8 @@ test('multiple native YAML, JSON, and CONF fragments are validated and compiled 
 });
 
 test('editable client configurations and native fragments reject malformed formats',()=>{
-  assert.deepEqual(validateConfigText('mihomo','dns:\n  enable: true').errors,[]);
-  assert.ok(validateConfigText('mihomo','dns: [').errors.length);
+  assert.deepEqual(validateConfigText('clash','dns:\n  enable: true').errors,[]);
+  assert.ok(validateConfigText('clash','dns: [').errors.length);
   assert.deepEqual(validateConfigText('singbox','{"dns":{"rules":[]}}').errors,[]);
   assert.ok(validateConfigText('singbox','{"dns": [}').errors.length);
   assert.deepEqual(validateConfigText('loon','[Rewrite]\n^https://example.com/old 302').errors,[]);
@@ -393,15 +393,15 @@ test('section previews expose only native sections for every supported client',(
 });
 
 test('saved section edits replace their native section in generated output and stay out of automatic storage',()=>{
-  for(const client of ['singbox','mihomo','loon']){
+  for(const client of ['singbox','clash','loon']){
     const config=createPreset(client,'routing');
-    config.sectionOverrides={dns:client==='singbox'?' {"dns":{"servers":[],"final":"custom-dns"}}':client==='mihomo'?'dns:\n  enable: false\n  nameserver: [9.9.9.9]':'[General]\ndns-server = 9.9.9.9'};
+    config.sectionOverrides={dns:client==='singbox'?' {"dns":{"servers":[],"final":"custom-dns"}}':client==='clash'?'dns:\n  enable: false\n  nameserver: [9.9.9.9]':'[General]\ndns-server = 9.9.9.9'};
     const result=compile(config,client,{mode:'template'});
     assert.deepEqual(result.errors,[],client);
     if(client==='singbox'){
       assert.deepEqual(result.config.dns,{servers:[],final:'custom-dns'});
       assert.ok(result.config.route.rules.length);
-    }else if(client==='mihomo'){
+    }else if(client==='clash'){
       assert.deepEqual(result.config.dns,{enable:false,nameserver:['9.9.9.9']});
       assert.ok(result.config.rules.length);
     }else{
@@ -540,24 +540,24 @@ test('sing-box 1.15 omits removed block/dns outbounds, compiles ad blocking via 
 });
 
 test('rule type labels drop redundant English/Chinese duplicates and section previews scope warnings to the active section',()=>{
-  assert.equal(ruleTypeLabel('ip_cidr','mihomo'),'IP-CIDR');
+  assert.equal(ruleTypeLabel('ip_cidr','clash'),'IP-CIDR');
   assert.equal(ruleTypeLabel('ip_cidr','singbox'),'ip_cidr');
   assert.equal(ruleTypeLabel('ip_cidr','quantumultx'),'ip-cidr / ip6-cidr');
   assert.equal(ruleTypeLabel('user_agent','loon'),'USER-AGENT');
-  assert.equal(ruleTypeField('ruleset','mihomo'),'RULE-SET');
+  assert.equal(ruleTypeField('ruleset','clash'),'RULE-SET');
   assert.equal(ruleTypeField('ruleset','singbox'),'rule_set');
 
-  const config=createPreset('mihomo','routing');
+  const config=createPreset('clash','routing');
   config.panel.enabled=true;
   config.panel.secret='';
-  const fullCompiled=compile(config,'mihomo',{mode:'template'});
+  const fullCompiled=compile(config,'clash',{mode:'template'});
   assert.ok(fullCompiled.warnings.some(w=>w.includes('面板 token 为空')));
   assert.ok(fullCompiled.warnings.some(w=>w.includes('无订阅节点的基础模板')));
 
-  const dnsSection=extractConfigSection(fullCompiled,'mihomo','dns');
+  const dnsSection=extractConfigSection(fullCompiled,'clash','dns');
   assert.deepEqual(dnsSection.warnings,[]);
 
-  const panelSection=extractConfigSection(fullCompiled,'mihomo','panel');
+  const panelSection=extractConfigSection(fullCompiled,'clash','panel');
   assert.equal(panelSection.warnings.length,1);
   assert.match(panelSection.warnings[0],/面板 token 为空/);
 });
@@ -698,8 +698,8 @@ test('policy groups filter nodes by selected subscriptions and regex while strip
   }
 });
 
-test('Mihomo and sing-box keep explicit members and subscription filters through section editing', () => {
-  for (const client of ['mihomo', 'singbox']) {
+test('Clash and sing-box keep explicit members and subscription filters through section editing', () => {
+  for (const client of ['clash', 'singbox']) {
     const config = defaultClient(client);
     const group = config.groups[0];
     Object.assign(group, {
@@ -712,12 +712,12 @@ test('Mihomo and sing-box keep explicit members and subscription filters through
       ['HK-01', 'asia'], ['HK-Expire', 'asia'], ['JP-01', 'asia'], ['HK-02', 'other'],
     ].map(([label, source]) => ({
       type: 'socks5',
-      [client === 'mihomo' ? 'name' : 'tag']: label,
+      [client === 'clash' ? 'name' : 'tag']: label,
       _subIds: [source],
     }));
     const result = compile(config, client, { mode: 'full' });
     assert.deepEqual(result.errors, [], client);
-    if (client === 'mihomo') {
+    if (client === 'clash') {
       assert.deepEqual(result.config['proxy-groups'][0].proxies, ['HK-01', 'HK-Expire', 'DIRECT']);
       assert.equal(result.config['proxy-groups'][0].filter, undefined);
       group.use = 'provider-a';
@@ -744,13 +744,13 @@ test('Mihomo and sing-box keep explicit members and subscription filters through
 });
 
 test('full compile reports invalid regex, empty matches and a filtered-out sing-box default in groups', () => {
-  const mihomo = createPreset('mihomo', 'simple');
-  Object.assign(mihomo.groups[0], { filter: 'JP', members: [] });
-  let result = compile(mihomo, 'mihomo', { mode: 'full' });
+  const clash = createPreset('clash', 'simple');
+  Object.assign(clash.groups[0], { filter: 'JP', members: [] });
+  let result = compile(clash, 'clash', { mode: 'full' });
   assert.equal(result.errorDetails[0].section, 'groups');
   assert.match(result.errors[0], /没有匹配的节点或额外成员/);
-  mihomo.groups[0].use = 'provider-a';
-  assert.deepEqual(compile(mihomo, 'mihomo', { mode: 'full' }).errors, []);
+  clash.groups[0].use = 'provider-a';
+  assert.deepEqual(compile(clash, 'clash', { mode: 'full' }).errors, []);
 
   const config = createPreset('singbox', 'simple');
   const group = config.groups[0];
@@ -774,8 +774,8 @@ test('full compile reports invalid regex, empty matches and a filtered-out sing-
   assert.match(result.errors[0], /默认成员不在筛选结果中/);
 });
 
-test('Mihomo uses HTTP providers for selected feeds and keeps only imported nodes inline', () => {
-  const client = 'mihomo';
+test('Clash uses HTTP providers for selected feeds and keeps only imported nodes inline', () => {
+  const client = 'clash';
   const config = defaultClient(client);
   const remoteSubscriptions = [
     { id: 'asia', name: 'Asia', url: 'https://example.com/asia' },
@@ -811,8 +811,8 @@ test('Mihomo uses HTTP providers for selected feeds and keeps only imported node
   assert.equal(synced.config.groups[0].use, '');
   assert.doesNotMatch(compile(config, client, { remoteSubscriptions }).text, /example\.com\/asia/);
   config.nativeExtensionEntries = { groups: [{ values: section }] };
-  const redacted = stripSecrets({ clients: { mihomo: config }, subscriptions: remoteSubscriptions });
-  assert.equal(redacted.clients.mihomo.nativeExtensionEntries.groups[0].values, '');
+  const redacted = stripSecrets({ clients: { clash: config }, subscriptions: remoteSubscriptions });
+  assert.equal(redacted.clients.clash.nativeExtensionEntries.groups[0].values, '');
 });
 
 test('Xray regex balancers select exact outbounds despite overlapping tag prefixes', () => {
@@ -908,13 +908,13 @@ test('disabled entries are emitted as comments in YAML, JSONC, and CONF while ex
   assert.equal(sbRes.config.route.rules.length,1);
   assert.match(extractConfigSection(sbRes,'singbox','rules').text,/\/\/.*muted\.example/);
 
-  const mh=defaultClient('mihomo');
+  const mh=defaultClient('clash');
   mh.templateId='custom';
   mh.rules=[
     {...newRule(),type:'domain',values:'active.example',policy:'DIRECT'},
     {...newRule(),type:'domain',values:'muted.example',policy:'DIRECT',enabled:false},
   ];
-  const mhRes=compile(mh,'mihomo');
+  const mhRes=compile(mh,'clash');
   assert.deepEqual(mhRes.errors,[]);
   assert.match(mhRes.text,/#\s*-\s*DOMAIN,muted\.example,DIRECT/);
   assert.equal(mhRes.config.rules.some(r=>r.includes('muted.example')),false);
@@ -1049,7 +1049,7 @@ test('sing-box remaps http_clients detour on group rename, respects ruleDownload
   assert.ok(badRes.errorDetails.some(d=>d.section==='rules'&&d.message.includes('默认域名解析器')));
 });
 
-test('section-sync round-trips panel UI clearing, optional DNS ports, ip_cidr DNS rules, Mihomo listener rules, and Xray extra tunnels',()=>{
+test('section-sync round-trips panel UI clearing, optional DNS ports, ip_cidr DNS rules, Clash listener rules, and Xray extra tunnels',()=>{
   const sb=defaultClient('singbox');
   const sbDnsRes=syncSectionToConfig('singbox','dns',JSON.stringify({
     dns:{
@@ -1072,15 +1072,15 @@ test('section-sync round-trips panel UI clearing, optional DNS ports, ip_cidr DN
   assert.equal(sbPanelRes.exactMatch,true);
   assert.equal(sbPanelRes.config.panel.ui,'');
 
-  const mh=createPreset('mihomo','simple');
+  const mh=createPreset('clash','simple');
   mh.panel.enabled=true;
-  const mhPanelRes=syncSectionToConfig('mihomo','panel','external-controller: 127.0.0.1:9090\nsecret: ""\n',mh);
+  const mhPanelRes=syncSectionToConfig('clash','panel','external-controller: 127.0.0.1:9090\nsecret: ""\n',mh);
   assert.equal(mhPanelRes.exactMatch,true);
   assert.equal(mhPanelRes.config.panel.ui,'');
 
   mh.listeners.push({id:'l1',type:'mixed',enabled:true,name:'m1',listen:'127.0.0.1',port:7895,udp:false,rule:'sub-r'});
-  const mhInbText=extractConfigSection(compile(mh,'mihomo'),'mihomo','inbounds').text;
-  const mhInbRes=syncSectionToConfig('mihomo','inbounds',mhInbText,mh);
+  const mhInbText=extractConfigSection(compile(mh,'clash'),'clash','inbounds').text;
+  const mhInbRes=syncSectionToConfig('clash','inbounds',mhInbText,mh);
   assert.equal(mhInbRes.exactMatch,true);
   assert.equal(mhInbRes.config.listeners[0].rule,'sub-r');
   assert.equal(mhInbRes.config.listeners[0].udp,false);
@@ -1095,17 +1095,17 @@ test('section-sync round-trips panel UI clearing, optional DNS ports, ip_cidr DN
   assert.equal(xrInbRes.config.extraInbounds.length,1);
 });
 
-test('Mihomo and sing-box presets populate AUTO excludeFilter and Mihomo template mode round-trips native filters', () => {
+test('Clash and sing-box presets populate AUTO excludeFilter and Clash template mode round-trips native filters', () => {
   const autoExclude = '官网|套餐|流量|到期|重置|剩余|过期|有效|网址|订阅';
-  for (const client of ['mihomo', 'singbox']) {
+  for (const client of ['clash', 'singbox']) {
     for (const mode of ['simple', 'routing']) {
       const preset = createPreset(client, mode);
       const auto = preset.groups.find((g) => g.name === '🟡 AUTO');
       assert.equal(auto.excludeFilter, autoExclude, client + ' ' + mode + ' AUTO excludeFilter');
     }
   }
-  const mh = createPreset('mihomo', 'routing');
-  const compiled = compile(mh, 'mihomo', { mode: 'template' });
+  const mh = createPreset('clash', 'routing');
+  const compiled = compile(mh, 'clash', { mode: 'template' });
   assert.deepEqual(compiled.errors, []);
   const autoGroup = compiled.config['proxy-groups'].find((g) => g.name === '🟡 AUTO');
   assert.equal(autoGroup['include-all'], true);
@@ -1116,7 +1116,7 @@ test('Mihomo and sing-box presets populate AUTO excludeFilter and Mihomo templat
   assert.equal('proxies' in hkGroup, false);
 
   const edited = compiled.text.replace(hkGroup.filter, 'HK|香港');
-  const synced = syncSectionToConfig('mihomo', 'preview', edited, mh, [], {
+  const synced = syncSectionToConfig('clash', 'preview', edited, mh, [], {
     baselineText: compiled.text,
     mode: 'template',
   });
@@ -1126,10 +1126,10 @@ test('Mihomo and sing-box presets populate AUTO excludeFilter and Mihomo templat
 });
 
 test('full preview syncSectionToConfig updates form fields across clients while protecting remote nodes and omitted groups', () => {
-  // Mihomo full preview with remote subscription: general + inbounds + groups + rules
-  const mh = createPreset('mihomo', 'routing');
+  // Clash full preview with remote subscription: general + inbounds + groups + rules
+  const mh = createPreset('clash', 'routing');
   const subs = [{ id: 's1', name: '机场A', url: 'https://example.com/sub' }];
-  const mhBase = compile(mh, 'mihomo', { mode: 'full', remoteSubscriptions: subs });
+  const mhBase = compile(mh, 'clash', { mode: 'full', remoteSubscriptions: subs });
   assert.deepEqual(mhBase.errors, []);
   const mhEdited = mhBase.text
     .replace('log-level: info', 'log-level: debug')
@@ -1137,7 +1137,7 @@ test('full preview syncSectionToConfig updates form fields across clients while 
     .replace('tolerance: 80', 'tolerance: 120')
     .replace('RULE-SET,GeoSite-Bilibili,📺 Bilibili', 'RULE-SET,GeoSite-Bilibili,🟢 DIRECT')
     .replace('MATCH,🟣 Default', 'MATCH,DIRECT');
-  const mhSynced = syncSectionToConfig('mihomo', 'preview', mhEdited, mh, subs, {
+  const mhSynced = syncSectionToConfig('clash', 'preview', mhEdited, mh, subs, {
     baselineText: mhBase.text,
     mode: 'full',
   });
@@ -1203,23 +1203,23 @@ test('full preview syncSectionToConfig updates form fields across clients while 
   assert.equal(xrSynced.config.inbound.socksPort, 10888);
 });
 
-test('inlineNodes toggle switches Mihomo, Loon, and Quantumult X between remote links and inline nodes', () => {
+test('inlineNodes toggle switches Clash, Loon, and Quantumult X between remote links and inline nodes', () => {
   const subs = [{ id: 'asia', name: 'Asia', url: 'https://example.com/asia' }];
 
-  const mh = createPreset('mihomo', 'simple');
+  const mh = createPreset('clash', 'simple');
   mh.nodes = [{ name: 'HK-01', type: 'ss', server: '198.51.100.1', port: 443, cipher: 'aes-128-gcm', password: 'pw', _subIds: ['asia'] }];
-  const mhRemote = compile(mh, 'mihomo', { mode: 'full', remoteSubscriptions: subs });
+  const mhRemote = compile(mh, 'clash', { mode: 'full', remoteSubscriptions: subs });
   assert.deepEqual(mhRemote.errors, []);
   assert.equal(mhRemote.config['proxy-providers'].Asia.url, subs[0].url);
   assert.deepEqual(mhRemote.config.proxies, []);
 
   mh.inlineNodes = true;
-  const mhInline = compile(mh, 'mihomo', { mode: 'full', remoteSubscriptions: subs });
+  const mhInline = compile(mh, 'clash', { mode: 'full', remoteSubscriptions: subs });
   assert.deepEqual(mhInline.errors, []);
   assert.equal(mhInline.config['proxy-providers'], undefined);
   assert.deepEqual(mhInline.config.proxies.map((p) => p.name), ['HK-01']);
   assert.ok(mhInline.config['proxy-groups'].find((g) => g.name === '🔵 SELECT').proxies.includes('HK-01'));
-  const mhSynced = syncSectionToConfig('mihomo', 'preview', mhInline.text.replace('log-level: info', 'log-level: debug'), mh, subs, { baselineText: mhInline.text, mode: 'full' });
+  const mhSynced = syncSectionToConfig('clash', 'preview', mhInline.text.replace('log-level: info', 'log-level: debug'), mh, subs, { baselineText: mhInline.text, mode: 'full' });
   assert.deepEqual(mhSynced.errors, []);
   assert.equal(mhSynced.exactMatch, true);
   assert.equal(mhSynced.config.logLevel, 'debug');
@@ -1247,8 +1247,8 @@ test('inlineNodes toggle switches Mihomo, Loon, and Quantumult X between remote 
 
 test('validateEditor, compileSection, and validateRuleSourceUrl run locally with allowlist and prototype guards', () => {
   const cases = [
-    ['mihomo', 'fragment', 'dns:\n  enable: true', true],
-    ['mihomo', 'fragment', 'dns: [', false],
+    ['clash', 'fragment', 'dns:\n  enable: true', true],
+    ['clash', 'fragment', 'dns: [', false],
     ['singbox', 'fragment', '{"dns":{"independent_cache":true}}', true],
     ['singbox', 'dns-rule', '[{"domain":["example.com"],"action":"reject"}]', true],
     ['singbox', 'preview', '{"dns": {}}', true],
@@ -1289,10 +1289,10 @@ test("formatNodeFile switches between remote subscription config and inline node
     { id: "s2", name: "Feed B", url: "https://nodes.example/b,v=1" },
   ];
   const mhManual = [{ name: "Manual-HK", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: ["__manual__"] }];
-  const mhCfg = createPreset("mihomo", "simple");
+  const mhCfg = createPreset("clash", "simple");
 
-  // Mihomo remote mode: shows proxy-providers + manual proxies
-  const mhRemote = formatNodeFile("mihomo", mhCfg, subs, { manualNodes: mhManual });
+  // Clash remote mode: shows proxy-providers + manual proxies
+  const mhRemote = formatNodeFile("clash", mhCfg, subs, { manualNodes: mhManual });
   assert.equal(mhRemote.mode, "remote");
   assert.equal(mhRemote.remoteCount, 2);
   assert.equal(mhRemote.localCount, 1);
@@ -1302,7 +1302,7 @@ test("formatNodeFile switches between remote subscription config and inline node
   assert.equal(mhRemoteDoc["proxy-providers"]["Feed B"].url, "https://nodes.example/b%2Cv=1");
 
   // Single-subscription remote view omits manual nodes and scopes to index
-  const mhSingleRemote = formatNodeFile("mihomo", mhCfg, subs, { index: 1, manualNodes: mhManual });
+  const mhSingleRemote = formatNodeFile("clash", mhCfg, subs, { index: 1, manualNodes: mhManual });
   assert.equal(mhSingleRemote.mode, "remote");
   assert.equal(mhSingleRemote.remoteCount, 1);
   assert.equal(mhSingleRemote.localCount, 0);
@@ -1310,9 +1310,9 @@ test("formatNodeFile switches between remote subscription config and inline node
   assert.equal(mhSingleDoc.proxies, undefined);
   assert.deepEqual(Object.keys(mhSingleDoc["proxy-providers"]), ["Feed B"]);
 
-  // Mihomo inline mode: shows proxies only
+  // Clash inline mode: shows proxies only
   mhCfg.inlineNodes = true;
-  const mhInline = formatNodeFile("mihomo", mhCfg, subs, { nodes: mhManual });
+  const mhInline = formatNodeFile("clash", mhCfg, subs, { nodes: mhManual });
   assert.equal(mhInline.mode, "inline");
   assert.equal(mhInline.localCount, 1);
   assert.equal(YAML.parse(mhInline.text)["proxy-providers"], undefined);
@@ -1348,18 +1348,18 @@ test("formatNodeFile switches between remote subscription config and inline node
 });
 
 test("validatePublishedArtifact enforces strict syntax, client keys, sing-box 1.15 invariants, and ruleset allowlist", () => {
-  assert.throws(() => validatePublishedArtifact("mihomo", "<html>phishing</html>"), /YAML 对象/);
+  assert.throws(() => validatePublishedArtifact("clash", "<html>phishing</html>"), /YAML 对象/);
   assert.throws(() => validatePublishedArtifact("singbox", "// comment\n{\"outbounds\":[]}"), /严格 JSON/);
   assert.throws(() => validatePublishedArtifact("loon", "<html>phishing</html>"), /\[section\]/);
   assert.throws(
-    () => validatePublishedArtifact("mihomo", YAML.stringify({
+    () => validatePublishedArtifact("clash", YAML.stringify({
       mode: "rule",
       "rule-providers": { evil: { type: "http", url: "https://evil.example/rules.mrs" } },
     })),
     /仅允许已配置 GitHub 仓库/,
   );
   assert.throws(
-    () => validatePublishedArtifact("mihomo", YAML.stringify({
+    () => validatePublishedArtifact("clash", YAML.stringify({
       mode: "rule",
       "proxy-providers": { bad: { type: "http", url: "javascript:alert(1)" } },
     })),
@@ -1396,20 +1396,20 @@ test("validatePublishedArtifact enforces strict syntax, client keys, sing-box 1.
     () => validatePublishedArtifact("shadowrocket", "[Rule]\nRULE-SET,https://evil.example/x.list,DIRECT\n"),
     /仅允许已配置 GitHub 仓库/,
   );
-  const valid = validatePublishedArtifact("mihomo", "mode: rule\nproxies: []");
+  const valid = validatePublishedArtifact("clash", "mode: rule\nproxies: []");
   assert.equal(valid.extension, "yaml");
   assert.equal(valid.text, "mode: rule\nproxies: []\n");
 });
 
-test("Mihomo, Loon, and Quantumult X compile and round-trip structured remoteProviders with secret redaction", () => {
+test("Clash, Loon, and Quantumult X compile and round-trip structured remoteProviders with secret redaction", () => {
   const remoteSubscriptions = [
     { id: "sub-a", name: "Alpha", url: "https://nodes.example/alpha" },
     { id: "sub-b", name: "Beta", url: "https://nodes.example/beta" },
   ];
 
-  // Mihomo: full structured provider options + disabled provider comment + section-sync + formatNodeFile
-  const mihomo = createPreset("mihomo", "simple");
-  mihomo.remoteProviders = {
+  // Clash: full structured provider options + disabled provider comment + section-sync + formatNodeFile
+  const clash = createPreset("clash", "simple");
+  clash.remoteProviders = {
     "sub-a": {
       interval: 7200,
       proxy: "DIRECT",
@@ -1441,7 +1441,7 @@ test("Mihomo, Loon, and Quantumult X compile and round-trip structured remotePro
       interval: 1800,
     },
   };
-  const mRes = compile(mihomo, "mihomo", { mode: "full", remoteSubscriptions });
+  const mRes = compile(clash, "clash", { mode: "full", remoteSubscriptions });
   assert.deepEqual(mRes.errors, []);
   const mDoc = YAML.parse(mRes.text);
   assert.ok(mDoc["proxy-providers"].Alpha);
@@ -1479,16 +1479,16 @@ test("Mihomo, Loon, and Quantumult X compile and round-trip structured remotePro
   });
   assert.deepEqual(mDoc["proxy-groups"][1].use, ["Alpha"]);
 
-  // formatNodeFile reflects customized Mihomo provider and omits disabled provider
-  const mNodeFile = formatNodeFile("mihomo", mihomo, remoteSubscriptions);
+  // formatNodeFile reflects customized Clash provider and omits disabled provider
+  const mNodeFile = formatNodeFile("clash", clash, remoteSubscriptions);
   assert.equal(mNodeFile.mode, "remote");
   assert.equal(mNodeFile.remoteCount, 1);
   assert.match(mNodeFile.text, /interval: 7200/);
   assert.doesNotMatch(mNodeFile.text, /Beta:/);
 
-  // section-sync round-trip for Mihomo groups + proxy-providers
-  const mSection = compileSection(mihomo, "mihomo", "groups", { remoteSubscriptions });
-  const mSynced = syncSectionToConfig("mihomo", "groups", mSection.text, mihomo, remoteSubscriptions, { mode: "full" });
+  // section-sync round-trip for Clash groups + proxy-providers
+  const mSection = compileSection(clash, "clash", "groups", { remoteSubscriptions });
+  const mSynced = syncSectionToConfig("clash", "groups", mSection.text, clash, remoteSubscriptions, { mode: "full" });
   assert.deepEqual(mSynced.errors, []);
   assert.equal(mSynced.exactMatch, true);
   assert.equal(mSynced.config.remoteProviders["sub-a"].interval, 7200);
@@ -1498,11 +1498,11 @@ test("Mihomo, Loon, and Quantumult X compile and round-trip structured remotePro
 
   // stripSecrets redacts sensitive headers while keeping safe non-sensitive provider params
   const proj = newProject();
-  proj.clients.mihomo = mihomo;
+  proj.clients.clash = clash;
   const stripped = stripSecrets(proj);
-  assert.equal(stripped.clients.mihomo.remoteProviders["sub-a"].interval, 7200);
-  assert.equal(stripped.clients.mihomo.remoteProviders["sub-a"].userAgent, "clash.meta");
-  assert.equal(stripped.clients.mihomo.remoteProviders["sub-a"].headers, "Accept: */*");
+  assert.equal(stripped.clients.clash.remoteProviders["sub-a"].interval, 7200);
+  assert.equal(stripped.clients.clash.remoteProviders["sub-a"].userAgent, "clash.meta");
+  assert.equal(stripped.clients.clash.remoteProviders["sub-a"].headers, "Accept: */*");
 
   // Loon [Remote Proxy] visual options + section-sync + formatNodeFile
   const loon = createPreset("loon", "simple");
@@ -1566,9 +1566,9 @@ test("Mihomo, Loon, and Quantumult X compile and round-trip structured remotePro
   assert.equal(qSynced.config.remoteProviders["sub-b"].enabled, false);
 
   // Validation catches malformed regex / headers / extraParams
-  const badMihomo = createPreset("mihomo", "simple");
-  badMihomo.remoteProviders = { "sub-a": { filter: "[invalid", headers: "MalformedHeader" } };
-  const badRes = compile(badMihomo, "mihomo", { mode: "template" });
+  const badClash = createPreset("clash", "simple");
+  badClash.remoteProviders = { "sub-a": { filter: "[invalid", headers: "MalformedHeader" } };
+  const badRes = compile(badClash, "clash", { mode: "template" });
   assert.ok(badRes.errors.length >= 2);
   assert.ok(badRes.errorDetails.every((d) => d.section === "groups"));
 });
@@ -1643,7 +1643,7 @@ test("Shadowrocket excludeSubscriptionNodes embeds only manual nodes, keeps poli
   const proj = newProject();
   proj.clients.shadowrocket.excludeSubscriptionNodes = true;
   proj.clients.singbox.excludeSubscriptionNodes = true;
-  proj.clients.mihomo.remoteProviders = {
+  proj.clients.clash.remoteProviders = {
     "sub-a": { interval: 7200 },
     __proto__: { polluted: true },
   };
@@ -1651,7 +1651,7 @@ test("Shadowrocket excludeSubscriptionNodes embeds only manual nodes, keeps poli
   const clean = validateProject(proj);
   assert.equal(clean.clients.shadowrocket.excludeSubscriptionNodes, true);
   assert.equal(clean.clients.singbox.excludeSubscriptionNodes, undefined);
-  assert.equal(clean.clients.mihomo.remoteProviders["sub-a"].interval, 7200);
-  assert.equal(Object.hasOwn(clean.clients.mihomo.remoteProviders, "__proto__"), false);
+  assert.equal(clean.clients.clash.remoteProviders["sub-a"].interval, 7200);
+  assert.equal(Object.hasOwn(clean.clients.clash.remoteProviders, "__proto__"), false);
   assert.equal(clean.clients.singbox.remoteProviders, undefined);
 });

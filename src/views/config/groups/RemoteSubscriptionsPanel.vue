@@ -5,7 +5,7 @@ import { SUBSCRIPTION_ALL_ID, isEntryEnabled } from "@/shared/model.js";
 import {
   groupIncludedSubscriptions,
   iniRemoteSubscriptions,
-  mihomoSubscriptions,
+  clashSubscriptions,
 } from "@/shared/compiler.js";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
@@ -34,7 +34,7 @@ const OVERRIDE_TRI_STATE_OPTIONS = [
   ["false", "关闭"],
 ];
 
-const mihomoProxyOptions = computed(() => [
+const clashProxyOptions = computed(() => [
   "DIRECT",
   ...store.policies({ excludeReject: true }).filter((p) => p !== "DIRECT"),
 ]);
@@ -45,8 +45,8 @@ const providerTagMap = computed(() => {
     name: s.name,
     url: s.url || "https://example.invalid",
   }));
-  if (client.value === "mihomo") {
-    const built = mihomoSubscriptions(subs, c.value.groups || [], c.value.remoteProviders);
+  if (client.value === "clash") {
+    const built = clashSubscriptions(subs, c.value.groups || [], c.value.remoteProviders);
     return new Map(built.map((item) => [item.id, item.tag]));
   }
   const { remoteProxies } = iniRemoteSubscriptions(
@@ -92,7 +92,7 @@ function providerSummary(sub, opt, groups) {
   } else {
     parts.push("未被策略组引用");
   }
-  if (client.value === "mihomo") {
+  if (client.value === "clash") {
     if (opt.interval) parts.push(`间隔 ${opt.interval}s`);
     if (opt.proxy) parts.push(`代理 ${opt.proxy}`);
     if (opt.healthCheckEnable === false) parts.push("关闭测速");
@@ -134,7 +134,7 @@ const providerCards = computed(() =>
     const tag = providerTagMap.value.get(sub.id) || sub.name || sub.id;
     const typeBadge = !sub.url
       ? "待填链接"
-      : client.value === "mihomo"
+      : client.value === "clash"
         ? "proxy-provider"
         : client.value === "loon"
           ? "Remote Proxy"
@@ -259,8 +259,8 @@ function setOpt(subId, field, value, { typing = false } = {}) {
           </div>
         </div>
 
-        <!-- Mihomo proxy-providers visual parameters -->
-        <template v-if="client === 'mihomo'">
+        <!-- Clash proxy-providers visual parameters -->
+        <template v-if="client === 'clash'">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UiField
               label="更新间隔（秒）· interval"
@@ -273,7 +273,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
             <UiField
               label="拉取代理 · proxy"
               :model-value="entry.opt.proxy || ''"
-              :options="mihomoProxyOptions"
+              :options="clashProxyOptions"
               dropdown
               clearable
               placeholder="默认直连"

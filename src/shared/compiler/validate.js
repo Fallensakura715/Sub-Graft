@@ -127,7 +127,7 @@ function validateRemoteProviders(c, client, addError) {
   for (const [subId, opt] of Object.entries(map)) {
     if (!opt || typeof opt !== "object" || opt.enabled === false) continue;
     const label = "远程代理 " + subId;
-    if (client === "mihomo") {
+    if (client === "clash") {
       for (const pattern of [opt.filter, opt.excludeFilter]) {
         try {
           compileNodeRegex(pattern);
@@ -209,12 +209,12 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
       addError("groups", "策略组 " + g.name + " 没有可用代理节点");
     if (
       mode === "full" &&
-      (client === "singbox" || client === "mihomo") &&
+      (client === "singbox" || client === "clash") &&
       validFilters &&
       (String(g.filter || "").trim() || String(g.excludeFilter || "").trim())
     ) {
       const selectedMembers = members(g, c);
-      const hasProvider = client === "mihomo" &&
+      const hasProvider = client === "clash" &&
         (lines(g.use).length > 0 || groupSources(g, remoteSubscriptions).length > 0);
       if (!selectedMembers.length && !hasProvider)
         addError("groups", "策略组 " + g.name + " 没有匹配的节点或额外成员");
@@ -329,7 +329,7 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) 
         addError("rules", "规则集 URL 无效");
       }
       if (
-        client === "mihomo" &&
+        client === "clash" &&
         f.ext === "mrs" &&
         (f.behavior || inferBehavior(f.path)) === "classical"
       )
@@ -344,12 +344,12 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError) 
       )
     )
       addError("rules", "端口规则每行填写一个 1–65535 的整数");
-    if (r.type === "process_name" && !["mihomo", "singbox"].includes(client))
+    if (r.type === "process_name" && !["clash", "singbox"].includes(client))
       addError("rules", "当前客户端不支持可视化进程规则");
   }
 }
 
-function validateMihomoInbounds(c, addError) {
+function validateClashInbounds(c, addError) {
   if (c.inbound?.mixed && !isValidPort(c.inbound.port))
     addError("inbounds", "Mixed 端口必须是 1–65535");
   for (const [k, label] of [
@@ -588,7 +588,7 @@ export function validate(c, client, mode, { remoteSubscriptions = [] } = {}) {
   }
   validateRules(c, client, { outboundNameSet, rulePolicySet }, addError);
 
-  if (client === "mihomo") validateMihomoInbounds(c, addError);
+  if (client === "clash") validateClashInbounds(c, addError);
   if (client === "singbox") {
     validateSingboxInbounds(c, addError);
     validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning);
@@ -652,7 +652,7 @@ export function validateEditor({ client, scope, text, section = "" } = {}) {
     try {
       if (!trimmed) throw Error("配置片段不能为空");
       if (isObjectConfig(client)) {
-        const value = client === "mihomo" ? YAML.parse(trimmed) : parseJsonc(trimmed);
+        const value = client === "clash" ? YAML.parse(trimmed) : parseJsonc(trimmed);
         if (!value || typeof value !== "object" || Array.isArray(value)) {
           throw Error("配置片段必须是对象");
         }
@@ -669,7 +669,7 @@ export function validateEditor({ client, scope, text, section = "" } = {}) {
 }
 
 const PUBLISHED_TOP_KEYS = {
-  mihomo: new Set([
+  clash: new Set([
     "proxies", "proxy-providers", "proxy-groups", "rules", "rule-providers",
     "dns", "mode", "allow-lan", "bind-address", "mixed-port", "port",
     "socks-port", "redir-port", "tproxy-port", "listeners", "tun", "profile",
@@ -713,18 +713,18 @@ export function validatePublishedArtifact(client, text) {
   if (typeof text !== "string" || !text.trim()) {
     throw Error("发布的配置内容不能为空");
   }
-  if (client === "mihomo") {
+  if (client === "clash") {
     let parsed;
     try {
       parsed = YAML.parse(text);
     } catch (err) {
-      throw Error("Mihomo 配置 YAML 语法无效：" + err.message);
+      throw Error("Clash 配置 YAML 语法无效：" + err.message);
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw Error("Mihomo 配置顶层必须是 YAML 对象");
+      throw Error("Clash 配置顶层必须是 YAML 对象");
     }
-    if (!Object.keys(parsed).some((key) => PUBLISHED_TOP_KEYS.mihomo.has(key))) {
-      throw Error("Mihomo 配置缺少有效字段");
+    if (!Object.keys(parsed).some((key) => PUBLISHED_TOP_KEYS.clash.has(key))) {
+      throw Error("Clash 配置缺少有效字段");
     }
     if (
       parsed["rule-providers"] &&

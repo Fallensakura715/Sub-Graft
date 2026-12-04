@@ -379,7 +379,7 @@ export function customRules(rule, client) {
         throw Error("JSON 规则须为规则对象或对象数组");
       return items;
     }
-    const parsed = client === "mihomo" ? YAML.parse(text) : text;
+    const parsed = client === "clash" ? YAML.parse(text) : text;
     const items = Array.isArray(parsed)
       ? parsed
       : typeof parsed === "string"

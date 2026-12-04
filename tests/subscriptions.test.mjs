@@ -26,7 +26,7 @@ test('subscription stats distinguish missing metadata, remaining traffic, and ex
 test('preferences survive reload and ordinary backups remove per-source nodes', () => {
   const project=newProject();
   project.preferences={defaultClient:'loon',defaultBackend:'https://backend.example',theme:'dark',backends:[newBuiltinBackend(),{id:'test',name:'Private',url:'https://backend.example',storage:'default'}]};
-  project.subscriptions=[{url:'https://secret.example',nodes:[{password:'secret-snapshot'}],nodesByClient:{mihomo:[{password:'secret-node'}]}}];
+  project.subscriptions=[{url:'https://secret.example',nodes:[{password:'secret-snapshot'}],nodesByClient:{clash:[{password:'secret-node'}]}}];
   const backup=stripSecrets(project);
   assert.equal(backup.subscriptions[0].url,'');
   assert.equal(backup.subscriptions[0].nodes,undefined);
@@ -78,9 +78,9 @@ test('buildImportUrl encodes UTF-8 and non-ASCII URLs safely without unescape()'
   const decoded = new TextDecoder().decode(Uint8Array.from(atob(sr.slice(6)), (c) => c.charCodeAt(0)));
   assert.equal(decoded, link);
 
-  const mihomo = buildImportUrl(link, 'mihomo', '中文模板');
-  assert.ok(mihomo.includes(encodeURIComponent(link)));
-  assert.ok(mihomo.includes('name=' + encodeURIComponent('中文模板')));
+  const clash = buildImportUrl(link, 'clash', '中文模板');
+  assert.ok(clash.includes(encodeURIComponent(link)));
+  assert.ok(clash.includes('name=' + encodeURIComponent('中文模板')));
 
   const singbox = buildImportUrl(link, 'singbox', '香港节点');
   assert.equal(singbox, `sing-box://import-remote-profile?url=${encodeURIComponent(link)}#${encodeURIComponent('香港节点')}`);

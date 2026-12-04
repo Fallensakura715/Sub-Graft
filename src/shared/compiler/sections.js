@@ -58,7 +58,7 @@ export function deepMerge(a, b) {
 export function validateConfigText(client, text) {
   try {
     if (isObjectConfig(client)) {
-      const parsed = client === "mihomo" ? YAML.parse(text) : parseJsonc(text);
+      const parsed = client === "clash" ? YAML.parse(text) : parseJsonc(text);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
         throw Error("完整配置的顶层必须是对象");
     } else validateConf(text);
@@ -72,7 +72,7 @@ export function parseConfigSection(client, section, text) {
   const errors = validateConfigText(client, text).errors;
   if (errors.length) throw sectionError(section, errors[0]);
   const parsed =
-    client === "mihomo"
+    client === "clash"
       ? YAML.parse(text)
       : isObjectConfig(client)
         ? parseJsonc(text)
@@ -150,13 +150,13 @@ export function extractConfigSection(result, client, section) {
       const extBlocks = comments?.extensions?.get(section) || [];
       if (!extBlocks.length)
         return { ...result, ...scopedWarnings, config, text: "" };
-      const prefix = client === "mihomo" ? "# " : "// ";
+      const prefix = client === "clash" ? "# " : "// ";
       const text =
         extBlocks.map((b) => commentOutLines(b, prefix)).join("\n") + "\n";
       return { ...result, ...scopedWarnings, config, text };
     }
     const text =
-      client === "mihomo"
+      client === "clash"
         ? stringifyYamlWithComments(config, comments, {
             client,
             sectionFilter: section,

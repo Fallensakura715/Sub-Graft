@@ -149,8 +149,8 @@ const detourOptions = computed(() =>
       </UiPanel>
     </template>
 
-    <!-- Mihomo & sing-box -->
-    <template v-else-if="['mihomo', 'singbox'].includes(client)">
+    <!-- Clash & sing-box -->
+    <template v-else-if="['clash', 'singbox'].includes(client)">
       <UiPanel
         :title="isSingbox ? 'Clash API 兼容面板' : '外部控制器与面板'"
         collapsible
@@ -286,7 +286,7 @@ const detourOptions = computed(() =>
               <UiField
                 label="Unix Socket · external-controller-unix"
                 :model-value="p.unix"
-                placeholder="mihomo.sock"
+                placeholder="clash.sock"
                 @update:model-value="setPanel('unix', $event)"
                 @typing="store.saveTyping('panel.unix', { markCustom: true })"
                 @commit="store.endEditGroup()"

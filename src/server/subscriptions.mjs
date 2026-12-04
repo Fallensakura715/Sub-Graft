@@ -14,7 +14,7 @@ import { mergeNodes, parseNodes } from '../shared/compiler.js';
 import { clashToXray } from '../shared/xray.js';
 import { upstreamRequest, upstreamUrl } from './upstream.mjs';
 
-const targets = { mihomo: 'ClashMeta', singbox: 'sing-box', loon: 'Loon', quantumultx: 'QX', shadowrocket: 'Surge' };
+const targets = { clash: 'ClashMeta', singbox: 'sing-box', loon: 'Loon', quantumultx: 'QX', shadowrocket: 'Surge' };
 const statKeys = ['upload', 'download', 'total', 'expire'];
 const digest = '02bf720da79b1840fa5fcef2ad7d2ef5ebaeb9e9712f7f5ccfb6d6c0e85e1a69';
 let utilityPromise;
@@ -534,7 +534,7 @@ function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniF
     }
     const produced = parseNodes(
       produce(input, produceTarget),
-      client === 'xray' ? 'mihomo' : client,
+      client === 'xray' ? 'clash' : client,
     );
     let nodes = produced;
     if (client === 'xray') {
@@ -607,7 +607,7 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
   const nativeNodes = parseNodes(trimmed, inputFormat);
   let parsed = null;
   let sourceCount = nativeNodes.length;
-  if (inputFormat === "mihomo") {
+  if (inputFormat === "clash") {
     try {
       parsed = parse(YAML.stringify({ proxies: nativeNodes }));
     } catch {}

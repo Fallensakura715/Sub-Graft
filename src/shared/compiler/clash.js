@@ -33,7 +33,7 @@ function triBool(val) {
   return undefined;
 }
 
-export function parseMihomoProviderHeaders(opt) {
+export function parseClashProviderHeaders(opt) {
   const header = {};
   let hasUserAgent = false;
   for (const raw of String(opt?.headers || "").split(/\r?\n/)) {
@@ -54,7 +54,7 @@ export function parseMihomoProviderHeaders(opt) {
   return Object.keys(header).length ? header : null;
 }
 
-export function mihomoSubscriptions(remoteSubscriptions, groups = [], remoteProviders = {}) {
+export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProviders = {}) {
   const used = new Set([
     "default", "GLOBAL", "__proto__", "prototype", "constructor",
     ...groups.map(({ name }) => name),
@@ -80,7 +80,7 @@ export function mihomoSubscriptions(remoteSubscriptions, groups = [], remoteProv
     const filter = String(opt.filter || "").trim();
     const excludeFilter = String(opt.excludeFilter || "").trim();
     const excludeType = String(opt.excludeType || "").trim();
-    const header = parseMihomoProviderHeaders(opt);
+    const header = parseClashProviderHeaders(opt);
 
     const healthCheck =
       opt.healthCheckEnable === false
@@ -148,7 +148,7 @@ export function mihomoSubscriptions(remoteSubscriptions, groups = [], remoteProv
   });
 }
 
-export function mihomoExcludeFilter(group) {
+export function clashExcludeFilter(group) {
   const pattern = String(group.excludeFilter || "").trim();
   if (!pattern || !group.members?.length) return pattern;
   const regex = compileNodeRegex(pattern);
@@ -157,18 +157,18 @@ export function mihomoExcludeFilter(group) {
   const alternatives = explicit.map((name) =>
     name.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&").replaceAll(String.fromCharCode(96), "\\x60"),
   );
-  // Mihomo's group exclusion also applies to explicitly listed proxies.
+  // Clash's group exclusion also applies to explicitly listed proxies.
   return "^(?!(?:" + alternatives.join("|") + ")$).*(?:" + pattern + ")";
 }
 
-function buildMihomoGroup(grp, c, remoteSubscriptions, mode = "template") {
+function buildClashGroup(grp, c, remoteSubscriptions, mode = "template") {
   const providerNames = groupSources(grp, remoteSubscriptions).map(({ tag }) => tag);
   const use = [...new Set([...providerNames, ...lines(grp.use)])];
   const proxies = members(grp, c);
   const includeAll =
     mode === "template" && !use.length && groupIncludedSubscriptions(grp).length > 0;
   const nativeFilters = use.length > 0 || includeAll;
-  const excludeFilter = nativeFilters ? mihomoExcludeFilter(grp) : "";
+  const excludeFilter = nativeFilters ? clashExcludeFilter(grp) : "";
   return {
     name: grp.name,
     type: grp.type,
@@ -203,7 +203,7 @@ function buildMihomoGroup(grp, c, remoteSubscriptions, mode = "template") {
   };
 }
 
-function buildMihomoListener(item) {
+function buildClashListener(item) {
   if (item.type === "custom")
     return YAML.parse(String(item.values || "").trim());
   const entry = {
@@ -232,10 +232,10 @@ function buildMihomoListener(item) {
   return entry;
 }
 
-function buildMihomoRuleItems(r) {
+function buildClashRuleItems(r) {
   const out = [];
   if (r.type === "custom") {
-    out.push(...customRules(r, "mihomo"));
+    out.push(...customRules(r, "clash"));
     return out;
   }
   if (r.type === "ruleset") {
@@ -285,7 +285,7 @@ function buildMihomoRuleItems(r) {
       "rules",
       "无法将 " +
         r.name +
-        " 的 sing-box 原生规则转换为 Mihomo；请在分流规则中手动重建。",
+        " 的 sing-box 原生规则转换为 Clash；请在分流规则中手动重建。",
     );
   }
   for (const value of lines(r.values)) {
@@ -306,7 +306,7 @@ function buildMihomoRuleItems(r) {
   return out;
 }
 
-function buildMihomoBase(c, remoteSubscriptions, mode = "template") {
+function buildClashBase(c, remoteSubscriptions, mode = "template") {
   const d = c.dns,
     i = c.inbound,
     p = c.panel,
@@ -412,7 +412,7 @@ function buildMihomoBase(c, remoteSubscriptions, mode = "template") {
     ...(remoteSubscriptions.length ? {
       "proxy-providers": Object.fromEntries(remoteSubscriptions.map(({ tag, provider }) => [tag, provider])),
     } : {}),
-    "proxy-groups": c.groups.map((grp) => buildMihomoGroup(grp, c, remoteSubscriptions, mode)),
+    "proxy-groups": c.groups.map((grp) => buildClashGroup(grp, c, remoteSubscriptions, mode)),
     "rule-providers": providers,
     rules: [],
   };
@@ -550,7 +550,7 @@ function buildMihomoBase(c, remoteSubscriptions, mode = "template") {
         : {}),
     };
   if (Array.isArray(c.listeners) && c.listeners.length) {
-    out.listeners = c.listeners.map((item) => buildMihomoListener(item));
+    out.listeners = c.listeners.map((item) => buildClashListener(item));
   }
   if (p.enabled) {
     out["external-controller"] = p.listen;
@@ -573,7 +573,7 @@ function buildMihomoBase(c, remoteSubscriptions, mode = "template") {
   return out;
 }
 
-function collectMihomoDisabledComments(
+function collectClashDisabledComments(
   raw,
   c,
   out,
@@ -614,7 +614,7 @@ function collectMihomoDisabledComments(
       activeGroupIdx++;
     } else {
       try {
-        const block = YAML.stringify([buildMihomoGroup(grp, c, remoteSubscriptions, mode)], {
+        const block = YAML.stringify([buildClashGroup(grp, c, remoteSubscriptions, mode)], {
           lineWidth: 0,
         }).trimEnd();
         addArrayComment(comments, "proxy-groups", activeGroupIdx, block);
@@ -638,7 +638,7 @@ function collectMihomoDisabledComments(
     } else {
       let block;
       try {
-        block = YAML.stringify([buildMihomoListener(item)], {
+        block = YAML.stringify([buildClashListener(item)], {
           lineWidth: 0,
         }).trimEnd();
       } catch {
@@ -729,24 +729,24 @@ function collectMihomoDisabledComments(
   }
 }
 
-export function mihomoConfig(c, rawConfig = null, comments = null, remote = [], mode = "template") {
-  const allRemoteSubscriptions = mihomoSubscriptions(
+export function clashConfig(c, rawConfig = null, comments = null, remote = [], mode = "template") {
+  const allRemoteSubscriptions = clashSubscriptions(
     remote,
     rawConfig?.groups || c.groups,
     c.remoteProviders,
   );
   const remoteSubscriptions = allRemoteSubscriptions.filter((item) => item.enabled);
   const disabledProviders = allRemoteSubscriptions.filter((item) => !item.enabled);
-  const out = buildMihomoBase(c, remoteSubscriptions, mode),
+  const out = buildClashBase(c, remoteSubscriptions, mode),
     rules = [];
   if (rawConfig && comments) {
     for (const [idx, r] of (rawConfig.rules || []).entries()) {
       if (isEntryEnabled(rawConfig, "rules", r, idx)) {
-        rules.push(...buildMihomoRuleItems(r));
+        rules.push(...buildClashRuleItems(r));
       } else {
         let disabledLines;
         try {
-          disabledLines = buildMihomoRuleItems(r);
+          disabledLines = buildClashRuleItems(r);
         } catch {
           const rawVal = String(r?.values || "").trim();
           disabledLines = rawVal
@@ -764,7 +764,7 @@ export function mihomoConfig(c, rawConfig = null, comments = null, remote = [], 
         }
       }
     }
-    collectMihomoDisabledComments(
+    collectClashDisabledComments(
       rawConfig,
       c,
       out,
@@ -775,7 +775,7 @@ export function mihomoConfig(c, rawConfig = null, comments = null, remote = [], 
     );
   } else {
     for (const r of c.rules.filter((r) => r.enabled)) {
-      rules.push(...buildMihomoRuleItems(r));
+      rules.push(...buildClashRuleItems(r));
     }
   }
   rules.push("MATCH," + c.final);

@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import { useSubGraft } from "@/stores";
 import {
   CLIENTS,
-  MIHOMO_LISTENER_TYPES,
+  CLASH_LISTENER_TYPES,
   SINGBOX_INBOUND_TYPES,
   XRAY_EXTRA_INBOUND_TYPES,
   ruleTypesFor,
@@ -14,7 +14,7 @@ import UiSelect from "@/components/ui/UiSelect.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
 const props = defineProps({
-  target: { type: String, required: true }, // rule | singbox-inbound | mihomo-listener | xray-inbound
+  target: { type: String, required: true }, // rule | singbox-inbound | clash-listener | xray-inbound
   index: { type: Number, default: 0 },
 });
 
@@ -47,14 +47,14 @@ const meta = computed(() => {
       ],
     };
   }
-  if (props.target === "mihomo-listener") {
+  if (props.target === "clash-listener") {
     return {
-      title: "添加 Mihomo 监听入站",
+      title: "添加 Clash 监听入站",
       fieldLabel: "监听类型",
       submitLabel: "添加监听",
       defaultVal: "mixed",
       options: [
-        ...MIHOMO_LISTENER_TYPES,
+        ...CLASH_LISTENER_TYPES,
         ["custom", "自定义 YAML 监听"],
         ["import", "导入片段…"],
       ],
@@ -94,12 +94,12 @@ async function submit() {
   const listKey =
     props.target === "singbox-inbound"
       ? "inbounds"
-      : props.target === "mihomo-listener"
+      : props.target === "clash-listener"
         ? "listeners"
         : "extraInbounds";
 
   if (val === "import") {
-    const accept = props.target === "mihomo-listener" ? ".yaml,.yml,.txt" : ".json,.txt";
+    const accept = props.target === "clash-listener" ? ".yaml,.yml,.txt" : ".json,.txt";
     const text = await readUpload(accept);
     if (text === null) return;
     store.closeModal();

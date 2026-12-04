@@ -12,7 +12,7 @@ export function buildImportUrl(url, client, name = "SubGraft") {
   const encoded = encodeURIComponent(url),
     title = encodeURIComponent(name);
   return {
-    mihomo: `clash://install-config?url=${encoded}&name=${title}`,
+    clash: `clash://install-config?url=${encoded}&name=${title}`,
     singbox: `sing-box://import-remote-profile?url=${encoded}#${title}`,
     loon: `loon://import?sub=${encoded}`,
     quantumultx: `quantumult-x:///update-configuration?remote-resource=${encoded}`,

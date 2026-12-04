@@ -63,8 +63,8 @@ async function importCustomListener() {
             aria-label="在此添加监听入站"
             show-fragment-menu
             @add="
-              store.openModal('add-item', '添加 Mihomo 监听入站', {
-                target: 'mihomo-listener',
+              store.openModal('add-item', '添加 Clash 监听入站', {
+                target: 'clash-listener',
                 index: listenerAddPos,
               })
             "

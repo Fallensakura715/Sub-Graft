@@ -13,7 +13,7 @@ import {
   parseIni,
 } from "../compiler.js";
 import { canonicalEqual, iniSectionLookup } from "./helpers.js";
-import { syncMihomo } from "./mihomo.js";
+import { syncClash } from "./clash.js";
 import { syncSingbox } from "./singbox.js";
 import { syncXray } from "./xray.js";
 import { syncIni } from "./ini.js";
@@ -71,7 +71,7 @@ function extractExtraNodes(client, baselineParsed, currentConfig) {
     }
     return extra;
   }
-  if (client === "mihomo") {
+  if (client === "clash") {
     for (const p of baselineParsed.proxies || []) {
       if (p?.name && !localNodes.has(p.name)) extra.add(String(p.name));
     }
@@ -92,7 +92,7 @@ function extractExtraNodes(client, baselineParsed, currentConfig) {
 
 function extractBaselineGroupNames(client, baselineParsed) {
   if (!baselineParsed || typeof baselineParsed !== "object") return null;
-  if (client === "mihomo") {
+  if (client === "clash") {
     if (!Array.isArray(baselineParsed["proxy-groups"])) return null;
     return new Set(baselineParsed["proxy-groups"].map((g) => g?.name).filter(Boolean));
   }
@@ -140,7 +140,7 @@ function normalizeGroupsForCompare(client, slice, extraNodeNames, omittedGroupNa
         ),
     };
   }
-  if (client === "mihomo") {
+  if (client === "clash") {
     return {
       ...slice,
       ...(Array.isArray(slice.proxies)
@@ -175,7 +175,7 @@ function normalizeGroupsForCompare(client, slice, extraNodeNames, omittedGroupNa
 }
 
 function serializeSectionSlice(client, slice) {
-  if (client === "mihomo") {
+  if (client === "clash") {
     return YAML.stringify(slice, { lineWidth: 0 }).trimEnd() + "\n";
   }
   if (isObjectConfig(client)) {
@@ -189,7 +189,7 @@ function serializeSectionSlice(client, slice) {
 }
 
 function syncOneSection(client, sec, parsed, next, remoteSubscriptions, groupOptions, compiledBalancers) {
-  if (client === "mihomo") syncMihomo(sec, parsed, next, remoteSubscriptions, groupOptions);
+  if (client === "clash") syncClash(sec, parsed, next, remoteSubscriptions, groupOptions);
   else if (client === "singbox") syncSingbox(sec, parsed, next, groupOptions);
   else if (client === "xray") syncXray(sec, parsed, next, compiledBalancers);
   else syncIni(client, sec, parsed, next, remoteSubscriptions, groupOptions);

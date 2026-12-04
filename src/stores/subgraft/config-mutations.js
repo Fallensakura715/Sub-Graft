@@ -5,7 +5,7 @@ import {
   clone,
   defaultClient,
   entryStateKey,
-  newMihomoListener,
+  newClashListener,
   newRule,
   newSingboxInbound,
   newXrayExtraInbound,
@@ -361,7 +361,7 @@ export function createConfigMutations({
       if (type === "custom") item.values = customText;
       else item.tag = uniqueLabel(list.map((x) => x.tag), item.tag);
     } else if (listKey === "listeners") {
-      item = newMihomoListener(type, list.length + 1);
+      item = newClashListener(type, list.length + 1);
       if (type === "custom") item.values = customText;
       else item.name = uniqueLabel(list.map((x) => x.name), item.name);
     } else {

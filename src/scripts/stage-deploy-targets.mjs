@@ -156,6 +156,7 @@ function createPackageMetadata(rootPkg, overrides) {
     private: true,
     type: "module",
   };
+  if (rootPkg.license) pkg.license = rootPkg.license;
   if (rootPkg.engines) pkg.engines = rootPkg.engines;
   if (rootPkg.packageManager) pkg.packageManager = rootPkg.packageManager;
   if (overrides.scripts) pkg.scripts = overrides.scripts;
@@ -682,6 +683,9 @@ export async function stageDeployTargets({
     await rm(targetDir, { recursive: true, force: true });
     await mkdir(targetDir, { recursive: true });
     await TARGET_BUILDERS[name](resolvedRoot, targetDir, rootPkg);
+    if (await exists(path.join(resolvedRoot, "LICENSE"))) {
+      await copyFileEnsure(path.join(resolvedRoot, "LICENSE"), path.join(targetDir, "LICENSE"));
+    }
     results.push({ name, dir: targetDir });
   }
 

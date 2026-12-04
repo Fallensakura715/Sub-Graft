@@ -244,7 +244,7 @@ export function createSubscriptionController({
 
   async function nodesText(nodes, client = state.project.client) {
     const cleanNodes = (nodes || []).map(stripNodeMeta);
-    if (client === "mihomo") {
+    if (client === "clash") {
       const { default: YAML } = await import("yaml");
       return YAML.stringify({ proxies: cleanNodes });
     }

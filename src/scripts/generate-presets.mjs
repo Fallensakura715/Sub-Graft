@@ -13,7 +13,7 @@ import {
   parseIni,
   tagAlias,
 } from "../shared/compiler/shared.js";
-import { syncMihomo } from "../shared/section-sync/mihomo.js";
+import { syncClash } from "../shared/section-sync/clash.js";
 import { syncSingbox } from "../shared/section-sync/singbox.js";
 import { syncIni } from "../shared/section-sync/ini.js";
 
@@ -27,9 +27,9 @@ const sourceFile = (tag, url, fields = {}) => {
   return { tag, name: tag, path, ext: path.split(".").at(-1), url, ...fields };
 };
 
-function mihomoPreset(native, mode) {
-  const config = defaultClient("mihomo");
-  for (const section of sections) syncMihomo(section, native, config);
+function clashPreset(native, mode) {
+  const config = defaultClient("clash");
+  for (const section of sections) syncClash(section, native, config);
   for (const group of config.groups) {
     const raw = native["proxy-groups"].find((g) => g.name === group.name);
     if (raw["include-all"]) {
@@ -47,7 +47,7 @@ function mihomoPreset(native, mode) {
     const source = /^RULE-SET,([^,]+),([^,]+)(,no-resolve)?$/.exec(line);
     if (!source) return { ...newRule(), type: "custom", name: line.split(",")[0], values: line };
     const [, tag, policy, noResolve] = source;
-    if (!providers.has(tag)) throw Error("缺少 Mihomo 规则集：" + tag);
+    if (!providers.has(tag)) throw Error("缺少 Clash 规则集：" + tag);
     return {
       ...newRule(), type: "ruleset", name: tag, policy,
       sources: [providers.get(tag)], ...(noResolve ? { noResolve: true } : {}),
@@ -62,16 +62,16 @@ function mihomoPreset(native, mode) {
   return config;
 }
 
-function singboxPreset(native, mihomoGroups, mode) {
+function singboxPreset(native, clashGroups, mode) {
   const config = defaultClient("singbox");
   for (const section of sections) syncSingbox(section, native, config);
   config.ruleDownload = native.http_clients.find((c) => c.tag === native.route.default_http_client).detour;
   for (const group of config.groups) {
     if (!["select", "url-test"].includes(group.type) || group.members.length) continue;
-    const mihomoGroup = mihomoGroups.find((g) => g.name === group.name);
+    const clashGroup = clashGroups.find((g) => g.name === group.name);
     group.includeSubscriptions = [SUBSCRIPTION_ALL_ID];
-    group.filter = mihomoGroup?.filter || "";
-    group.excludeFilter = mihomoGroup?.excludeFilter || "";
+    group.filter = clashGroup?.filter || "";
+    group.excludeFilter = clashGroup?.excludeFilter || "";
     if (group.filter) group.omitWhenEmpty = true;
     else group.requireMembers = true;
   }
@@ -138,9 +138,9 @@ function xrayPreset(mode) {
 export function buildAllPresets() {
   const outputs = new Map();
   for (const [mode, suffix] of [["simple", ""], ["routing", "-filter"]]) {
-    const mihomo = mihomoPreset(YAML.parse(read("mihomo" + suffix + ".yaml")), mode);
-    const singbox = singboxPreset(JSON.parse(read("singbox" + suffix + ".json")), mihomo.groups, mode);
-    outputs.set(`mihomo-${mode}.json`, mihomo);
+    const clash = clashPreset(YAML.parse(read("clash" + suffix + ".yaml")), mode);
+    const singbox = singboxPreset(JSON.parse(read("singbox" + suffix + ".json")), clash.groups, mode);
+    outputs.set(`clash-${mode}.json`, clash);
     outputs.set(`singbox-${mode}.json`, singbox);
     for (const client of ["loon", "quantumultx", "shadowrocket"]) {
       outputs.set(`${client}-${mode}.json`, iniPreset(client, read(client + suffix + ".conf"), mode));

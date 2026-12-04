@@ -1,6 +1,31 @@
-# SubGraft
+<div align="center">
+  <p>
+    <img src="public/favicon.svg" width="84" height="84" alt="SubGraft" />
+  </p>
 
-SubGraft 编辑结构化配置并编译为 Mihomo YAML、sing-box 1.15 JSON、Loon CONF、Quantumult X CONF、Shadowrocket CONF 或 Xray JSON。每个客户端均有「完整分流+去广告」和「默认分流」两套独立模板。选中模板会载入该模板的配置。自己的配置可保存为个人模板。
+  <h1><b>SubGraft</b></h1>
+
+  <p>
+    <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/Fallensakura715/Sub-Graft/tree/deploy-workers-full"><img src="https://deploy.workers.cloudflare.com/button" height="32" alt="Deploy to Cloudflare" /></a>
+    &nbsp;
+    <a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FFallensakura715%2FSub-Graft&project-name=subgraft&repository-name=subgraft&env=SUBGRAFT_STORAGE_KEY,SUBGRAFT_PUBLIC&envDescription=SUBGRAFT_STORAGE_KEY%20%E5%A1%AB%E5%86%99%E8%87%B3%E5%B0%91%2032%20%E4%BD%8D%E9%9A%8F%E6%9C%BA%E5%AF%86%E9%92%A5%EF%BC%9BSUBGRAFT_PUBLIC%20%E8%87%AA%E7%94%A8%E5%A1%AB%200&stores=%5B%7B%22type%22%3A%22postgres%22%7D%5D"><img src="https://vercel.com/button" height="32" alt="Deploy with Vercel" /></a>
+    &nbsp;
+    <a href="https://railway.com/new/github?repo=https://github.com/Fallensakura715/Sub-Graft"><img src="https://railway.com/button.svg" height="32" alt="Deploy on Railway" /></a>
+  </p>
+
+  <p>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-111827?style=flat-square&logo=gnu&logoColor=white" alt="License: AGPL-3.0" /></a>
+    <img src="https://img.shields.io/badge/Vue-3.5-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3.5" />
+    <img src="https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite 6" />
+    <img src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS 4" />
+    <img src="https://img.shields.io/badge/Node.js-%E2%89%A524.11-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 24.11" />
+    <img src="https://img.shields.io/badge/Cloudflare_Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="Cloudflare Workers" />
+    <img src="https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white" alt="Vercel" />
+    <img src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
+  </p>
+</div>
+
+SubGraft 编辑结构化配置并编译为 Clash YAML、sing-box 1.15 JSON、Loon CONF、Quantumult X CONF、Shadowrocket CONF 或 Xray JSON。每个客户端均有「完整分流+去广告」和「默认分流」两套独立模板。选中模板会载入该模板的配置。自己的配置可保存为个人模板。
 
 ## 一键部署
 
@@ -56,7 +81,7 @@ pnpm start:backend  # 仅启动纯后端 API
 3. 同一套配置在同一后端使用一个管理令牌。六个客户端各自发布，各有独立订阅链接。「更新配置」沿用原链接。在「设置 → 令牌同步 → 管理发布」选中客户端后点「换发当前链接」，旧链接立即失效。
 4. 在另一台设备上选择同一发布后端，输入管理令牌并点击「使用令牌并同步配置」，可载入所有已发布客户端的配置和链接。令牌会存入当前浏览器。「换发管理令牌」会使旧管理令牌失效，现有配置和订阅链接继续有效。
 
-更新订阅时，后端对每个上游链接拉取一次，并加密保存一份订阅原文及流量信息。六端的节点列表从同一份快照按各端兼容的协议转换。Mihomo、Loon 和 Quantumult X 的发布配置保留上游订阅链接，由客户端直接拉取。Mihomo 策略组通过 use 引用 proxy-providers。sing-box、Shadowrocket 和 Xray 的发布配置包含转换后的节点。各客户端的手工导入节点均写入配置。可以在策略组或 Xray 的负载均衡器中选择节点来源，并按节点名称填写包含和排除正则。后端支持 Base64 节点订阅，节点导入也可粘贴 Base64 内容。客户端统计头会在只有一个来源且上游提供统计时透传。
+更新订阅时，后端对每个上游链接拉取一次，并加密保存一份订阅原文及流量信息。六端的节点列表从同一份快照按各端兼容的协议转换。Clash、Loon 和 Quantumult X 的发布配置保留上游订阅链接，由客户端直接拉取。Clash 策略组通过 use 引用 proxy-providers。sing-box、Shadowrocket 和 Xray 的发布配置包含转换后的节点。各客户端的手工导入节点均写入配置。可以在策略组或 Xray 的负载均衡器中选择节点来源，并按节点名称填写包含和排除正则。后端支持 Base64 节点订阅，节点导入也可粘贴 Base64 内容。客户端统计头会在只有一个来源且上游提供统计时透传。
 
 生成链接或更新配置时，后端加密保存拉取令牌、上游链接和发布配置。打开或刷新网页时，已关联的发布自动同步链接、订阅和流量信息。网页同步、预览及客户端拉取都会复用缓存窗口内的上游快照（自用模式默认 `SUBGRAFT_REFRESH_SECONDS=0` 即时刷新，公共模式默认 60 秒）。点击「更新订阅」可立即刷新快照。
 
@@ -150,3 +175,7 @@ docker build --target full -t subgraft:latest .      # 合并全栈
 ## 节点解析
 
 SubGraft 使用固定版本的 Sub-Store 官方独立模块，并为 Xray 节点转换出站配置。同名节点在合并时追加来源名，同一来源重名时追加序号。许可、源码与校验值见 `src/server/vendor/NOTICE.md`。
+
+## 开源协议
+
+本项目基于 [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE) 开源发布。第三方组件与图标许可说明分别见 [src/server/vendor/NOTICE.md](src/server/vendor/NOTICE.md) 与 [public/client-icons/SOURCES.md](public/client-icons/SOURCES.md)。

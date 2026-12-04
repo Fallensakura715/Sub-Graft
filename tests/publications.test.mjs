@@ -99,7 +99,7 @@ test('mixed Base64 VLESS subscriptions retain compatible nodes through import, r
       } else assert.match(output, /Compatible/);
       assert.doesNotMatch(output, /Unsupported/);
     }
-    const full = await parseUpstream(text, 'mihomo');
+    const full = await parseUpstream(text, 'clash');
     assert.deepEqual(full.nodes.map((node) => node.name), ['Unsupported', 'Compatible']);
     assert.deepEqual(full.warnings, []);
     const hysteriaWithObfs = 'hysteria2://test@proxy.example:443?obfs=salamander&obfs-password=demo#Unsupported';
@@ -171,7 +171,7 @@ test('PostgreSQL timestamp strings allow updating and pulling the original publi
   });
   const origin = await listen(app);
   try {
-    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const body = { client: 'clash', config: createPreset('clash', 'simple'), sources: [source('one', 'First')] };
     const created = await post(origin + '/api/publish', body);
     assert.equal(created.status, 201);
     const { url, readToken, managementToken } = await created.json();
@@ -199,7 +199,7 @@ test('a saved link upgrades a digest-only publication without changing the link'
   const app = createServer({ key, openDatabase: () => db, request: async () => good() });
   const origin = await listen(app);
   try {
-    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const body = { client: 'clash', config: createPreset('clash', 'simple'), sources: [source('one', 'First')] };
     const { managementToken, readToken, url } = await (await post(origin + '/api/publish', body)).json();
     const [row] = await db.all('SELECT id FROM subgraft_publication');
     await db.all('UPDATE subgraft_publication SET binding = ? WHERE id = ?', vault.seal({ type: 'default' }, row.id), row.id);
@@ -280,7 +280,7 @@ test('refresh keeps valid HTTPS sources when other addresses fail the public URL
   const url = await listen(app);
   try {
     const base = 'https://nodes.example/c/feed?token=fixture';
-    const input = { client: 'mihomo', sources: [
+    const input = { client: 'clash', sources: [
       source('normal', '默认端口', base), source('fragment', '备注', base + '#备注'),
       source('http', 'HTTP', 'http://nodes.example/feed'), source('port', '自定义端口', 'https://nodes.example:8443/feed'),
       source('credentials', '带用户信息', 'https://user:pass@nodes.example/feed'),
@@ -295,7 +295,7 @@ test('refresh keeps valid HTTPS sources when other addresses fail the public URL
     assert.match(entries[3].error, /端口 443/);
     assert.match(entries[4].error, /用户名或密码/);
     assert.match(entries[5].error, /HTTP 404/);
-    const publication = await post(url + '/api/publish', { ...input, config: createPreset('mihomo', 'simple') });
+    const publication = await post(url + '/api/publish', { ...input, config: createPreset('clash', 'simple') });
     assert.equal(publication.status, 400);
     assert.match((await publication.json()).error, /订阅「HTTP」/);
   } finally { await close(app); }
@@ -420,14 +420,14 @@ test('different client publications share one encrypted upstream snapshot across
       assert.equal(response.status, 201);
       return response.json();
     };
-    const [mihomoStatic, mihomoInline, singbox] = await Promise.all([
-      publish(urlA, 'mihomo'),
-      publish(urlA, 'mihomo', { inlineNodes: true }),
+    const [clashStatic, clashInline, singbox] = await Promise.all([
+      publish(urlA, 'clash'),
+      publish(urlA, 'clash', { inlineNodes: true }),
       publish(urlB, 'singbox'),
     ]);
     const [firstStatic, firstInline, firstSingBox] = await Promise.all([
-      fetch(mihomoStatic.url),
-      fetch(mihomoInline.url),
+      fetch(clashStatic.url),
+      fetch(clashInline.url),
       fetch(singbox.url),
     ]);
     const firstYaml = await firstStatic.text();
@@ -439,13 +439,13 @@ test('different client publications share one encrypted upstream snapshot across
     assert.equal(requests, 1);
 
     nodeName = 'Refreshed';
-    const refreshed = await post(urlA + '/api/source', { client: 'mihomo', allClients: true, sources });
+    const refreshed = await post(urlA + '/api/source', { client: 'clash', allClients: true, sources });
     assert.equal(refreshed.status, 200);
     const { entries: [{ conversions, info }] } = await refreshed.json();
     assert.deepEqual(info, { upload: 4, download: 5, total: 100, expire: 1700000000 });
     assert.deepEqual(Object.keys(conversions), Object.keys(CLIENTS));
     for (const { nodes: [node] } of Object.values(conversions)) assert.equal(node.tag || node.name, nodeName);
-    const updated = await Promise.all([fetch(mihomoStatic.url), fetch(mihomoInline.url), fetch(singbox.url)]);
+    const updated = await Promise.all([fetch(clashStatic.url), fetch(clashInline.url), fetch(singbox.url)]);
     assert.equal(updated[0].headers.get('subscription-userinfo'), null);
     assert.equal(await updated[0].text(), firstYaml);
     assert.equal(updated[1].headers.get('subscription-userinfo'), usage);
@@ -481,7 +481,7 @@ test('native remote subscriptions preserve direct URLs when upstream usage is un
   } });
   const url = await listen(app);
   try {
-    for (const client of ['mihomo', 'loon', 'quantumultx']) {
+    for (const client of ['clash', 'loon', 'quantumultx']) {
       const body = {
         client, config: createPreset(client, 'simple'),
         sources: [{ ...source('one', name), remote: false }],
@@ -492,7 +492,7 @@ test('native remote subscriptions preserve direct URLs when upstream usage is un
       assert.equal(pull.status, 200, client);
       assert.equal(pull.headers.get('subscription-userinfo'), null);
       const text = await pull.text();
-      if (client === 'mihomo') {
+      if (client === 'clash') {
         const config = YAML.parse(text);
         assert.equal(config['proxy-providers'][name].url, addr);
         assert.deepEqual(config['proxy-groups'].find((group) => group.name === '🔵 SELECT').use, [name]);
@@ -558,7 +558,7 @@ test('opening a managed publication refreshes once and shares the encrypted snap
   });
   const url = await listen(app);
   try {
-    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const body = { client: 'clash', config: createPreset('clash', 'simple'), sources: [source('one', 'First')] };
     const pub = await (await post(url + '/api/publish', body)).json();
     const getDraft = (token) => post(url + '/api/publish/draft', { refresh: true }, token);
     assert.equal((await getDraft(pub.readToken)).status, 404);
@@ -577,14 +577,14 @@ test('simultaneous publish requests reserve one link per browser and client', as
   const url = await listen(app);
   try {
     const browser = 'a'.repeat(32);
-    const mihomo = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
+    const clash = { client: 'clash', config: createPreset('clash', 'simple') };
     const loon = { client: 'loon', config: createPreset('loon', 'simple') };
     const create = (data, owner = browser) => post(url + '/api/publish', data, undefined, owner);
-    const responses = await Promise.all([create(mihomo), create(mihomo)]);
+    const responses = await Promise.all([create(clash), create(clash)]);
     assert.deepEqual(responses.map(({ status }) => status).sort(), [201, 409]);
     const pub = await responses.find(({ status }) => status === 201).json();
     const other = await (await create(loon)).json();
-    assert.equal((await create(mihomo, 'b'.repeat(32))).status, 201);
+    assert.equal((await create(clash, 'b'.repeat(32))).status, 201);
     const rotated = await (await post(url + '/api/publish/rotate', {}, pub.managementToken)).json();
     assert.equal((await fetch(pub.url)).status, 404);
     assert.equal((await fetch(rotated.url)).status, 200);
@@ -598,7 +598,7 @@ test('a browser-generated management token registers once and safely recovers th
   try {
     const browser = 'b'.repeat(32);
     const managementToken = 'm'.repeat(32);
-    const input = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
+    const input = { client: 'clash', config: createPreset('clash', 'simple') };
     const publish = (data, token, owner = browser) => post(url + '/api/publish', data, token, owner);
     assert.equal((await publish({ ...input, newManagementToken: 'invalid' })).status, 400);
 
@@ -681,11 +681,11 @@ test('legacy publications are attached only with their existing tokens and keep 
   try {
     const browser = 'b'.repeat(32);
     const publish = async (client) => (await post(url + '/api/publish', { client, config: createPreset(client, 'simple') }, undefined, browser)).json();
-    const primary = await publish('mihomo');
+    const primary = await publish('clash');
     const secondary = await publish('loon');
     const unrelated = await publish('xray');
     const workspace = await post(url + '/api/publish/workspace', { legacyTokens: [secondary.managementToken] }, primary.managementToken);
-    assert.deepEqual(await workspace.json(), { clients: ['mihomo', 'loon'], imported: [0] });
+    assert.deepEqual(await workspace.json(), { clients: ['clash', 'loon'], imported: [0] });
     const draft = (client, management) => post(url + '/api/publish/draft', { client }, management);
     assert.equal((await draft('loon', secondary.managementToken)).status, 404);
     assert.equal((await draft('xray', primary.managementToken)).status, 404);
@@ -707,7 +707,7 @@ test('publication capacity and idle cleanup work without the private module', as
   const url = await listen(app);
   let db;
   try {
-    const input = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const input = { client: 'clash', config: createPreset('clash', 'simple'), sources: [source('one', 'First')] };
     const health = await (await fetch(url + '/api/health')).json();
     assert.equal(health.turnstileSiteKey, '');
     assert.equal(health.requestsPerLinkMinute, null);
@@ -785,7 +785,7 @@ test('storage follows the deployment default and accepts an explicit PostgreSQL 
     const health = await (await fetch(url + '/api/health')).json();
     assert.equal(health.defaultStorage, 's3');
     assert.deepEqual(health.storage, ['default', 's3', 'postgres']);
-    const input = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
+    const input = { client: 'clash', config: createPreset('clash', 'simple') };
     const pub = await (await post(url + '/api/publish', { ...input, storage: { mode: 'default' } })).json();
     assert.equal(pub.storage, 'default');
     assert.ok([...objectsByKey.values()].some(({ binding }) => binding.bucket === 'deployment-bucket'));
@@ -836,7 +836,7 @@ test('the default publication database uses its own URL and exposes only the sto
     assert.deepEqual(health.storage, ['default']);
     assert.ok(!JSON.stringify(health).includes(databaseUrl));
 
-    const result = await post(url + '/api/publish', { client: 'mihomo', config: createPreset('mihomo', 'simple') });
+    const result = await post(url + '/api/publish', { client: 'clash', config: createPreset('clash', 'simple') });
     assert.equal(result.status, 201);
     const publication = await result.json();
     assert.equal(publication.storage, 'default');
@@ -853,7 +853,7 @@ test('management token rotation preserves the read link across token changes', a
   const app = createServer({ sqlitePath: ':memory:' });
   const url = await listen(app);
   try {
-    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
+    const body = { client: 'clash', config: createPreset('clash', 'simple') };
     const pub = await (await post(url + '/api/publish', body)).json();
     const manage = (action, token, data = {}) => post(url + '/api/publish/' + action, data, token);
     const rotated = await manage('rotate-management', pub.managementToken);
@@ -906,9 +906,9 @@ test('inline-node publications refresh upstream on every pull when refreshMs is 
   try {
     const src = [source('one', 'First')];
 
-    // 1. Static remote-link Mihomo: 0 upstream fetches across publish & repeated pulls
-    const mhConfig = createPreset('mihomo', 'simple');
-    const mhRes = await post(url + '/api/publish', { client: 'mihomo', config: mhConfig, sources: src });
+    // 1. Static remote-link Clash: 0 upstream fetches across publish & repeated pulls
+    const mhConfig = createPreset('clash', 'simple');
+    const mhRes = await post(url + '/api/publish', { client: 'clash', config: mhConfig, sources: src });
     assert.equal(mhRes.status, 201);
     const mhPub = await mhRes.json();
     assert.equal(hits, 0);
@@ -918,10 +918,10 @@ test('inline-node publications refresh upstream on every pull when refreshMs is 
     assert.equal(YAML.parse(mhPull1)['proxy-providers'].First.url, addr);
     assert.equal(hits, 0);
 
-    // 2. Flip same Mihomo publication to inlineNodes: true -> dynamically fetches & refreshes on every pull
+    // 2. Flip same Clash publication to inlineNodes: true -> dynamically fetches & refreshes on every pull
     const mhInlineRes = await post(
       url + '/api/publish',
-      { client: 'mihomo', config: { ...mhConfig, inlineNodes: true }, sources: src },
+      { client: 'clash', config: { ...mhConfig, inlineNodes: true }, sources: src },
       mhPub.managementToken,
     );
     assert.equal(mhInlineRes.status, 200);
@@ -939,7 +939,7 @@ test('inline-node publications refresh upstream on every pull when refreshMs is 
     // 3. Flip back to remote links (inlineNodes: false) -> immediately back to pure static distribution
     const mhBackRes = await post(
       url + '/api/publish',
-      { client: 'mihomo', config: mhConfig, sources: src },
+      { client: 'clash', config: mhConfig, sources: src },
       mhPub.managementToken,
     );
     assert.equal(mhBackRes.status, 200);
@@ -995,8 +995,8 @@ test('public mode anti-abuse enforces minimum refresh floor, source force-refres
 
     // Malicious raw HTML artifact text is strictly rejected with 400
     const badRes = await post(url + '/api/publish', {
-      client: 'mihomo',
-      config: createPreset('mihomo', 'simple'),
+      client: 'clash',
+      config: createPreset('clash', 'simple'),
       sources: feed,
       artifact: { text: '<html>phishing</html>', extension: 'html' },
     });
@@ -1004,8 +1004,8 @@ test('public mode anti-abuse enforces minimum refresh floor, source force-refres
 
     // Non-allowlisted ruleset URLs inside artifact are strictly rejected with 400
     const badRuleRes = await post(url + '/api/publish', {
-      client: 'mihomo',
-      config: createPreset('mihomo', 'simple'),
+      client: 'clash',
+      config: createPreset('clash', 'simple'),
       sources: feed,
       artifact: {
         text: YAML.stringify({ mode: 'rule', 'rule-providers': { evil: { type: 'http', url: 'https://evil.example/r.mrs' } } }),
@@ -1015,11 +1015,11 @@ test('public mode anti-abuse enforces minimum refresh floor, source force-refres
     assert.equal(badRuleRes.status, 400);
 
     // Valid frontend-compiled YAML artifact with forged extension=html always serves as application/yaml + sandbox CSP
-    const mhCfg = createPreset('mihomo', 'simple');
+    const mhCfg = createPreset('clash', 'simple');
     const { compile } = await import('../src/shared/compiler.js');
-    const localCompiled = compile(mhCfg, 'mihomo', { mode: 'full', remoteSubscriptions: feed });
+    const localCompiled = compile(mhCfg, 'clash', { mode: 'full', remoteSubscriptions: feed });
     const res = await post(url + '/api/publish', {
-      client: 'mihomo',
+      client: 'clash',
       config: mhCfg,
       sources: feed,
       artifact: { text: localCompiled.text, extension: 'html' },
@@ -1099,7 +1099,7 @@ test('Clash YAML subscriptions with = characters convert all nodes for Loon and 
 
     // /api/parse-nodes allClients converts URI to every client format
     const multi = await (await post(url + '/api/parse-nodes', {
-      client: 'mihomo',
+      client: 'clash',
       text: sample('ManualOne'),
       allClients: true,
     })).json();
@@ -1147,7 +1147,7 @@ test('Clash YAML subscriptions with = characters convert all nodes for Loon and 
 
     const bareClash = '- name: Bare-SS\n  type: ss\n  server: 198.51.100.11\n  port: 443\n  cipher: aes-128-gcm\n  password: pw\n';
     const bareRes = await (await post(url + '/api/parse-nodes', {
-      client: 'mihomo',
+      client: 'clash',
       text: bareClash,
       allClients: true,
     })).json();
@@ -1168,7 +1168,7 @@ test('Clash YAML subscriptions with = characters convert all nodes for Loon and 
     })).json();
     assert.equal(wgRes.convertible, false);
     assert.equal(wgRes.nodes[0].tag, 'SB-WG');
-    assert.ok(wgRes.conversions.mihomo.error);
+    assert.ok(wgRes.conversions.clash.error);
   } finally {
     await close(app);
   }
@@ -1184,7 +1184,7 @@ test('VLESS WS ECH nodes convert cleanly for Xray and Shadowrocket across dynami
     + '?encryption=none&security=tls&sni=example.com&type=ws&host=example.com&path=%2Fws'
     + '&ech=AEX%2BDQBB5QAgACBl1234567890%3D%3D#VLESS-WS-ECH-B64';
 
-  const dnsRes = await parseUpstreamAll(dnsEch, 'mihomo');
+  const dnsRes = await parseUpstreamAll(dnsEch, 'clash');
   for (const client of Object.keys(CLIENTS)) {
     assert.equal(dnsRes.conversions[client].error, undefined, 'dnsEch->' + client);
     assert.equal(dnsRes.conversions[client].nodes.length, 1, 'dnsEch->' + client);
@@ -1197,7 +1197,7 @@ test('VLESS WS ECH nodes convert cleanly for Xray and Shadowrocket across dynami
   assert.match(dnsRes.conversions.shadowrocket.nodes[0]._native, /^VLESS-WS-ECH-DNS=vless,/);
   assert.match(dnsRes.conversions.shadowrocket.warnings[0], /动态 DNS ECH/);
 
-  const b64Res = await parseUpstreamAll(b64Ech, 'mihomo');
+  const b64Res = await parseUpstreamAll(b64Ech, 'clash');
   for (const client of Object.keys(CLIENTS)) {
     assert.equal(b64Res.conversions[client].error, undefined, 'b64Ech->' + client);
     assert.equal(b64Res.conversions[client].nodes.length, 1, 'b64Ech->' + client);
@@ -1209,11 +1209,11 @@ test('VLESS WS ECH nodes convert cleanly for Xray and Shadowrocket across dynami
   assert.match(b64Res.conversions.shadowrocket.nodes[0]._native, /ech-config=AEX\+DQBB5QAgACBl1234567890==/);
   assert.deepEqual(b64Res.conversions.shadowrocket.warnings, []);
 
-  // Round-tripping native Xray JSON with echConfigList preserves ECH on Mihomo and sing-box
+  // Round-tripping native Xray JSON with echConfigList preserves ECH on Clash and sing-box
   const xrayJson = JSON.stringify({ outbounds: dnsRes.conversions.xray.nodes });
   const roundTripped = await parseUpstreamAll(xrayJson, 'xray');
-  assert.equal(roundTripped.conversions.mihomo.nodes[0]['ech-opts']?.enable, true);
-  assert.equal(roundTripped.conversions.mihomo.nodes[0]['ech-opts']?.['query-server-name'], 'cloudflare-ech.com');
+  assert.equal(roundTripped.conversions.clash.nodes[0]['ech-opts']?.enable, true);
+  assert.equal(roundTripped.conversions.clash.nodes[0]['ech-opts']?.['query-server-name'], 'cloudflare-ech.com');
   assert.equal(roundTripped.conversions.singbox.nodes[0].tls.ech.enabled, true);
   assert.equal(roundTripped.conversions.singbox.nodes[0].tls.ech.query_server_name, 'cloudflare-ech.com');
 });
@@ -1357,7 +1357,7 @@ test("/api/parse-nodes honors explicit inputFormat (uri, base64, clients) and su
 
     // 1. Strict base64 rejects plain URI text, accepts real Base64
     const badB64 = await post(url + "/api/parse-nodes", {
-      client: "mihomo",
+      client: "clash",
       text: ssUri,
       allClients: true,
       inputFormat: "base64",
@@ -1365,7 +1365,7 @@ test("/api/parse-nodes honors explicit inputFormat (uri, base64, clients) and su
     assert.equal(badB64.status, 400);
 
     const goodB64 = await post(url + "/api/parse-nodes", {
-      client: "mihomo",
+      client: "clash",
       text: Buffer.from(ssUri).toString("base64"),
       allClients: true,
       inputFormat: "base64",
@@ -1377,9 +1377,9 @@ test("/api/parse-nodes honors explicit inputFormat (uri, base64, clients) and su
       assert.equal(b64Body.conversions[c].nodes.length, 1, "base64->" + c);
     }
 
-    // 2. Strict uri rejects Mihomo YAML, accepts tuic:// even when active client is xray (which lacks TUIC)
+    // 2. Strict uri rejects Clash YAML, accepts tuic:// even when active client is xray (which lacks TUIC)
     const badUri = await post(url + "/api/parse-nodes", {
-      client: "mihomo",
+      client: "clash",
       text: "proxies:\n  - name: A\n    type: ss\n    server: 1.1.1.1\n    port: 443\n    cipher: aes-128-gcm\n    password: pw",
       allClients: true,
       inputFormat: "uri",
@@ -1395,11 +1395,11 @@ test("/api/parse-nodes honors explicit inputFormat (uri, base64, clients) and su
     assert.equal(tuicOnXray.status, 200);
     const tuicBody = await tuicOnXray.json();
     assert.equal(tuicBody.importedCount, 1);
-    assert.equal(tuicBody.conversions.mihomo.nodes.length, 1);
+    assert.equal(tuicBody.conversions.clash.nodes.length, 1);
     assert.equal(tuicBody.conversions.singbox.nodes.length, 1);
     assert.ok(tuicBody.conversions.xray.error);
 
-    // 3. Specific client format (singbox JSON) parses strictly as singbox and syncs to Mihomo/Loon/etc.
+    // 3. Specific client format (singbox JSON) parses strictly as singbox and syncs to Clash/Loon/etc.
     const sbJson = JSON.stringify({
       outbounds: [{ type: "shadowsocks", tag: "SB-Native", server: "198.51.100.12", server_port: 443, method: "aes-128-gcm", password: "pw" }],
     });
@@ -1412,12 +1412,12 @@ test("/api/parse-nodes honors explicit inputFormat (uri, base64, clients) and su
     assert.equal(fromSb.status, 200);
     const sbBody = await fromSb.json();
     assert.equal(sbBody.conversions.singbox.nodes[0].tag, "SB-Native");
-    assert.equal(sbBody.conversions.mihomo.nodes[0].name, "SB-Native");
+    assert.equal(sbBody.conversions.clash.nodes[0].name, "SB-Native");
     assert.equal(sbBody.conversions.loon.nodes[0].name, "SB-Native");
 
     // Unknown inputFormat is rejected
     const badFmt = await post(url + "/api/parse-nodes", {
-      client: "mihomo",
+      client: "clash",
       text: ssUri,
       allClients: true,
       inputFormat: "__proto__",
@@ -1476,7 +1476,7 @@ test("Shadowrocket excludeSubscriptionNodes publishes statically with zero upstr
   }
 });
 
-test("Mihomo static publication respects customized remoteProviders parameters", async () => {
+test("Clash static publication respects customized remoteProviders parameters", async () => {
   let requests = 0;
   const app = createServer({
     sqlitePath: ":memory:",
@@ -1487,7 +1487,7 @@ test("Mihomo static publication respects customized remoteProviders parameters",
   });
   const origin = await listen(app);
   try {
-    const config = createPreset("mihomo", "simple");
+    const config = createPreset("clash", "simple");
     config.remoteProviders = {
       asia: {
         interval: 1800,
@@ -1497,7 +1497,7 @@ test("Mihomo static publication respects customized remoteProviders parameters",
       },
     };
     const pubRes = await post(origin + "/api/publish", {
-      client: "mihomo",
+      client: "clash",
       config,
       sources: [source("asia", "Asia")],
     });

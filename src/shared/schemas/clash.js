@@ -1,7 +1,7 @@
 import { boolean, choice, fields, integer, list, map, object, scalarList, string, array, either, variant } from "./types.js";
-import example from "./mihomo-example.json" with { type: "json" };
+import example from "./clash-example.json" with { type: "json" };
 
-// https://wiki.metacubex.one/en/config/ and MetaCubeX/mihomo's docs/config.yaml.
+// Derived from Clash YAML configuration schema documentation (https://wiki.metacubex.one/en/config/).
 const headers = map(scalarList);
 const tls = object(fields(["certificate private-key ech-key", string], ["custom-certificates", list]));
 const group = object({

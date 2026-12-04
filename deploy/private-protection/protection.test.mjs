@@ -42,7 +42,7 @@ test('onboarding verifies without an upstream request and shares verification wi
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SubGraft-Browser': id }, body: JSON.stringify(data),
   });
   try {
-    const input = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const input = { client: 'clash', config: createPreset('clash', 'simple'), sources: [source('one', 'First')] };
     assert.equal((await send('source', input)).status, 403);
     assert.equal((await send('verify', {})).status, 403);
     const onboarded = await send('verify', { challenge: 'fixture-proof' });
@@ -66,7 +66,7 @@ test('management token rotation preserves the read link and is rate limited acro
   const app = createServer({ sqlitePath: ':memory:', protection: protect({ SUBGRAFT_MANAGEMENT_ROTATIONS_PER_HOUR: '1', SUBGRAFT_MANAGEMENT_PER_PUBLICATION_MINUTE: '5' }) });
   const url = await listen(app);
   try {
-    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
+    const body = { client: 'clash', config: createPreset('clash', 'simple') };
     const pub = await (await post(url + '/api/publish', body)).json();
     const manage = (action, token, data = {}) => post(url + '/api/publish/' + action, data, token);
     const rotated = await manage('rotate-management', pub.managementToken);
@@ -89,7 +89,7 @@ test('invalid management attempts count toward the per-IP limit', async () => {
   const app = createServer({ sqlitePath: ':memory:', protection: protect({ SUBGRAFT_MANAGEMENT_PER_IP_MINUTE: '2' }) });
   const url = await listen(app);
   try {
-    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple') };
+    const body = { client: 'clash', config: createPreset('clash', 'simple') };
     const pub = await (await post(url + '/api/publish', body)).json();
     assert.equal((await post(url + '/api/publish/draft', {}, 'invalid')).status, 404);
     assert.equal((await post(url + '/api/publish', body, 'invalid')).status, 404);
@@ -112,8 +112,8 @@ test('the module enforces upstream, per-link and API budgets', async (t) => {
     const health = await (await fetch(url + '/api/health')).json();
     assert.equal(health.requestsPerLinkMinute, 1);
     const body = {
-      client: 'mihomo',
-      config: createPreset('mihomo', 'simple'),
+      client: 'clash',
+      config: createPreset('clash', 'simple'),
       sources: [source('one', 'First')],
     };
     assert.equal((await post(url + '/api/source', body)).status, 200);
@@ -125,7 +125,7 @@ test('the module enforces upstream, per-link and API budgets', async (t) => {
     const { url: pullUrl } = await published.json();
     assert.equal((await fetch(pullUrl)).status, 200);
     assert.equal((await fetch(pullUrl)).status, 429);
-    const parsed = await post(url + '/api/parse-nodes', { client: 'mihomo', text: good().text });
+    const parsed = await post(url + '/api/parse-nodes', { client: 'clash', text: good().text });
     assert.equal(parsed.status, 429);
     assert.match((await parsed.json()).error, /请求过于频繁/);
   } finally { await close(app); }
@@ -142,7 +142,7 @@ test('the rate limit switch gates request, upstream and management quotas indepe
   });
   const url = await listen(app);
   try {
-    const body = { client: 'mihomo', config: createPreset('mihomo', 'simple'), sources: [source('one', 'First')] };
+    const body = { client: 'clash', config: createPreset('clash', 'simple'), sources: [source('one', 'First')] };
     const created = await post(url + '/api/publish', body);
     assert.equal(created.status, 201);
     const pub = await created.json();

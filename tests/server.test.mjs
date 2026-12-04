@@ -19,7 +19,7 @@ test('static presets directory serves all client presets while legacy default-te
   const app=createServer({sqlitePath:':memory:',staticDir:path.resolve('public')}),url=await listen(app);
   try{
     assert.ok(!('surge' in CLIENTS));
-    const legacy=await fetch(url+'/api/default-template?client=mihomo&mode=simple');
+    const legacy=await fetch(url+'/api/default-template?client=clash&mode=simple');
     assert.equal(legacy.status,404);
     for(const client of Object.keys(CLIENTS))for(const mode of ['routing','simple']){
       const response=await fetch(url+'/presets/'+client+'-'+mode+'.json');
@@ -33,14 +33,14 @@ test('static presets directory serves all client presets while legacy default-te
 
 test('frontend-migrated compile, section-sync, validate-editor, and preview endpoints are removed from server',async()=>{
   const app=createServer({sqlitePath:':memory:'}),url=await listen(app);
-  const config=createPreset('mihomo','simple');
+  const config=createPreset('clash','simple');
   try{
     for(const [route,payload] of [
-      ['/api/compile',{client:'mihomo',config}],
-      ['/api/compile-section',{client:'mihomo',section:'dns',config}],
-      ['/api/apply-section',{client:'mihomo',section:'general',text:'log-level: info\n',config}],
-      ['/api/validate-editor',{client:'mihomo',scope:'preview',text:'{}'}],
-      ['/api/preview',{client:'mihomo',config,sources:[]}],
+      ['/api/compile',{client:'clash',config}],
+      ['/api/compile-section',{client:'clash',section:'dns',config}],
+      ['/api/apply-section',{client:'clash',section:'general',text:'log-level: info\n',config}],
+      ['/api/validate-editor',{client:'clash',scope:'preview',text:'{}'}],
+      ['/api/preview',{client:'clash',config,sources:[]}],
     ]){
       const res=await post(url+route,payload);
       assert.equal(res.status,404,route);
@@ -72,14 +72,14 @@ test('HTTPS reverse-proxy same-host Origin is allowed while cross-origin and cro
   const app=createServer({sqlitePath:':memory:'}),url=await listen(app);
   const host=new URL(url).host;
   try{
-    const httpsSameHost=await post(url+'/api/parse-nodes',{client:'mihomo',text:'proxies:\n  - {name: One, type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: pw}'},{Origin:'https://'+host});
+    const httpsSameHost=await post(url+'/api/parse-nodes',{client:'clash',text:'proxies:\n  - {name: One, type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: pw}'},{Origin:'https://'+host});
     assert.equal(httpsSameHost.status,200);
     assert.equal((await httpsSameHost.json()).nodes.length,1);
 
-    const foreignOrigin=await post(url+'/api/parse-nodes',{client:'mihomo',text:'proxies: []'},{Origin:'https://evil.example'});
+    const foreignOrigin=await post(url+'/api/parse-nodes',{client:'clash',text:'proxies: []'},{Origin:'https://evil.example'});
     assert.equal(foreignOrigin.status,403);
 
-    const crossSite=await post(url+'/api/parse-nodes',{client:'mihomo',text:'proxies: []'},{'Sec-Fetch-Site':'cross-site'});
+    const crossSite=await post(url+'/api/parse-nodes',{client:'clash',text:'proxies: []'},{'Sec-Fetch-Site':'cross-site'});
     assert.equal(crossSite.status,403);
   }finally{await close(app);}
 });
@@ -105,10 +105,10 @@ test('rule source allowlist cannot be bypassed on server publish via iosNative, 
       assert.equal(response.status,400,src.tag);
       assert.match(data.error,pattern,src.tag);
     }
-    const inlineMihomo=createPreset('mihomo','simple');
-    inlineMihomo.inlineNodes=true;
-    inlineMihomo.rules.push({...newRule(),type:'ruleset',name:'outside',policy:inlineMihomo.final,sources:[{tag:'s',name:'s',path:'s.mrs',ext:'mrs',iosNative:true,url:'https://ddgksf2013.top/rule.mrs'}]});
-    const inlineResp=await post(url+'/api/publish',{client:'mihomo',config:inlineMihomo});
+    const inlineClash=createPreset('clash','simple');
+    inlineClash.inlineNodes=true;
+    inlineClash.rules.push({...newRule(),type:'ruleset',name:'outside',policy:inlineClash.final,sources:[{tag:'s',name:'s',path:'s.mrs',ext:'mrs',iosNative:true,url:'https://ddgksf2013.top/rule.mrs'}]});
+    const inlineResp=await post(url+'/api/publish',{client:'clash',config:inlineClash});
     assert.equal(inlineResp.status,400);
   }finally{await close(app);}
 });
@@ -170,7 +170,7 @@ test('all high-cost endpoints invoke rate-limit protection while health remains 
     },
   };
   const app=createServer({sqlitePath:':memory:',protection}),url=await listen(app);
-  const config=createPreset('mihomo','simple');
+  const config=createPreset('clash','simple');
   try{
     const healthBefore=await fetch(url+'/api/health');
     assert.equal(healthBefore.status,200);
@@ -182,10 +182,10 @@ test('all high-cost endpoints invoke rate-limit protection while health remains 
 
     const endpoints=[
       ['GET','/api/rules?repo=meta'],
-      ['POST','/api/parse-nodes',{client:'mihomo',text:'proxies: []'}],
-      ['POST','/api/source',{client:'mihomo',sources:[]}],
+      ['POST','/api/parse-nodes',{client:'clash',text:'proxies: []'}],
+      ['POST','/api/source',{client:'clash',sources:[]}],
       ['POST','/api/storage/test',{storage:{mode:'default'}}],
-      ['POST','/api/publish',{client:'mihomo',config}],
+      ['POST','/api/publish',{client:'clash',config}],
       ['POST','/api/publish',{invalid:true},{'X-SubGraft-Management':'a'.repeat(32)}],
       ['POST','/api/publish/status',{},{'X-SubGraft-Management':'a'.repeat(32)}],
       ['GET','/s/'+'a'.repeat(32)],
@@ -242,14 +242,14 @@ test('static serving sets strict CSP allowing inline style attributes while bloc
 });
 
 test('local shared section-sync and compileSection round-trip full preview and individual sections cleanly', async () => {
-  const mh = createPreset('mihomo', 'routing');
+  const mh = createPreset('clash', 'routing');
   const sources = [{ id: 's1', name: '机场A', url: 'https://example.com/sub' }];
-  const compiled = compile(mh, 'mihomo', { mode: 'full', remoteSubscriptions: sources });
+  const compiled = compile(mh, 'clash', { mode: 'full', remoteSubscriptions: sources });
   assert.deepEqual(compiled.errors, []);
   const edited = compiled.text
     .replace('log-level: info', 'log-level: debug')
     .replace('MATCH,🟣 Default', 'MATCH,DIRECT');
-  const synced = syncSectionToConfig('mihomo', 'preview', edited, mh, sources, {
+  const synced = syncSectionToConfig('clash', 'preview', edited, mh, sources, {
     baselineText: compiled.text,
     mode: 'full',
   });

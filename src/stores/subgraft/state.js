@@ -116,7 +116,7 @@ export function loadProject() {
 }
 
 export const defaultPreferences = () => ({
-  defaultClient: "mihomo",
+  defaultClient: "clash",
   defaultBackend: "",
   theme: "system",
   backends: hasBuiltinBackendDefault() ? [newBuiltinBackend()] : [],

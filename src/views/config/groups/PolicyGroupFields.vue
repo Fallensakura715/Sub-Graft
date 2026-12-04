@@ -95,8 +95,8 @@ function setMeta(key, value) {
     />
   </div>
 
-  <!-- Mihomo extras -->
-  <template v-if="client === 'mihomo'">
+  <!-- Clash extras -->
+  <template v-if="client === 'clash'">
     <UiField
       v-if="item.type === 'load-balance'"
       label="负载均衡策略 · strategy"

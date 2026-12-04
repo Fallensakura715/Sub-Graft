@@ -1,18 +1,18 @@
 import {
-  MIHOMO_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
-  fileTag, uid, newMihomoListener, newRule, lines, withoutRemoteNodes,
+  CLASH_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
+  fileTag, uid, newClashListener, newRule, lines, withoutRemoteNodes,
 } from "../model.js";
 import { groupIncludedSubscriptions, groupSources, parseDurationSeconds, ruleMap } from "../compiler/shared.js";
-import { mihomoExcludeFilter, mihomoSubscriptions } from "../compiler/mihomo.js";
+import { clashExcludeFilter, clashSubscriptions } from "../compiler/clash.js";
 import { boolVal, csvStr, hostsStr, intVal, listStr, preserveOmittedGroups, syncGroupMembers } from "./helpers.js";
 
-const REVERSE_MIHOMO_RULE_MAP = Object.fromEntries(
+const REVERSE_CLASH_RULE_MAP = Object.fromEntries(
   Object.entries(ruleMap)
     .filter(([k]) => k !== "ip_cidr")
     .map(([k, v]) => [v.toUpperCase(), k]),
 );
 
-const DEFAULT_MIHOMO_PROVIDER_URL = "https://www.gstatic.com/generate_204";
+const DEFAULT_CLASH_PROVIDER_URL = "https://www.gstatic.com/generate_204";
 
 function triBoolStr(v) {
   if (v === true || v === "true") return "true";
@@ -20,7 +20,7 @@ function triBoolStr(v) {
   return "";
 }
 
-function parseMihomoRemoteProviderEntry(raw) {
+function parseClashRemoteProviderEntry(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const opt = {};
   const interval = parseDurationSeconds(raw.interval);
@@ -53,7 +53,7 @@ function parseMihomoRemoteProviderEntry(raw) {
       opt.healthCheckEnable = false;
     } else {
       const hcUrl = hc.url ? String(hc.url).trim() : "";
-      if (hcUrl && hcUrl !== DEFAULT_MIHOMO_PROVIDER_URL) opt.healthCheckUrl = hcUrl;
+      if (hcUrl && hcUrl !== DEFAULT_CLASH_PROVIDER_URL) opt.healthCheckUrl = hcUrl;
       const hcInt = parseDurationSeconds(hc.interval);
       if (hcInt !== undefined && hcInt !== 300) opt.healthCheckInterval = hcInt;
       const hcTimeout = intVal(hc.timeout, "");
@@ -87,14 +87,14 @@ function parseMihomoRemoteProviderEntry(raw) {
   return opt;
 }
 
-function syncMihomoRemoteProviders(parsedProviders, remote, c) {
+function syncClashRemoteProviders(parsedProviders, remote, c) {
   if (!remote.length || !parsedProviders || typeof parsedProviders !== "object" || Array.isArray(parsedProviders)) {
     return;
   }
   const next = { ...(c.remoteProviders || {}) };
   for (const { id, tag } of remote) {
     if (Object.hasOwn(parsedProviders, tag)) {
-      const parsedOpt = parseMihomoRemoteProviderEntry(parsedProviders[tag]);
+      const parsedOpt = parseClashRemoteProviderEntry(parsedProviders[tag]);
       if (Object.keys(parsedOpt).length) next[id] = parsedOpt;
       else delete next[id];
     } else {
@@ -106,7 +106,7 @@ function syncMihomoRemoteProviders(parsedProviders, remote, c) {
   else delete c.remoteProviders;
 }
 
-function buildMihomoProviderSource(tag, raw, existing) {
+function buildClashProviderSource(tag, raw, existing) {
   const url = String(raw?.url || existing?.url || "").trim();
   let path = existing?.path || tag;
   let ext = existing?.ext || (raw?.format === "yaml" ? "yaml" : raw?.format === "text" ? "list" : "mrs");
@@ -138,7 +138,7 @@ function buildMihomoProviderSource(tag, raw, existing) {
   };
 }
 
-export function syncMihomo(section, parsed, c, subscriptions = [], options = {}) {
+export function syncClash(section, parsed, c, subscriptions = [], options = {}) {
   const g = (c.general ??= {});
   const d = (c.dns ??= {});
   const i = (c.inbound ??= {});
@@ -309,13 +309,13 @@ export function syncMihomo(section, parsed, c, subscriptions = [], options = {})
       i.udpTimeout = intVal(tun["udp-timeout"], "");
     }
     if (Array.isArray(parsed.listeners)) {
-      const supported = new Set(MIHOMO_LISTENER_TYPES.map(([t]) => t));
+      const supported = new Set(CLASH_LISTENER_TYPES.map(([t]) => t));
       const prev = c.listeners || [];
       c.listeners = parsed.listeners.map((item, idx) => {
         const match = prev.find((x) => x.name && x.name === item.name);
         if (!item || typeof item !== "object" || !supported.has(item.type)) {
           return {
-            ...newMihomoListener("custom", idx + 1),
+            ...newClashListener("custom", idx + 1),
             id: match?.id || uid(),
             name: item?.name || "自定义监听",
             values: JSON.stringify(item, null, 2),
@@ -323,7 +323,7 @@ export function syncMihomo(section, parsed, c, subscriptions = [], options = {})
         }
         const auth = Array.isArray(item.users) && item.users[0] ? item.users[0] : null;
         return {
-          ...newMihomoListener(item.type, idx + 1),
+          ...newClashListener(item.type, idx + 1),
           id: match?.id || uid(),
           enabled: true,
           name: String(item.name || item.type + "-" + (idx + 1)),
@@ -369,8 +369,8 @@ export function syncMihomo(section, parsed, c, subscriptions = [], options = {})
 
   if (section === "groups" && Array.isArray(parsed["proxy-groups"])) {
     const prev = c.groups || [];
-    const remote = mihomoSubscriptions(subscriptions, prev, c.remoteProviders);
-    syncMihomoRemoteProviders(parsed["proxy-providers"], remote, c);
+    const remote = clashSubscriptions(subscriptions, prev, c.remoteProviders);
+    syncClashRemoteProviders(parsed["proxy-providers"], remote, c);
     const byTag = new Map(remote.map(({ tag, id }) => [tag, id]));
     const remoteIds = new Set(byTag.values());
     const localConfig = { ...c, nodes: withoutRemoteNodes(c.nodes || [], remote) };
@@ -411,7 +411,7 @@ export function syncMihomo(section, parsed, c, subscriptions = [], options = {})
       let excludeFilter = String(grp["exclude-filter"] ?? (preserveLocalFilters ? existing?.excludeFilter || "" : ""));
       if (existing?.excludeFilter && excludeFilter !== existing.excludeFilter) {
         try {
-          if (excludeFilter === mihomoExcludeFilter(existing)) excludeFilter = existing.excludeFilter;
+          if (excludeFilter === clashExcludeFilter(existing)) excludeFilter = existing.excludeFilter;
         } catch {
           // A malformed draft has no compiled exclusion to restore.
         }
@@ -457,7 +457,7 @@ export function syncMihomo(section, parsed, c, subscriptions = [], options = {})
     if (parsedProviders && typeof parsedProviders === "object" && !Array.isArray(parsedProviders)) {
       for (const [tag, raw] of Object.entries(parsedProviders)) {
         if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-          providersByTag.set(tag, buildMihomoProviderSource(tag, raw, existingProviders.get(tag)));
+          providersByTag.set(tag, buildClashProviderSource(tag, raw, existingProviders.get(tag)));
         }
       }
     }
@@ -503,8 +503,8 @@ export function syncMihomo(section, parsed, c, subscriptions = [], options = {})
       }
       const parts = trimmed.split(",").map((part) => part.trim());
       const kind = (parts[0] || "").toUpperCase();
-      if (parts.length === 3 && Object.hasOwn(REVERSE_MIHOMO_RULE_MAP, kind)) {
-        const type = REVERSE_MIHOMO_RULE_MAP[kind];
+      if (parts.length === 3 && Object.hasOwn(REVERSE_CLASH_RULE_MAP, kind)) {
+        const type = REVERSE_CLASH_RULE_MAP[kind];
         const values = parts[1];
         const policy = parts[2];
         const matched = takeExisting((r) => r.type === type && r.values === values);

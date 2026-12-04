@@ -1,5 +1,5 @@
 import singbox from "./schemas/sing-box.json" with { type: "json" };
-import mihomo from "./schemas/mihomo.js";
+import clash from "./schemas/clash.js";
 import xray, { xrayRule } from "./schemas/xray.js";
 import { iniSchemas, iniSectionName, iniLineKeywords, iniOptions, iniRuleTypes } from "./schemas/ini.js";
 import {
@@ -19,8 +19,8 @@ export {
   configSectionKeys,
   configSectionHasKey,
 };
-export const configSchemas = { mihomo, singbox, xray, ...iniSchemas };
-export const mihomoRuleTypes = "DOMAIN DOMAIN-SUFFIX DOMAIN-KEYWORD DOMAIN-REGEX GEOSITE IP-CIDR IP-CIDR6 IP-SUFFIX IP-ASN GEOIP SRC-GEOIP SRC-IP-ASN SRC-IP-CIDR SRC-IP-SUFFIX DST-PORT SRC-PORT IN-PORT IN-TYPE IN-USER IN-NAME PROCESS-PATH PROCESS-PATH-REGEX PROCESS-NAME PROCESS-NAME-REGEX UID NETWORK DSCP RULE-SET AND OR NOT SUB-RULE MATCH";
+export const configSchemas = { clash, singbox, xray, ...iniSchemas };
+export const clashRuleTypes = "DOMAIN DOMAIN-SUFFIX DOMAIN-KEYWORD DOMAIN-REGEX GEOSITE IP-CIDR IP-CIDR6 IP-SUFFIX IP-ASN GEOIP SRC-GEOIP SRC-IP-ASN SRC-IP-CIDR SRC-IP-SUFFIX DST-PORT SRC-PORT IN-PORT IN-TYPE IN-USER IN-NAME PROCESS-PATH PROCESS-PATH-REGEX PROCESS-NAME PROCESS-NAME-REGEX UID NETWORK DSCP RULE-SET AND OR NOT SUB-RULE MATCH";
 
 function isObject(value) {
   return value != null && typeof value === "object" && !Array.isArray(value);

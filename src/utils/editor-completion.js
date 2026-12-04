@@ -6,7 +6,7 @@ import {
   iniOptions,
   iniRuleTypes,
   iniSectionName,
-  mihomoRuleTypes,
+  clashRuleTypes,
   schemaAt,
   schemaChoices,
   schemaNode,
@@ -236,7 +236,7 @@ function yamlCompletion(
     (part) => part === "rules" || part === "sub-rules",
   );
   if (rule || listRule) {
-    const list = words(mihomoRuleTypes);
+    const list = words(clashRuleTypes);
     return {
       start,
       end: position + matches(/^[\w-]*(?:,[ \t]*)?/, tailText).length,
@@ -249,7 +249,7 @@ function yamlCompletion(
   if (!path) return null;
   let root = editorRootSchema(client, scope, section);
   if (scope === "node-import" && Array.isArray(data))
-    root = configSchemas.mihomo.properties.proxies;
+    root = configSchemas.clash.properties.proxies;
   const shape = schemaAt(client, path, data, root, true);
   const existing = at(data, path);
   const fields = keyMatch

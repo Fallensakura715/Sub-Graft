@@ -6,7 +6,7 @@ import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 import SingboxInbounds from "./inbounds/SingboxInbounds.vue";
-import MihomoInbounds from "./inbounds/MihomoInbounds.vue";
+import ClashInbounds from "./inbounds/ClashInbounds.vue";
 import XrayInbounds from "./inbounds/XrayInbounds.vue";
 
 const store = useSubGraft();
@@ -18,7 +18,7 @@ const client = computed(() => store.state.project.client);
     <SectionHeader title="入站" />
 
     <SingboxInbounds v-if="client === 'singbox'" />
-    <MihomoInbounds v-else-if="client === 'mihomo'" />
+    <ClashInbounds v-else-if="client === 'clash'" />
     <XrayInbounds v-else-if="client === 'xray'" />
     <UiPanel v-else :title="`${CLIENTS[client].name} 网络接管`" raw-title>
       <p class="text-sm text-muted">
@@ -27,7 +27,7 @@ const client = computed(() => store.state.project.client);
     </UiPanel>
 
     <NativeExtensionsPanel
-      v-if="['mihomo', 'singbox', 'xray'].includes(client)"
+      v-if="['clash', 'singbox', 'xray'].includes(client)"
       section-key="inbounds"
       title="入站"
     />

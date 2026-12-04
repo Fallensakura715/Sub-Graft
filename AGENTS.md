@@ -4,7 +4,7 @@ Guidance for coding agents working on SubGraft.
 
 ## Project Overview
 
-SubGraft is a local-first web application and Node.js / Vercel / Cloudflare Workers HTTP service that edits structured proxy configuration projects and compiles native configs for six clients: `mihomo` (YAML), `singbox` 1.15 (JSON), `loon` (CONF), `quantumultx` (CONF), `shadowrocket` (CONF), and `xray` (JSON). All editing-time compilation, validation, section previews, and reverse-sync run directly in the browser via `src/shared/` with zero network latency. The backend is slimmed to upstream subscription fetching & Sub-Store node parsing (`/api/source`, `/api/parse-nodes`), allowlisted GitHub ruleset browsing (`/api/rules`), encrypted publication & token management (`/api/publish*`, `/api/storage/test`, `/api/verify`, `/api/health`, `/api/cleanup`), static `/s/<token>` serving for remote-subscription configs, and pull-time upstream refresh + compilation for inline-node configs.
+SubGraft is a local-first web application and Node.js / Vercel / Cloudflare Workers HTTP service that edits structured proxy configuration projects and compiles native configs for six clients: `clash` (YAML), `singbox` 1.15 (JSON), `loon` (CONF), `quantumultx` (CONF), `shadowrocket` (CONF), and `xray` (JSON). All editing-time compilation, validation, section previews, and reverse-sync run directly in the browser via `src/shared/` with zero network latency. The backend is slimmed to upstream subscription fetching & Sub-Store node parsing (`/api/source`, `/api/parse-nodes`), allowlisted GitHub ruleset browsing (`/api/rules`), encrypted publication & token management (`/api/publish*`, `/api/storage/test`, `/api/verify`, `/api/health`, `/api/cleanup`), static `/s/<token>` serving for remote-subscription configs, and pull-time upstream refresh + compilation for inline-node configs.
 
 - **Stack**: Plain ES Modules (`"type": "module"`), Node.js `>=24.11.0`, `pnpm` (`pnpm@11.25.0`), Vue 3 SFC (`<script setup>`), Vite 6, Tailwind CSS v4 (`@tailwindcss/vite`), `yaml`, `qrcode-generator`, `postgres`, `aws4`, `ipaddr.js`. No TypeScript, no ESLint/Prettier config, no external test runner.
 - **Language**: All user-facing UI labels, toasts, validation messages, and server error strings are in **Simplified Chinese (`zh-CN`)**.
@@ -74,11 +74,11 @@ src/
     SubscriptionsView.vue     + subscriptions/{SubscriptionSourcesGrid,SubscriptionTargetBar,SubscriptionLinkCard}.vue
     SettingsView.vue          + settings/{SettingsSyncSection,SettingsBackendsSection,SettingsAppearanceSection,SettingsTemplatesSection}.vue
     config/                   Config workspace pages split by feature & client
-      GeneralView.vue         + general/{MihomoGeneral,SingboxGeneral,XrayGeneral,IosGeneral}.vue
+      GeneralView.vue         + general/{ClashGeneral,SingboxGeneral,XrayGeneral,IosGeneral}.vue
       GroupsView.vue          + groups/{PolicyGroupsView,PolicyGroupFields,SingboxOutboundFields,XrayOutboundsView}.vue
       RulesView.vue           + rules/{RulesOnlinePanel,RuleGlobalsPanel,RuleEntryCard}.vue
-      DnsView.vue             + dns/{MihomoDns,SingboxDns,SingboxDnsServersTab,SingboxDnsRulesTab,XrayDns,IosDns}.vue
-      InboundsView.vue        + inbounds/{SingboxInbounds,SingboxInboundCard,MihomoInbounds,MihomoListenersPanel,XrayInbounds,XrayBuiltinInbounds,XrayExtraInbounds}.vue
+      DnsView.vue             + dns/{ClashDns,SingboxDns,SingboxDnsServersTab,SingboxDnsRulesTab,XrayDns,IosDns}.vue
+      InboundsView.vue        + inbounds/{SingboxInbounds,SingboxInboundCard,ClashInbounds,ClashListenersPanel,XrayInbounds,XrayBuiltinInbounds,XrayExtraInbounds}.vue
       PanelView.vue           Panel & API settings
       MitmView.vue            MITM & Rewrite (Loon / Quantumult X / Shadowrocket)
       PreviewView.vue         Full config preview, live editing, copy, download, export
@@ -89,11 +89,11 @@ src/
     model.js                  Barrel re-export for src/shared/model/*
     model/                    Split by responsibility (clients.js, defaults.js, entries.js, secrets.js, validate.js)
     compiler.js               Barrel re-export for src/shared/compiler/*
-    compiler/                 Isomorphic compiler & validation pipeline (index.js, shared.js, validate.js, mihomo.js, singbox.js, ios.js, nodes.js, comments.js, ini.js, jsonc.js, sections.js)
+    compiler/                 Isomorphic compiler & validation pipeline (index.js, shared.js, validate.js, clash.js, singbox.js, ios.js, nodes.js, comments.js, ini.js, jsonc.js, sections.js)
     section-sync.js           Barrel re-export for src/shared/section-sync/* (browser & tests ONLY; not imported by server/worker)
-    section-sync/             Browser-local reverse-sync parsers (index.js, helpers.js, mihomo.js, singbox.js, xray.js, ini.js)
+    section-sync/             Browser-local reverse-sync parsers (index.js, helpers.js, clash.js, singbox.js, xray.js, ini.js)
     xray.js                   Xray compilation, node parsing, clashToXray, XRAY_NON_PROXY_PROTOCOLS
-    schemas/                  Editor-only client schemas (mihomo.js, mihomo-example.json, sing-box.json, xray.js, ini.js, types.js)
+    schemas/                  Editor-only client schemas (clash.js, clash-example.json, sing-box.json, xray.js, ini.js, types.js)
   server/                     Slim HTTP server, upstream proxy, encrypted storage, and publication pipeline
     server.mjs                Node createServer(), static dist/ serving with strict CSP, binds handler.mjs
     handler.mjs               Runtime-agnostic /api/* and /s/<token> router, rate-limit hooks, allowlist & Object.hasOwn guards
@@ -110,7 +110,7 @@ src/
     generate-presets.mjs      Generates static preset JSON files in public/presets/
     prepare-worker.mjs        Verifies Sub-Store SHA-256 and prepares Workers-compatible bundle via regex export matching
 public/
-  defaults/                   Native client base templates (mihomo, singbox 1.15, loon, quantumultx, shadowrocket)
+  defaults/                   Native client base templates (clash, singbox 1.15, loon, quantumultx, shadowrocket)
   presets/                    Prebuilt routing and simple client presets
   client-icons/               Client icon assets and license notes
 tests/                        Node built-in test suites (*.test.mjs)
@@ -133,16 +133,16 @@ tests/                        Node built-in test suites (*.test.mjs)
 
 ## Domain & Compiler Invariants
 
-- **Six supported clients only**: `mihomo`, `singbox`, `loon`, `quantumultx`, `shadowrocket`, `xray`. Always validate dynamic client keys with `Object.hasOwn(CLIENTS, client)`.
+- **Six supported clients only**: `clash`, `singbox`, `loon`, `quantumultx`, `shadowrocket`, `xray`. Always validate dynamic client keys with `Object.hasOwn(CLIENTS, client)`.
 - **Server/Worker bundle isolation**: Server, compiler, Vercel, and Cloudflare Workers modules MUST import lightweight section metadata from `src/shared/section-meta.js` and MUST NEVER import `src/shared/config-schema.js`, `src/shared/schemas/*`, or `src/shared/section-sync*` (keeps ~476 KB of editor JSON schemas and browser-only reverse-sync parsers out of serverless/worker bundles). `src/shared/compiler/*`, `src/shared/section-sync/*`, and `src/shared/xray.js` MUST remain browser-safe (zero `node:*` imports).
 - **Remote subscriptions vs inline nodes (`inlineNodes`)**:
-  - `supportsRemoteSubscriptions(client)` (`src/shared/model/clients.js`) is `true` for `mihomo`, `loon`, and `quantumultx`; `usesRemoteSubscriptions(client, config)` is `true` when remote subscriptions are supported and `!config.inlineNodes`.
+  - `supportsRemoteSubscriptions(client)` (`src/shared/model/clients.js`) is `true` for `clash`, `loon`, and `quantumultx`; `usesRemoteSubscriptions(client, config)` is `true` when remote subscriptions are supported and `!config.inlineNodes`.
   - When `usesRemoteSubscriptions` is `true`, `POST /api/publish` synchronously compiles the static remote-link config in memory (ignoring any client-supplied raw artifact), enforces ruleset allowlist & `maxArtifactBytes`, and persists it with `source_count = 0, built_version = version`. Subsequent `GET /s/<token>` requests serve the stored static artifact directly with zero upstream fetches and zero recompilation; republishing via `POST /api/publish` updates the same `/s/<token>` link in place.
   - When `usesRemoteSubscriptions` is `false` (`singbox`, `xray`, `shadowrocket`, or remote-capable clients with `inlineNodes: true`), `GET /s/<token>` refreshes upstream subscriptions via Sub-Store and recompiles inline nodes under distributed lease coalescing with stale-on-error fallback. Self-hosted mode defaults to `SUBGRAFT_REFRESH_SECONDS=0` (refresh on every pull); `publicMode` enforces a minimum `SUBGRAFT_REFRESH_SECONDS >= 15` (default `60`) and a 15-second forced-refresh cooldown per source on `POST /api/source`.
 - **Client format boundaries**:
-  - `isObjectConfig(client)` (from `src/shared/section-meta.js`) distinguishes object configs (`mihomo`, `singbox`, `xray`) from INI `.conf` clients (`loon`, `quantumultx`, `shadowrocket`).
+  - `isObjectConfig(client)` (from `src/shared/section-meta.js`) distinguishes object configs (`clash`, `singbox`, `xray`) from INI `.conf` clients (`loon`, `quantumultx`, `shadowrocket`).
   - `singbox` targets **1.15**: do not emit `stack` on TUN inbounds; do not emit removed `block` or `dns` special outbound types (use route rule `action: "reject"` instead, and never include `REJECT` as a selector/urltest outbound member); preserve native route anchors (`sniff`, `resolve`) and separate DNS servers/rules; keep `nativeBase` minimal (unmanaged base extras only) and compile declaratively in one pass without patch-style deletion chains.
-  - `mihomo` rulesets use `.mrs`/`.yaml`/`.yml`/`.list`/`.txt`; `singbox` uses `.srs`/`.json`; iOS clients use `.list`. Never rename extensions to disguise an incompatible ruleset format.
+  - `clash` rulesets use `.mrs`/`.yaml`/`.yml`/`.list`/`.txt`; `singbox` uses `.srs`/`.json`; iOS clients use `.list`. Never rename extensions to disguise an incompatible ruleset format.
   - `xray` downloads JSON directly. Sub-Store normalizes nodes for adaptation via `clashToXray()`.
   - `MITM` features apply only where `CLIENTS[id].mitm` is `true` (`loon`, `quantumultx`, `shadowrocket`).
 - **Extension & override layers**: Structured custom fragments live in `nativeExtensionEntries` (validated and compiled in order) and explicit raw section edits live in `sectionOverrides`. Legacy override/migration fields (`advanced`, `nativeExtensions`, `nativeIni`, `singbox.inbound`, `prepareMitmEntries`) have been removed and are stripped by `validateProject()` and `stripSecrets()`.
