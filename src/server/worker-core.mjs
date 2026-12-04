@@ -102,7 +102,7 @@ function createD1Objects(database, remote, schemaStatements = []) {
 
 async function requestUpstream(value, options = {}) {
   const { method = 'GET', headers, body, redirectLimit = 2, maxBytes = 1024 * 1024, policy } = options;
-  const signal = options.signal || AbortSignal.timeout(8000);
+  const signal = options.signal || AbortSignal.timeout(15000);
   const effectivePolicy = {
     publicMode: policy?.publicMode ?? true,
     allowHosts: policy?.allowHosts || [],

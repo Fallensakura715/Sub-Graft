@@ -167,7 +167,8 @@ export function createSubscriptionController({
         notices.push(source.name + "：" + (result?.error || "请先填写订阅链接"));
         continue;
       }
-      if (result.updatedAt && Date.parse(source.updatedAt) > Date.parse(result.updatedAt)) continue;
+      const hasLiveCache = Array.isArray(subscriptionNodes(source, key)) && (source.info != null || !result.info);
+      if (hasLiveCache && result.updatedAt && Date.parse(source.updatedAt) > Date.parse(result.updatedAt)) continue;
       const warnings = [];
       const clientMap = hasConversions ? result.conversions : { [key]: result };
       for (const [client, converted] of Object.entries(clientMap)) {

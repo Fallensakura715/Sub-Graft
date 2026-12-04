@@ -55,14 +55,41 @@ export function createPersistenceController({
     if (!key) return false;
     const liveNodesByClient = cloneRawNodeMap(rawSub.liveNodesByClient);
     const nodesByClient = cloneRawNodeMap(rawSub.nodesByClient);
-    if (!liveNodesByClient && !nodesByClient) return false;
+    const rawInfo = toRaw(rawSub.info);
+    const info = rawInfo && typeof rawInfo === "object" && !Array.isArray(rawInfo)
+      ? { ...rawInfo }
+      : undefined;
+    const updatedAt = rawSub.updatedAt || undefined;
+    const rawCounts = toRaw(rawSub.nodeCounts);
+    const nodeCounts = rawCounts && typeof rawCounts === "object" && !Array.isArray(rawCounts)
+      ? { ...rawCounts }
+      : undefined;
+    const hasNodes = Boolean(liveNodesByClient || nodesByClient);
+    if (!hasNodes && !info && !updatedAt && !nodeCounts) return false;
+    const prev = subNodeCache.get(key);
+    const prevTs = Date.parse(prev?.updatedAt);
+    const nextTs = Date.parse(updatedAt);
+    const prevNewer = Number.isFinite(prevTs) && (!Number.isFinite(nextTs) || prevTs > nextTs);
+    const merged = {
+      liveNodesByClient: prevNewer
+        ? (prev?.liveNodesByClient || liveNodesByClient)
+        : (liveNodesByClient || prev?.liveNodesByClient),
+      nodesByClient: prevNewer
+        ? (prev?.nodesByClient || nodesByClient)
+        : (nodesByClient || prev?.nodesByClient),
+      info: prevNewer ? (prev?.info ?? info) : (info ?? prev?.info),
+      updatedAt: prevNewer ? prev?.updatedAt : (updatedAt || prev?.updatedAt),
+      nodeCounts: (prev?.nodeCounts || nodeCounts)
+        ? (prevNewer ? { ...nodeCounts, ...prev?.nodeCounts } : { ...prev?.nodeCounts, ...nodeCounts })
+        : undefined,
+    };
     subNodeCache.delete(key);
-    subNodeCache.set(key, { liveNodesByClient, nodesByClient });
+    subNodeCache.set(key, merged);
     if (subNodeCache.size > SUB_CACHE_LIMIT) {
       const oldest = subNodeCache.keys().next().value;
       subNodeCache.delete(oldest);
     }
-    return true;
+    return hasNodes;
   }
 
   function applyTheme() {
@@ -260,6 +287,21 @@ export function createPersistenceController({
       }
       if (cached.nodesByClient && !sub.nodesByClient) {
         sub.nodesByClient = { ...cached.nodesByClient };
+      }
+      const cachedTs = Date.parse(cached.updatedAt);
+      const subTs = Date.parse(sub.updatedAt);
+      const cachedSameOrNewer = Number.isFinite(cachedTs) && (!Number.isFinite(subTs) || cachedTs >= subTs);
+      const cachedNewer = Number.isFinite(cachedTs) && (!Number.isFinite(subTs) || cachedTs > subTs);
+      if (cached.info && (!sub.info || cachedSameOrNewer)) {
+        sub.info = { ...cached.info };
+      }
+      if (cached.updatedAt && (!sub.updatedAt || cachedNewer)) {
+        sub.updatedAt = cached.updatedAt;
+      }
+      if (cached.nodeCounts) {
+        sub.nodeCounts = cachedSameOrNewer
+          ? { ...sub.nodeCounts, ...cached.nodeCounts }
+          : { ...cached.nodeCounts, ...sub.nodeCounts };
       }
     }
     for (const [clientId, clientCfg] of Object.entries(projectState.project.clients || {})) {

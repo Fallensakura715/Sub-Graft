@@ -274,18 +274,16 @@ export function createPreviewController({
         : compiled.text;
     const subs = state.project.subscriptions.filter((source) => source.url);
     const info = embedsSubs && subs.length === 1 ? subs[0].info || null : null;
-    const sourceStats = !embedsSubs
-      ? []
-      : subs
-          .filter((source) => source.updatedAt)
-          .map((source) => ({
-            id: source.id,
-            info: source.info || null,
-            updatedAt: source.updatedAt,
-            ...(source.nodeCounts?.[client] !== undefined && {
-              nodeCount: source.nodeCounts[client],
-            }),
-          }));
+    const sourceStats = subs
+      .filter((source) => source.updatedAt || source.info)
+      .map((source) => ({
+        id: source.id,
+        info: source.info || null,
+        ...(source.updatedAt && { updatedAt: source.updatedAt }),
+        ...(source.nodeCounts?.[client] !== undefined && {
+          nodeCount: source.nodeCounts[client],
+        }),
+      }));
     return { text, info, sourceStats };
   }
 

@@ -10,7 +10,7 @@ import { publicationOptions } from '../src/server/publications.mjs';
 import { createPreset } from '../src/server/presets.mjs';
 import { CLIENTS, newRule } from '../src/shared/model.js';
 import { compile, mergeNodes, parseNodes } from '../src/shared/compiler.js';
-import { parseUpstream } from '../src/server/subscriptions.mjs';
+import { fetchSource, parseUpstream, parseUserinfo, userinfoHeader } from '../src/server/subscriptions.mjs';
 import { openDatabase } from '../src/server/storage/database.mjs';
 import { openVault } from '../src/server/storage/objects.mjs';
 import { publicAddress } from '../src/server/upstream.mjs';
@@ -2162,4 +2162,112 @@ test("publish stages config and artifact in parallel and workspace drafts load c
   } finally {
     await close(app);
   }
+});
+
+test('publish caches traffic info and expiry from source snapshots and preserves saved info on re-publish', async () => {
+  const usage = 'upload=12345; download=67890; total=111464090777419776; expire=4102415999';
+  let hits = 0;
+  const app = createServer({
+    sqlitePath: ':memory:',
+    refreshMs: 60000,
+    request: async () => {
+      hits++;
+      return good(sample('EdgeNode'), usage);
+    },
+  });
+  const origin = await listen(app);
+  try {
+    const src = source('edge', 'EdgeTunnel');
+    // 1. Populate source snapshot via /api/source
+    const fetched = await post(origin + '/api/source', { client: 'clash', allClients: true, sources: [src] });
+    assert.equal(fetched.status, 200);
+    const { entries: [entry] } = await fetched.json();
+    assert.equal(entry.info.upload, 12345);
+    assert.equal(entry.info.expire, 4102415999);
+    assert.ok(entry.info.total > Number.MAX_SAFE_INTEGER);
+    assert.equal(hits, 1);
+
+    // 2. Publish Clash WITHOUT sending source.info or updatedAt -> server backfills from cached snapshot (0 fetches)
+    const pub = await post(origin + '/api/publish', {
+      client: 'clash',
+      config: createPreset('clash', 'simple'),
+      sources: [src],
+    });
+    assert.equal(pub.status, 201);
+    const { managementToken } = await pub.json();
+    assert.equal(hits, 1);
+
+    // 3. Workspace draft returns both cached nodes and cached PB traffic/expiry info
+    const ws1 = await (await post(origin + '/api/publish/workspace', { includeDrafts: true }, managementToken)).json();
+    assert.equal(ws1.drafts.clash.sources[0].info.expire, 4102415999);
+    assert.ok(ws1.drafts.clash.sources[0].info.total > Number.MAX_SAFE_INTEGER);
+    assert.equal(ws1.drafts.clash.sourceStats[0].info.expire, 4102415999);
+    assert.equal(ws1.drafts.clash.sourceNodes[0].nodes[0].name, 'EdgeNode');
+
+    // 4. Re-publish with same updatedAt but stripped info (simulating localStorage reload before sync) -> saved info preserved
+    const repub = await post(origin + '/api/publish', {
+      client: 'clash',
+      config: createPreset('clash', 'simple'),
+      sources: [{ ...src, updatedAt: ws1.drafts.clash.sources[0].updatedAt }],
+    }, managementToken);
+    assert.equal(repub.status, 200);
+    const draft = await (await post(origin + '/api/publish/draft', { client: 'clash' }, managementToken)).json();
+    assert.equal(draft.sources[0].info.expire, 4102415999);
+    assert.equal(draft.sources[0].info.upload, 12345);
+    assert.equal(hits, 1);
+  } finally {
+    await close(app);
+  }
+});
+
+test('parseUserinfo and fetchSource handle edgetunnel PB quotas, floats, ms/ISO expire, and STATUS fallback', async () => {
+  const pbRaw = 'upload=12345.6; download=67890.4; total=111464090777419776; expire=4102415999';
+  const pb = parseUserinfo(pbRaw);
+  assert.equal(pb.upload, 12346);
+  assert.equal(pb.download, 67890);
+  assert.ok(pb.total >= 99 * 1024 ** 5 - 100 && pb.total <= 99 * 1024 ** 5 + 100);
+  assert.equal(pb.expire, 4102415999);
+  const serialized = userinfoHeader(pb);
+  assert.doesNotMatch(serialized, /e\+/i);
+  assert.deepEqual(parseUserinfo(serialized), pb);
+
+  assert.deepEqual(
+    parseUserinfo('upload=0, download=1.5e+9, total=1.073741824e+14, expire=4102415999000'),
+    { upload: 0, download: 1500000000, total: 107374182400000, expire: 4102415999 },
+  );
+  assert.equal(
+    parseUserinfo('upload=0; expire=2099-12-31T00:00:00Z').expire,
+    Math.floor(Date.parse('2099-12-31T00:00:00Z') / 1000),
+  );
+  assert.equal(parseUserinfo('upload=1; upload=2'), null);
+  assert.deepEqual(parseUserinfo(['invalid', 'upload=10; total=100']), { upload: 10, total: 100 });
+
+  const mixed = await fetchSource('https://edge.example/sub?token=abc&clash', {
+    upstreamBytes: 1024 * 1024,
+    upstreamTimeout: 5000,
+    policy: { publicMode: false },
+    request: async () => ({
+      status: 200,
+      headers: { 'Subscription-Userinfo': 'upload=100; download=200; total=111464090777419776; expire=4102415999' },
+      text: 'proxies: []',
+    }),
+  });
+  assert.equal(mixed.info.upload, 100);
+  assert.equal(mixed.info.expire, 4102415999);
+  assert.ok(mixed.info.total > Number.MAX_SAFE_INTEGER);
+
+  const statusBody = Buffer.from(
+    'STATUS=🚀↑:0.5GB,↓:1.5GB,TOT:100GB💡Expires:2027-06-01\nss://YWVzLTEyOC1nY206cHc=@1.1.1.1:443#Node',
+    'utf8',
+  ).toString('base64');
+  const fromStatus = await fetchSource('https://edge.example/sub?token=abc', {
+    upstreamBytes: 1024 * 1024,
+    upstreamTimeout: 5000,
+    policy: { publicMode: false },
+    request: async () => ({ status: 200, headers: {}, text: statusBody }),
+  });
+  assert.equal(fromStatus.info.upload, Math.round(0.5 * 1024 ** 3));
+  assert.equal(fromStatus.info.download, Math.round(1.5 * 1024 ** 3));
+  assert.equal(fromStatus.info.total, 100 * 1024 ** 3);
+  assert.equal(fromStatus.info.expire, Math.floor(Date.parse('2027-06-01') / 1000));
 });

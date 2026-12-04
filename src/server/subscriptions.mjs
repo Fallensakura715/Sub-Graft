@@ -29,20 +29,159 @@ async function loadUtilities() {
 
 const NODE_INPUT_FORMATS = new Set(["auto", "uri", "base64", ...Object.keys(CLIENTS)]);
 
+const MAX_STAT_VALUE = 1e20;
+const MAX_EXPIRE_SECONDS = 253402300799; // 9999-12-31T23:59:59Z
+const BYTE_UNITS = {
+  b: 1,
+  k: 1024,
+  kb: 1024,
+  kib: 1024,
+  m: 1024 ** 2,
+  mb: 1024 ** 2,
+  mib: 1024 ** 2,
+  g: 1024 ** 3,
+  gb: 1024 ** 3,
+  gib: 1024 ** 3,
+  t: 1024 ** 4,
+  tb: 1024 ** 4,
+  tib: 1024 ** 4,
+  p: 1024 ** 5,
+  pb: 1024 ** 5,
+  pib: 1024 ** 5,
+};
+
+function parseStatNumber(raw, key) {
+  let text = String(raw ?? '').trim();
+  if (!text) return null;
+  if (text.includes('%')) {
+    try { text = decodeURIComponent(text).trim(); } catch {}
+  }
+  if (/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text)) {
+    const num = Number(text);
+    if (!Number.isFinite(num) || num < 0 || num > MAX_STAT_VALUE) return null;
+    if (key === 'expire') {
+      const sec = num >= 1e12 ? Math.floor(num / 1000) : Math.floor(num);
+      return sec <= MAX_EXPIRE_SECONDS ? sec : null;
+    }
+    return Math.round(num);
+  }
+  if (key === 'expire') {
+    const parsed = Date.parse(text);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      const sec = Math.floor(parsed / 1000);
+      return sec <= MAX_EXPIRE_SECONDS ? sec : null;
+    }
+  }
+  return null;
+}
+
+function findHeader(headers, targetName) {
+  if (!headers || typeof headers !== 'object') return undefined;
+  if (Object.hasOwn(headers, targetName)) return headers[targetName];
+  const lower = targetName.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return undefined;
+}
+
+function parseSizeLiteral(amount, unit) {
+  const value = Number(amount);
+  const mult = BYTE_UNITS[String(unit || 'b').toLowerCase()];
+  if (!Number.isFinite(value) || value < 0 || !mult) return null;
+  const bytes = Math.round(value * mult);
+  return bytes <= MAX_STAT_VALUE ? bytes : null;
+}
+
+function parseBodyUserinfo(text) {
+  const raw = String(text || '').trimStart();
+  if (!raw) return null;
+  const head = raw.slice(0, 768);
+  const candidates = [head];
+  const compact = head.replace(/\s+/g, '');
+  if (compact.length >= 16 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) {
+    const chunk = compact.length % 4 === 0 ? compact : compact.slice(0, compact.length - (compact.length % 4));
+    if (chunk.length >= 16) {
+      try {
+        candidates.push(Buffer.from(chunk, 'base64').toString('utf8'));
+      } catch {}
+    }
+  }
+  for (const content of candidates) {
+    const firstLine = content.split(/\r?\n/, 1)[0]?.trim() || '';
+    if (!firstLine) continue;
+    const commentMatch = firstLine.match(/^#\s*subscription[-_]userinfo\s*:\s*(.+)$/i);
+    if (commentMatch) {
+      const parsed = parseUserinfo(commentMatch[1]);
+      if (parsed) return parsed;
+    }
+    const statusMatch = firstLine.match(/^STATUS\s*=(.+)$/i);
+    if (statusMatch) {
+      const line = statusMatch[1];
+      const info = {};
+      const up = line.match(/↑\s*:?\s*(\d+(?:\.\d+)?)\s*([kmgtp]?i?b?)/i);
+      const down = line.match(/↓\s*:?\s*(\d+(?:\.\d+)?)\s*([kmgtp]?i?b?)/i);
+      const tot = line.match(/(?:TOT(?:AL)?)\s*:?\s*(\d+(?:\.\d+)?)\s*([kmgtp]?i?b?)/i);
+      const exp = line.match(/(?:EXPIRES?|EXP)\s*:?\s*([^,;|💡\r\n]+)/i);
+      if (up) {
+        const val = parseSizeLiteral(up[1], up[2] || 'b');
+        if (val !== null) info.upload = val;
+      }
+      if (down) {
+        const val = parseSizeLiteral(down[1], down[2] || 'b');
+        if (val !== null) info.download = val;
+      }
+      if (tot) {
+        const val = parseSizeLiteral(tot[1], tot[2] || 'b');
+        if (val !== null) info.total = val;
+      }
+      if (exp) {
+        const val = parseStatNumber(exp[1], 'expire');
+        if (val !== null) info.expire = val;
+      }
+      if (Object.keys(info).length) return info;
+    }
+  }
+  return null;
+}
+
 export function parseUserinfo(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const parsed = parseUserinfo(item);
+      if (parsed) return parsed;
+    }
+    return null;
+  }
+  const raw = String(value || '').trim();
+  if (!raw) return null;
   const result = {};
-  for (const field of String(value || '').split(';')) {
-    const part = field.trim().match(/^([a-z]+)\s*=\s*(\d{1,16})$/i);
-    if (!part || !statKeys.includes(part[1].toLowerCase()) || !Number.isSafeInteger(Number(part[2]))) continue;
+  const parts = /[;,\r\n]/.test(raw)
+    ? raw.split(/[;,\r\n]+/)
+    : raw.split(/\s+(?=[a-z_]+\s*=)/i);
+  for (const field of parts) {
+    const part = field.trim().match(/^([a-z_]+)\s*=\s*(.+)$/i);
+    if (!part) continue;
     const key = part[1].toLowerCase();
+    if (!statKeys.includes(key)) continue;
     if (Object.hasOwn(result, key)) return null;
-    result[key] = Number(part[2]);
+    const parsed = parseStatNumber(part[2], key);
+    if (parsed === null) continue;
+    result[key] = parsed;
   }
   return Object.keys(result).length ? result : null;
 }
 
 export function userinfoHeader(info) {
-  return info && statKeys.filter((key) => Object.hasOwn(info, key)).map((key) => key + '=' + info[key]).join('; ');
+  if (!info || typeof info !== 'object') return info ? '' : info;
+  const fields = [];
+  for (const key of statKeys) {
+    if (!Object.hasOwn(info, key)) continue;
+    const num = Number(info[key]);
+    if (!Number.isFinite(num) || num < 0 || num > MAX_STAT_VALUE) continue;
+    fields.push(key + '=' + Math.round(num).toFixed(0));
+  }
+  return fields.join('; ');
 }
 
 export function normalizeSources(sources, options, { allowInvalidUrls = false, keepNodes = false } = {}) {
@@ -746,9 +885,12 @@ export async function fetchSource(url, options) {
     const status = response ? '（上游 HTTP ' + response.status + '）' : '';
     throw Error('拉取失败' + status);
   }
+  const rawUserinfo =
+    findHeader(response.headers, 'subscription-userinfo') ??
+    findHeader(response.headers, 'subscription_userinfo');
   return {
     text: response.text,
-    info: parseUserinfo(response.headers?.['subscription-userinfo']),
+    info: parseUserinfo(rawUserinfo) || parseBodyUserinfo(response.text),
     updatedAt: new Date().toISOString(),
   };
 }
