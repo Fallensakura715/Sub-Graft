@@ -16,6 +16,25 @@ import {
 } from "./defaults.js";
 import { EDITOR_THEMES } from "../editor-themes.js";
 
+function normalizeBackendOrigin(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes("?") || trimmed.includes("#")) return "";
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return "";
+  }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+    return "";
+  }
+  if (url.pathname !== "/" || url.search || url.hash || url.href !== url.origin + "/") {
+    return "";
+  }
+  return url.origin;
+}
+
 export function validateProject(p) {
   if (
     !p ||
@@ -63,24 +82,26 @@ export function validateProject(p) {
           typeof b.name === "string" &&
           typeof b.url === "string" &&
           b.storage &&
-          /^https?:\/\//.test(b.url),
+          Boolean(normalizeBackendOrigin(b.url)),
       )
       .map((b) => ({
         id: b.id && b.id !== builtin.id ? String(b.id) : uid(),
         name: b.name.slice(0, 80),
-        url: b.url,
+        url: normalizeBackendOrigin(b.url),
         storage: ["s3", "postgres"].includes(b.storage) ? b.storage : "default",
       }));
     const backends = includeBuiltin ? [builtin, ...customBackends] : customBackends;
     const editorTheme = p.preferences.editorTheme;
+    const savedDefaultBackend =
+      p.preferences.defaultBackend === ""
+        ? ""
+        : normalizeBackendOrigin(p.preferences.defaultBackend) || null;
     clean.preferences = {
       defaultClient: Object.hasOwn(CLIENTS, p.preferences.defaultClient)
         ? p.preferences.defaultClient
         : "clash",
-      defaultBackend: backends.some(
-        (b) => b.url === p.preferences.defaultBackend,
-      )
-        ? p.preferences.defaultBackend
+      defaultBackend: backends.some((b) => b.url === savedDefaultBackend)
+        ? savedDefaultBackend
         : backends[0]?.url || "",
       theme: ["system", "light", "dark"].includes(p.preferences.theme)
         ? p.preferences.theme
@@ -92,10 +113,12 @@ export function validateProject(p) {
     };
   }
   if (clean.preferences) {
+    const savedBackend =
+      p.backend === "" ? "" : normalizeBackendOrigin(p.backend) || null;
     clean.backend = clean.preferences.backends.some(
-      (backend) => backend.url === p.backend,
+      (backend) => backend.url === savedBackend,
     )
-      ? p.backend
+      ? savedBackend
       : clean.preferences.defaultBackend;
   }
   const ensureIds = (list) =>
@@ -135,6 +158,7 @@ export function validateProject(p) {
     delete saved.nativeExtensions;
     delete saved.nativeIni;
     delete saved.dnsTab;
+    delete saved.mitmTab;
     if (id === "singbox") delete saved.inbound;
     if (supportsRemoteSubscriptions(id) && saved.inlineNodes === true) {
       saved.inlineNodes = true;
@@ -284,9 +308,6 @@ export function validateProject(p) {
             : [],
         ]),
       ),
-      mitmTab: ["rewrite", "remote", "hostnames", "certificate"].includes(saved.mitmTab)
-        ? saved.mitmTab
-        : "rewrite",
       nodes: [],
     };
   }

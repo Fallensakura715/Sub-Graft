@@ -1,7 +1,9 @@
 <script setup>
+import { defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
-import XrayOutboundsView from "./groups/XrayOutboundsView.vue";
-import PolicyGroupsView from "./groups/PolicyGroupsView.vue";
+
+const XrayOutboundsView = defineAsyncComponent(() => import("./groups/XrayOutboundsView.vue"));
+const PolicyGroupsView = defineAsyncComponent(() => import("./groups/PolicyGroupsView.vue"));
 
 const store = useSubGraft();
 </script>

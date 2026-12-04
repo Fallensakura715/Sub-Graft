@@ -109,17 +109,23 @@ export function normalizeBinding(input, options) {
     return postgresBinding(input, options);
   }
   if (type !== 's3') throw Error('存储类型无效');
-  const { url } = upstreamUrl(input.endpoint, { publicMode: options.publicMode, allowHosts: options.policy.allowHosts });
+  const { url } = upstreamUrl(input.endpoint, {
+    publicMode: options.policy?.publicMode ?? options.publicMode,
+    allowHosts: options.policy?.allowHosts || [],
+  });
+  const rawPath = String(input.endpoint || '').trim().replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/, '');
   const value = {
     type: 's3',
-    endpoint: url.href.replace(/\/$/, ''),
+    endpoint: url.href.replace(/\/+$/, ''),
     bucket: String(input.bucket || ''),
     region: String(input.region || 'auto'),
     accessKeyId: String(input.accessKeyId || ''),
     secretAccessKey: String(input.secretAccessKey || ''),
     sessionToken: String(input.sessionToken || ''),
   };
-  if (url.search || (url.pathname !== '/' && !/^\/[a-zA-Z0-9_./-]+$/.test(url.pathname)) ||
+  if (url.search || url.pathname.includes('//') || url.pathname.includes('..') ||
+      rawPath.includes('//') || rawPath.includes('..') ||
+      (url.pathname !== '/' && !/^\/[a-zA-Z0-9_./-]+$/.test(url.pathname)) ||
       !/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$/.test(value.bucket) || !/^[\w-]{1,40}$/.test(value.region) ||
       !value.accessKeyId || !value.secretAccessKey || [value.accessKeyId, value.secretAccessKey, value.sessionToken].some((field) => field.length > 2048 || /[\r\n]/.test(field))) {
     throw Error('请填写有效的存储端点、私有桶和专用访问密钥');
@@ -136,12 +142,24 @@ export function createObjectStorage(options) {
       return options.postgresRequest(binding, method, key, body);
     }
     const endpoint = new URL(binding.endpoint);
-    const objectPath = endpoint.pathname.replace(/\/$/, '') + '/' + binding.bucket + '/' + key;
+    const basePath = endpoint.pathname.replace(/\/+$/, '');
+    if (basePath.includes('//') || basePath.includes('..')) {
+      throw Error('对象存储端点路径无效');
+    }
+    const objectPath = basePath + '/' + binding.bucket + '/' + key;
+    if (objectPath.startsWith('//')) {
+      throw Error('对象存储端点路径无效');
+    }
+    const target = new URL(binding.endpoint);
+    target.pathname = objectPath;
+    if (target.origin !== endpoint.origin) {
+      throw Error('对象存储端点地址异常');
+    }
     const signed = aws4.sign({
-      host: endpoint.host, path: objectPath, service: 's3', region: binding.region,
+      host: endpoint.host, path: target.pathname, service: 's3', region: binding.region,
       method, body, headers: body === undefined ? {} : { 'Content-Type': 'application/octet-stream' },
     }, binding);
-    const result = await (options.request || upstreamRequest)(new URL(objectPath, endpoint), {
+    const result = await (options.request || upstreamRequest)(target, {
       method, body, headers: signed.headers, maxBytes: options.maxArtifactBytes * 3,
       redirectLimit: 0, policy: options.policy,
     });

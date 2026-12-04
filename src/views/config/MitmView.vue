@@ -41,7 +41,7 @@ function setMitm(key, value) {
 }
 
 const activeTab = computed({
-  get: () => store.currentTab("mitm", store.cfg.value.mitmTab || "rewrite"),
+  get: () => store.currentTab("mitm", "rewrite"),
   set: (v) => store.setTab("mitm", v),
 });
 

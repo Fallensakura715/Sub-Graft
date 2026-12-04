@@ -52,7 +52,6 @@
   },
   "nodes": [],
   "nodeWarnings": [],
-  "mitmTab": "rewrite",
   "balancers": [],
   "routing": {
     "domainStrategy": "AsIs"

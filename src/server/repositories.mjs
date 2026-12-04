@@ -28,10 +28,13 @@ function setCachedTree(key, data) {
   }
 }
 
-async function tree(repo, ref) {
+async function tree(repo, ref, githubToken) {
   const key = repo.id + ":" + ref;
   const cached = getCachedTree(key);
   if (cached) return cached;
+  const token = String(
+    githubToken || (typeof process !== "undefined" ? process.env?.GITHUB_TOKEN : "") || "",
+  ).trim();
   const response = await fetch(
     "https://api.github.com/repos/" +
       repo.owner +
@@ -43,6 +46,7 @@ async function tree(repo, ref) {
       headers: {
         Accept: "application/vnd.github+json",
         "User-Agent": "SubGraft",
+        ...(token && { Authorization: "Bearer " + token }),
       },
       signal: AbortSignal.timeout(30000),
     },
@@ -65,7 +69,7 @@ async function tree(repo, ref) {
   return data;
 }
 
-export async function listRepository(id, requestedFolder) {
+export async function listRepository(id, requestedFolder, { githubToken } = {}) {
   const repo = REPOS.find((r) => r.id === id);
   if (!repo) throw Error("未知规则仓库");
   const rawFolder =
@@ -86,11 +90,11 @@ export async function listRepository(id, requestedFolder) {
   ) {
     throw Error("目录不在指定仓库范围内");
   }
-  let current = await tree(repo, repo.branch);
+  let current = await tree(repo, repo.branch, githubToken);
   for (const part of folder.split("/").filter(Boolean)) {
     const item = current.tree.find((x) => x.type === "tree" && x.path === part);
     if (!item) throw Error("仓库中不存在该目录：" + folder);
-    current = await tree(repo, item.sha);
+    current = await tree(repo, item.sha, githubToken);
   }
   const prefix = folder ? folder + "/" : "";
   const files = current.tree

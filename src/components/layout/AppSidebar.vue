@@ -85,7 +85,7 @@ onMounted(ensureActiveVisible);
       <nav
         ref="navRef"
         aria-label="配置栏目"
-        class="scrollbar-none relative isolate flex min-w-0 gap-1 overflow-x-auto md:grid md:gap-0.5 md:overflow-visible"
+        class="relative isolate flex min-w-0 gap-1 overflow-x-auto md:grid md:gap-0.5 md:overflow-visible"
       >
         <span
           aria-hidden="true"

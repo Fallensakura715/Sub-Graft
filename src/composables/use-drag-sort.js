@@ -1,14 +1,11 @@
 import { nextTick, onBeforeUnmount, onMounted } from "vue";
+import { prefersReducedMotion } from "../utils/scroll.js";
 
 const SMOOTH_EASE = "cubic-bezier(0.2, 0.9, 0.2, 1)";
 const SIBLING_DURATION = 200;
 const SIBLING_TRANSITION = `transform ${SIBLING_DURATION}ms ${SMOOTH_EASE}`;
 const TOUCH_HOLD_MS = 350;
 const TOUCH_SLOP = 8;
-
-const prefersReducedMotion = () =>
-  typeof matchMedia === "function" &&
-  matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
  * Shared flag so <UiEntryList> skips TransitionGroup FLIP moves while
@@ -45,22 +42,15 @@ function createFloatingCopy(card, rect) {
   clone.removeAttribute("data-sort-add");
   clone.removeAttribute("data-drag-grid");
   clone.removeAttribute("data-drag-grid-motion");
-  clone.removeAttribute("data-drag-single");
   clone.setAttribute("aria-hidden", "true");
   clone.inert = true;
   Object.assign(clone.style, {
-    position: "fixed",
     left: `${rect.left}px`,
     top: `${rect.top}px`,
     width: `${rect.width}px`,
     height: `${rect.height}px`,
-    margin: "0",
-    zIndex: "9999",
-    pointerEvents: "none",
-    boxSizing: "border-box",
     backgroundColor,
     borderColor,
-    transition: "none",
     transform: "translate3d(0, 0, 0)",
   });
   clone.classList.add("is-dragging-floating");
@@ -376,8 +366,7 @@ export function useDragSort(onCommit) {
   function activateDrag(activeDrag) {
     const peers = zonePeers(activeDrag.zone);
     const fromPos = peers.indexOf(activeDrag.card);
-    const minPeers = activeDrag.allowSingle ? 1 : 2;
-    if (peers.length < minPeers || fromPos < 0) {
+    if (peers.length < 2 || fromPos < 0) {
       drag = null;
       return false;
     }
@@ -483,9 +472,8 @@ export function useDragSort(onCommit) {
 
     const zone = card.dataset.sortZone;
     const fromIndex = Number(card.dataset.sortIndex);
-    const allowSingle = card.dataset.dragSingle === "true";
     if (!zone || !Number.isInteger(fromIndex)) return;
-    if (zonePeers(zone).length < (allowSingle ? 1 : 2)) return;
+    if (zonePeers(zone).length < 2) return;
 
     cancelGridAnimations();
     drag = {
@@ -493,7 +481,6 @@ export function useDragSort(onCommit) {
       card,
       isGrid: card.dataset.dragGrid === "true",
       fullGridTranslation: card.dataset.dragGridMotion === "translate",
-      allowSingle,
       pointerId,
       touch,
       holdTimer: 0,

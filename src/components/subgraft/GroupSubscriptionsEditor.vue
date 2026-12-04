@@ -1,7 +1,6 @@
 <script setup>
 import { computed, ref, useId } from "vue";
-import { useSubGraft } from "@/stores";
-import { subscriptionNodes } from "@/stores/subgraft/subscriptions.js";
+import { subscriptionNodes, useSubGraft } from "@/stores";
 import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
@@ -48,39 +47,7 @@ function nodeSubIds(n) {
   return legacy ? [legacy] : [];
 }
 
-const manualNodeCount = computed(() => {
-  const nodes = store.cfg.value.nodes || [];
-  if (!nodes.length) return 0;
-  const subIds = new Set(subscriptions.value.map((s) => s.id));
-  const hasTagged = nodes.some(
-    (n) =>
-      n &&
-      (Array.isArray(n._subIds)
-        ? n._subIds.length > 0
-        : Boolean(n._subId || n.subId)),
-  );
-  if (hasTagged) {
-    return nodes.filter((n) => {
-      const ids = nodeSubIds(n);
-      return (
-        !ids.length ||
-        ids.includes(SUBSCRIPTION_MANUAL_ID) ||
-        ids.every((sid) => !subIds.has(sid))
-      );
-    }).length;
-  }
-  const subNodeNames = new Set();
-  for (const s of subscriptions.value) {
-    for (const n of subscriptionNodes(s, client.value) || []) {
-      const name = String(n?.name || n?.tag || "").trim();
-      if (name) subNodeNames.add(name);
-    }
-  }
-  return nodes.filter((n) => {
-    const name = String(n?.name || n?.tag || "").trim();
-    return name && !subNodeNames.has(name);
-  }).length;
-});
+const manualNodeCount = computed(() => store.manualNodes(client.value).length);
 
 const showManualOption = computed(
   () =>

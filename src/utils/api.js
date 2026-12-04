@@ -39,8 +39,6 @@ const defaultApiOrigin = configuredApiOrigin();
 const currentOrigin = globalThis.location?.origin || "";
 export const frontendOnlyMode =
   import.meta.env?.VITE_SUBGRAFT_FRONTEND_ONLY === "1" && !defaultApiOrigin;
-export const isFrontendOnly = () =>
-  import.meta.env?.VITE_SUBGRAFT_FRONTEND_ONLY === "1" && !configuredApiOrigin();
 export const hasBuiltinBackend = !frontendOnlyMode;
 export const builtinBackendAddress = defaultApiOrigin || (hasBuiltinBackend ? currentOrigin : "");
 

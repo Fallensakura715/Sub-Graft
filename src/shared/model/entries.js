@@ -1,4 +1,4 @@
-import { fileTag, SUBSCRIPTION_MANUAL_ID } from "./clients.js";
+import { fileTag, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID } from "./clients.js";
 import { clone, lines } from "./defaults.js";
 
 export const entryStateKey = (kind, item, index = 0) =>
@@ -96,11 +96,24 @@ export function nodeSubscriptionIds(node) {
   return node?._subId ? [node._subId] : [];
 }
 
+export function stripNodeMeta(node) {
+  if (!node || typeof node !== "object") return node;
+  const { _subId, _subIds, ...rest } = node;
+  return rest;
+}
+
+export function isManualNode(node) {
+  const ids = nodeSubscriptionIds(node);
+  return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID);
+}
+
+export function groupIncludedSubscriptions(g) {
+  if (Array.isArray(g?.includeSubscriptions)) return g.includeSubscriptions;
+  return g?.includeNodes ? [SUBSCRIPTION_ALL_ID] : [];
+}
+
 export function onlyManualNodes(nodes) {
-  return (nodes || []).filter((node) => {
-    const ids = nodeSubscriptionIds(node);
-    return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID);
-  });
+  return (nodes || []).filter(isManualNode);
 }
 
 export function withoutRemoteNodes(nodes, remoteSubscriptions) {

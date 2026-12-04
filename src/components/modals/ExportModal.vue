@@ -40,7 +40,7 @@ const actionLabel = computed(() => hasPublication.value && !asNew.value &&
   ? "更新配置" : "生成链接");
 
 onMounted(() => {
-  if (!props.manage) void perform(async () => { info.value = await store.backendInfo(undefined, true); });
+  if (!props.manage) void perform(async () => { info.value = await store.backendInfo(); });
   else if (publishedClients.value.length && !publishedClients.value.some(([id]) => id === store.state.project.client)) {
     store.switchClient(publishedClients.value[0][0]);
   }

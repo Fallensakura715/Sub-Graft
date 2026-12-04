@@ -1,7 +1,6 @@
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { provideSubGraft } from "@/stores";
-import { shouldShowBackendPrompt } from "@/stores/subgraft/state.js";
+import { provideSubGraft, shouldShowBackendPrompt } from "@/stores";
 import { builtinBackendAddress, hasBuiltinBackend, parseBackendQueryParam } from "@/utils/api.js";
 import { useDragSort } from "@/composables/use-drag-sort.js";
 import { useScrollReveal } from "@/composables/use-scroll-reveal.js";
@@ -101,10 +100,17 @@ onMounted(() => {
   }
   watch(
     () => [store.state.project.publicationScope, store.state.project.backend, store.state.project.client],
-    () => {
-      void store.syncPublication({ refresh: true }).catch((err) => {
-        if (err.code !== "PUBLICATION_NOT_FOUND") store.toast(err.message);
-      });
+    (_next, prev) => {
+      const backendChanged = prev !== undefined && prev[1] !== store.state.project.backend;
+      void store
+        .syncPublication({
+          refresh: true,
+          auto: true,
+          force: prev === undefined || backendChanged,
+        })
+        .catch((err) => {
+          if (err.code !== "PUBLICATION_NOT_FOUND") store.toast(err.message);
+        });
     },
     { immediate: true },
   );

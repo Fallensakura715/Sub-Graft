@@ -115,7 +115,7 @@ function onTextBlur() {
         <span class="min-w-0 truncate">{{ item.label }}</span>
         <span
           v-if="item.detail"
-          class="subgraft-badge flex-none bg-surface/80 px-1.5 font-mono text-[11px] text-muted tabular-nums"
+          class="subgraft-badge flex-none bg-surface/80 px-1.5 font-mono text-2xs text-muted tabular-nums"
         >
           {{ item.detail }}
         </span>

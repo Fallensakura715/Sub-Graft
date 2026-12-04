@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick } from "vue";
 import { dragSortState } from "@/composables/use-drag-sort.js";
+import { prefersReducedMotion } from "@/utils/scroll.js";
 
 defineProps({
   tag: { type: String, default: "div" },
@@ -8,9 +9,6 @@ defineProps({
 
 const entering = new WeakMap();
 let leavePositions;
-
-const prefersReducedMotion = () =>
-  matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function onBeforeLeave(el) {
   el.inert = true;

@@ -58,7 +58,7 @@ const sniffDestList = computed({
             <UiMultiSelect
               v-model="sniffDestList"
               :options="XRAY_SNIFF_PROTOCOLS"
-              placeholder="留空不覆盖目标"
+              placeholder="留空默认 http / tls / quic（开启 FakeDNS 时为 fakedns+others）"
               aria-label="嗅探协议"
             />
           </div>

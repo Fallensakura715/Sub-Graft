@@ -28,7 +28,7 @@
 
   /* Semantic Theme Colors */
   --color-accent: var(--blue);
-  --color-accent-hover: var(--blue-hover);
+  --color-accent-ink: var(--accent-ink);
   --color-accent-solid: var(--blue-solid);
   --color-accent-solid-hover: var(--blue-solid-hover);
   --color-accent-soft: var(--blue-soft);
@@ -49,7 +49,6 @@
   --color-window: var(--window-bg);
   --color-canvas: var(--canvas);
   --color-sidebar: var(--sidebar-bg);
-  --color-page: var(--page-bg);
 
   --color-danger: var(--danger);
   --color-danger-solid: var(--danger-solid);
@@ -67,12 +66,8 @@
   --color-glass-pill: var(--glass-pill);
   --color-frame-border: var(--frame-border);
   --color-switch-track: var(--switch-track);
-  --color-switch-border: var(--switch-border);
   --color-badge-bg: var(--badge-bg);
   --color-badge-ink: var(--badge-ink);
-  --color-code-gutter: var(--code-gutter);
-  --color-code-error-bg: var(--code-error-bg);
-  --color-code-error-ink: var(--code-error-ink);
   --color-generated: var(--generated-bg);
   --color-generated-border: var(--generated-border);
 

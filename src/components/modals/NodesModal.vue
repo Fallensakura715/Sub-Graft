@@ -1,7 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useSubGraft } from "@/stores";
-import { subscriptionNodes } from "@/stores/subgraft/subscriptions.js";
+import { subscriptionNodes, useSubGraft } from "@/stores";
 import {
   CLIENTS,
   excludesSubscriptionNodes,
@@ -522,7 +521,7 @@ onBeforeUnmount(() => {
       <div
         role="tablist"
         aria-label="选择要查看的客户端源文件"
-        class="scrollbar-none flex flex-none items-center gap-1 overflow-x-auto pb-0.5"
+        class="flex flex-none items-center gap-1 overflow-x-auto pb-0.5"
       >
         <button
           v-for="tab in clientTabs"

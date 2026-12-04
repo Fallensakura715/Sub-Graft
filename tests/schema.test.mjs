@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { compile, parseNodes, parseIni, extractConfigSection } from "../src/shared/compiler.js";
 import { createPreset } from "../src/server/presets.mjs";
 import { clashToXray } from "../src/shared/xray.js";
-import { schemaAt } from "../src/shared/config-schema.js";
+import { editorRootSchema, schemaAt, schemaNode } from "../src/shared/config-schema.js";
 import { newProject, validateProject, defaultClient, stripSecrets, ruleTypesFor } from "../src/shared/model.js";
 import { editorCompletion } from "../src/utils/editor-completion.js";
 
@@ -499,4 +499,86 @@ test("Loon [Remote Proxy] and Quantumult X [server_remote] completions include r
   for (const key of ["tag", "update-interval", "opt-parser", "udp-relay", "fast-open", "via-interface", "server-tag-regex", "img-url", "enabled"]) {
     assert.ok(qx.fields.includes(key), "qx server_remote missing " + key);
   }
+});
+
+
+test("editorRootSchema trims shared section subkeys and supports outbound, inbound, and listener scopes", () => {
+  const sbGeneralRoot = editorRootSchema("singbox", "section-preview", "general");
+  const sbGeneralExp = schemaAt("singbox", ["experimental"], {}, sbGeneralRoot);
+  assert.deepEqual(Object.keys(sbGeneralExp.properties), ["cache_file"]);
+
+  const sbPanelRoot = editorRootSchema("singbox", "section-preview", "panel");
+  const sbPanelExp = schemaAt("singbox", ["experimental"], {}, sbPanelRoot);
+  assert.deepEqual(Object.keys(sbPanelExp.properties).sort(), ["clash_api", "debug", "v2ray_api"]);
+
+  const xrGroupsRoot = editorRootSchema("xray", "section-preview", "groups");
+  const xrGroupsRouting = schemaAt("xray", ["routing"], {}, xrGroupsRoot);
+  assert.deepEqual(Object.keys(xrGroupsRouting.properties), ["balancers"]);
+
+  const xrRulesRoot = editorRootSchema("xray", "section-preview", "rules");
+  const xrRulesRouting = schemaAt("xray", ["routing"], {}, xrRulesRoot);
+  assert.equal("balancers" in xrRulesRouting.properties, false);
+  assert.ok("domainStrategy" in xrRulesRouting.properties);
+  assert.ok("rules" in xrRulesRouting.properties);
+
+  const xrPanelRoot = editorRootSchema("xray", "section-preview", "panel");
+  assert.deepEqual(Object.keys(schemaAt("xray", ["policy"], {}, xrPanelRoot).properties), ["system"]);
+
+  const sbOutItem = schemaNode("singbox", editorRootSchema("singbox", "outbound"), { type: "socks" });
+  assert.ok(sbOutItem.properties.server_port);
+  const sbInItem = schemaNode("singbox", editorRootSchema("singbox", "inbound"), { type: "mixed" });
+  assert.ok(sbInItem.properties.listen_port);
+  const xrInItem = schemaNode("xray", editorRootSchema("xray", "inbound"), { protocol: "socks" });
+  assert.ok(xrInItem.properties.protocol);
+  const clListenerItem = schemaNode("clash", editorRootSchema("clash", "listener"), { type: "mixed" });
+  assert.ok(clListenerItem.properties.listen);
+
+  const sbOutComp = completion("singbox", "json", '{"type":"socks","ser', "outbound");
+  assert.ok(sbOutComp.fields.includes("server_port"));
+  const clListComp = completion("clash", "yaml", "type: mixed\nli", "listener");
+  assert.ok(clListComp.fields.includes("listen"));
+});
+
+test("clashToXray httpupgradeSettings strips only Host/host and keeps remaining custom headers", () => {
+  const [n1, n2] = clashToXray([
+    {
+      name: "HU-CustomHeaders",
+      type: "vless",
+      server: "198.51.100.8",
+      port: 443,
+      uuid: "11111111-1111-4111-8111-111111111111",
+      tls: true,
+      servername: "example.com",
+      network: "httpupgrade",
+      "ws-opts": {
+        path: "/upgrade",
+        headers: { Host: "cdn.example.com", "User-Agent": "SubGraft", "X-Custom": "keep-me" },
+      },
+    },
+    {
+      name: "HU-LowerHost",
+      type: "vless",
+      server: "198.51.100.9",
+      port: 443,
+      uuid: "11111111-1111-4111-8111-111111111111",
+      tls: true,
+      servername: "example.com",
+      network: "ws",
+      "ws-opts": {
+        path: "/u2",
+        "v2ray-http-upgrade": true,
+        headers: { host: "lower.example.com", "X-Mode": "fast" },
+      },
+    },
+  ]);
+  assert.deepEqual(n1.streamSettings.httpupgradeSettings, {
+    path: "/upgrade",
+    host: "cdn.example.com",
+    headers: { "User-Agent": "SubGraft", "X-Custom": "keep-me" },
+  });
+  assert.deepEqual(n2.streamSettings.httpupgradeSettings, {
+    path: "/u2",
+    host: "lower.example.com",
+    headers: { "X-Mode": "fast" },
+  });
 });

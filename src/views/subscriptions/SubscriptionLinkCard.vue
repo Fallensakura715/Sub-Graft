@@ -174,7 +174,7 @@ async function doImport() {
         aria-label="客户端拉取链接"
         :value="store.pullUrl.value"
         :placeholder="store.syncing.value ? '正在同步链接' : '生成后显示订阅链接'"
-        class="subgraft-input h-11 min-h-11 flex-1 truncate font-mono text-[13px]"
+        class="subgraft-input h-11 min-h-11 flex-1 truncate font-mono text-sm"
       />
       <div class="flex flex-none items-center gap-1.5 max-md:flex-wrap">
         <UiButton size="lg" icon-only title="复制链接" aria-label="复制链接" :disabled="!linkReady" @click="copyLink">

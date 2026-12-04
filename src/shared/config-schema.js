@@ -129,9 +129,46 @@ export function editorRootSchema(client, scope, section) {
     if (scope === "rule") return { $ref: "#/$defs/Rule" };
     if (scope === "dns-rule") return { $ref: "#/$defs/DNSRule" };
   }
+  if (scope === "outbound") {
+    const items = schema?.properties?.outbounds?.items || schema?.properties?.proxies?.items;
+    if (items) return items;
+  }
+  if (scope === "inbound") {
+    const items = schema?.properties?.inbounds?.items;
+    if (items) return items;
+  }
+  if (scope === "listener") {
+    const items = schema?.properties?.listeners?.items;
+    if (items) return items;
+  }
   if (scope === "section-preview" || scope === "fragment") {
     const keys = configSectionKeys(client, section);
-    if (keys.length) return { ...schema, properties: Object.fromEntries(keys.filter(key => Object.hasOwn(schema.properties, key)).map(key => [key, schema.properties[key]])) };
+    if (keys.length && schema?.properties) {
+      const properties = {};
+      for (const key of keys) {
+        if (!Object.hasOwn(schema.properties, key)) continue;
+        let propSchema = schema.properties[key];
+        const subkeys =
+          scope === "section-preview"
+            ? sharedSectionSubkeys[client]?.[key]?.[section]
+            : null;
+        if (subkeys) {
+          const resolved = schemaNode(client, propSchema, undefined, true);
+          if (resolved?.properties) {
+            propSchema = {
+              ...resolved,
+              properties: Object.fromEntries(
+                subkeys
+                  .filter((sub) => Object.hasOwn(resolved.properties, sub))
+                  .map((sub) => [sub, resolved.properties[sub]]),
+              ),
+            };
+          }
+        }
+        properties[key] = propSchema;
+      }
+      return { ...schema, properties };
+    }
   }
   return schema;
 }

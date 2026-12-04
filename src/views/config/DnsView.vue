@@ -1,11 +1,13 @@
 <script setup>
+import { defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
-import SingboxDns from "./dns/SingboxDns.vue";
-import ClashDns from "./dns/ClashDns.vue";
-import XrayDns from "./dns/XrayDns.vue";
-import IosDns from "./dns/IosDns.vue";
+
+const SingboxDns = defineAsyncComponent(() => import("./dns/SingboxDns.vue"));
+const ClashDns = defineAsyncComponent(() => import("./dns/ClashDns.vue"));
+const XrayDns = defineAsyncComponent(() => import("./dns/XrayDns.vue"));
+const IosDns = defineAsyncComponent(() => import("./dns/IosDns.vue"));
 
 const store = useSubGraft();
 </script>

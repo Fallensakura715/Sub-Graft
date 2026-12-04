@@ -1,13 +1,14 @@
 <script setup>
-import { computed } from "vue";
+import { computed, defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
 import { CLIENTS } from "@/shared/model.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
-import SingboxInbounds from "./inbounds/SingboxInbounds.vue";
-import ClashInbounds from "./inbounds/ClashInbounds.vue";
-import XrayInbounds from "./inbounds/XrayInbounds.vue";
+
+const SingboxInbounds = defineAsyncComponent(() => import("./inbounds/SingboxInbounds.vue"));
+const ClashInbounds = defineAsyncComponent(() => import("./inbounds/ClashInbounds.vue"));
+const XrayInbounds = defineAsyncComponent(() => import("./inbounds/XrayInbounds.vue"));
 
 const store = useSubGraft();
 const client = computed(() => store.state.project.client);

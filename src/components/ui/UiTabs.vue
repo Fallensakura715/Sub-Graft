@@ -44,7 +44,7 @@ const indicator = useSlidingIndicator(
         aria-hidden="true"
         :style="indicator.style.value"
         :class="[
-          'pointer-events-none absolute top-0 left-0 z-0 rounded-[6px] bg-segment-thumb shadow-segment-thumb',
+          'pointer-events-none absolute top-0 left-0 z-0 rounded-sm bg-segment-thumb shadow-segment-thumb',
           indicator.visible.value ? 'opacity-100' : 'opacity-0',
           indicator.animate.value
             ? 'transition-[transform,width,height,opacity] duration-200 ease-subgraft'
@@ -60,7 +60,7 @@ const indicator = useSlidingIndicator(
         role="tab"
         :aria-selected="activeId === id"
         :class="[
-          'relative z-10 inline-flex min-h-7.5 items-center justify-center rounded-[6px] border-0 bg-transparent px-3 py-1 text-center text-sm whitespace-nowrap transition-colors duration-150 ease-subgraft',
+          'relative z-10 inline-flex min-h-7.5 items-center justify-center rounded-sm border-0 bg-transparent px-3 py-1 text-center text-sm whitespace-nowrap transition-colors duration-150 ease-subgraft',
           activeId === id
             ? 'font-semibold text-segment-ink'
             : 'font-medium text-muted hover:text-ink-strong',

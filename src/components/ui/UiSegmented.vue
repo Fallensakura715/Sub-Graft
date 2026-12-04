@@ -12,7 +12,7 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["update:modelValue", "change"]);
+const emit = defineEmits(["update:modelValue"]);
 
 const groupRef = ref(null);
 const optRefs = new Map();
@@ -52,7 +52,6 @@ function pick(val) {
   const stored =
     props.omitValue !== undefined && val === props.omitValue ? "" : val;
   emit("update:modelValue", stored);
-  emit("change", stored);
 }
 </script>
 
@@ -71,7 +70,7 @@ function pick(val) {
       aria-hidden="true"
       :style="indicator.style.value"
       :class="[
-        'pointer-events-none absolute top-0 left-0 z-0 rounded-[6px] bg-segment-thumb shadow-segment-thumb',
+        'pointer-events-none absolute top-0 left-0 z-0 rounded-sm bg-segment-thumb shadow-segment-thumb',
         indicator.visible.value ? 'opacity-100' : 'opacity-0',
         indicator.animate.value
           ? 'transition-[transform,width,height,opacity] duration-200 ease-subgraft'
@@ -88,7 +87,7 @@ function pick(val) {
       :disabled="disabled"
       :aria-checked="effective === val"
       :class="[
-        'relative z-10 inline-flex items-center justify-center rounded-[6px] border-0 bg-transparent text-center leading-none whitespace-nowrap transition-colors duration-150 ease-subgraft',
+        'relative z-10 inline-flex items-center justify-center rounded-sm border-0 bg-transparent text-center leading-none whitespace-nowrap transition-colors duration-150 ease-subgraft',
         compact
           ? 'min-h-7 px-2.5 text-xs'
           : 'min-h-7 px-3 text-sm',

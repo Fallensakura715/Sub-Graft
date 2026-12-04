@@ -201,6 +201,11 @@ body.is-drag-grabbing * {
 }
 
 .is-dragging-floating {
+  position: fixed !important;
+  margin: 0 !important;
+  z-index: 9999;
+  box-sizing: border-box;
+  transition: none !important;
   box-shadow: var(--shadow-drag-val) !important;
   opacity: 0.98;
   will-change: transform;

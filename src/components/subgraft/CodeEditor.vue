@@ -19,6 +19,7 @@ const EDITOR_LINE_HEIGHT = 20; // Matches the fixed line height in editor-themes
 const SCROLL_OVERSCAN_LINES = 12;
 const HIGHLIGHT_DEBOUNCE_LINES = 600;
 const HIGHLIGHT_DEBOUNCE_MS = 80;
+const COMPLETION_DEBOUNCE_MS = 120;
 
 function countLines(text) {
   let lines = 1;
@@ -36,10 +37,9 @@ const props = defineProps({
   rows: { type: Number, default: 8 },
   placeholder: { type: String, default: "" },
   tall: { type: Boolean, default: false },
-  theme: { type: String, default: "" },
 });
 
-const emit = defineEmits(["update:modelValue", "typing", "verified", "save"]);
+const emit = defineEmits(["update:modelValue", "typing", "save"]);
 
 const store = useSubGraft();
 const editorId = useId();
@@ -61,12 +61,14 @@ const completionPos = ref({ top: 0, left: 0 });
 
 let validationTimer = null;
 let validationSeq = 0;
+let completionTimer = null;
+let completionSeq = 0;
 let highlightTimer = null;
 let scrollRaf = 0;
 let resizeObserver;
 
 const activeTheme = computed(
-  () => props.theme || store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME,
+  () => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME,
 );
 
 const normalizedText = computed(() =>
@@ -161,8 +163,7 @@ function jumpToDiagnostic(advance = true) {
   editor.focus({ preventScroll: true });
   if (diag?.offset !== undefined) {
     editor.setSelectionRange(diag.offset, diag.offset);
-    const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
-    editor.scrollTop = Math.max(0, (diag.line - 2) * lineHeight);
+    editor.scrollTop = Math.max(0, (diag.line - 2) * EDITOR_LINE_HEIGHT);
     syncScroll();
   }
   if (advance) {
@@ -198,7 +199,6 @@ function scheduleCheck(text) {
       });
       if (seq !== validationSeq) return;
       if (props.scope === "preview") {
-        emit("verified", result.errors.length ? "" : text);
         setDiagnostics(result.errors, "配置有效");
       } else {
         setDiagnostics(result.errors);
@@ -216,7 +216,6 @@ function flushScroll() {
   const top = editor.scrollTop;
   const left = editor.scrollLeft;
   scrollTop.value = top;
-  viewportHeight.value = editor.clientHeight;
   const offsetY = firstRenderedLine.value * EDITOR_LINE_HEIGHT - top;
   if (gutterInnerRef.value) {
     gutterInnerRef.value.style.transform = `translate3d(0, ${offsetY}px, 0)`;
@@ -231,15 +230,47 @@ function syncScroll() {
   scrollRaf = requestAnimationFrame(flushScroll);
 }
 
-async function openCompletions(explicit = false) {
+function cancelCompletions(close = true) {
+  clearTimeout(completionTimer);
+  completionTimer = null;
+  completionSeq++;
+  if (close) completionOpen.value = false;
+}
+
+function onFocus() {
+  if (!props.readonly && props.format !== "text") {
+    void loadEditorCompletion().catch(() => {});
+  }
+}
+
+async function openCompletions(explicit = false, expectedSeq) {
   const editor = textareaRef.value;
-  if (!editor || props.readonly || editor.selectionStart !== editor.selectionEnd) {
-    completionOpen.value = false;
+  if (
+    !editor ||
+    props.readonly ||
+    props.format === "text" ||
+    editor.selectionStart !== editor.selectionEnd
+  ) {
+    cancelCompletions();
     return;
   }
+  const seq = expectedSeq ?? ++completionSeq;
   let engine = getLoadedCompletion();
   if (!engine) {
-    engine = await loadEditorCompletion();
+    try {
+      engine = await loadEditorCompletion();
+    } catch {
+      return;
+    }
+    if (
+      seq !== completionSeq ||
+      editor !== textareaRef.value ||
+      props.readonly ||
+      props.format === "text" ||
+      editor.selectionStart !== editor.selectionEnd
+    ) {
+      return;
+    }
   }
   const range = engine(editor.value, editor.selectionStart, {
     format: props.format,
@@ -278,11 +309,10 @@ async function openCompletions(explicit = false) {
   const before = editor.value.slice(0, editor.selectionStart);
   const lineIdx = countLines(before) - 1;
   const colIdx = before.length - before.lastIndexOf("\n") - 1;
-  const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
   const charWidth = 7.8;
   const gw = gutterWidth.value;
   completionPos.value = {
-    top: Math.max(24, (lineIdx + 1) * lineHeight - editor.scrollTop + 8),
+    top: Math.max(24, (lineIdx + 1) * EDITOR_LINE_HEIGHT - editor.scrollTop + 8),
     left: Math.min(
       Math.max(gw + 8, gw + 12 + colIdx * charWidth - editor.scrollLeft),
       Math.max(gw + 8, gw + editor.clientWidth - 180),
@@ -311,7 +341,7 @@ function applyEdit(edit) {
 function insertCompletion(field) {
   const range = completionRange.value;
   if (!range) return;
-  completionOpen.value = false;
+  cancelCompletions();
   applyEdit({
     start: range.start,
     end: range.end,
@@ -326,7 +356,10 @@ function onInput(event) {
   emit("typing", val);
   scheduleCheck(val);
   syncScroll();
+  clearTimeout(completionTimer);
+  completionTimer = null;
   if (
+    props.format !== "text" &&
     !event.isComposing &&
     [
       "insertText",
@@ -335,9 +368,14 @@ function onInput(event) {
       "deleteContentForward",
     ].includes(event.inputType)
   ) {
-    void openCompletions(false);
+    const seq = ++completionSeq;
+    completionTimer = setTimeout(() => {
+      completionTimer = null;
+      if (seq !== completionSeq) return;
+      void openCompletions(false, seq);
+    }, COMPLETION_DEBOUNCE_MS);
   } else {
-    completionOpen.value = false;
+    cancelCompletions();
   }
 }
 
@@ -352,7 +390,7 @@ function onKeydown(event) {
     event.key.toLowerCase() === "s"
   ) {
     event.preventDefault();
-    completionOpen.value = false;
+    cancelCompletions();
     emit("save");
     return;
   }
@@ -361,6 +399,7 @@ function onKeydown(event) {
 
   if (event.ctrlKey && !event.altKey && event.code === "Space") {
     event.preventDefault();
+    cancelCompletions(false);
     void openCompletions(true);
     return;
   }
@@ -449,6 +488,7 @@ function onKeydown(event) {
     selectionEnd: end + 1,
   });
   if (key === '"' || (key === "[" && props.format === "conf")) {
+    cancelCompletions(false);
     nextTick(() => void openCompletions(true));
   }
 }
@@ -457,29 +497,39 @@ watch(
   () => props.readonly,
   (isRo) => {
     if (!isRo) {
-      void loadEditorCompletion();
       scheduleCheck(props.modelValue || "");
     } else {
-      completionOpen.value = false;
+      cancelCompletions();
     }
   },
 );
 
 watch(() => props.modelValue, syncScroll, { flush: "post" });
 
+function updateViewportHeight() {
+  const editor = textareaRef.value;
+  if (editor && editor.clientHeight) {
+    viewportHeight.value = editor.clientHeight;
+  }
+}
+
 onMounted(() => {
-  resizeObserver = new ResizeObserver(syncScroll);
+  resizeObserver = new ResizeObserver(() => {
+    updateViewportHeight();
+    syncScroll();
+  });
   resizeObserver.observe(textareaRef.value);
+  updateViewportHeight();
   syncScroll();
-  if (!props.readonly) {
-    void loadEditorCompletion();
-    if (props.modelValue) scheduleCheck(props.modelValue);
+  if (!props.readonly && props.modelValue) {
+    scheduleCheck(props.modelValue);
   }
 });
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   clearTimeout(validationTimer);
+  cancelCompletions(false);
   clearTimeout(highlightTimer);
   if (scrollRaf) {
     cancelAnimationFrame(scrollRaf);
@@ -561,11 +611,12 @@ defineExpose({
             tall ? 'h-full min-h-0 flex-1 resize-none' : 'min-h-36 resize-y',
             readonly ? 'cursor-text' : '',
           ]"
+          @focus="onFocus"
           @input="onInput"
           @keydown="onKeydown"
           @scroll.passive="syncScroll"
-          @blur="completionOpen = false"
-          @pointerdown="completionOpen = false"
+          @blur="cancelCompletions()"
+          @pointerdown="cancelCompletions()"
         />
       </div>
 

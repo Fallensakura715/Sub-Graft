@@ -46,7 +46,7 @@ function setEditorTheme(id) {
             :class="[
               'inline-flex min-w-33 items-center justify-start gap-3 rounded-lg border px-3 py-2 text-sm transition-[background-color,border-color,color] duration-150 ease-subgraft max-md:min-w-0 max-md:flex-1 max-md:flex-col max-md:gap-1.5 max-md:px-1.5 max-md:py-2.5 max-md:text-xs',
               store.prefs.value.theme === id
-                ? 'border-accent/55 bg-accent-soft font-semibold text-accent shadow-card dark:text-[#a6c8ff]'
+                ? 'border-accent/55 bg-accent-soft font-semibold text-accent-ink shadow-card'
                 : 'subgraft-subcard font-normal text-ink hover:border-line-control hover:bg-hover/50',
             ]"
             @click="setTheme(id)"
@@ -101,7 +101,7 @@ function setEditorTheme(id) {
             :class="[
               'flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-[background-color,border-color,color] duration-150 ease-subgraft',
               currentEditorTheme === id
-                ? 'border-accent/55 bg-accent-soft text-accent shadow-card dark:text-[#a6c8ff]'
+                ? 'border-accent/55 bg-accent-soft text-accent-ink shadow-card'
                 : 'subgraft-subcard text-ink hover:border-line-control hover:bg-hover/50',
             ]"
             @click="setEditorTheme(id)"
@@ -126,7 +126,7 @@ function setEditorTheme(id) {
                 :class="[
                   'block text-sm leading-tight',
                   currentEditorTheme === id
-                    ? 'font-semibold text-accent dark:text-[#a6c8ff]'
+                    ? 'font-semibold text-accent-ink'
                     : 'font-medium text-ink-strong',
                 ]"
               >

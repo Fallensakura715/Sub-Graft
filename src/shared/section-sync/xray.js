@@ -103,7 +103,12 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
       if (Array.isArray(dns.servers)) {
         const prev = d.servers || [];
         d.servers = dns.servers
-          .filter((s) => s !== "fakedns")
+          .filter(
+            (s) =>
+              s !== "fakedns" &&
+              (typeof s === "string" ||
+                (s !== null && typeof s === "object" && !Array.isArray(s))),
+          )
           .map((s, idx) => {
             if (typeof s === "string") {
               return {
@@ -134,13 +139,19 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
           });
       }
     }
-    const fd = parsed.fakedns;
-    if (Array.isArray(fd) && fd.length) {
+    const fd = Array.isArray(parsed.fakedns)
+      ? parsed.fakedns.filter((item) => item && typeof item === "object" && item.ipPool)
+      : parsed.fakedns && typeof parsed.fakedns === "object" && parsed.fakedns.ipPool
+        ? [parsed.fakedns]
+        : [];
+    if (fd.length) {
       d.fakeDnsEnabled = true;
-      if (fd[0]?.ipPool) d.fakeDnsPool4 = String(fd[0].ipPool);
-      if (fd[0]?.poolSize !== undefined) d.fakeDnsSize4 = intVal(fd[0].poolSize, 65535);
-      d.fakeDnsPool6 = fd[1]?.ipPool ? String(fd[1].ipPool) : "";
-      if (fd[1]?.poolSize !== undefined) d.fakeDnsSize6 = intVal(fd[1].poolSize, 65535);
+      const v4 = fd.find((item) => !String(item.ipPool).includes(":"));
+      const v6 = fd.find((item) => String(item.ipPool).includes(":"));
+      d.fakeDnsPool4 = v4 ? String(v4.ipPool) : "";
+      if (v4?.poolSize !== undefined) d.fakeDnsSize4 = intVal(v4.poolSize, 65535);
+      d.fakeDnsPool6 = v6 ? String(v6.ipPool) : "";
+      if (v6?.poolSize !== undefined) d.fakeDnsSize6 = intVal(v6.poolSize, 65535);
     } else {
       d.fakeDnsEnabled = false;
     }
@@ -324,6 +335,8 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
     }
     if (parsed.routing && typeof parsed.routing === "object") {
       c.balancers = syncBalancers(parsed.routing.balancers, c.balancers || [], compiledBalancers);
+    } else {
+      c.balancers = [];
     }
     return;
   }
@@ -331,7 +344,6 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
   if (section === "rules" && parsed.routing && typeof parsed.routing === "object") {
     c.routing ??= {};
     if (parsed.routing.domainStrategy) c.routing.domainStrategy = String(parsed.routing.domainStrategy);
-    c.balancers = syncBalancers(parsed.routing.balancers, c.balancers || [], compiledBalancers);
   }
 }
 

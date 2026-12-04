@@ -136,6 +136,7 @@ test("settings read the saved token per backend across client switches and reloa
   t.after(() => store.dispose());
   t.mock.method(globalThis, "fetch", async (url, request) => {
     if (url === "/api/publish") return Response.json({ managementToken: homeToken });
+    if (url.endsWith("/api/publish/workspace")) return Response.json({ error: "接口不存在" }, { status: 404 });
     const token = request.headers["X-SubGraft-Management"];
     if (url === "/api/publish/draft" && token === loonToken) {
       return Response.json({ client: "loon", config: createPreset("loon", "simple"), sources: [] });
@@ -227,6 +228,9 @@ test("claiming one workspace token restores every published client and refreshes
       assert.equal(data.client, "loon");
       return Response.json({ managementToken: replacement, url: "https://subgraft.example/s/renewed" });
     }
+    if (url.endsWith("/workspace")) {
+      return Response.json({ clients });
+    }
     if (url.endsWith("/draft")) {
       const client = data.client || clients[0];
       return Response.json({ client, config: createPreset(client, "simple"), sources: [], workspaceClients: clients, url: urls[client] });
@@ -289,6 +293,7 @@ test("published source snapshots restore source cards and merged client nodes", 
   const token = "a".repeat(32);
   const pullLink = "https://subgraft.example/s/" + "b".repeat(32);
   const node = { name: "Node", type: "ss", server: "proxy.example", _subIds: ["one"] };
+  author.setInlineNodes(true);
   author.state.project.subscriptions = [{
     id: "one", name: "Source", url: "https://nodes.example/feed", nodesByClient: { clash: [node] },
     info: { upload: 64, download: 128, total: 1024 }, updatedAt: "2026-11-30T00:00:00.000Z",
@@ -296,6 +301,9 @@ test("published source snapshots restore source cards and merged client nodes", 
   author.cfg.value.nodes = [node];
   let published;
   t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (url.endsWith("/api/publish/workspace")) {
+      return Response.json({ error: "接口不存在" }, { status: 404 });
+    }
     if (url.endsWith("/api/publish/draft")) {
       assert.equal(request.headers["X-SubGraft-Management"], token);
       return Response.json({ ...published, url: pullLink, storage: "default" });
@@ -375,6 +383,7 @@ test("reloading a linked project restores source data and keeps the update butto
   assert.equal(saved.get("subgraft-v1").includes(draft.sources[0].url), false);
   assert.equal(reader.hasUnpublishedChanges.value, false);
   reader.cfg.value.general["mixed-port"] = 7891;
+  reader.save();
   assert.equal(reader.hasUnpublishedChanges.value, true);
   await reader.syncPublication();
   assert.equal(reader.cfg.value.general["mixed-port"], 7891);
@@ -1658,4 +1667,403 @@ test("Shadowrocket excludeSubscriptionNodes toggle and Clash remoteProviders sup
 
   store.deleteSource(0);
   assert.equal(store.cfg.value.remoteProviders, undefined);
+});
+
+test("parse-nodes and rules route to custom backend, view-mode native edits parse locally with zero network calls, and async saves guard sourceId/backend races", async (t) => {
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+  const customBackend = "https://custom-backend.example";
+  store.state.project.backend = customBackend;
+  store.switchClient("singbox");
+
+  const calls = [];
+  let resolveDeferred;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : undefined;
+    calls.push({ url: String(url), body });
+    if (String(url).startsWith(customBackend + "/api/rules")) {
+      return Response.json({
+        folder: "rule/Clash",
+        folders: ["rule/Clash/Sub"],
+        files: [{ name: "Ad", url: "https://example.test/ad.srs", ext: "srs" }],
+      });
+    }
+    if (String(url) === customBackend + "/api/parse-nodes") {
+      if (body?.text === "ss://deferred-race") {
+        return await new Promise((resolve) => {
+          resolveDeferred = () =>
+            resolve(
+              Response.json({
+                nodes: [{ tag: "Deferred-Node", type: "shadowsocks", server: "198.51.100.9", server_port: 443 }],
+                warnings: [],
+              }),
+            );
+        });
+      }
+      return Response.json({
+        importedCount: 1,
+        convertible: true,
+        nodes: [{ tag: "Remote-Parsed", type: "shadowsocks", server: "198.51.100.1", server_port: 443 }],
+        warnings: [],
+        conversions: {
+          singbox: { nodes: [{ tag: "Remote-Parsed", type: "shadowsocks", server: "198.51.100.1", server_port: 443 }], warnings: [] },
+          clash: { nodes: [{ name: "Remote-Parsed", type: "ss", server: "198.51.100.1", port: 443 }], warnings: [] },
+        },
+      });
+    }
+    throw Error("Unexpected fetch: " + url);
+  });
+
+  // 1. import mode sends /api/parse-nodes to custom backend
+  await store.saveNodesFromEditor("ss://YWVzLTEyOC1nY206cHc=@198.51.100.1:443#Remote-Parsed", undefined, {
+    mode: "import",
+    inputFormat: "uri",
+  });
+  assert.equal(calls.at(-1).url, customBackend + "/api/parse-nodes");
+  assert.equal(store.manualNodes("singbox").length, 1);
+
+  // 2. /api/rules routes through custom backend, caches for 5 min TTL, deduplicates concurrent calls, and retains cache across client switch
+  await Promise.all([store.loadRepo(), store.loadRepo()]);
+  const ruleCalls = () => calls.filter((c) => c.url.startsWith(customBackend + "/api/rules")).length;
+  assert.equal(ruleCalls(), 1);
+  assert.equal(store.state.repoFiles.length, 1);
+  // Switching singbox -> clash -> singbox hits cache with 0 extra network calls
+  store.switchClient("clash");
+  store.switchClient("singbox");
+  await store.loadRepo();
+  assert.equal(ruleCalls(), 1);
+
+  // 3. Single-client view-mode native edit parses locally with ZERO network calls
+  const countBeforeLocal = calls.length;
+  store.state.project.subscriptions = [
+    { id: "sub-first", name: "First", url: "https://nodes.example/1" },
+    { id: "sub-second", name: "Second", url: "https://nodes.example/2" },
+  ];
+  const nativeSingbox = JSON.stringify({
+    outbounds: [{ tag: "Local-Native", type: "shadowsocks", server: "198.51.100.2", server_port: 443, method: "aes-128-gcm", password: "pw" }],
+  });
+  await store.saveNodesFromEditor(nativeSingbox, 1, { mode: "view", client: "singbox" });
+  assert.equal(calls.length, countBeforeLocal, "native single-client view edit must not hit backend");
+  assert.equal(store.state.project.subscriptions[1].nodesByClient.singbox[0].tag, "Local-Native");
+
+  // 4. Async URI view-mode edit re-locates subscription by sourceId even if earlier subscription is deleted mid-flight
+  const inFlightSave = store.saveNodesFromEditor("ss://deferred-race", 1, { mode: "view", client: "singbox" });
+  // Delete index 0 while index 1 ("sub-second") save is in flight
+  store.state.project.subscriptions.splice(0, 1);
+  resolveDeferred();
+  await inFlightSave;
+  assert.equal(store.state.project.subscriptions.length, 1);
+  assert.equal(store.state.project.subscriptions[0].id, "sub-second");
+  assert.equal(store.state.project.subscriptions[0].nodesByClient.singbox[0].tag, "Deferred-Node");
+
+  // 5. Async save discards stale result if backend switches mid-flight
+  const staleSave = store.saveNodesFromEditor("ss://deferred-race", 0, { mode: "view", client: "singbox" });
+  store.state.project.backend = "https://other-backend.example";
+  resolveDeferred();
+  await staleSave;
+  assert.equal(store.state.project.subscriptions[0].nodesByClient.singbox[0].tag, "Deferred-Node");
+});
+
+test("syncPublication updates clean Undo baseline (M-9), schedules preview refresh, throttles auto calls within 30s, and handles knownVersion/unchanged", async (t) => {
+  const saved = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+      removeItem: (key) => saved.delete(key),
+    },
+  });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const token = "a".repeat(32);
+  const pullUrl = "https://subgraft.example/s/" + "b".repeat(32);
+  const remoteConfig = createPreset("clash", "simple");
+  remoteConfig.panel.secret = "top-secret-token";
+  const remoteSources = [{ id: "sub1", name: "Main", url: "https://nodes.example/sub1" }];
+  const draftBodies = [];
+  let draftMode = "full";
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (String(url).endsWith("/api/publish/workspace")) {
+      return Response.json({
+        clients: ["clash"],
+        drafts: [{ client: "clash", config: remoteConfig, sources: remoteSources, url: pullUrl, storage: "default", version: 7 }],
+      });
+    }
+    if (String(url).endsWith("/api/publish/draft")) {
+      draftBodies.push(body);
+      if (draftMode === "unchanged") {
+        return Response.json({ unchanged: true, version: 7 });
+      }
+      return Response.json({
+        client: "clash",
+        config: remoteConfig,
+        sources: remoteSources,
+        url: pullUrl,
+        storage: "default",
+        version: 7,
+      });
+    }
+    throw Error("Unexpected fetch: " + url);
+  });
+
+  // First session claims workspace in 1 batch request (0 /api/publish/draft calls)
+  const first = createSubGraftStore();
+  await first.claimPublication(token);
+  assert.equal(draftBodies.length, 0);
+  assert.equal(first.cfg.value.panel.secret, "top-secret-token");
+  assert.equal(first.state.project.subscriptions[0].url, "https://nodes.example/sub1");
+  first.dispose();
+
+  // Reloaded session starts stripped (no secret, blank source URL) on preview page
+  const reloaded = createSubGraftStore();
+  t.after(() => reloaded.dispose());
+  assert.equal(reloaded.cfg.value.panel.secret, "");
+  assert.equal(reloaded.state.project.subscriptions[0].url, "");
+  reloaded.state.appView = "config";
+  reloaded.state.page = "preview";
+  reloaded.state.compileResult = { text: "stale: true\n", mode: "template", client: "clash", errors: [] };
+
+  await reloaded.syncPublication({ refresh: true, auto: true, force: true });
+  assert.equal(draftBodies.length, 1);
+  assert.equal(reloaded.cfg.value.panel.secret, "top-secret-token");
+  assert.equal(reloaded.state.project.subscriptions[0].url, "https://nodes.example/sub1");
+  // Stale preview was invalidated by scheduleCompile()
+  assert.equal(reloaded.state.compileResult, null);
+  // Undo stack stays clean; subsequent edit + Undo MUST preserve synced credentials & subscriptions!
+  assert.equal(reloaded.state.canUndo, false);
+  reloaded.cfg.value.logLevel = "debug";
+  reloaded.save({ markCustom: true });
+  assert.equal(reloaded.undo(), true);
+  assert.equal(reloaded.cfg.value.panel.secret, "top-secret-token");
+  assert.equal(reloaded.state.project.subscriptions[0].url, "https://nodes.example/sub1");
+
+  // Auto sync within 30s throttle window is skipped
+  await reloaded.syncPublication({ refresh: true, auto: true });
+  assert.equal(draftBodies.length, 1);
+
+  // Forced/manual sync passes knownVersion and handles { unchanged: true } cleanly
+  draftMode = "unchanged";
+  await reloaded.syncPublication({ refresh: true, auto: true, force: true });
+  assert.equal(draftBodies.length, 2);
+  assert.equal(draftBodies[1].knownVersion, 7);
+  assert.equal(reloaded.cfg.value.panel.secret, "top-secret-token");
+});
+
+test("remote mode omits sources[].nodes, backendInfo caches health with TTL, /api/source uses compact + per-source dedupe, and Undo restores deleted remote sub caches", async (t) => {
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+
+  let healthCalls = 0;
+  const sourceBatches = [];
+  let publishedPayload = null;
+  let resolveSub1;
+  let markSub1Started;
+  const sub1Started = new Promise((resolve) => { markSub1Started = resolve; });
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : undefined;
+    if (String(url).endsWith("/api/health")) {
+      healthCalls++;
+      return Response.json({ ok: true, version: 2 });
+    }
+    if (String(url).endsWith("/api/source")) {
+      sourceBatches.push(body);
+      if (body.sources.some((s) => s.id === "sub1")) {
+        markSub1Started();
+        await new Promise((resolve) => {
+          resolveSub1 = resolve;
+        });
+      }
+      return Response.json({
+        entries: body.sources.map((s) => ({
+          id: s.id,
+          info: { upload: 1, download: 2, total: 100 },
+          updatedAt: "2026-12-04T00:00:00.000Z",
+          conversions: {
+            clash: { nodes: [{ name: s.id + "-HK", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
+            singbox: { nodes: [{ tag: s.id + "-HK", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
+          },
+        })),
+      });
+    }
+    if (String(url).endsWith("/api/publish")) {
+      publishedPayload = body;
+      return Response.json({ managementToken: "a".repeat(32), url: "https://subgraft.example/s/" + "b".repeat(32) });
+    }
+    throw Error("Unexpected fetch: " + url);
+  });
+
+  // 1. backendInfo caches /api/health until fresh: true
+  await store.backendInfo();
+  await store.backendInfo();
+  assert.equal(healthCalls, 1);
+  await store.backendInfo(store.state.project.backend, true);
+  assert.equal(healthCalls, 2);
+
+  // 2. Concurrent ensureSubscriptionNodes + refreshSources deduplicates sub1 per (base, sourceId, url) and sends compact: true
+  store.state.project.subscriptions = [
+    { id: "sub1", name: "Sub1", url: "https://nodes.example/sub1" },
+  ];
+  const p1 = store.ensureSubscriptionNodes({ client: "clash", force: false, silent: true });
+  store.state.project.subscriptions.push({ id: "sub2", name: "Sub2", url: "https://nodes.example/sub2" });
+  const p2 = store.refreshSources();
+  await sub1Started;
+  resolveSub1();
+  await Promise.all([p1, p2]);
+  assert.equal(sourceBatches.length, 2);
+  assert.equal(sourceBatches[0].compact, true);
+  assert.deepEqual(sourceBatches[0].sources.map((s) => s.id), ["sub1"]);
+  assert.deepEqual(sourceBatches[1].sources.map((s) => s.id), ["sub2"]);
+  assert.ok(store.state.project.clients.clash.nodes.some((n) => n.name === "sub1-HK"));
+  assert.ok(store.state.project.clients.clash.nodes.some((n) => n.name === "sub2-HK"));
+
+  // 3. Remote subscription mode (Clash default) does NOT carry leftover sources[].nodes on publish
+  store.state.project.subscriptions[0].nodesByClient = {
+    clash: [{ name: "Leftover", type: "ss", server: "198.51.100.8", port: 443 }],
+  };
+  await store.publishConfig();
+  assert.equal(publishedPayload.sources[0].nodes, undefined);
+
+  // 4. Undo strips volatile remote subscription node caches in history snapshot and re-hydrates them on delete + Undo
+  store.state.project.clients.clash.nodes.push({ name: "Manual-Keep", type: "ss", server: "198.51.100.7", port: 443, _subIds: [SUBSCRIPTION_MANUAL_ID] });
+  store.save({ immediatePersist: true });
+  store.deleteSource(0);
+  assert.equal(store.state.project.subscriptions.length, 1);
+  assert.equal(store.state.project.clients.clash.nodes.some((n) => n.name === "sub1-HK"), false);
+  assert.equal(store.undo(), true);
+  assert.equal(store.state.project.subscriptions.length, 2);
+  assert.ok(store.state.project.subscriptions[0].liveNodesByClient.clash.some((n) => n.name === "sub1-HK"));
+  assert.ok(store.state.project.clients.clash.nodes.some((n) => n.name === "sub1-HK"));
+  assert.ok(store.state.project.clients.clash.nodes.some((n) => n.name === "Manual-Keep"));
+});
+
+test("toggleEntryEnabled clears item.enabled === false, Xray balancers support group-subscriptions drag reorder, and store barrel exports stay clean", async () => {
+  const barrel = await import("../src/stores/index.js");
+  assert.equal(typeof barrel.shouldShowBackendPrompt, "function");
+  assert.equal(typeof barrel.dismissBackendPrompt, "function");
+  assert.equal(typeof barrel.subscriptionNodes, "function");
+
+  const { isEntryEnabled } = await import("../src/shared/model.js");
+  const store = createSubGraftStore();
+  try {
+    // Redundant store.api and store.nodesText are no longer exposed
+    assert.equal("api" in store, false);
+    assert.equal("nodesText" in store, false);
+
+    // toggleEntryEnabled clears stale item.enabled === false on groups, extensions, dns, and balancers
+    const group = store.cfg.value.groups[0];
+    group.enabled = false;
+    assert.equal(isEntryEnabled(store.cfg.value, "groups", group, 0), false);
+    store.toggleEntryEnabled("groups", group, 0, true);
+    assert.equal("enabled" in group, false);
+    assert.equal(isEntryEnabled(store.cfg.value, "groups", group, 0), true);
+
+    store.toggleEntryEnabled("groups", group, 0, false);
+    assert.equal(isEntryEnabled(store.cfg.value, "groups", group, 0), false);
+    store.toggleEntryEnabled("groups", group, 0, true);
+    assert.equal(isEntryEnabled(store.cfg.value, "groups", group, 0), true);
+    assert.equal(Object.keys(store.cfg.value.entryEnabled || {}).length, 0);
+
+    // Xray balancers support group-subscriptions:<balancerId> drag reordering
+    store.switchClient("xray");
+    store.addBalancer(0);
+    const balancer = store.cfg.value.balancers[0];
+    balancer.enabled = false;
+    store.toggleEntryEnabled("balancers", balancer, 0, true);
+    assert.equal(isEntryEnabled(store.cfg.value, "balancers", balancer, 0), true);
+
+    balancer.includeSubscriptions = [SUBSCRIPTION_MANUAL_ID, "sub-a", "sub-b"];
+    store.reorderZone(`group-subscriptions:${balancer.id}`, 0, 2, { commit: true });
+    assert.deepEqual(balancer.includeSubscriptions, ["sub-a", "sub-b", SUBSCRIPTION_MANUAL_ID]);
+  } finally {
+    store.dispose();
+  }
+});
+
+test("fetchBuiltinPreset deduplicates concurrent requests and recovers after failure", async () => {
+  const { fetchBuiltinPreset } = await import("../src/utils/presets.js");
+  let calls = 0;
+  let release;
+  const cache = new Map();
+  const slowFetch = () => {
+    calls++;
+    return new Promise((resolve) => {
+      release = () => resolve(Response.json(createPreset("clash", "simple")));
+    });
+  };
+  const p1 = fetchBuiltinPreset("clash", "simple", { fetchImpl: slowFetch, cache });
+  const p2 = fetchBuiltinPreset("clash", "simple", { fetchImpl: slowFetch, cache });
+  assert.equal(calls, 1);
+  release();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.notEqual(r1, r2, "each caller receives an isolated hydrated clone");
+  assert.equal(r1.templateId, "simple");
+
+  // Failure deletes in-flight promise so retry succeeds
+  let attempts = 0;
+  const flakyFetch = async () => {
+    attempts++;
+    if (attempts === 1) throw Error("network down");
+    return Response.json(createPreset("singbox", "simple"));
+  };
+  await assert.rejects(fetchBuiltinPreset("singbox", "simple", { fetchImpl: flakyFetch, cache }), /network down/);
+  const recovered = await fetchBuiltinPreset("singbox", "simple", { fetchImpl: flakyFetch, cache });
+  assert.equal(attempts, 2);
+  assert.equal(recovered.templateId, "simple");
+});
+
+test("editorCompletion YAML indentation-stack and single-pass JSON scanner cover edge cases accurately", async () => {
+  const { editorCompletion } = await import("../src/utils/editor-completion.js");
+  const atEnd = (client, format, text, scope = "preview", section) =>
+    editorCompletion(text, text.length, { client, format, scope, section });
+
+  // 1. YAML list item with variant discriminator & sibling key filtering
+  const vlessProxy = atEnd("clash", "yaml", "proxies:\n  - name: HK\n    type: vless\n    fl");
+  assert.ok(vlessProxy.fields.includes("flow"));
+  assert.equal(vlessProxy.fields.includes("name"), false);
+  assert.equal(vlessProxy.fields.includes("type"), false);
+
+  // 2. Zero-indented YAML sequence under mapping key
+  const zeroIndentSeq = atEnd("clash", "yaml", "proxies:\n- name: HK\n  type: ss\n  ci");
+  assert.ok(zeroIndentSeq.fields.includes("cipher"));
+
+  // 3. Nested mapping inside list item inherits parent variant discriminator
+  const nestedWs = atEnd("clash", "yaml", "proxies:\n  - name: HK\n    type: vmess\n    h2-opts:\n      pa");
+  assert.ok(nestedWs.fields.includes("path"));
+
+  // 4. Top-level sequence in node-import scope & downward sibling filtering
+  const topArrayText = "- na\n  type: trojan\n  sni: example.com";
+  const topArray = editorCompletion(topArrayText, 4, { client: "clash", format: "yaml", scope: "node-import" });
+  assert.ok(topArray.fields.includes("name"));
+  assert.equal(topArray.fields.includes("type"), false);
+  assert.equal(topArray.fields.includes("sni"), false);
+
+  // 5. YAML rules and sub-rules return Clash rule types; block scalar returns null
+  const ruleLine = atEnd("clash", "yaml", "rules:\n  - DOM");
+  assert.ok(ruleLine.fields.includes("DOMAIN-SUFFIX"));
+  const subRuleLine = atEnd("clash", "yaml", "sub-rules:\n  custom:\n    - GEO");
+  assert.ok(subRuleLine.fields.includes("GEOSITE"));
+  assert.equal(atEnd("clash", "yaml", "payload: |\n  foo"), null);
+
+  // 6. Value completion on a dash line
+  const dashVal = atEnd("clash", "yaml", "proxies:\n  - type: vl");
+  assert.ok(dashVal.fields.includes("vless"));
+
+  // 7. JSON single-pass comment detection and forward sibling filtering
+  assert.equal(atEnd("singbox", "json", "{\n  // log"), null);
+  const insideBlock = "{\n  /* com ment */\n}";
+  assert.equal(editorCompletion(insideBlock, 10, { client: "singbox", format: "json", scope: "preview" }), null);
+  const afterBlock = "{\n  /* ok */ \"lo";
+  assert.ok(atEnd("singbox", "json", afterBlock).fields.includes("log"));
+  const withTrailingSibling = "{\"in\n  ,\"outbounds\": []}";
+  const resWithSibling = editorCompletion(withTrailingSibling, 4, { client: "singbox", format: "json", scope: "preview" });
+  assert.ok(resWithSibling.fields.includes("inbounds"));
+  assert.equal(resWithSibling.fields.includes("outbounds"), false);
 });

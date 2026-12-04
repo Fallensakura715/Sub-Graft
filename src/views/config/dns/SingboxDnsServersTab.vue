@@ -133,6 +133,7 @@ function toggleServer(item, idx, checked) {
             <template v-else-if="entry.item.type === 'dhcp'">
               <UiField label="监听网卡 · interface（可选）" :model-value="entry.item.interfaceName" placeholder="留空自动检测" @update:model-value="entry.item.interfaceName = $event" @typing="store.saveTyping(`sbs-if:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <UiField label="出站 · detour" :model-value="entry.item.detour === 'DIRECT' ? '' : entry.item.detour || ''" :options="detourOptions" dropdown clearable placeholder="DIRECT" @update:model-value="entry.item.detour = $event" @commit="store.save({ markCustom: true })" />
+              <UiField label="域名解析器 · domain_resolver" :model-value="entry.item.resolver || ''" :options="resolverOptionsFor(entry.item)" dropdown clearable placeholder="跟随路由默认" @update:model-value="entry.item.resolver = $event" @commit="store.save({ markCustom: true })" />
             </template>
             <template v-else-if="entry.item.type !== 'local'">
               <UiField label="服务器地址 · IP 或域名" :model-value="entry.item.server" @update:model-value="entry.item.server = $event" @typing="store.saveTyping(`sbs-srv:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />

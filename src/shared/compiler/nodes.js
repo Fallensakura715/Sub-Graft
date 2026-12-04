@@ -3,6 +3,7 @@ import {
   CLIENTS,
   excludesSubscriptionNodes,
   onlyManualNodes,
+  stripNodeMeta,
   usesRemoteSubscriptions,
 } from "../model.js";
 import { parseXrayNodes } from "../xray.js";
@@ -85,12 +86,49 @@ export function parseNodes(text, client) {
   return result;
 }
 
+const nodeIdentityCache = new WeakMap();
+
+function stableStringify(value, skipMeta = false) {
+  if (value && typeof value === "object" && typeof value.toJSON === "function") {
+    value = value.toJSON();
+  }
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    let out = "[";
+    for (let i = 0; i < value.length; i++) {
+      if (i > 0) out += ",";
+      const elem = value[i];
+      out +=
+        elem === undefined || typeof elem === "function" || typeof elem === "symbol"
+          ? "null"
+          : stableStringify(elem, false);
+    }
+    return out + "]";
+  }
+  const keys = Object.keys(value).sort();
+  let out = "{";
+  let first = true;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (skipMeta && (k === "_subId" || k === "_subIds")) continue;
+    const v = value[k];
+    if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
+    if (!first) out += ",";
+    first = false;
+    out += JSON.stringify(k) + ":" + stableStringify(v, false);
+  }
+  return out + "}";
+}
+
 function nodeIdentity(node) {
-  const { _subId, _subIds, ...clean } = node;
-  return JSON.stringify(clean, (_key, value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
-  });
+  if (!node || typeof node !== "object") return JSON.stringify(node);
+  const cached = nodeIdentityCache.get(node);
+  if (cached !== undefined) return cached;
+  const fingerprint = stableStringify(node, true);
+  nodeIdentityCache.set(node, fingerprint);
+  return fingerprint;
 }
 
 function renameNode(node, name, client) {
@@ -132,12 +170,6 @@ export function mergeNodes(client, entries, reserved = []) {
     used.add(label);
     return renameNode(node, label, client);
   });
-}
-
-function stripNodeMeta(node) {
-  if (!node || typeof node !== "object") return node;
-  const { _subId, _subIds, ...rest } = node;
-  return rest;
 }
 
 function iniNodeLines(list) {

@@ -1515,3 +1515,555 @@ test("Clash static publication respects customized remoteProviders parameters", 
     await close(app);
   }
 });
+
+test('[H-2] stage removes cleanup record on objects.put error and cleanup evicts jobs at attempts >= 12', async () => {
+  const db = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
+  let failPut = true;
+  let removeCalls = 0;
+  const objects = {
+    async put() {
+      if (failPut) throw Error('S3 put unavailable');
+    },
+    async get() { return ''; },
+    async remove() {
+      removeCalls++;
+      throw Error('S3 permanently unreachable');
+    },
+  };
+  const testKey = Buffer.alloc(32, 5).toString('base64');
+  const app = createServer({ sqlitePath: ':memory:', key: testKey, openDatabase: () => db, objects });
+  const origin = await listen(app);
+  try {
+    const failed = await post(origin + '/api/storage/test', {
+      storage: {
+        mode: 'user',
+        type: 's3',
+        endpoint: 'https://storage.example',
+        bucket: 'private-bucket',
+        accessKeyId: 'ak',
+        secretAccessKey: 'sk',
+      },
+    });
+    assert.equal(failed.status, 400);
+    // Pre-inserted cleanup record must be deleted immediately when put() throws
+    assert.deepEqual(await db.all('SELECT id FROM subgraft_cleanup'), []);
+
+    // Seed a failing cleanup job at attempts = 11 -> next failure reaches 12 and is evicted
+    const vault = await openVault({ driver: 'sqlite', sqlitePath: ':memory:', key: testKey, publicMode: false });
+    const fakeId = 'a'.repeat(32);
+    const fakeKey = 'subgraft/' + fakeId + '/config-' + 'b'.repeat(32);
+    await db.all(
+      'INSERT INTO subgraft_cleanup (id, binding, object_key, due, attempts) VALUES (?, ?, ?, ?, ?)',
+      fakeKey,
+      vault.seal({ storage: { type: 's3', endpoint: 'https://storage.example', bucket: 'b', region: 'auto', accessKeyId: 'k', secretAccessKey: 's' } }, fakeId),
+      fakeKey,
+      Date.now() - 1000,
+      11,
+    );
+    const res = await app.cleanup();
+    assert.equal(res.processed, 1);
+    assert.equal(res.failed, 1);
+    assert.deepEqual(await db.all('SELECT id FROM subgraft_cleanup'), []);
+    assert.equal(removeCalls, 1);
+  } finally {
+    await close(app);
+  }
+});
+
+test('[H-3] dynamic finish() re-validates compiled artifact and blocks ruleset allowlist bypass via nativeExtensionEntries', async () => {
+  const db = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
+  const app = createServer({
+    sqlitePath: ':memory:',
+    openDatabase: () => db,
+    request: async () => good(),
+  });
+  const origin = await listen(app);
+  try {
+    const config = createPreset('clash', 'simple');
+    config.inlineNodes = true;
+    config.nativeExtensionEntries = {
+      rules: [
+        {
+          id: 'ext-evil',
+          name: 'evil-ruleset',
+          values: 'rule-providers:\n  evil:\n    type: http\n    behavior: classical\n    url: https://evil.example/bypass.yaml\n    path: ./rules/evil.yaml\n',
+        },
+      ],
+    };
+    const pubRes = await post(origin + '/api/publish', {
+      client: 'clash',
+      config,
+      sources: [source('one', 'First')],
+    });
+    assert.equal(pubRes.status, 201);
+    const pub = await pubRes.json();
+
+    // Pull triggers dynamic finish() -> validatePublishedArtifact rejects evil rule-provider URL -> 503
+    const pullRes = await fetch(pub.url);
+    assert.equal(pullRes.status, 503);
+    const [row] = await db.all('SELECT artifact, built_version FROM subgraft_publication');
+    assert.equal(row.artifact, '');
+    assert.equal(Number(row.built_version), 0);
+  } finally {
+    await close(app);
+  }
+});
+
+test('[H-4 & L-1] S3 storage rejects protocol-relative // and .. paths and aligns cloud publicMode policy', async () => {
+  const { normalizeBinding, createObjectStorage } = await import('../src/server/storage/objects.mjs');
+  const cloudSelfHosted = publicationOptions(
+    { SUBGRAFT_STORAGE_KEY: 'a'.repeat(32), SUBGRAFT_PUBLIC: '0' },
+    { openDatabase: () => ({}) },
+  );
+  assert.equal(cloudSelfHosted.publicMode, false);
+  assert.equal(cloudSelfHosted.policy.publicMode, true);
+
+  // Cloud SUBGRAFT_PUBLIC=0 consistently enforces HTTPS in normalizeBinding via options.policy.publicMode
+  assert.throws(
+    () => normalizeBinding({
+      mode: 's3',
+      endpoint: 'http://s3.example.com',
+      bucket: 'my-bucket',
+      accessKeyId: 'ak',
+      secretAccessKey: 'sk',
+    }, cloudSelfHosted),
+    /HTTPS/,
+  );
+
+  // Rejects // and .. in endpoint pathname, and strips multiple trailing slashes
+  for (const badEndpoint of [
+    'https://allowed.s3.example//evil.internal',
+    'https://allowed.s3.example/prefix//sub',
+    'https://allowed.s3.example/prefix/..',
+  ]) {
+    assert.throws(
+      () => normalizeBinding({
+        mode: 's3',
+        endpoint: badEndpoint,
+        bucket: 'my-bucket',
+        accessKeyId: 'ak',
+        secretAccessKey: 'sk',
+      }, cloudSelfHosted),
+      /存储端点/,
+      badEndpoint,
+    );
+  }
+
+  const normalized = normalizeBinding({
+    mode: 's3',
+    endpoint: 'https://allowed.s3.example/prefix/',
+    bucket: 'my-bucket',
+    accessKeyId: 'ak',
+    secretAccessKey: 'sk',
+  }, cloudSelfHosted);
+  assert.equal(normalized.endpoint, 'https://allowed.s3.example/prefix');
+
+  // Defense-in-depth inside createObjectStorage: rejects tampered stored binding with // path
+  const seenTargets = [];
+  const storage = createObjectStorage({
+    maxArtifactBytes: 1024 * 1024,
+    policy: { publicMode: true },
+    request: async (target) => {
+      seenTargets.push(target.href);
+      return { status: 200, text: 'ok' };
+    },
+  });
+  await assert.rejects(
+    () => storage.put({ ...normalized, endpoint: 'https://allowed.s3.example//evil.internal' }, 'subgraft/x/config-y', 'data'),
+    /路径无效/,
+  );
+  await storage.put(normalized, 'subgraft/x/config-y', 'data');
+  assert.equal(seenTargets.length, 1);
+  assert.equal(new URL(seenTargets[0]).origin, 'https://allowed.s3.example');
+  assert.equal(new URL(seenTargets[0]).pathname, '/prefix/my-bucket/subgraft/x/config-y');
+});
+
+test('[M-3] dynamic cache invalidates when tracked source snapshot is missing (NULL) or deleted', async () => {
+  const db = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
+  let hits = 0;
+  const app = createServer({
+    sqlitePath: ':memory:',
+    openDatabase: () => db,
+    refreshMs: 60000,
+    request: async () => {
+      hits++;
+      return good(sample('Fresh-v' + hits));
+    },
+  });
+  const origin = await listen(app);
+  try {
+    const sbConfig = createPreset('singbox', 'simple');
+    const localCompiled = compile(
+      { ...sbConfig, nodes: [{ tag: 'StaleLocal', type: 'shadowsocks', server: '198.51.100.2', server_port: 443, method: 'aes-128-gcm', password: 'pw' }] },
+      'singbox',
+      { mode: 'full' },
+    );
+    const localJson = JSON.stringify(localCompiled.config, null, 2) + '\n';
+
+    // Publish with frontend artifact BEFORE any snapshot exists -> publication_source.version = '' and snapshot IS NULL
+    const pubRes = await post(origin + '/api/publish', {
+      client: 'singbox',
+      config: sbConfig,
+      sources: [source('s1', 'Sub1')],
+      artifact: { text: localJson },
+    });
+    assert.equal(pubRes.status, 201);
+    const pub = await pubRes.json();
+    assert.equal(hits, 0);
+
+    // Must NOT falsely hit cache due to SQL NULL <> '' returning UNKNOWN; must fetch Fresh-v1
+    const pull1 = await fetch(pub.url);
+    assert.equal(pull1.status, 200);
+    assert.match(await pull1.text(), /Fresh-v1/);
+    assert.equal(hits, 1);
+
+    // Second pull within 60s with valid matching snapshot hits cache (still hits === 1)
+    const pull2 = await fetch(pub.url);
+    assert.equal(pull2.status, 200);
+    assert.match(await pull2.text(), /Fresh-v1/);
+    assert.equal(hits, 1);
+
+    // Evicting the snapshot row makes LEFT JOIN return NULL -> must refresh Fresh-v2!
+    await db.all('DELETE FROM subgraft_source_snapshot');
+    const pull3 = await fetch(pub.url);
+    assert.equal(pull3.status, 200);
+    assert.match(await pull3.text(), /Fresh-v2/);
+    assert.equal(hits, 2);
+  } finally {
+    await close(app);
+  }
+});
+
+test('SSRF defense rejects trailing-dot localhost and RFC 8215 / IPv4-compatible IPv6 ranges', async (t) => {
+  const { upstreamUrl } = await import('../src/server/upstream.mjs');
+  for (const bad of [
+    'https://localhost./sub',
+    'https://api.localhost./sub',
+    'https://[64:ff9b:1::1]/sub',
+    'https://[64:ff9b:1::7f00:1]/sub',
+    'https://[::7f00:1]/sub',
+    'https://[::c0a8:101]/sub',
+  ]) {
+    assert.throws(() => upstreamUrl(bad, { publicMode: true }), /受限网络/, bad);
+  }
+
+  t.mock.method(dns, 'lookup', async (host) => {
+    if (host === 'rfc8215.test') return [{ address: '64:ff9b:1::1', family: 6 }];
+    if (host === 'v4compat.test') return [{ address: '::c0a8:101', family: 6 }];
+    return [{ address: '2606:4700:4700::1111', family: 6 }];
+  });
+  await assert.rejects(publicAddress('rfc8215.test'), /受限网络/);
+  await assert.rejects(publicAddress('v4compat.test'), /受限网络/);
+  assert.deepEqual(await publicAddress('public6.test'), { address: '2606:4700:4700::1111', family: 6 });
+});
+
+test('/api/source parses once for allClients and supports compact mode, while workspace includeDrafts and draft knownVersion reduce roundtrips', async () => {
+  let upstreamHits = 0;
+  let parseCalls = 0;
+  let produceCalls = 0;
+  const app = createServer({
+    sqlitePath: ':memory:',
+    refreshMs: 60000,
+    request: async () => {
+      upstreamHits++;
+      return good(sample('SharedNode'));
+    },
+    loadUtilities: async () => ({
+      parse: () => {
+        parseCalls++;
+        return [{ name: 'SharedNode', type: 'ss', server: 'proxy.example', port: 443, cipher: 'aes-128-gcm', password: 'pass' }];
+      },
+      produce: (_items, target) => {
+        produceCalls++;
+        if (target === 'ClashMeta') return 'proxies:\n  - {name: SharedNode, type: ss, server: proxy.example, port: 443, cipher: aes-128-gcm, password: pass}\n';
+        if (target === 'sing-box') return JSON.stringify({ outbounds: [{ tag: 'SharedNode', type: 'shadowsocks', server: 'proxy.example', server_port: 443, method: 'aes-128-gcm', password: 'pass' }] });
+        if (target === 'QX') return 'shadowsocks=proxy.example:443, method=aes-128-gcm, password=pass, tag=SharedNode';
+        return 'SharedNode = shadowsocks, proxy.example, 443, aes-128-gcm, pass';
+      },
+    }),
+  });
+  const origin = await listen(app);
+  try {
+    // 1. /api/source allClients + compact: parses subscription ONCE (not 6x) and omits top-level duplicates
+    const srcCompact = await post(origin + '/api/source', {
+      client: 'clash',
+      sources: [source('s1', 'Sub1')],
+      allClients: true,
+      compact: true,
+    });
+    assert.equal(srcCompact.status, 200);
+    const compactBody = await srcCompact.json();
+    assert.equal(upstreamHits, 1);
+    assert.equal(parseCalls, 1);
+    // 5 produce targets (ClashMeta reused for xray, sing-box, Loon, QX, Surge)
+    assert.equal(produceCalls, 5);
+    const entry = compactBody.entries[0];
+    assert.equal('nodes' in entry, false);
+    assert.equal('warnings' in entry, false);
+    assert.equal(entry.conversions.clash.nodes.length, 1);
+    assert.equal(entry.conversions.xray.nodes.length, 1);
+
+    // 2. Without compact, backwards-compatible top-level nodes/warnings remain present
+    const srcLegacy = await post(origin + '/api/source', {
+      client: 'clash',
+      sources: [source('s1', 'Sub1')],
+      allClients: true,
+      force: false,
+    });
+    assert.equal(srcLegacy.status, 200);
+    const legacyEntry = (await srcLegacy.json()).entries[0];
+    assert.equal(legacyEntry.nodes.length, 1);
+    assert.deepEqual(legacyEntry.warnings, []);
+    assert.equal(legacyEntry.conversions.singbox.nodes.length, 1);
+
+    // 3. Workspace includeDrafts fetches all clients in 1 request and converts shared snapshot ONCE
+    const browser = 'd'.repeat(32);
+    const mgmt = 'm'.repeat(32);
+    const p1 = await (await post(origin + '/api/publish', {
+      client: 'clash',
+      config: createPreset('clash', 'simple'),
+      sources: [source('s1', 'Sub1')],
+      newManagementToken: mgmt,
+    }, undefined, browser)).json();
+    const p2 = await (await post(origin + '/api/publish', {
+      client: 'singbox',
+      config: createPreset('singbox', 'simple'),
+      sources: [source('s1', 'Sub1')],
+    }, mgmt, browser)).json();
+    assert.equal(p1.workspace, true);
+    assert.equal(p2.version, 1);
+
+    parseCalls = 0;
+    const wsRes = await post(origin + '/api/publish/workspace', { includeDrafts: true }, mgmt);
+    assert.equal(wsRes.status, 200);
+    const wsBody = await wsRes.json();
+    assert.deepEqual(wsBody.clients, ['clash', 'singbox']);
+    assert.equal(parseCalls, 1);
+    assert.equal(wsBody.drafts.clash.url, p1.url);
+    assert.equal(wsBody.drafts.singbox.url, p2.url);
+    assert.equal(wsBody.drafts.clash.version, 1);
+    assert.equal(wsBody.drafts.clash.sourceNodes[0].nodes[0].name, 'SharedNode');
+    assert.equal(wsBody.drafts.singbox.sourceNodes[0].nodes[0].tag, 'SharedNode');
+
+    // 4. /api/publish/draft with matching knownVersion returns lightweight unchanged response
+    const unchanged = await post(origin + '/api/publish/draft', { client: 'clash', knownVersion: 1 }, mgmt);
+    assert.equal(unchanged.status, 200);
+    const unchangedBody = await unchanged.json();
+    assert.equal(unchangedBody.unchanged, true);
+    assert.equal(unchangedBody.version, 1);
+    assert.equal(unchangedBody.config, undefined);
+    assert.equal(unchangedBody.url, p1.url);
+
+    // Mismatched knownVersion or refresh: true returns full draft
+    const stale = await post(origin + '/api/publish/draft', { client: 'clash', knownVersion: 0 }, mgmt);
+    const staleBody = await stale.json();
+    assert.equal(staleBody.unchanged, undefined);
+    assert.equal(staleBody.version, 1);
+    assert.ok(staleBody.config);
+  } finally {
+    await close(app);
+  }
+});
+
+test('external storage updates skip redundant config readback and default PG storage reuses pool while user bindings stay isolated', async () => {
+  const writes = new Map();
+  let getCalls = 0;
+  const objects = {
+    async put(_binding, key, value) { writes.set(key, value); },
+    async get(_binding, key) { getCalls++; return writes.get(key); },
+    async remove(_binding, key) { writes.delete(key); },
+  };
+  const s3Storage = {
+    mode: 'user',
+    type: 's3',
+    endpoint: 'https://storage.example',
+    bucket: 'private-bucket',
+    accessKeyId: 'ak',
+    secretAccessKey: 'sk',
+  };
+  const app = createServer({ sqlitePath: ':memory:', objects });
+  const origin = await listen(app);
+  try {
+    const config = createPreset('clash', 'simple');
+    const first = await (await post(origin + '/api/publish', { client: 'clash', config, storage: s3Storage })).json();
+    // Initial publish runs verifyRemoval probe (1 get) + stage config (0 gets!)
+    assert.equal(getCalls, 1);
+
+    // Updating on the same external storage does 1 get to read previous config for merging, and 0 readback gets after stage('config')
+    getCalls = 0;
+    const second = await post(origin + '/api/publish', { client: 'clash', config }, first.managementToken);
+    assert.equal(second.status, 200);
+    assert.equal(getCalls, 1);
+  } finally {
+    await close(app);
+  }
+
+  // Test createPostgresObjectRequest pooling for defaultStorage vs short-lived connections for user bindings
+  const { createPostgresObjectRequest } = await import('../src/server/storage/postgres-objects.mjs');
+  const created = [];
+  const ended = [];
+  const store = new Map();
+  const fakeFactory = (target, opts) => {
+    const id = created.length + 1;
+    created.push({ id, target, opts });
+    const tagFn = async (strings, ...values) => {
+      const q = strings.join('?');
+      if (q.startsWith('INSERT')) {
+        store.set(values[0], values[1]);
+        return [];
+      }
+      if (q.startsWith('DELETE')) {
+        store.delete(values[0]);
+        return [];
+      }
+      const val = store.get(values[0]);
+      return val === undefined ? [] : [{ payload: val }];
+    };
+    tagFn.end = async () => { ended.push(id); };
+    return tagFn;
+  };
+  const reqPg = createPostgresObjectRequest({
+    maxConfigBytes: 512 * 1024,
+    maxArtifactBytes: 1024 * 1024,
+    postgresFactory: fakeFactory,
+  });
+  const defaultBinding = { type: 'postgres', databaseUrl: 'postgresql://u:p@db.example/app', defaultStorage: true };
+  await reqPg(defaultBinding, 'PUT', 'k1', 'v1');
+  assert.equal(await reqPg(defaultBinding, 'GET', 'k1'), 'v1');
+  assert.equal(created.length, 1);
+  assert.equal(created[0].opts.idle_timeout, 20);
+  assert.equal(ended.length, 0);
+
+  const userBinding = { type: 'postgres', databaseUrl: 'postgresql://u:p@db.user.supabase.co/postgres' };
+  await reqPg(userBinding, 'PUT', 'k2', 'v2');
+  assert.equal(created.length, 2);
+  assert.deepEqual(ended, [2]);
+
+  await reqPg.close();
+  assert.deepEqual(ended, [2, 1]);
+});
+
+test('[M-5] Workers D1 deferred-write publish deducts expired rows, cancels oversized streams, and caches handler per DB', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { D1_SCHEMA_STATEMENTS } = await import('../.runtime/worker/d1-schema.mjs');
+  const { handleWorkerApiRequest } = await import('../src/server/worker-core.mjs');
+  const rawDb = new DatabaseSync(':memory:');
+  rawDb.exec('PRAGMA foreign_keys = ON;');
+  const makeStmt = (sql, params = []) => ({
+    sql,
+    params,
+    bind(...next) { return makeStmt(sql, next); },
+    async all() {
+      const stmt = rawDb.prepare(sql);
+      return { results: /^\s*SELECT\b/i.test(sql) ? stmt.all(...params) : (stmt.run(...params), []) };
+    },
+    async first(col) {
+      const row = rawDb.prepare(sql).get(...params);
+      return !row ? null : col ? row[col] : row;
+    },
+    async run() { rawDb.prepare(sql).run(...params); return { success: true }; },
+  });
+  const fakeD1 = {
+    prepare: (sql) => makeStmt(sql),
+    async batch(stmts) {
+      rawDb.exec('BEGIN');
+      try {
+        const out = [];
+        for (const item of stmts) {
+          const stmt = rawDb.prepare(item.sql);
+          out.push(/^\s*SELECT\b/i.test(item.sql) ? { results: stmt.all(...item.params) } : (stmt.run(...item.params), { results: [] }));
+        }
+        rawDb.exec('COMMIT');
+        return out;
+      } catch (err) {
+        rawDb.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+  let protectionBuilds = 0;
+  const runtime = {
+    initializeUtilities: () => ({ parse: () => [], produce: () => '' }),
+    createProtection: () => {
+      protectionBuilds++;
+      return {};
+    },
+    schemaStatements: D1_SCHEMA_STATEMENTS,
+    allowPostgresStorage: false,
+  };
+  const env = {
+    DB: fakeD1,
+    SUBGRAFT_PUBLIC: '0',
+    SUBGRAFT_PROTECTION: '1',
+    SUBGRAFT_STORAGE_KEY: 'worker-deferred-capacity-test-key-32chars',
+    SUBGRAFT_MAX_PUBLICATIONS: '1',
+    SUBGRAFT_MAX_PER_BROWSER: '1',
+    SUBGRAFT_NEVER_PULLED_DAYS: '1',
+    SUBGRAFT_MAX_UPSTREAM_BYTES: '16',
+  };
+  const browser = 'f'.repeat(32);
+  try {
+    // 1. Publish 1st item filling maxPublications=1 & maxPerOwner=1
+    const first = await handleWorkerApiRequest(new Request('https://api.workers.dev/api/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-SubGraft-Browser': browser },
+      body: JSON.stringify({ client: 'clash', config: createPreset('clash', 'simple') }),
+    }), env, runtime);
+    assert.equal(first.status, 201);
+
+    // Expire the first row so deferred removeRow() runs inside the next D1 transaction
+    rawDb.prepare('UPDATE subgraft_publication SET created = ?').run(Date.now() - 2 * 86400000);
+
+    // 2. Republish with same browser -> must succeed (201) despite D1 deferred batch writes
+    const second = await handleWorkerApiRequest(new Request('https://api.workers.dev/api/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-SubGraft-Browser': browser },
+      body: JSON.stringify({ client: 'clash', config: createPreset('clash', 'simple') }),
+    }), env, runtime);
+    assert.equal(second.status, 201);
+
+    // 3. Oversized streaming response cancels ReadableStream cleanly without locking error
+    let cancelled = false;
+    t.mock.method(globalThis, 'fetch', async (input) => {
+      const target = new URL(input);
+      if (target.hostname === '1.1.1.1') {
+        const type = Number(target.searchParams.get('type'));
+        return Response.json({ Status: 0, Answer: type === 1 ? [{ type: 1, data: '1.1.1.1' }] : [] });
+      }
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(10));
+          controller.enqueue(new Uint8Array(20));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return new Response(stream, { status: 200 });
+    });
+    const overRes = await handleWorkerApiRequest(new Request('https://api.workers.dev/api/source', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client: 'clash', sources: [source('big', 'Big', 'https://nodes.example/big')] }),
+    }), env, runtime);
+    assert.equal(overRes.status, 200);
+    const overBody = await overRes.json();
+    assert.match(overBody.entries[0].error, /拉取失败/);
+    assert.equal(cancelled, true);
+
+    // 4. Handler cache reuses the same handler instance per DB & env fingerprint across repeated requests
+    const h1 = await handleWorkerApiRequest(new Request('https://api.workers.dev/api/health'), env, runtime);
+    const h2 = await handleWorkerApiRequest(new Request('https://api.workers.dev/api/health'), { ...env }, runtime);
+    assert.equal(h1.status, 200);
+    assert.equal(h2.status, 200);
+    assert.equal(protectionBuilds, 1);
+
+    // Changing env config invalidates fingerprint and builds a fresh handler
+    const h3 = await handleWorkerApiRequest(new Request('https://api.workers.dev/api/health'), { ...env, SUBGRAFT_MAX_SOURCES: '4' }, runtime);
+    assert.equal(h3.status, 200);
+    assert.equal((await h3.json()).maxSources, 4);
+    assert.equal(protectionBuilds, 2);
+  } finally {
+    rawDb.close();
+  }
+});

@@ -8,15 +8,43 @@ import {
   SINGBOX_DNS_RULE_MATCH_KEYS,
   SINGBOX_PROTOCOL_OUTBOUND_KEYS,
   SINGBOX_REMOVED_OUTBOUND_TYPES,
+  SINGBOX_SERVERLESS_OUTBOUND_TYPES,
   classifySingboxRuleType,
   extractSingboxDialerFields,
+  formatDuration,
   parseDurationSeconds,
   tagAlias,
 } from "../compiler/shared.js";
+import { boolVal, hostsStr, intVal, listStr, preserveOmittedGroups, syncGroupMembers } from "./helpers.js";
 
 const SINGBOX_INBOUND_TYPE_SET = new Set(SINGBOX_INBOUND_TYPES.map(([t]) => t));
 const SINGBOX_PROTOCOL_KEY_SET = new Set(SINGBOX_PROTOCOL_OUTBOUND_KEYS);
-import { boolVal, hostsStr, intVal, listStr, preserveOmittedGroups, syncGroupMembers } from "./helpers.js";
+const SINGBOX_DNS_RULE_MATCH_KEYS_WITH_RANGE = [...SINGBOX_DNS_RULE_MATCH_KEYS, "port_range"];
+
+function syncUrltestInterval(raw, fallback) {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return Math.round(raw);
+  }
+  const s = String(raw ?? "").trim();
+  if (!s) return fallback;
+  if (/^\d+s$/.test(s)) return Number(s.slice(0, -1));
+  if (/^\d+$/.test(s)) return Number(s);
+  if (formatDuration(s, "") === s) return s;
+  return parseDurationSeconds(s) ?? fallback;
+}
+
+function normalizeInboundNetwork(rawNetwork) {
+  if (Array.isArray(rawNetwork)) {
+    const parts = rawNetwork.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
+    if (parts.includes("tcp") && parts.includes("udp")) return "";
+    return parts[0] || "";
+  }
+  if (!rawNetwork) return "";
+  const s = String(rawNetwork).trim();
+  const parts = s.toLowerCase().split(/[\s,]+/).filter(Boolean);
+  if (parts.includes("tcp") && parts.includes("udp")) return "";
+  return s;
+}
 
 export function syncSingbox(section, parsed, c, options = {}) {
   const g = (c.general ??= {});
@@ -94,10 +122,27 @@ export function syncSingbox(section, parsed, c, options = {}) {
     if (Array.isArray(dns.rules)) {
       const prev = d.rules || [];
       d.rules = dns.rules.map((r, idx) => {
-        const type = classifySingboxRuleType(r, SINGBOX_DNS_RULE_MATCH_KEYS, {
-          allowRuleSetClashMode: true,
-          fallback: "custom",
-        });
+        let type;
+        let values;
+        if (r && typeof r === "object" && r.type !== "logical" && r.port_range !== undefined) {
+          const matched = SINGBOX_DNS_RULE_MATCH_KEYS_WITH_RANGE.filter((k) => r[k] !== undefined);
+          if (matched.every((k) => k === "port" || k === "port_range")) {
+            type = "port";
+            const singlePorts = r.port !== undefined ? [r.port].flat().map(String) : [];
+            const rangePorts = [r.port_range]
+              .flat()
+              .map((v) => String(v).replace(":", "-"));
+            values = [...singlePorts, ...rangePorts].join("\n");
+          } else {
+            type = "custom";
+          }
+        } else {
+          type = classifySingboxRuleType(r, SINGBOX_DNS_RULE_MATCH_KEYS, {
+            allowRuleSetClashMode: true,
+            fallback: "custom",
+          });
+          if (type !== "custom") values = listStr(r[type]);
+        }
         if (type === "custom") {
           return {
             id: prev[idx]?.id || uid(),
@@ -111,9 +156,16 @@ export function syncSingbox(section, parsed, c, options = {}) {
         return {
           id: prev[idx]?.id || uid(),
           type,
-          values: listStr(r[type]),
+          values,
           server: r.server || d.final || "",
-          action: ["route", "reject", "route-options", "predefined"].includes(r.action)
+          action: [
+            "route",
+            "evaluate",
+            "respond",
+            "reject",
+            "route-options",
+            "predefined",
+          ].includes(r.action)
             ? r.action
             : "",
           rejectMethod: r.method ? String(r.method) : "",
@@ -176,7 +228,7 @@ export function syncSingbox(section, parsed, c, options = {}) {
           tcpFastOpen: boolVal(inb.tcp_fast_open, false),
           tcpMultiPath: boolVal(inb.tcp_multi_path, false),
           udpFragment: boolVal(inb.udp_fragment, false),
-          network: inb.network ? String(inb.network) : "",
+          network: normalizeInboundNetwork(inb.network),
           overrideAddress: inb.override_address ? String(inb.override_address) : "",
           overridePort: intVal(inb.override_port, ""),
           udpMapping: boolVal(inb.udp_mapping, false),
@@ -245,7 +297,7 @@ export function syncSingbox(section, parsed, c, options = {}) {
             filter: existing?.filter || "",
             excludeFilter: existing?.excludeFilter || "",
             url: o.url ? String(o.url) : existing?.url || "https://www.gstatic.com/generate_204",
-            interval: parseDurationSeconds(o.interval) ?? (existing?.interval || 300),
+            interval: syncUrltestInterval(o.interval, existing?.interval || 300),
             defaultMember: o.default ? tagAlias(String(o.default)) : "",
             tolerance: intVal(o.tolerance, ""),
             idleTimeout: o.idle_timeout ? String(o.idle_timeout) : "",
@@ -269,9 +321,14 @@ export function syncSingbox(section, parsed, c, options = {}) {
           };
         }
         if (protocolTypes.has(o.type)) {
+          const excludeKeys =
+            o.type === "ssh"
+              ? new Set([...SINGBOX_PROTOCOL_KEY_SET, "user"])
+              : SINGBOX_PROTOCOL_KEY_SET;
           const rest = Object.fromEntries(
-            Object.entries(o).filter(([k]) => !SINGBOX_PROTOCOL_KEY_SET.has(k)),
+            Object.entries(o).filter(([k]) => !excludeKeys.has(k)),
           );
+          const serverless = SINGBOX_SERVERLESS_OUTBOUND_TYPES.has(o.type);
           return {
             id: existing?.id || uid(),
             name: String(o.tag || ""),
@@ -280,14 +337,21 @@ export function syncSingbox(section, parsed, c, options = {}) {
             filter: "",
             excludeFilter: "",
             members: [],
-            server: o.server ? String(o.server) : "",
-            serverPort: o.server_port ?? "",
-            username: o.username ? String(o.username) : "",
+            server: serverless ? "" : o.server ? String(o.server) : "",
+            serverPort: serverless ? "" : (o.server_port ?? ""),
+            username:
+              o.type === "ssh"
+                ? o.user
+                  ? String(o.user)
+                  : ""
+                : o.username
+                  ? String(o.username)
+                  : "",
             password: o.password ? String(o.password) : "",
             uuid: o.uuid ? String(o.uuid) : "",
             method: o.method ? String(o.method) : "",
             network: o.network ? String(o.network) : "",
-            ...extractSingboxDialerFields(o, tagAlias),
+            ...extractSingboxDialerFields(o, tagAlias, { basicOnly: true }),
             values: Object.keys(rest).length ? JSON.stringify(rest, null, 2) : "",
             nativeObject: o,
             nativeTag: o.tag,

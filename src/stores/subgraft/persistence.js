@@ -1,10 +1,33 @@
-import { stripSecrets } from "../../shared/model.js";
+import { markRaw, toRaw } from "vue";
+import { SUBSCRIPTION_MANUAL_ID, nodeSubscriptionIds, stripSecrets } from "../../shared/model.js";
 import { createEditHistory } from "../../utils/history.js";
 import { availableNavItems } from "../../utils/nav.js";
 import { STORAGE_KEY, defaultPreferences, saveNavState, saveUnhydratedClients } from "./state.js";
+import { mergeSubscriptionNodes, subscriptionNodes } from "./subscriptions.js";
 
 const PERSIST_DEBOUNCE_MS = 600;
 const HISTORY_TYPING_DEBOUNCE_MS = 350;
+const SUB_CACHE_LIMIT = 64;
+
+function subCacheKey(sub) {
+  if (!sub?.id || !sub?.url) return "";
+  return sub.id + "\0" + sub.url;
+}
+
+function cloneRawNodeMap(map) {
+  const rawMap = toRaw(map);
+  if (!rawMap || typeof rawMap !== "object") return undefined;
+  const out = {};
+  let hasAny = false;
+  for (const [clientId, nodes] of Object.entries(rawMap)) {
+    const rawArr = toRaw(nodes);
+    if (Array.isArray(rawArr)) {
+      out[clientId] = markRaw(rawArr);
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
 
 export function createPersistenceController({
   state,
@@ -16,6 +39,7 @@ export function createPersistenceController({
   onClientEdited,
 }) {
   const history = createEditHistory(50);
+  const subNodeCache = new Map();
   let persistTimer = null;
   let persistDirty = false;
   let historyTimer = null;
@@ -25,6 +49,21 @@ export function createPersistenceController({
     state.canUndo = history.canUndo();
     state.canRedo = history.canRedo();
   };
+
+  function rememberSubCache(rawSub) {
+    const key = subCacheKey(rawSub);
+    if (!key) return false;
+    const liveNodesByClient = cloneRawNodeMap(rawSub.liveNodesByClient);
+    const nodesByClient = cloneRawNodeMap(rawSub.nodesByClient);
+    if (!liveNodesByClient && !nodesByClient) return false;
+    subNodeCache.delete(key);
+    subNodeCache.set(key, { liveNodesByClient, nodesByClient });
+    if (subNodeCache.size > SUB_CACHE_LIMIT) {
+      const oldest = subNodeCache.keys().next().value;
+      subNodeCache.delete(oldest);
+    }
+    return true;
+  }
 
   function applyTheme() {
     if (typeof document === "undefined") return;
@@ -40,18 +79,51 @@ export function createPersistenceController({
   }
 
   function snapshotNow() {
-    const { updatedAt, ...project } = state.project;
+    const rawProject = toRaw(state.project);
+    const rawSubs = (toRaw(rawProject.subscriptions) || []).map((s) => toRaw(s));
+    const strippedSubIds = new Set();
+    const subscriptions = rawSubs.map((sub) => {
+      if (!sub?.url) return sub;
+      const { liveNodesByClient, nodesByClient, ...meta } = sub;
+      if (rememberSubCache(sub)) {
+        strippedSubIds.add(sub.id);
+      }
+      return meta;
+    });
+    const rawClients = toRaw(rawProject.clients) || {};
+    const clients = {};
+    for (const [clientId, rawClient] of Object.entries(rawClients)) {
+      const c = toRaw(rawClient);
+      if (!c || typeof c !== "object") {
+        clients[clientId] = c;
+        continue;
+      }
+      const rawNodes = toRaw(c.nodes) || [];
+      const keptNodes = strippedSubIds.size
+        ? rawNodes.filter((rawNode) => {
+            const ids = nodeSubscriptionIds(toRaw(rawNode));
+            return (
+              !ids.length ||
+              ids.includes(SUBSCRIPTION_MANUAL_ID) ||
+              ids.some((id) => !strippedSubIds.has(id))
+            );
+          })
+        : rawNodes;
+      clients[clientId] = { ...c, nodes: keptNodes };
+    }
+    const { updatedAt, ...restProject } = rawProject;
+    const project = { ...restProject, subscriptions, clients };
     return {
       project,
-      pendingDnsServer: state.pendingDnsServer,
+      pendingDnsServer: toRaw(state.pendingDnsServer),
       pendingMitmHost: state.pendingMitmHost,
       pendingMitmHostIndex: state.pendingMitmHostIndex,
       manualNodesText: state.manualNodesText || "",
       manualNodesInputFormat: state.manualNodesInputFormat || "uri",
-      manualNodesTextByClient: { ...(state.manualNodesTextByClient || {}) },
-      manualNodesErrorsByClient: { ...(state.manualNodesErrorsByClient || {}) },
-      manualNodesWarningsByClient: { ...(state.manualNodesWarningsByClient || {}) },
-      preview: state.committedPreview,
+      manualNodesTextByClient: { ...(toRaw(state.manualNodesTextByClient) || {}) },
+      manualNodesErrorsByClient: { ...(toRaw(state.manualNodesErrorsByClient) || {}) },
+      manualNodesWarningsByClient: { ...(toRaw(state.manualNodesWarningsByClient) || {}) },
+      preview: toRaw(state.committedPreview),
     };
   }
 
@@ -68,6 +140,7 @@ export function createPersistenceController({
     historyTimer = null;
     pendingHistoryGroup = undefined;
     history.replaceCurrent(snapshotNow());
+    state.configRevision++;
     syncHistoryFlags();
   }
 
@@ -77,6 +150,7 @@ export function createPersistenceController({
       historyTimer = null;
       history.record(snapshotNow(), pendingHistoryGroup);
       pendingHistoryGroup = undefined;
+      state.configRevision++;
       syncHistoryFlags();
     }
   }
@@ -93,7 +167,7 @@ export function createPersistenceController({
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify(stripSecrets(state.project)),
+        JSON.stringify(stripSecrets(toRaw(state.project))),
       );
       if (unhydratedClients) saveUnhydratedClients(unhydratedClients);
       persistDirty = false;
@@ -145,6 +219,7 @@ export function createPersistenceController({
     }
     if (!switchingClient) onClientEdited?.(state.project.client);
     if (markCustom) markConfigCustom();
+    state.configRevision++;
     checkpoint();
     schedulePersist(immediatePersist);
     scheduleCompile();
@@ -159,6 +234,7 @@ export function createPersistenceController({
     historyTimer = setTimeout(() => {
       historyTimer = null;
       history.record(snapshotNow(), pendingHistoryGroup);
+      state.configRevision++;
       syncHistoryFlags();
     }, HISTORY_TYPING_DEBOUNCE_MS);
     schedulePersist(false);
@@ -166,9 +242,41 @@ export function createPersistenceController({
   }
 
   function applyHistorySnapshot(snapshot, label) {
+    // Capture any live remote subscription caches before replacing state.project
+    for (const sub of toRaw(state.project.subscriptions) || []) {
+      rememberSubCache(toRaw(sub));
+    }
+
     const { preview, ...projectState } = snapshot;
     const changedClient = state.project.client !== snapshot.project.client;
     projectState.project.preferences ??= defaultPreferences();
+
+    const restoredSubs = projectState.project.subscriptions || [];
+    for (const sub of restoredSubs) {
+      const cached = subNodeCache.get(subCacheKey(sub));
+      if (!cached) continue;
+      if (cached.liveNodesByClient && !sub.liveNodesByClient) {
+        sub.liveNodesByClient = { ...cached.liveNodesByClient };
+      }
+      if (cached.nodesByClient && !sub.nodesByClient) {
+        sub.nodesByClient = { ...cached.nodesByClient };
+      }
+    }
+    for (const [clientId, clientCfg] of Object.entries(projectState.project.clients || {})) {
+      if (
+        clientCfg &&
+        typeof clientCfg === "object" &&
+        restoredSubs.some((sub) => Array.isArray(subscriptionNodes(sub, clientId)))
+      ) {
+        clientCfg.nodes = mergeSubscriptionNodes(
+          restoredSubs,
+          clientId,
+          clientCfg.nodes || [],
+          { keepUncached: true },
+        );
+      }
+    }
+
     state.project = projectState.project;
     state.pendingDnsServer = projectState.pendingDnsServer ?? null;
     state.pendingMitmHost = Boolean(projectState.pendingMitmHost);
@@ -182,16 +290,20 @@ export function createPersistenceController({
     state.previewDraft = preview?.text || "";
     state.previewVerified = preview?.text || "";
     state.previewEdited = Boolean(preview);
+    state.configRevision++;
     if (!availableNavItems(state.project).some(([id]) => id === state.page)) {
       state.page = "general";
     }
     if (changedClient) {
-      state.repoId = state.project.client === "singbox" ? "sing" : "meta";
-      state.repoLoaded = state.repoFolder = state.repoError = "";
-      state.repoFiles = [];
-      state.repoFolders = [];
+      const nextRepoId = state.project.client === "singbox" ? "sing" : "meta";
+      if (state.repoId !== nextRepoId) {
+        state.repoId = nextRepoId;
+        state.repoLoaded = state.repoFolder = state.repoError = "";
+        state.repoFiles = markRaw([]);
+        state.repoFolders = markRaw([]);
+      }
     }
-    if (preview) state.compileResult = preview;
+    if (preview) state.compileResult = markRaw(preview);
     else scheduleCompile();
     saveNavState(state);
     schedulePersist(true);
@@ -249,6 +361,7 @@ export function createPersistenceController({
     flushPersist();
     clearTimeout(persistTimer);
     clearTimeout(historyTimer);
+    subNodeCache.clear();
   }
 
   return {

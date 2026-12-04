@@ -35,7 +35,7 @@ const classes = computed(() => {
     primary:
       "border-transparent bg-accent-solid text-white shadow-xs hover:bg-accent-solid-hover",
     "soft-primary":
-      "border-transparent bg-accent/[0.11] font-semibold text-accent ring-1 ring-inset ring-accent/[0.16] shadow-[0_1px_2px_rgb(15_23_42/0.04)] hover:bg-accent/[0.16] hover:ring-accent/[0.24] hover:shadow-[0_2px_5px_rgb(15_23_42/0.06)] dark:bg-accent/20 dark:text-[#b4d2ff] dark:ring-accent/30 dark:shadow-none dark:hover:bg-accent/28 dark:hover:ring-accent/40",
+      "border-transparent bg-accent/[0.11] font-semibold text-accent-ink ring-1 ring-inset ring-accent/[0.16] shadow-[0_1px_2px_rgb(15_23_42/0.04)] hover:bg-accent/[0.16] hover:ring-accent/[0.24] hover:shadow-[0_2px_5px_rgb(15_23_42/0.06)] dark:bg-accent/20 dark:ring-accent/30 dark:shadow-none dark:hover:bg-accent/28 dark:hover:ring-accent/40",
     ghost:
       "border-transparent bg-transparent text-ink hover:bg-hover hover:text-ink-strong",
     // Low-noise row action: neutral muted by default, danger-tinted on hover/focus

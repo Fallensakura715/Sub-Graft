@@ -1,10 +1,9 @@
 <script setup>
 import { nextTick, ref, useId } from "vue";
-import { useSubGraft } from "@/stores";
+import { dismissBackendPrompt, useSubGraft } from "@/stores";
 import { uid } from "@/shared/model.js";
 import { builtinBackendAddress, parseBackendAddress } from "@/utils/api.js";
 import { STORAGE_OPTIONS } from "@/utils/storage.js";
-import { dismissBackendPrompt } from "@/stores/subgraft/state.js";
 import StorageFields from "@/components/subgraft/StorageFields.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiModal from "@/components/ui/UiModal.vue";

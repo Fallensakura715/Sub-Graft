@@ -1,7 +1,7 @@
 /* WCAG AA Verified Light & Dark Palettes */
 :root {
   --blue: #225ad4;
-  --blue-hover: #1b4bb8;
+  --accent-ink: var(--blue);
   --blue-solid: #225ad4;
   --blue-solid-hover: #1b4bb8;
   --blue-soft: #e6efff;
@@ -43,7 +43,6 @@
   --frame-border: rgb(255 255 255 / 0.88);
 
   --switch-track: #cfd9e7;
-  --switch-border: transparent;
 
   --shadow-card-val: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.025);
   --shadow-frame-val: 0 24px 64px rgb(47 73 107 / 0.09), 0 5px 18px rgb(47 73 107 / 0.04);
@@ -55,9 +54,6 @@
   --shadow-drag-val: 0 16px 36px rgb(30 50 84 / 0.18), 0 4px 12px rgb(30 50 84 / 0.08);
   --backdrop: rgb(28 48 84 / 0.28);
 
-  --code-gutter: #e8eef6;
-  --code-error-bg: #fee5e6;
-  --code-error-ink: #b92f3b;
   --badge-bg: #e6effc;
   --badge-ink: #2a5396;
   --generated-bg: #ebf2ff;
@@ -83,7 +79,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --blue: #8cb8fc;
-  --blue-hover: #a5c8fd;
+  --accent-ink: #a6c8ff;
   --blue-solid: #225ad4;
   --blue-solid-hover: #2f6be8;
   --blue-soft: #243a5e;
@@ -125,7 +121,6 @@
   --frame-border: rgb(255 255 255 / 0.08);
 
   --switch-track: #2e3d55;
-  --switch-border: transparent;
 
   --shadow-card-val: 0 1px 2px rgb(0 0 0 / 0.24), 0 1px 3px rgb(0 0 0 / 0.14);
   --shadow-frame-val: 0 25px 65px rgb(0 0 0 / 0.42);
@@ -137,9 +132,6 @@
   --shadow-drag-val: 0 18px 40px rgb(0 0 0 / 0.56), 0 4px 12px rgb(0 0 0 / 0.34);
   --backdrop: rgb(8 14 24 / 0.62);
 
-  --code-gutter: #121a28;
-  --code-error-bg: #4b232a;
-  --code-error-ink: #ff9aa4;
   --badge-bg: #263956;
   --badge-ink: #a8c9f8;
   --generated-bg: #192842;

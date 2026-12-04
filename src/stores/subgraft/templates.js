@@ -81,6 +81,7 @@ export function createTemplateController({
       config.templateName = BUILTIN_TEMPLATE_NAMES[id];
     }
     state.project.clients[client] = config;
+    state.configRevision++;
     return config;
   }
 
@@ -104,6 +105,7 @@ export function createTemplateController({
           config.excludeSubscriptionNodes = true;
         }
         state.project.clients[client] = config;
+        state.configRevision++;
         markClientHydrated(client);
         if (!state.canUndo && !state.canRedo) {
           replaceBaseline?.();

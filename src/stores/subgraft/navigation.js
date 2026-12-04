@@ -1,3 +1,4 @@
+import { markRaw } from "vue";
 import { CLIENTS } from "../../shared/model.js";
 import { availableNavItems } from "../../utils/nav.js";
 import { saveNavState } from "./state.js";
@@ -55,11 +56,14 @@ export function createNavigationController({ state, getHandlers }) {
     state.previewEdited = false;
     state.previewVerified = "";
     handlers.resetCompileTimer();
-    state.repoId = id === "singbox" ? "sing" : "meta";
-    state.repoFiles = [];
-    state.repoFolders = [];
-    state.repoFolder = "";
-    state.repoLoaded = "";
+    const nextRepoId = id === "singbox" ? "sing" : "meta";
+    if (state.repoId !== nextRepoId) {
+      state.repoId = nextRepoId;
+      state.repoFiles = markRaw([]);
+      state.repoFolders = markRaw([]);
+      state.repoFolder = "";
+      state.repoLoaded = "";
+    }
     state.selectedFiles.clear();
     state.activeRuleId = null;
     saveNavState(state);

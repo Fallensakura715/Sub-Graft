@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
 import { CLIENTS, isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName } from "@/utils/format-label.js";
@@ -9,7 +9,9 @@ import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiField from "@/components/ui/UiField.vue";
-import CodeEditor from "@/components/subgraft/CodeEditor.vue";
+const CodeEditor = defineAsyncComponent(() =>
+  import("@/components/subgraft/CodeEditor.vue"),
+);
 
 const props = defineProps({
   sectionKey: { type: String, required: true },

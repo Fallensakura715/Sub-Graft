@@ -712,12 +712,23 @@ export function clashToXray(nodes) {
     } else if (network === "ws" || network === "httpupgrade") {
       const ws = node["ws-opts"] || {};
       if (network === "httpupgrade" || ws["v2ray-http-upgrade"]) {
-        const host = ws.headers?.Host || ws.headers?.host;
+        const rawHeaders =
+          ws.headers && typeof ws.headers === "object" && !Array.isArray(ws.headers)
+            ? ws.headers
+            : null;
+        const host = rawHeaders?.Host ?? rawHeaders?.host;
+        const extraHeaders = rawHeaders
+          ? Object.fromEntries(
+              Object.entries(rawHeaders).filter(([k]) => k !== "Host" && k !== "host"),
+            )
+          : null;
         stream.network = "httpupgrade";
         stream.httpupgradeSettings = {
           path: ws.path || "/",
           ...(host ? { host } : {}),
-          ...(ws.headers && !host ? { headers: ws.headers } : {}),
+          ...(extraHeaders && Object.keys(extraHeaders).length
+            ? { headers: extraHeaders }
+            : {}),
         };
       } else {
         if (ws["early-data-header-name"] && ws["early-data-header-name"].toLowerCase() !== "sec-websocket-protocol") unsupported("early-data-header-name");

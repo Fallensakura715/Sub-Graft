@@ -1,70 +1,78 @@
+import { markRaw, toRaw } from "vue";
 import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
-  clone,
   excludesSubscriptionNodes,
   nodeSubscriptionIds,
   uid,
   usesRemoteSubscriptions,
 } from "../../shared/model.js";
-import { formatNodeFile, mergeNodes } from "../../shared/compiler.js";
+import { formatNodeFile, mergeNodes, parseNodes } from "../../shared/compiler.js";
 import { download } from "../../utils/backup.js";
 
 function stripNodeMeta(node) {
-  if (!node || typeof node !== "object") return node;
-  const { _subId, _subIds, ...rest } = node;
+  const raw = toRaw(node);
+  if (!raw || typeof raw !== "object") return raw;
+  const { _subId, _subIds, ...rest } = raw;
   return rest;
 }
 
 export function tagNodesWithSub(nodes, subId) {
-  return (nodes || []).map((n) => {
-    if (!n || typeof n !== "object") return n;
-    const existing = Array.isArray(n._subIds)
-      ? n._subIds
-      : n._subId
-        ? [n._subId]
-        : [];
-    const ids = [...new Set([...existing, subId])];
-    const { _subId, ...rest } = n;
-    return { ...rest, _subIds: ids };
-  });
+  return markRaw(
+    (toRaw(nodes) || []).map((n) => {
+      const raw = toRaw(n);
+      if (!raw || typeof raw !== "object") return raw;
+      const existing = Array.isArray(raw._subIds)
+        ? raw._subIds
+        : raw._subId
+          ? [raw._subId]
+          : [];
+      const ids = [...new Set([...existing, subId])];
+      const { _subId, ...rest } = raw;
+      return markRaw({ ...rest, _subIds: ids });
+    }),
+  );
 }
 
 function sourceIds(node) {
-  return node?._subIds?.length ? node._subIds : node?._subId ? [node._subId] : [];
+  const raw = toRaw(node);
+  return raw?._subIds?.length ? raw._subIds : raw?._subId ? [raw._subId] : [];
 }
 
 export function subscriptionNodes(source, client) {
-  return source?.liveNodesByClient?.[client] ?? source?.nodesByClient?.[client];
+  const raw = toRaw(source);
+  return raw?.liveNodesByClient?.[client] ?? raw?.nodesByClient?.[client];
 }
 
 export function filterManualNodes(nodes, subs = []) {
-  const subIds = new Set((subs || []).map((s) => s.id));
-  return (nodes || []).filter((node) => {
+  const subIds = new Set((toRaw(subs) || []).map((s) => s.id));
+  return (toRaw(nodes) || []).filter((node) => {
     const ids = sourceIds(node);
     return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !subIds.has(id));
   });
 }
 
 function replaceManualNodes(subs, clientKey, currentNodes, nextManualNodes) {
+  const rawSubs = toRaw(subs) || [];
   const cachedIds = new Set(
-    (subs || [])
+    rawSubs
       .filter((sub) => Array.isArray(subscriptionNodes(sub, clientKey)))
       .map(({ id }) => id),
   );
-  const validSubIds = new Set((subs || []).map(({ id }) => id));
+  const validSubIds = new Set(rawSubs.map(({ id }) => id));
   const preservedUncached = [];
-  for (const node of currentNodes || []) {
-    const remaining = sourceIds(node).filter(
+  for (const node of toRaw(currentNodes) || []) {
+    const raw = toRaw(node);
+    const remaining = sourceIds(raw).filter(
       (id) => id !== SUBSCRIPTION_MANUAL_ID && validSubIds.has(id) && !cachedIds.has(id),
     );
     if (remaining.length) {
-      const { _subId, ...rest } = node;
-      preservedUncached.push({ ...rest, _subIds: remaining });
+      const { _subId, ...rest } = raw;
+      preservedUncached.push(markRaw({ ...rest, _subIds: remaining }));
     }
   }
   return mergeSubscriptionNodes(
-    subs,
+    rawSubs,
     clientKey,
     [...tagNodesWithSub(nextManualNodes, SUBSCRIPTION_MANUAL_ID), ...preservedUncached],
     { keepUncached: true },
@@ -72,17 +80,20 @@ function replaceManualNodes(subs, clientKey, currentNodes, nextManualNodes) {
 }
 
 export function mergeSubscriptionNodes(subs, clientKey, existing = [], { keepUncached = false } = {}) {
+  const rawSubs = toRaw(subs) || [];
+  const rawExisting = toRaw(existing) || [];
   const byContent = new Map();
-  const cachedIds = keepUncached && new Set(subs
+  const cachedIds = keepUncached && new Set(rawSubs
     .filter((sub) => Array.isArray(subscriptionNodes(sub, clientKey)))
     .map(({ id }) => id));
-  const manual = existing.filter((node) => {
+  const manual = rawExisting.filter((node) => {
     const ids = sourceIds(node);
     return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || (cachedIds && ids.every((id) => !cachedIds.has(id)));
   });
-  for (const sub of [{ id: SUBSCRIPTION_MANUAL_ID, nodesByClient: { [clientKey]: manual } }, ...subs]) {
-    const list = subscriptionNodes(sub, clientKey) || [];
-    for (const raw of list) {
+  for (const sub of [{ id: SUBSCRIPTION_MANUAL_ID, nodesByClient: { [clientKey]: manual } }, ...rawSubs]) {
+    const list = toRaw(subscriptionNodes(sub, clientKey)) || [];
+    for (const rawItem of list) {
+      const raw = toRaw(rawItem);
       const clean = stripNodeMeta(raw);
       const fp = JSON.stringify(clean);
       const membership = sourceIds(raw);
@@ -91,7 +102,13 @@ export function mergeSubscriptionNodes(subs, clientKey, existing = [], { keepUnc
       if (prev) {
         prev._subIds = [...new Set([...(prev._subIds || []), ...ids])];
       } else {
-        byContent.set(fp, { ...clone(clean), _subIds: [...new Set(ids)] });
+        const cloned = JSON.parse(fp);
+        byContent.set(
+          fp,
+          cloned && typeof cloned === "object" && !Array.isArray(cloned)
+            ? markRaw({ ...cloned, _subIds: [...new Set(ids)] })
+            : cloned,
+        );
       }
     }
   }
@@ -99,7 +116,7 @@ export function mergeSubscriptionNodes(subs, clientKey, existing = [], { keepUnc
 }
 
 export function hydratePublishedSources(sources, client) {
-  return sources.map(({ nodes, ...source }) => {
+  return (toRaw(sources) || []).map(({ nodes, ...source }) => {
     if (!Array.isArray(nodes)) return source;
     return {
       ...source,
@@ -121,7 +138,11 @@ export function createSubscriptionController({
   requiredSiteKey,
   getChallenge,
 }) {
-  const pendingHydrations = new Map();
+  // Per-subscription in-flight deduplication shared by ensureSubscriptionNodes and refreshSources
+  const inFlightSources = new Map();
+  const requestApi = (path, data, base) =>
+    backendApi ? backendApi(path, data, undefined, base) : api(path, data, { base });
+  const sourceFlightKey = (base, id, url) => JSON.stringify([base || "", id, url]);
 
   function hasUncachedSubscriptionSources(client = state.project.client) {
     return state.project.subscriptions.some(
@@ -133,32 +154,39 @@ export function createSubscriptionController({
     const notices = [];
     const touchedClients = new Set();
     const byId = new Map((response.entries || []).map((entry) => [entry.id, entry]));
+    let updatedAny = false;
     for (const request of list) {
       const source = project.subscriptions.find(({ id, url }) => id === request.id && url === request.url);
       if (!source) continue;
       const result = byId.get(source.id);
-      if (!result || (!result.conversions && result.error)) {
+      const hasConversions =
+        result?.conversions &&
+        typeof result.conversions === "object" &&
+        Object.keys(result.conversions).length > 0;
+      if (!result || (!hasConversions && result.error)) {
         notices.push(source.name + "：" + (result?.error || "请先填写订阅链接"));
         continue;
       }
       if (result.updatedAt && Date.parse(source.updatedAt) > Date.parse(result.updatedAt)) continue;
       const warnings = [];
-      for (const [client, converted] of Object.entries(result.conversions ?? { [key]: result })) {
+      const clientMap = hasConversions ? result.conversions : { [key]: result };
+      for (const [client, converted] of Object.entries(clientMap)) {
         if (!Object.hasOwn(CLIENTS, client)) continue;
-        if (Array.isArray(converted.nodes) && !converted.error) {
+        if (Array.isArray(converted?.nodes) && !converted.error) {
           (source.liveNodesByClient ??= {})[client] = tagNodesWithSub(converted.nodes, source.id);
           (source.nodeCounts ??= {})[client] = converted.nodes.length;
           touchedClients.add(client);
           for (const warning of converted.warnings || []) {
             if (client === key) warnings.push(warning);
           }
-        } else if (client === key && converted.error) {
+        } else if (client === key && converted?.error) {
           warnings.push(converted.error);
         }
       }
       source.updatedAt = result.updatedAt || new Date().toISOString();
       source.info = result.info;
       source.warnings = warnings;
+      updatedAny = true;
       for (const warning of warnings) notices.push(source.name + "：" + warning);
     }
     for (const client of touchedClients) {
@@ -166,7 +194,124 @@ export function createSubscriptionController({
       config.nodes = mergeSubscriptionNodes(project.subscriptions, client, config.nodes, { keepUncached: true });
     }
     project.clients[key].nodeWarnings = notices;
+    if (updatedAny || touchedClients.size) state.configRevision++;
     return { notices, touchedClients };
+  }
+
+  function hasActiveFlightForSourceId(sourceId) {
+    for (const entry of inFlightSources.values()) {
+      if (entry.sourceId === sourceId) return true;
+    }
+    return false;
+  }
+
+  async function fetchSourcesShared({ project, key, base, list, force = false, silent = false }) {
+    const withUrl = list.filter((source) => Boolean(source?.url));
+    if (!withUrl.length) return { fetched: 0, notices: [], skipped: false };
+
+    const reused = [];
+    const toFetch = [];
+    for (const source of withUrl) {
+      const fKey = sourceFlightKey(base, source.id, source.url);
+      const existing = inFlightSources.get(fKey);
+      if (existing) {
+        reused.push({ source, entry: existing });
+      } else {
+        toFetch.push(source);
+      }
+    }
+
+    let batchTask = null;
+    if (toFetch.length) {
+      const flightKeys = toFetch.map((source) => ({
+        sourceId: source.id,
+        fKey: sourceFlightKey(base, source.id, source.url),
+      }));
+      batchTask = (async () => {
+        try {
+          let challenge;
+          if (silent) {
+            const info = backendInfo ? await backendInfo(base).catch(() => null) : null;
+            if (requiredSiteKey && info && requiredSiteKey(info, base)) {
+              return { fetched: 0, notices: [], skipped: true };
+            }
+          } else {
+            challenge = await getChallenge(base);
+          }
+          const sources = toFetch.map(({ id, name, url }) => ({ id, name, url }));
+          const response = await requestApi(
+            "/api/source",
+            { client: key, allClients: true, compact: true, sources, force, challenge },
+            base,
+          );
+          if (state.project !== project || project.backend !== base) {
+            return { fetched: 0, notices: [], skipped: false };
+          }
+          const { notices } = applySourceEntries(project, key, toFetch, response);
+          return { fetched: toFetch.length, notices, skipped: false };
+        } finally {
+          for (const { sourceId, fKey } of flightKeys) {
+            if (inFlightSources.get(fKey)?.promise === batchTask) {
+              inFlightSources.delete(fKey);
+            }
+            if (!hasActiveFlightForSourceId(sourceId)) {
+              state.refreshingSourceIds.delete(sourceId);
+            }
+          }
+        }
+      })();
+      for (const { sourceId, fKey } of flightKeys) {
+        inFlightSources.set(fKey, { promise: batchTask, silent, sourceId });
+        state.refreshingSourceIds.add(sourceId);
+      }
+    }
+
+    const uniqueReused = [...new Set(reused.map(({ entry }) => entry.promise))];
+    const tasks = [...uniqueReused, ...(batchTask ? [batchTask] : [])];
+    const settled = await Promise.allSettled(tasks);
+
+    let fetched = 0;
+    let skipped = false;
+    const notices = [];
+    const skippedReusedSources = [];
+
+    for (let i = 0; i < tasks.length; i++) {
+      const outcome = settled[i];
+      if (outcome.status === "rejected") {
+        if (!silent) throw outcome.reason;
+        notices.push(outcome.reason?.message || "订阅获取失败");
+        continue;
+      }
+      const value = outcome.value;
+      if (!value) continue;
+      if (value.skipped) {
+        if (!silent && tasks[i] !== batchTask) {
+          for (const { source, entry } of reused) {
+            if (entry.promise === tasks[i]) skippedReusedSources.push(source);
+          }
+        } else {
+          skipped = true;
+        }
+      } else {
+        fetched += value.fetched || 0;
+        if (value.notices?.length) notices.push(...value.notices);
+      }
+    }
+
+    if (skippedReusedSources.length && state.project === project && project.backend === base) {
+      const retried = await fetchSourcesShared({
+        project,
+        key,
+        base,
+        list: skippedReusedSources,
+        force,
+        silent: false,
+      });
+      fetched += retried.fetched;
+      notices.push(...retried.notices);
+    }
+
+    return { fetched, notices, skipped };
   }
 
   function manualNodes(client = state.project.client) {
@@ -243,7 +388,7 @@ export function createSubscriptionController({
   }
 
   async function nodesText(nodes, client = state.project.client) {
-    const cleanNodes = (nodes || []).map(stripNodeMeta);
+    const cleanNodes = (toRaw(nodes) || []).map(stripNodeMeta);
     if (client === "clash") {
       const { default: YAML } = await import("yaml");
       return YAML.stringify({ proxies: cleanNodes });
@@ -257,23 +402,27 @@ export function createSubscriptionController({
   }
 
   function mergedInlineNodes(client = state.project.client) {
-    const config = state.project.clients[client];
+    const config = toRaw(state.project.clients[client]);
     if (!config) return [];
-    const subs = state.project.subscriptions || [];
+    const subs = toRaw(state.project.subscriptions) || [];
     const subIds = new Set(subs.map((sub) => sub.id));
-    const manual = (config.nodes || []).filter((node) => {
+    const existingNodes = toRaw(config.nodes) || [];
+    const manual = existingNodes.filter((node) => {
       const ids = nodeSubscriptionIds(node);
       return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || ids.every((id) => !subIds.has(id));
     });
     const entries = [
       { id: SUBSCRIPTION_MANUAL_ID, name: "手工节点", nodes: manual },
-      ...subs.map((sub) => ({
-        id: sub.id,
-        name: sub.name,
-        nodes:
-          subscriptionNodes(sub, client) ??
-          (config.nodes || []).filter((node) => nodeSubscriptionIds(node).includes(sub.id)),
-      })),
+      ...subs.map((rawSub) => {
+        const sub = toRaw(rawSub);
+        return {
+          id: sub.id,
+          name: sub.name,
+          nodes:
+            toRaw(subscriptionNodes(sub, client)) ??
+            existingNodes.filter((node) => nodeSubscriptionIds(node).includes(sub.id)),
+        };
+      }),
     ];
     const reserved = ["DIRECT", "REJECT", ...(config.groups || []).map(({ name }) => name)];
     return mergeNodes(client, entries, reserved);
@@ -312,45 +461,27 @@ export function createSubscriptionController({
       (source) => source.url && (force || !Array.isArray(subscriptionNodes(source, key))),
     );
     if (!list.length) return { fetched: 0, errors: [] };
-    const sources = list.map(({ id, name, url }) => ({ id, name, url }));
-    const dedupeKey = JSON.stringify([base, force, sources.map(({ id, url }) => [id, url])]);
-    if (pendingHydrations.has(dedupeKey)) {
-      return pendingHydrations.get(dedupeKey);
-    }
-    const task = (async () => {
-      for (const s of list) state.refreshingSourceIds.add(s.id);
-      try {
-        let challenge;
-        if (silent) {
-          const info = backendInfo ? await backendInfo(base).catch(() => null) : null;
-          if (requiredSiteKey && info && requiredSiteKey(info, base)) {
-            return { fetched: 0, errors: [], skipped: true };
-          }
-        } else {
-          challenge = await getChallenge(base);
-        }
-        const response = await backendApi(
-          "/api/source",
-          { client: key, allClients: true, sources, force, challenge },
-          undefined,
-          base,
-        );
-        if (state.project !== project || project.backend !== base) {
-          return { fetched: 0, errors: [] };
-        }
-        const { notices } = applySourceEntries(project, key, list, response);
-        save({ prefsOnly: true });
-        return { fetched: list.length, errors: notices };
-      } catch (error) {
-        if (silent) return { fetched: 0, errors: [error.message] };
-        throw error;
-      } finally {
-        for (const s of list) state.refreshingSourceIds.delete(s.id);
-        pendingHydrations.delete(dedupeKey);
+    try {
+      const result = await fetchSourcesShared({
+        project,
+        key,
+        base,
+        list,
+        force,
+        silent,
+      });
+      if (state.project !== project || project.backend !== base) {
+        return { fetched: 0, errors: [] };
       }
-    })();
-    pendingHydrations.set(dedupeKey, task);
-    return task;
+      if (result.skipped) {
+        return { fetched: 0, errors: [], skipped: true };
+      }
+      if (result.fetched > 0) save({ prefsOnly: true });
+      return { fetched: result.fetched, errors: result.notices };
+    } catch (error) {
+      if (silent) return { fetched: 0, errors: [error.message] };
+      throw error;
+    }
   }
 
   async function refreshSources(index) {
@@ -359,21 +490,35 @@ export function createSubscriptionController({
     const key = state.project.client;
     const project = state.project;
     const base = project.backend;
+    const withoutUrl = list.filter((source) => !source.url);
+    const withUrl = list.filter((source) => Boolean(source.url));
     if (index === undefined) state.refreshingAll = true;
     else state.refreshingSourceIds.add(list[0].id);
     try {
-      const sources = list.map(({ id, name, url }) => ({ id, name, url })).filter((source) => source.url);
-      const challenge = sources.length ? await getChallenge(base) : undefined;
-      const response = sources.length
-        ? await backendApi("/api/source", { client: key, allClients: true, sources, force: true, challenge }, undefined, base)
-        : { entries: [] };
+      const notices = [];
+      for (const source of withoutUrl) {
+        notices.push(source.name + "：请先填写订阅链接");
+      }
+      if (withUrl.length) {
+        const result = await fetchSourcesShared({
+          project,
+          key,
+          base,
+          list: withUrl,
+          force: true,
+          silent: false,
+        });
+        notices.push(...result.notices);
+      }
       if (state.project !== project || project.backend !== base) return;
-      const { notices } = applySourceEntries(project, key, list, response);
+      if (withoutUrl.length && !withUrl.length) {
+        project.clients[key].nodeWarnings = notices;
+      }
       save({ immediatePersist: true });
       toast(notices.join("；") || `已更新 ${list.length} 个订阅，共 ${project.clients[key].nodes.length} 个节点。`);
     } finally {
       if (index === undefined) state.refreshingAll = false;
-      else state.refreshingSourceIds.delete(list[0].id);
+      else if (!hasActiveFlightForSourceId(list[0].id)) state.refreshingSourceIds.delete(list[0].id);
     }
   }
 
@@ -441,9 +586,12 @@ export function createSubscriptionController({
     index,
     { closeModal: shouldClose = true, mode, inputFormat, client: targetClient } = {},
   ) {
-    const activeClient = state.project.client;
-    const effectiveMode = mode || (index === undefined || index === null ? "import" : "view");
-    if ((index === undefined || index === null) && effectiveMode === "import") {
+    const project = state.project;
+    const base = project.backend;
+    const activeClient = project.client;
+    const hasIndex = index !== undefined && index !== null;
+    const effectiveMode = mode || (!hasIndex ? "import" : "view");
+    if (!hasIndex && effectiveMode === "import") {
       if (inputFormat) state.manualNodesInputFormat = inputFormat;
       if (!String(text || "").trim()) {
         state.manualNodesText = "";
@@ -462,12 +610,17 @@ export function createSubscriptionController({
         toast("已清空手动导入节点。");
         return;
       }
-      const d = await api("/api/parse-nodes", {
-        client: activeClient,
-        text,
-        allClients: true,
-        ...(inputFormat ? { inputFormat } : {}),
-      });
+      const d = await requestApi(
+        "/api/parse-nodes",
+        {
+          client: activeClient,
+          text,
+          allClients: true,
+          ...(inputFormat ? { inputFormat } : {}),
+        },
+        base,
+      );
+      if (state.project !== project || state.project.backend !== base) return;
       const conversions =
         d.conversions && typeof d.conversions === "object"
           ? d.conversions
@@ -554,8 +707,12 @@ export function createSubscriptionController({
     if (usesRemoteSubscriptions(resolvedClient, targetConfig)) {
       throw Error("当前客户端处于远程订阅模式，节点文件为只读预览。");
     }
+    const sourceId = hasIndex ? state.project.subscriptions[index]?.id : null;
+    if (hasIndex && !sourceId) {
+      throw Error("订阅不存在");
+    }
     if (!String(text || "").trim()) {
-      if (index === undefined || index === null) {
+      if (!hasIndex) {
         targetConfig.nodes = replaceManualNodes(
           state.project.subscriptions,
           resolvedClient,
@@ -565,9 +722,10 @@ export function createSubscriptionController({
         targetConfig.nodeWarnings = [];
         clearClientManualText(resolvedClient);
       } else {
-        const s = state.project.subscriptions[index];
+        const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
+        if (!s) return;
         if (s.liveNodesByClient) delete s.liveNodesByClient[resolvedClient];
-        (s.nodesByClient ??= {})[resolvedClient] = [];
+        (s.nodesByClient ??= {})[resolvedClient] = markRaw([]);
         (s.nodeCounts ??= {})[resolvedClient] = 0;
         s.warnings = [];
         targetConfig.nodes = mergeSubscriptionNodes(
@@ -582,31 +740,55 @@ export function createSubscriptionController({
       toast("已清空节点。");
       return;
     }
-    const d = await api("/api/parse-nodes", {
-      client: resolvedClient,
-      text,
-    });
-    if (index === undefined || index === null) {
-      targetConfig.nodes = mergeSubscriptionNodes(
+
+    // Prefer pure local native parsing for single-client view edits (0 network requests)
+    let d = null;
+    if (!inputFormat) {
+      try {
+        const parsed = parseNodes(text, resolvedClient);
+        if (Array.isArray(parsed) && parsed.length) {
+          d = { nodes: parsed, warnings: [] };
+        }
+      } catch {
+        // Fall back to backend /api/parse-nodes when input is URI list, Base64, or cross-format
+      }
+    }
+    if (!d) {
+      d = await requestApi(
+        "/api/parse-nodes",
+        {
+          client: resolvedClient,
+          text,
+          ...(inputFormat ? { inputFormat } : {}),
+        },
+        base,
+      );
+      if (state.project !== project || state.project.backend !== base) return;
+    }
+
+    const currentTarget = state.project.clients[resolvedClient];
+    if (!hasIndex) {
+      currentTarget.nodes = mergeSubscriptionNodes(
         state.project.subscriptions,
         resolvedClient,
         tagNodesWithSub(d.nodes, SUBSCRIPTION_MANUAL_ID),
       );
-      targetConfig.nodeWarnings = d.warnings;
+      currentTarget.nodeWarnings = d.warnings || [];
       clearClientManualText(resolvedClient);
     } else {
-      const s = state.project.subscriptions[index];
+      const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
+      if (!s) return;
       if (s.liveNodesByClient) delete s.liveNodesByClient[resolvedClient];
       (s.nodesByClient ??= {})[resolvedClient] = tagNodesWithSub(
         d.nodes,
         s.id,
       );
       (s.nodeCounts ??= {})[resolvedClient] = d.nodes.length;
-      s.warnings = d.warnings;
-      targetConfig.nodes = mergeSubscriptionNodes(
+      s.warnings = d.warnings || [];
+      currentTarget.nodes = mergeSubscriptionNodes(
         state.project.subscriptions,
         resolvedClient,
-        targetConfig.nodes,
+        currentTarget.nodes,
       );
     }
     state.editedSources.add(resolvedClient);
@@ -641,6 +823,7 @@ export function createSubscriptionController({
         );
       }
     }
+    state.configRevision++;
   }
 
   return {

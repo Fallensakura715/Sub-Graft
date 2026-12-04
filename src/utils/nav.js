@@ -1,4 +1,5 @@
 import { CLIENTS } from "../shared/model.js";
+import { isObjectConfig } from "../shared/section-meta.js";
 
 const navItems = [
   ["general", "settings", "常规设置"],
@@ -16,10 +17,8 @@ export function availableNavItems(project) {
   return navItems
     .filter(
       ([id]) =>
-        !(
-          ["inbounds", "panel"].includes(id) &&
-          !["clash", "singbox", "xray"].includes(client)
-        ) && !(id === "mitm" && !CLIENTS[client].mitm),
+        !(["inbounds", "panel"].includes(id) && !isObjectConfig(client)) &&
+        !(id === "mitm" && !CLIENTS[client].mitm),
     )
     .map((item) =>
       client === "xray" && item[0] === "groups"

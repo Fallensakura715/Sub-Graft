@@ -1,12 +1,22 @@
+const FORBIDDEN_INI_SECTIONS = new Set(["__proto__", "prototype", "constructor"]);
+
+function parseIniSectionName(rawName) {
+  const name = rawName.trim();
+  if (!name || FORBIDDEN_INI_SECTIONS.has(name)) {
+    throw Error("CONF 包含无效的配置段名称：" + rawName);
+  }
+  return name;
+}
+
 export function parseIni(text) {
-  const result = {};
+  const result = Object.create(null);
   let key = "";
   for (const raw of String(text).split(/\r?\n/)) {
     const s = raw.trim();
     if (!s || /^[#;]/.test(s)) continue;
     const m = s.match(/^\[([^\]]+)\]$/);
     if (m) {
-      key = m[1];
+      key = parseIniSectionName(m[1]);
       result[key] ??= [];
     } else (result[key] ??= []).push(s);
   }
@@ -14,14 +24,14 @@ export function parseIni(text) {
 }
 
 export function parseIniWithComments(text) {
-  const result = {};
+  const result = Object.create(null);
   let key = "";
   for (const raw of String(text).split(/\r?\n/)) {
     const s = raw.trim();
     if (!s) continue;
     const m = !/^[#;]/.test(s) && s.match(/^\[([^\]]+)\]$/);
     if (m) {
-      key = m[1];
+      key = parseIniSectionName(m[1]);
       result[key] ??= [];
     } else (result[key] ??= []).push(s);
   }

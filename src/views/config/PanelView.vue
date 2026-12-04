@@ -67,7 +67,7 @@ const detourOptions = computed(() =>
           />
           <UiField
             label="监听地址 · listen"
-            :model-value="p.listen || '127.0.0.1:10085'"
+            :model-value="p.listen"
             placeholder="127.0.0.1:10085"
             @update:model-value="setPanel('listen', $event)"
             @typing="store.saveTyping('panel.listen', { markCustom: true })"
@@ -139,7 +139,7 @@ const detourOptions = computed(() =>
           />
           <UiField
             label="监听地址 · listen"
-            :model-value="p.metricsListen || '127.0.0.1:11111'"
+            :model-value="p.metricsListen"
             placeholder="127.0.0.1:11111"
             @update:model-value="setPanel('metricsListen', $event)"
             @typing="store.saveTyping('panel.metricsListen', { markCustom: true })"

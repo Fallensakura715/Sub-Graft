@@ -17,7 +17,6 @@ const props = defineProps({
   saveAriaLabel: { type: String, default: "保存" },
   unsavedMessage: { type: String, default: "是否在退出前保存对当前配置的修改？" },
   saveAndExitLabel: { type: String, default: "保存并退出" },
-  busyLabel: { type: String, default: "保存中…" },
   titleId: { type: String, default: "editor-unsaved-title" },
 });
 
@@ -210,7 +209,7 @@ defineExpose({ dismissConfirm });
             :disabled="busy"
             @click="emit('save', { closeAfter: true })"
           >
-            {{ busy ? busyLabel : saveAndExitLabel }}
+            {{ busy ? "保存中…" : saveAndExitLabel }}
           </UiButton>
         </div>
       </div>

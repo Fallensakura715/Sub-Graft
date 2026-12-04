@@ -6,6 +6,7 @@ import {
   CLASH_LISTENER_TYPES,
   SINGBOX_INBOUND_TYPES,
   XRAY_EXTRA_INBOUND_TYPES,
+  ruleTypeLabel,
   ruleTypesFor,
 } from "@/shared/model.js";
 import { readUpload } from "@/utils/backup.js";
@@ -22,13 +23,18 @@ const store = useSubGraft();
 
 const meta = computed(() => {
   if (props.target === "rule") {
+    const client = store.state.project.client;
+    const ruleOptions =
+      client === "singbox"
+        ? [...ruleTypesFor(client), ["all", ruleTypeLabel("all", "singbox")]]
+        : ruleTypesFor(client);
     return {
       title: "添加分流规则",
       fieldLabel: "规则类型",
       submitLabel: "添加规则",
       defaultVal: "domain_suffix",
       options: [
-        ...ruleTypesFor(store.state.project.client),
+        ...ruleOptions,
         ["custom", "自定义配置片段"],
         ["import", "导入片段…"],
       ],

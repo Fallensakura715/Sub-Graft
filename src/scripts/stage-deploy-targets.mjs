@@ -260,7 +260,7 @@ async function stageWorkersBackend(rootDir, targetDir, rootPkg) {
   );
 }
 
-async function stageWorkersFull(rootDir, targetDir, rootPkg) {
+async function stageWorkersFull(rootDir, targetDir) {
   await copyFileEnsure(path.join(rootDir, "workers.js"), path.join(targetDir, "workers.js"));
   await copyFileEnsure(path.join(rootDir, "package.json"), path.join(targetDir, "package.json"));
   await copyFileEnsure(path.join(rootDir, "pnpm-lock.yaml"), path.join(targetDir, "pnpm-lock.yaml"));

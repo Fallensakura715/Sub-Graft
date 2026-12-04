@@ -4,7 +4,7 @@ import { CLIENTS, embedsSubscriptionNodes } from '../shared/model.js';
 import { validatePublishedArtifact } from '../shared/compiler.js';
 import { protectionRequested } from './protection-options.mjs';
 import { createObjectStorage, normalizeBinding, openVault, storageMode } from './storage/objects.mjs';
-import { compilePublished, mapSources, normalizeSources, parseUpstream, parseUserinfo, userinfoHeader } from './subscriptions.mjs';
+import { compilePublished, mapSources, normalizeSources, parseUpstream, parseUpstreamAll, parseUserinfo, userinfoHeader } from './subscriptions.mjs';
 import { createSourceSnapshots } from './storage/source-snapshots.mjs';
 
 const day = 86400000;
@@ -100,6 +100,7 @@ export function publicationOptions(env = process.env, { openDatabase, createProt
     upstreamTimeout: integer(env, 'SUBGRAFT_UPSTREAM_TIMEOUT_MS', 8000),
     concurrency: integer(env, 'SUBGRAFT_UPSTREAM_CONCURRENCY', 3),
     cronSecret: env.CRON_SECRET,
+    githubToken: (env.GITHUB_TOKEN || '').trim(),
   };
   const defaultMode = env.SUBGRAFT_DEFAULT_STORAGE || 'database';
   if (!['database', 's3'].includes(defaultMode)) throw Error('SUBGRAFT_DEFAULT_STORAGE 须为 database 或 s3');
@@ -175,7 +176,7 @@ export function createPublications(options, compileRequest) {
     }
     let validated;
     try {
-      validated = validatePublishedArtifact(client, rawArtifact.text);
+      validated = validatePublishedArtifact(client, rawArtifact.text, options.policy);
     } catch (error) {
       throw serviceError(400, error.message);
     }
@@ -225,8 +226,22 @@ export function createPublications(options, compileRequest) {
     return input;
   }
 
-  async function assertCapacity(tx, { change = 0, added = false, owner = '' }) {
-    const [usage] = await tx.all('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM subgraft_publication');
+  const publicationMetaColumns = (alias = '') => {
+    const p = alias ? alias + '.' : '';
+    return `${p}id, ${p}read_digest, ${p}manage_digest, ${p}owner, ${p}client, ${p}version, ${p}created, ${p}last_used, ${p}built, ${p}built_version, ${p}lease_until, ${p}lease, ${p}binding, ${p}bytes, ${p}source_count, ` +
+      `CASE WHEN substr(${p}config, 1, 9) = 'subgraft/' THEN ${p}config ELSE '' END AS config_key, ` +
+      `CASE WHEN substr(${p}artifact, 1, 9) = 'subgraft/' THEN ${p}artifact ELSE '' END AS artifact_key, ` +
+      `CASE WHEN ${p}artifact <> '' THEN 1 ELSE 0 END AS has_artifact`;
+  };
+  const pullColumns = 'id, read_digest, manage_digest, owner, client, version, created, last_used, built, built_version, lease_until, lease, binding, artifact, bytes, source_count';
+  const hasArtifact = (row) => Boolean(row && (row.artifact !== undefined ? row.artifact : Number(row.has_artifact)));
+
+  async function assertCapacity(tx, { change = 0, added = false, owner = '', removedIds = [] }) {
+    const uniqueRemoved = removedIds.length ? [...new Set(removedIds)] : [];
+    const exclude = uniqueRemoved.length ? `id NOT IN (${uniqueRemoved.map(() => '?').join(', ')})` : '';
+    const [usage] = exclude
+      ? await tx.all(`SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM subgraft_publication WHERE ${exclude}`, ...uniqueRemoved)
+      : await tx.all('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM subgraft_publication');
     if (added && Number(usage.count) >= options.maxPublications) {
       throw serviceError(503, '发布存储容量已达上限');
     }
@@ -237,7 +252,9 @@ export function createPublications(options, compileRequest) {
       }
     }
     if (added) {
-      const [current] = await tx.all('SELECT COUNT(*) AS count FROM subgraft_publication WHERE owner = ?', owner);
+      const [current] = exclude
+        ? await tx.all(`SELECT COUNT(*) AS count FROM subgraft_publication WHERE owner = ? AND ${exclude}`, owner, ...uniqueRemoved)
+        : await tx.all('SELECT COUNT(*) AS count FROM subgraft_publication WHERE owner = ?', owner);
       if (Number(current.count) >= options.maxPerOwner) throw serviceError(429, '当前浏览器的发布数量已达上限');
     }
   }
@@ -267,14 +284,23 @@ export function createPublications(options, compileRequest) {
     return saved.storage ? saved : { storage: saved };
   }
 
-  async function payload(row, kind, vault) {
-    if (!row[kind]) return null;
+  async function payload(row, kind, vault, db) {
+    if (kind !== 'config' && kind !== 'artifact') throw Error('无效负载类型');
+    let value = row[kind];
+    if (value === undefined) {
+      if (kind === 'artifact' && row.has_artifact !== undefined && !Number(row.has_artifact)) return null;
+      const database = db || (await open()).db;
+      const [found] = await database.all(`SELECT ${kind} FROM subgraft_publication WHERE id = ?`, row.id);
+      value = found?.[kind] ?? '';
+      row[kind] = value;
+    }
+    if (!value) return null;
     const { storage: binding } = publicationBinding(row, vault);
-    const stored = binding.type === 'default' ? row[kind] : await objects.get(binding, row[kind]);
+    const stored = binding.type === 'default' ? value : await objects.get(binding, value);
     return vault.read(stored, row.id + ':' + kind);
   }
 
-  async function stage(binding, bindingBlob, id, kind, value, db, vault) {
+  async function stage(binding, bindingBlob, id, kind, value, db, vault, { verifyRead = false } = {}) {
     const stored = vault.seal(value, id + ':' + kind);
     if (binding.type === 'default') return { value: stored, bytes: Buffer.byteLength(stored) };
     const suffix = options.objectKeySuffix?.(binding, stored.length) || '';
@@ -284,13 +310,18 @@ export function createPublications(options, compileRequest) {
       if (Number(cleanup.count) >= options.maxPublications * 8) throw serviceError(503, '存储清理队列已达上限');
       await enqueue(tx, bindingBlob, key, Date.now() + 3600000);
     });
-    await objects.put(binding, key, stored);
-    if (kind === 'config' && await objects.get(binding, key) !== stored) throw Error('无法读回存储中的发布配置');
+    try {
+      await objects.put(binding, key, stored);
+    } catch (error) {
+      await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', key).catch(() => {});
+      throw error;
+    }
+    if (verifyRead && await objects.get(binding, key) !== stored) throw Error('无法读回存储中的发布配置');
     return { value: key, bytes: storedBytes(key), staged: true };
   }
 
   async function verifyRemoval(binding, bindingBlob, id, db, vault) {
-    const probe = await stage(binding, bindingBlob, id, 'config', { probe: true }, db, vault);
+    const probe = await stage(binding, bindingBlob, id, 'config', { probe: true }, db, vault, { verifyRead: true });
     await objects.remove(binding, probe.value);
     await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', probe.value);
   }
@@ -318,8 +349,10 @@ export function createPublications(options, compileRequest) {
   }
 
   async function removeRow(tx, row) {
-    await enqueue(tx, row.binding, row.config);
-    await enqueue(tx, row.binding, row.artifact);
+    const configKey = row.config !== undefined ? row.config : (row.config_key || '');
+    const artifactKey = row.artifact !== undefined ? row.artifact : (row.artifact_key || '');
+    await enqueue(tx, row.binding, configKey);
+    await enqueue(tx, row.binding, artifactKey);
     await tx.all('DELETE FROM subgraft_publication WHERE id = ?', row.id);
   }
 
@@ -328,11 +361,11 @@ export function createPublications(options, compileRequest) {
   }
 
   async function workspacePublications(db, workspace) {
-    return db.all('SELECT p.* FROM subgraft_workspace_publication AS w JOIN subgraft_publication AS p ON p.id = w.publication_id WHERE w.workspace_id = ? ORDER BY p.created, p.client', workspace.id);
+    return db.all(`SELECT ${publicationMetaColumns('p')} FROM subgraft_workspace_publication AS w JOIN subgraft_publication AS p ON p.id = w.publication_id WHERE w.workspace_id = ? ORDER BY p.created, p.client`, workspace.id);
   }
 
   async function legacyPublication(db, managementDigest) {
-    return (await db.all('SELECT p.* FROM subgraft_publication AS p WHERE p.manage_digest = ? AND NOT EXISTS (SELECT 1 FROM subgraft_workspace_publication AS w WHERE w.publication_id = p.id)', managementDigest))[0];
+    return (await db.all(`SELECT ${publicationMetaColumns('p')} FROM subgraft_publication AS p WHERE p.manage_digest = ? AND NOT EXISTS (SELECT 1 FROM subgraft_workspace_publication AS w WHERE w.publication_id = p.id)`, managementDigest))[0];
   }
 
   async function attachPublication(tx, workspaceId, client, publicationId) {
@@ -401,7 +434,7 @@ export function createPublications(options, compileRequest) {
     const previous = current && publicationBinding(current, vault);
     const previousBinding = previous?.storage;
     if (current) {
-      const savedConfig = await payload(current, 'config', vault);
+      const savedConfig = await payload(current, 'config', vault, db);
       const previousById = new Map(savedConfig.sources.map((source) => [source.id, source]));
       for (const source of input.sources) {
         const saved = previousById.get(source.id);
@@ -431,13 +464,14 @@ export function createPublications(options, compileRequest) {
       await verifyRemoval(binding, bindingBlob, id, db, vault);
     }
     const config = await stage(binding, bindingBlob, id, "config", input, db, vault);
-    const oldArtifact = !submittedArtifact && changeStorage && current.artifact ? await payload(current, "artifact", vault) : null;
+    const oldArtifact = !submittedArtifact && changeStorage && hasArtifact(current) ? await payload(current, "artifact", vault, db) : null;
     const artifact = submittedArtifact
       ? await stage(binding, bindingBlob, id, "artifact", submittedArtifact, db, vault)
       : oldArtifact && await stage(binding, bindingBlob, id, "artifact", oldArtifact, db, vault);
     const managementToken = !current && !workspaceId ? token() : undefined;
     const rowManagementDigest = !current && digest(managementToken || token());
     const reused = await db.transaction(async (tx) => {
+      const removedIds = [];
       const retry = await findProposedPublication(tx);
       if (retry) return reusePublication(retry);
       if (hasManagement) {
@@ -447,21 +481,31 @@ export function createPublications(options, compileRequest) {
         if (!current && checkedRow) {
           if (!expired(checkedRow, options, Date.now())) throw serviceError(409, '发布已变化，请重试');
           await removeRow(tx, checkedRow);
+          removedIds.push(checkedRow.id);
         }
       }
       const latest = current && (await tx.all('SELECT * FROM subgraft_publication WHERE id = ?', id))[0];
-      if (current && (!latest || latest.version !== current.version || latest.manage_digest !== current.manage_digest || latest.read_digest !== current.read_digest || latest.binding !== current.binding ||
-        changeStorage && latest.artifact !== current.artifact)) throw serviceError(409, '发布已变化，请重试');
+      const artifactChanged = Boolean(changeStorage && latest && (
+        current.artifact !== undefined
+          ? latest.artifact !== current.artifact
+          : Boolean(latest.artifact) !== hasArtifact(current)
+      ));
+      if (current && (!latest || latest.version !== current.version || latest.manage_digest !== current.manage_digest || latest.read_digest !== current.read_digest || latest.binding !== current.binding || artifactChanged)) {
+        throw serviceError(409, '发布已变化，请重试');
+      }
       if (!latest && !workspace && validToken(browser)) {
-        const existing = await tx.all('SELECT * FROM subgraft_publication WHERE owner = ? AND client = ?', owner, input.client);
+        const existing = await tx.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE owner = ? AND client = ?`, owner, input.client);
         if (existing.some((row) => !expired(row, options, Date.now()))) {
           throw serviceError(409, '当前浏览器已有该客户端的发布，请使用已保存的管理令牌或同步令牌');
         }
-        for (const row of existing) await removeRow(tx, row);
+        for (const row of existing) {
+          await removeRow(tx, row);
+          removedIds.push(row.id);
+        }
       }
       const artifactValue = artifact ? artifact.value : latest?.artifact || '';
       const bytes = Buffer.byteLength(bindingBlob) + storedBytes(artifactValue) + config.bytes;
-      await assertCapacity(tx, { change: bytes - Number(latest?.bytes || 0), added: !latest, owner: publicationOwner });
+      await assertCapacity(tx, { change: bytes - Number(latest?.bytes || 0), added: !latest, owner: publicationOwner, removedIds });
       const nextSourceCount = isStatic ? 0 : input.sources.length;
       const hasSubmittedArtifact = Boolean(submittedArtifact);
       if (latest) {
@@ -509,15 +553,131 @@ export function createPublications(options, compileRequest) {
       : lookup(db);
   }
 
-  async function manageWorkspace(db, management, { legacyTokens = [] }) {
+  async function enrollReadToken(db, vault, management, row, saved, readToken) {
+    let savedReadToken = saved.readToken;
+    const matches = validToken(readToken) && secretsEqual(digest(readToken), row.read_digest);
+    if (!savedReadToken && matches) {
+      await db.transaction(async (tx) => {
+        const current = selectPublication(await getAccess(tx, management, Date.now()), row.client, Date.now());
+        if (current.read_digest !== row.read_digest || current.binding !== row.binding) throw serviceError(409, '发布已变化，请重试');
+        await saveReadToken(tx, current, saved.storage, readToken, vault);
+      });
+      savedReadToken = readToken;
+    }
+    return { matches, savedReadToken };
+  }
+
+  async function loadWorkspaceDrafts(db, vault, management, activeRows, clients, { refresh = false, readTokens = null, knownVersions = null } = {}) {
+    const drafts = {};
+    const pending = [];
+    const urlToClients = new Map();
+    for (const row of activeRows) {
+      const saved = publicationBinding(row, vault);
+      const storage = storageMode(saved.storage);
+      const version = Number(row.version);
+      const readToken = readTokens && Object.hasOwn(readTokens, row.client) ? readTokens[row.client] : undefined;
+      const { matches, savedReadToken } = await enrollReadToken(db, vault, management, row, saved, readToken);
+      const knownVersion = knownVersions && Object.hasOwn(knownVersions, row.client) ? knownVersions[row.client] : undefined;
+      if (knownVersion !== undefined && Number(knownVersion) === version && !refresh) {
+        drafts[row.client] = {
+          unchanged: true,
+          client: row.client,
+          version,
+          matches,
+          storage,
+          readToken: savedReadToken,
+          workspaceClients: clients,
+        };
+        continue;
+      }
+      const draft = await payload(row, 'config', vault, db);
+      let artifact;
+      if (hasArtifact(row) && Number(row.built_version) === version) {
+        try { artifact = await payload(row, 'artifact', vault, db); } catch {}
+      }
+      const sources = draft.sources.map(({ remote, ...source }) => source);
+      for (const source of sources) {
+        let clientSet = urlToClients.get(source.url);
+        if (!clientSet) {
+          clientSet = new Set();
+          urlToClients.set(source.url, clientSet);
+        }
+        clientSet.add(draft.client);
+      }
+      pending.push({ row, draft, artifact, sources, version, matches, storage, savedReadToken });
+    }
+    const convertedByUrl = new Map();
+    const uniqueSources = [...urlToClients.keys()].map((url) => ({ url }));
+    if (uniqueSources.length) {
+      const getSnapshot = snapshotReader(
+        db,
+        vault,
+        refresh ? { force: false, minAge: 60000 } : { cachedOnly: true },
+      );
+      await mapSources(uniqueSources, options.concurrency, async (source) => {
+        try {
+          const snapshot = await getSnapshot(source);
+          if (!snapshot) return;
+          const needed = [...urlToClients.get(source.url)];
+          if (needed.length === 1) {
+            const converted = await snapshotNodes(snapshot, needed[0]);
+            convertedByUrl.set(source.url, { snapshot, byClient: { [needed[0]]: converted } });
+          } else {
+            let conversions;
+            try {
+              ({ conversions } = await parseUpstreamAll(snapshot.text, needed[0], options.loadUtilities, {
+                throwOnPrimaryError: false,
+              }));
+            } catch {
+              conversions = {};
+            }
+            convertedByUrl.set(source.url, { snapshot, byClient: conversions });
+          }
+        } catch {}
+      });
+    }
+    for (const item of pending) {
+      const { row, draft, artifact, sources, version, matches, storage, savedReadToken } = item;
+      const sourceStats = new Map((artifact?.sourceStats || []).map((entry) => [entry.id, entry]));
+      const sourceNodes = new Map();
+      for (const source of sources) {
+        const converted = convertedByUrl.get(source.url);
+        if (!converted) continue;
+        const entry = converted.byClient[draft.client];
+        const nodes = Array.isArray(entry?.nodes) ? entry.nodes : [];
+        sourceStats.set(source.id, {
+          id: source.id,
+          info: converted.snapshot.info,
+          updatedAt: converted.snapshot.updatedAt,
+          nodeCount: nodes.length,
+        });
+        sourceNodes.set(source.id, { id: source.id, nodes });
+      }
+      drafts[row.client] = {
+        ...draft,
+        version,
+        sources,
+        matches,
+        storage,
+        readToken: savedReadToken,
+        workspaceClients: clients,
+        sourceStats: [...sourceStats.values()],
+        sourceNodes: [...sourceNodes.values()],
+      };
+    }
+    return drafts;
+  }
+
+  async function manageWorkspace(db, vault, management, data = {}) {
+    const { legacyTokens = [], includeDrafts = false, refresh = false, readTokens, knownVersions } = data;
     if (!Array.isArray(legacyTokens) || legacyTokens.length > Object.keys(CLIENTS).length || !legacyTokens.every(validToken)) {
       throw serviceError(400, '旧版管理令牌无效');
     }
-    return db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       const now = Date.now();
       const { workspace, rows } = await getAccess(tx, management, now);
       const activeRows = rows.filter((row) => !expired(row, options, now));
-      if (workspace && !legacyTokens.length) return { clients: activeRows.map(({ client }) => client) };
+      if (workspace && !legacyTokens.length) return { activeRows, clients: activeRows.map(({ client }) => client) };
       const workspaceId = workspace?.id || token();
       const occupied = new Set(rows.map(({ client }) => client));
       if (!workspace) {
@@ -534,8 +694,23 @@ export function createPublications(options, compileRequest) {
         activeRows.push(row);
         imported.push(index);
       }
-      return { clients: activeRows.map(({ client }) => client), imported };
+      return { activeRows, clients: activeRows.map(({ client }) => client), imported };
     });
+    if (includeDrafts !== true) {
+      return result.imported !== undefined
+        ? { clients: result.clients, imported: result.imported }
+        : { clients: result.clients };
+    }
+    const drafts = await loadWorkspaceDrafts(db, vault, management, result.activeRows, result.clients, {
+      refresh: refresh === true,
+      readTokens: readTokens && typeof readTokens === 'object' && !Array.isArray(readTokens) ? readTokens : null,
+      knownVersions: knownVersions && typeof knownVersions === 'object' && !Array.isArray(knownVersions) ? knownVersions : null,
+    });
+    return {
+      clients: result.clients,
+      ...(result.imported !== undefined && { imported: result.imported }),
+      drafts,
+    };
   }
 
   function selectPublication({ rows }, client, now) {
@@ -548,27 +723,36 @@ export function createPublications(options, compileRequest) {
   async function manage(action, management, ip, data = {}) {
     const { db, vault } = await open();
     const access = await authorizeManagement(db, management, ip);
-    if (action === 'workspace') return manageWorkspace(db, management, data);
-    const { client, readToken, refresh = false } = data;
+    if (action === 'workspace') return manageWorkspace(db, vault, management, data);
+    const { client, readToken, refresh = false, knownVersion } = data;
     if (action === 'status' || action === 'draft') {
       const row = selectPublication(access, client, Date.now());
       const saved = publicationBinding(row, vault);
       const storage = storageMode(saved.storage);
-      const matches = validToken(readToken) && secretsEqual(digest(readToken), row.read_digest);
-      if (action === 'status') return { matches, client: row.client, storage };
-      const draft = await payload(row, 'config', vault);
-      let savedReadToken = saved.readToken;
-      if (!savedReadToken && matches) {
-        await db.transaction(async (tx) => {
-          const current = selectPublication(await getAccess(tx, management, Date.now()), row.client, Date.now());
-          if (current.read_digest !== row.read_digest || current.binding !== row.binding) throw serviceError(409, '发布已变化，请重试');
-          await saveReadToken(tx, current, saved.storage, readToken, vault);
-        });
-        savedReadToken = readToken;
+      const version = Number(row.version);
+      if (action === 'status') {
+        const matches = validToken(readToken) && secretsEqual(digest(readToken), row.read_digest);
+        return { matches, client: row.client, storage, version };
       }
+      const { matches, savedReadToken } = await enrollReadToken(db, vault, management, row, saved, readToken);
+      const workspaceClients = access.workspace
+        ? access.rows.filter((item) => !expired(item, options, Date.now())).map(({ client }) => client)
+        : null;
+      if (knownVersion !== undefined && Number(knownVersion) === version && !refresh) {
+        return {
+          unchanged: true,
+          client: row.client,
+          version,
+          matches,
+          storage,
+          readToken: savedReadToken,
+          workspaceClients,
+        };
+      }
+      const draft = await payload(row, 'config', vault, db);
       let artifact;
-      if (row.artifact && Number(row.built_version) === Number(row.version)) {
-        try { artifact = await payload(row, "artifact", vault); } catch {}
+      if (hasArtifact(row) && Number(row.built_version) === version) {
+        try { artifact = await payload(row, "artifact", vault, db); } catch {}
       }
       const sources = draft.sources.map(({ remote, ...source }) => source);
       const getSnapshot = snapshotReader(
@@ -589,14 +773,14 @@ export function createPublications(options, compileRequest) {
         }
       });
       const sourceStats = new Map((artifact?.sourceStats || []).map((entry) => [entry.id, entry]));
-      const sourceNodes = new Map((artifact?.sourceNodes || []).map((entry) => [entry.id, entry]));
+      const sourceNodes = new Map();
       for (const entry of current.filter(Boolean)) {
         const { id, info, updatedAt, nodes } = entry;
         sourceStats.set(id, { id, info, updatedAt, nodeCount: nodes.length });
         sourceNodes.set(id, { id, nodes });
       }
-      return { ...draft, sources, matches, storage, readToken: savedReadToken,
-        workspaceClients: access.workspace ? access.rows.filter((item) => !expired(item, options, Date.now())).map(({ client }) => client) : null,
+      return { ...draft, version, sources, matches, storage, readToken: savedReadToken,
+        workspaceClients,
         sourceStats: [...sourceStats.values()], sourceNodes: [...sourceNodes.values()] };
     }
     return db.transaction(async (tx) => {
@@ -634,10 +818,13 @@ export function createPublications(options, compileRequest) {
   }
 
   async function finish(row, lease, db, vault) {
-    const input = await payload(row, 'config', vault);
+    const input = await payload(row, 'config', vault, db);
     const result = await compilePublished(input, options, compileRequest, snapshotReader(db, vault));
     if (result.errors.length || !result.text) throw Error('配置生成失败');
-    const text = result.extension === 'json' ? JSON.stringify(result.config, null, 2) + '\n' : result.text;
+    const rawText = result.extension === 'json' ? JSON.stringify(result.config, null, 2) + '\n' : result.text;
+    if (Buffer.byteLength(rawText) > options.maxArtifactBytes) throw Error('配置产物超过大小限制');
+    const validated = validatePublishedArtifact(input.client, rawText, options.policy);
+    const text = validated.text;
     if (Buffer.byteLength(text) > options.maxArtifactBytes) throw Error('配置产物超过大小限制');
     const value = { text, extension: result.extension, info: result.info, sourceStats: result.sourceStats };
     const { storage: binding } = publicationBinding(row, vault);
@@ -664,26 +851,57 @@ export function createPublications(options, compileRequest) {
     const { db, vault } = await open();
     const key = digest(readToken);
     await chargeApi(ip);
-    const lookup = async (tx) => (await tx.all('SELECT * FROM subgraft_publication WHERE read_digest = ?', key))[0];
+    const lookup = async (tx) => (await tx.all(`SELECT ${pullColumns} FROM subgraft_publication WHERE read_digest = ?`, key))[0];
     return refreshArtifact(db, vault, lookup, { pull: true });
+  }
+
+  async function isDynamicCacheFresh(tx, row, now, minAge) {
+    const maxAge = Math.max(options.refreshMs, minAge);
+    if (row.built_version !== row.version || maxAge <= 0 || now - Number(row.built) >= maxAge) {
+      return false;
+    }
+    const [sources] = await tx.all(`SELECT COUNT(*) AS tracked,
+      COALESCE(SUM(CASE WHEN snapshot.version IS NULL OR snapshot.version = '' OR snapshot.version <> publication.version THEN 1 ELSE 0 END), 0) AS changed
+      FROM subgraft_publication_source AS publication
+      LEFT JOIN subgraft_source_snapshot AS snapshot ON snapshot.id = publication.source_id
+      WHERE publication.publication_id = ?`, row.id);
+    return Boolean(Number(sources.tracked) && !Number(sources.changed));
+  }
+
+  async function finalizePullResult(db, latest, result, vault, { pull, version, now }) {
+    if (!latest || expired(latest, options, Date.now())) throw serviceError(404, '订阅链接不存在或已撤销');
+    if (version !== undefined && latest.built_version !== version) return null;
+    let resolved = result;
+    if (!resolved) {
+      try { resolved = await payload(latest, 'artifact', vault, db); } catch { resolved = null; }
+    }
+    if (!resolved) throw serviceError(503, '订阅暂不可用，请稍后重试');
+    const lastUsed = Number(latest.last_used);
+    if (pull && (lastUsed === 0 || now - lastUsed >= Math.min(3600000, options.unusedMs / 4))) {
+      await db.all('UPDATE subgraft_publication SET last_used = ? WHERE id = ? AND last_used < ?', now, latest.id, now);
+    }
+    return resolved;
   }
 
   async function refreshArtifact(db, vault, lookup, { pull = false, version, minAge = 0 }) {
     const now = Date.now();
+    if (!protection?.chargePull) {
+      const fastRow = await lookup(db);
+      if (!fastRow || expired(fastRow, options, now)) throw serviceError(404, '订阅链接不存在或已撤销');
+      const staticHit = fastRow.built_version === fastRow.version && !Number(fastRow.source_count) && hasArtifact(fastRow);
+      if (staticHit || await isDynamicCacheFresh(db, fastRow, now, minAge)) {
+        return finalizePullResult(db, fastRow, null, vault, { pull, version, now });
+      }
+    }
     const slot = await db.transaction(async (tx) => {
       const row = await lookup(tx);
       if (!row || expired(row, options, now)) throw serviceError(404, '订阅链接不存在或已撤销');
       if (pull) await protection?.chargePull?.(tx, row.id, now);
-      if (row.built_version === row.version && !Number(row.source_count) && row.artifact) {
+      if (row.built_version === row.version && !Number(row.source_count) && hasArtifact(row)) {
         return { row };
       }
-      if (row.built_version === row.version && now - Number(row.built) < Math.max(options.refreshMs, minAge)) {
-        const [sources] = await tx.all(`SELECT COUNT(*) AS tracked,
-          COALESCE(SUM(CASE WHEN snapshot.version <> publication.version THEN 1 ELSE 0 END), 0) AS changed
-          FROM subgraft_publication_source AS publication
-          LEFT JOIN subgraft_source_snapshot AS snapshot ON snapshot.id = publication.source_id
-          WHERE publication.publication_id = ?`, row.id);
-        if (Number(sources.tracked) && !Number(sources.changed)) return { row };
+      if (await isDynamicCacheFresh(tx, row, now, minAge)) {
+        return { row };
       }
       if (Number(row.lease_until) > now) return { row, waiting: true };
       const lease = token();
@@ -703,26 +921,16 @@ export function createPublications(options, compileRequest) {
       const job = active.get(row.lease);
       if (job) result = await job;
       else {
-        const waitUntil = Date.now() + (row.artifact ? 1000 : Math.min(30000, options.upstreamTimeout + 10000));
+        const waitUntil = Date.now() + (hasArtifact(row) ? 1000 : Math.min(30000, options.upstreamTimeout + 10000));
         while (Date.now() < waitUntil) {
           await new Promise((resolve) => setTimeout(resolve, options.leasePollInterval || 125));
-          const latest = await lookup(db);
-          if (!latest || latest.version !== row.version || latest.lease !== row.lease) break;
+          const [pollRow] = await db.all('SELECT version, lease FROM subgraft_publication WHERE id = ?', row.id);
+          if (!pollRow || Number(pollRow.version) !== Number(row.version) || pollRow.lease !== row.lease) break;
         }
       }
     }
-    const latest = await lookup(db);
-    if (!latest || expired(latest, options, Date.now())) throw serviceError(404, '订阅链接不存在或已撤销');
-    if (version !== undefined && latest.built_version !== version) return null;
-    if (!result || latest.version !== row.version) {
-      try { result = await payload(latest, 'artifact', vault); } catch { result = null; }
-    }
-    if (!result) throw serviceError(503, '订阅暂不可用，请稍后重试');
-    const lastUsed = Number(latest.last_used);
-    if (pull && (lastUsed === 0 || now - lastUsed >= Math.min(3600000, options.unusedMs / 4))) {
-      await db.all('UPDATE subgraft_publication SET last_used = ? WHERE id = ? AND last_used < ?', now, latest.id, now);
-    }
-    return result;
+    const latest = !lease && !slot.waiting ? row : await lookup(db);
+    return finalizePullResult(db, latest, latest && latest.version === row.version ? result : null, vault, { pull, version, now });
   }
 
   async function fetchSources(data, ip, browser) {
@@ -731,16 +939,39 @@ export function createPublications(options, compileRequest) {
     const input = validate({ ...data, config: { groups: [], rules: [] } }, { allowInvalidUrls: true });
     const { db, vault } = await open();
     const getSnapshot = snapshotReader(db, vault, { force: data.force !== false });
-    const clients = data.allClients === true ? Object.keys(CLIENTS) : [input.client];
+    const compact = data.allClients === true && data.compact === true;
     const entries = await mapSources(input.sources, options.concurrency, async (source) => {
       const { id } = source;
       if (source.error) return { id, error: source.error };
       try {
         const snapshot = await getSnapshot(source);
-        const results = await Promise.all(clients.map(async (client) => [client, await snapshotNodes(snapshot, client)]));
-        const conversions = Object.fromEntries(results);
-        return { id, info: snapshot.info, updatedAt: snapshot.updatedAt, ...conversions[input.client],
-          ...(data.allClients === true && { conversions }) };
+        if (data.allClients === true) {
+          let conversions;
+          try {
+            ({ conversions } = await parseUpstreamAll(snapshot.text, input.client, options.loadUtilities, {
+              throwOnPrimaryError: false,
+            }));
+          } catch (error) {
+            conversions = Object.fromEntries(
+              Object.keys(CLIENTS).map((client) => [client, { nodes: [], warnings: [], error: error.message }]),
+            );
+          }
+          if (compact) {
+            return { id, info: snapshot.info, updatedAt: snapshot.updatedAt, conversions };
+          }
+          const primary = conversions[input.client] || { nodes: [], warnings: [] };
+          return {
+            id,
+            info: snapshot.info,
+            updatedAt: snapshot.updatedAt,
+            nodes: primary.error ? [] : primary.nodes,
+            warnings: primary.error ? [] : primary.warnings,
+            ...(primary.error && { error: primary.error }),
+            conversions,
+          };
+        }
+        const converted = await snapshotNodes(snapshot, input.client);
+        return { id, info: snapshot.info, updatedAt: snapshot.updatedAt, ...converted };
       } catch (error) {
         return { id, error: error.message, ...(error.status && { status: error.status }) };
       }
@@ -757,13 +988,13 @@ export function createPublications(options, compileRequest) {
     await db.transaction(async (tx) => {
       await protection?.cleanup?.(tx, now);
       await snapshots.cleanup(tx, now);
-      const rows = await tx.all('SELECT * FROM subgraft_publication WHERE (last_used = 0 AND created <= ?) OR (last_used > 0 AND last_used <= ?) LIMIT 50',
+      const rows = await tx.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE (last_used = 0 AND created <= ?) OR (last_used > 0 AND last_used <= ?) LIMIT 50`,
         now - options.unbuiltMs, now - options.unusedMs);
       for (const row of rows) await removeRow(tx, row);
       await tx.all('DELETE FROM subgraft_workspace WHERE touched <= ? AND NOT EXISTS (SELECT 1 FROM subgraft_workspace_publication AS w WHERE w.workspace_id = subgraft_workspace.id)', now - options.unusedMs);
     });
     const jobs = await db.transaction(async (tx) => {
-      const jobs = await tx.all('SELECT * FROM subgraft_cleanup WHERE due <= ? LIMIT 12', now);
+      const jobs = await tx.all('SELECT * FROM subgraft_cleanup WHERE due <= ? ORDER BY due ASC LIMIT 12', now);
       for (const job of jobs) await tx.all('UPDATE subgraft_cleanup SET due = ? WHERE id = ?', now + 3600000, job.id);
       return jobs;
     });
@@ -775,9 +1006,13 @@ export function createPublications(options, compileRequest) {
         await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', job.id);
       } catch {
         failed++;
-        const attempts = job.attempts + 1;
-        await db.all('UPDATE subgraft_cleanup SET due = ?, attempts = ? WHERE id = ?',
-          now + Math.min(day * 7, 3600000 * 2 ** Math.min(attempts, 8)), attempts, job.id);
+        const attempts = Number(job.attempts) + 1;
+        if (attempts >= 12) {
+          await db.all('DELETE FROM subgraft_cleanup WHERE id = ?', job.id);
+        } else {
+          await db.all('UPDATE subgraft_cleanup SET due = ?, attempts = ? WHERE id = ?',
+            now + Math.min(day * 7, 3600000 * 2 ** Math.min(attempts, 8)), attempts, job.id);
+        }
       }
     }
     return { processed: jobs.length, failed };
@@ -785,5 +1020,6 @@ export function createPublications(options, compileRequest) {
 
   return { publish, manage, pull, fetchSources, verifyBrowser, testStorage, cleanup, chargeApi, close: async () => {
     if (resources) await (await resources).db.close();
+    await options.postgresRequest?.close?.();
   } };
 }

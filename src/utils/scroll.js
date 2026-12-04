@@ -1,3 +1,10 @@
+export function prefersReducedMotion() {
+  return (
+    typeof matchMedia === "function" &&
+    matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 export function revealExpanded(element) {
   if (!element) return;
   let scroller = element.parentElement;
@@ -21,6 +28,6 @@ export function revealExpanded(element) {
   if (top <= 2) return;
   scroller.scrollBy({
     top,
-    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    behavior: prefersReducedMotion() ? "auto" : "smooth",
   });
 }

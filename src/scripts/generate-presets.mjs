@@ -1,4 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import {
   BUILTIN_TEMPLATE_NAMES,
@@ -153,8 +155,8 @@ export function buildAllPresets() {
 const serialize = (value) =>
   JSON.stringify(value, (key, item) => (key === "id" ? undefined : item), 2) + "\n";
 
-const isCli = process.argv[1] && new URL(import.meta.url).pathname.endsWith(process.argv[1].replaceAll("\\", "/").slice(-20));
-if (isCli || process.argv[1]?.endsWith("generate-presets.mjs")) {
+const isCli = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isCli) {
   const outputs = buildAllPresets();
   const check = process.argv.includes("--check");
   if (!check) mkdirSync(presetsDir, { recursive: true });

@@ -20,6 +20,15 @@ const LABELS = {
   tproxy: "TProxy 透明代理",
 };
 
+const LISTEN_INBOUND_TYPES = new Set([
+  "mixed",
+  "socks",
+  "http",
+  "direct",
+  "redirect",
+  "tproxy",
+]);
+
 const props = defineProps({
   item: { type: Object, required: true },
   index: { type: Number, required: true },
@@ -120,12 +129,6 @@ function setField(key, value) {
         <UiField label="认证用户名（可选）" :model-value="item.username" sensitive @update:model-value="setField('username', $event)" @typing="store.saveTyping(`sbi-u:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField label="认证密码" :model-value="item.password" type="password" sensitive @update:model-value="setField('password', $event)" @typing="store.saveTyping(`sbi-pw:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
       </div>
-      <UiDisclosure :disclosure-key="`singbox-inb-more-${item.id ?? index}`" :title="`更多 ${LABELS[item.type] || item.type} 参数`">
-        <UiToggleRow v-if="['mixed', 'http'].includes(item.type)" label="自动设置系统代理 · set_system_proxy" :model-value="Boolean(item.setSystemProxy)" @update:model-value="setField('setSystemProxy', $event); store.save({ markCustom: true })" />
-        <UiToggleRow label="TCP Fast Open · tcp_fast_open" :model-value="Boolean(item.tcpFastOpen)" @update:model-value="setField('tcpFastOpen', $event); store.save({ markCustom: true })" />
-        <UiToggleRow v-if="item.type === 'mixed'" label="TCP MultiPath · tcp_multi_path" :model-value="Boolean(item.tcpMultiPath)" @update:model-value="setField('tcpMultiPath', $event); store.save({ markCustom: true })" />
-        <UiToggleRow v-if="['mixed', 'socks'].includes(item.type)" label="UDP 分片 · udp_fragment" :model-value="Boolean(item.udpFragment)" @update:model-value="setField('udpFragment', $event); store.save({ markCustom: true })" />
-      </UiDisclosure>
     </template>
 
     <!-- Direct -->
@@ -157,5 +160,33 @@ function setField(key, value) {
       <UiField label="监听地址 · listen" :model-value="item.listen" placeholder="127.0.0.1" @update:model-value="setField('listen', $event)" @typing="store.saveTyping(`sbi-lis:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
       <UiField label="端口 · listen_port" :model-value="item.port" type="number" @update:model-value="setField('port', $event)" @typing="store.saveTyping(`sbi-port:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
     </div>
+
+    <UiDisclosure
+      v-if="LISTEN_INBOUND_TYPES.has(item.type)"
+      :disclosure-key="`singbox-inb-more-${item.id ?? index}`"
+      :title="`更多 ${LABELS[item.type] || item.type} 参数`"
+    >
+      <UiToggleRow
+        v-if="['mixed', 'http'].includes(item.type)"
+        label="自动设置系统代理 · set_system_proxy"
+        :model-value="Boolean(item.setSystemProxy)"
+        @update:model-value="setField('setSystemProxy', $event); store.save({ markCustom: true })"
+      />
+      <UiToggleRow
+        label="TCP Fast Open · tcp_fast_open"
+        :model-value="Boolean(item.tcpFastOpen)"
+        @update:model-value="setField('tcpFastOpen', $event); store.save({ markCustom: true })"
+      />
+      <UiToggleRow
+        label="TCP MultiPath · tcp_multi_path"
+        :model-value="Boolean(item.tcpMultiPath)"
+        @update:model-value="setField('tcpMultiPath', $event); store.save({ markCustom: true })"
+      />
+      <UiToggleRow
+        label="UDP 分片 · udp_fragment"
+        :model-value="Boolean(item.udpFragment)"
+        @update:model-value="setField('udpFragment', $event); store.save({ markCustom: true })"
+      />
+    </UiDisclosure>
   </UiEntryCard>
 </template>

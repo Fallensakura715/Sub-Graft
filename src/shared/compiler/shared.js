@@ -5,9 +5,11 @@ import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
   fileTag,
+  groupIncludedSubscriptions,
   lines,
   nodeSubscriptionIds,
 } from "../model.js";
+export { groupIncludedSubscriptions };
 import { parseJsonc } from "./jsonc.js";
 
 export {
@@ -138,9 +140,84 @@ export const atom = (v, label) => {
 
 export const unique = (x) => [...new Set(x)];
 
+const MAX_NODE_REGEX_LENGTH = 256;
+
+function hasNestedQuantifier(body) {
+  let escaped = false;
+  let inClass = false;
+  const stack = [];
+  let lastClosedHasQuantifier = false;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (escaped) {
+      escaped = false;
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") {
+        inClass = false;
+        lastClosedHasQuantifier = false;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false });
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (ch === ")") {
+      const closed = stack.pop();
+      lastClosedHasQuantifier = Boolean(closed?.hasQuantifier);
+      if (lastClosedHasQuantifier && stack.length) {
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+      continue;
+    }
+    if (ch === "+" || ch === "*") {
+      if (lastClosedHasQuantifier) return true;
+      if (stack.length) stack[stack.length - 1].hasQuantifier = true;
+      lastClosedHasQuantifier = false;
+      continue;
+    }
+    if (ch === "{") {
+      const m = /^\{(\d+)(?:,(\d*))?\}/.exec(body.slice(i));
+      if (m) {
+        const min = Number(m[1]);
+        const hasComma = m[0].includes(",");
+        const max = m[2] ? Number(m[2]) : null;
+        const repeats = hasComma ? max === null || max > 1 : min > 1;
+        i += m[0].length - 1;
+        if (repeats) {
+          if (lastClosedHasQuantifier) return true;
+          if (stack.length) stack[stack.length - 1].hasQuantifier = true;
+        }
+        lastClosedHasQuantifier = false;
+        continue;
+      }
+    }
+    lastClosedHasQuantifier = false;
+  }
+  return false;
+}
+
 export function compileNodeRegex(pattern) {
   const raw = String(pattern || "").trim();
   if (!raw) return null;
+  if (raw.length > MAX_NODE_REGEX_LENGTH) {
+    throw new Error(`正则表达式过长（最多 ${MAX_NODE_REGEX_LENGTH} 个字符）`);
+  }
   let flags = "";
   let body = raw;
   const leading = /^\(\?([imsU]+)(?:-[imsU]+)?\)/.exec(body);
@@ -152,16 +229,14 @@ export function compileNodeRegex(pattern) {
     }
     body = body.slice(leading[0].length);
   }
+  if (hasNestedQuantifier(body)) {
+    throw new Error(`正则表达式包含危险的嵌套量词「${raw}」`);
+  }
   try {
     return new RegExp(body, flags);
   } catch (err) {
     throw new Error(`正则表达式无效「${raw}」：${err.message}`);
   }
-}
-
-export function groupIncludedSubscriptions(g) {
-  if (Array.isArray(g?.includeSubscriptions)) return g.includeSubscriptions;
-  return g?.includeNodes ? [SUBSCRIPTION_ALL_ID] : [];
 }
 
 export function groupSources(g, subscriptions) {
@@ -189,7 +264,16 @@ export function members(g, c) {
   return unique([...matchGroupNodes(g, c.nodes), ...(g.members || [])]);
 }
 
-export const DIALER_JSON_KEYS = [
+const SINGBOX_BASIC_DIALER_JSON_KEYS = [
+  "detour",
+  "domain_resolver",
+  "network_strategy",
+  "connect_timeout",
+  "tcp_fast_open",
+  "udp_fragment",
+];
+
+const DIALER_JSON_KEYS = [
   "detour",
   "bind_interface",
   "inet4_bind_address",
@@ -214,6 +298,18 @@ export const DIALER_JSON_KEYS = [
 ];
 
 export const SINGBOX_REMOVED_OUTBOUND_TYPES = new Set(["block", "dns"]);
+export const SINGBOX_SERVERLESS_OUTBOUND_TYPES = new Set(["tor", "bridge", "tailcat"]);
+export const SINGBOX_SERVERLESS_DNS_TYPES = new Set([
+  "fakeip",
+  "local",
+  "hosts",
+  "dhcp",
+  "mdns",
+  "resolved",
+  "tailscale",
+  "openconnect",
+  "openvpn",
+]);
 
 export const SINGBOX_DNS_RULE_MATCH_KEYS = [
   "domain",
@@ -255,7 +351,7 @@ export const SINGBOX_PROTOCOL_OUTBOUND_KEYS = [
   "uuid",
   "method",
   "network",
-  ...DIALER_JSON_KEYS,
+  ...SINGBOX_BASIC_DIALER_JSON_KEYS,
 ];
 
 export function classifySingboxRuleType(
@@ -277,27 +373,15 @@ export function classifySingboxRuleType(
   return matched.length === 1 ? matched[0] : fallback;
 }
 
-export function extractSingboxDialerFields(o = {}, tagAliasFn = (x) => x) {
-  const listJoin = (v) =>
-    Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : "";
-  return {
+export function extractSingboxDialerFields(
+  o = {},
+  tagAliasFn = (x) => x,
+  { basicOnly = false } = {},
+) {
+  const basic = {
     detour: o.detour ? tagAliasFn(String(o.detour)) : "",
-    bindInterface: o.bind_interface ? String(o.bind_interface) : "",
-    inet4BindAddress: o.inet4_bind_address ? String(o.inet4_bind_address) : "",
-    inet6BindAddress: o.inet6_bind_address ? String(o.inet6_bind_address) : "",
-    bindAddressNoPort: Boolean(o.bind_address_no_port),
-    protectPath: o.protect_path ? String(o.protect_path) : "",
-    routingMark: o.routing_mark != null ? String(o.routing_mark) : "",
-    reuseAddr: Boolean(o.reuse_addr),
-    netns: o.netns ? String(o.netns) : "",
     connectTimeout: o.connect_timeout ? String(o.connect_timeout) : "",
     tcpFastOpen: Boolean(o.tcp_fast_open),
-    tcpMultiPath: Boolean(o.tcp_multi_path),
-    disableTcpKeepAlive: Boolean(o.disable_tcp_keep_alive),
-    tcpKeepAlive: o.tcp_keep_alive ? String(o.tcp_keep_alive) : "",
-    tcpKeepAliveInterval: o.tcp_keep_alive_interval
-      ? String(o.tcp_keep_alive_interval)
-      : "",
     udpFragment: Boolean(o.udp_fragment),
     domainResolver:
       typeof o.domain_resolver === "string"
@@ -306,6 +390,26 @@ export function extractSingboxDialerFields(o = {}, tagAliasFn = (x) => x) {
           ? String(o.domain_resolver.server)
           : "",
     networkStrategy: o.network_strategy ? String(o.network_strategy) : "",
+  };
+  if (basicOnly) return basic;
+  const listJoin = (v) =>
+    Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : "";
+  return {
+    ...basic,
+    bindInterface: o.bind_interface ? String(o.bind_interface) : "",
+    inet4BindAddress: o.inet4_bind_address ? String(o.inet4_bind_address) : "",
+    inet6BindAddress: o.inet6_bind_address ? String(o.inet6_bind_address) : "",
+    bindAddressNoPort: Boolean(o.bind_address_no_port),
+    protectPath: o.protect_path ? String(o.protect_path) : "",
+    routingMark: o.routing_mark != null ? String(o.routing_mark) : "",
+    reuseAddr: Boolean(o.reuse_addr),
+    netns: o.netns ? String(o.netns) : "",
+    tcpMultiPath: Boolean(o.tcp_multi_path),
+    disableTcpKeepAlive: Boolean(o.disable_tcp_keep_alive),
+    tcpKeepAlive: o.tcp_keep_alive ? String(o.tcp_keep_alive) : "",
+    tcpKeepAliveInterval: o.tcp_keep_alive_interval
+      ? String(o.tcp_keep_alive_interval)
+      : "",
     networkType: listJoin(o.network_type),
     fallbackNetworkType: listJoin(o.fallback_network_type),
     fallbackDelay: o.fallback_delay ? String(o.fallback_delay) : "",
@@ -315,10 +419,19 @@ export function extractSingboxDialerFields(o = {}, tagAliasFn = (x) => x) {
 export function applySingboxDialerFields(
   obj,
   g,
-  { outboundRef = (x) => x, dnsRef = (x) => x } = {},
+  { outboundRef = (x) => x, dnsRef = (x) => x, basicOnly = false } = {},
 ) {
-  for (const key of DIALER_JSON_KEYS) delete obj[key];
+  const clearKeys = basicOnly ? SINGBOX_BASIC_DIALER_JSON_KEYS : DIALER_JSON_KEYS;
+  for (const key of clearKeys) delete obj[key];
   if (g.detour) obj.detour = outboundRef(String(g.detour).trim());
+  if (g.connectTimeout) obj.connect_timeout = String(g.connectTimeout).trim();
+  if (g.tcpFastOpen) obj.tcp_fast_open = true;
+  if (g.udpFragment) obj.udp_fragment = true;
+  if (g.domainResolver)
+    obj.domain_resolver = dnsRef(String(g.domainResolver).trim());
+  if (g.networkStrategy)
+    obj.network_strategy = String(g.networkStrategy).trim();
+  if (basicOnly) return obj;
   if (g.bindInterface) obj.bind_interface = String(g.bindInterface).trim();
   if (g.inet4BindAddress)
     obj.inet4_bind_address = String(g.inet4BindAddress).trim();
@@ -336,18 +449,11 @@ export function applySingboxDialerFields(
   }
   if (g.reuseAddr) obj.reuse_addr = true;
   if (g.netns) obj.netns = String(g.netns).trim();
-  if (g.connectTimeout) obj.connect_timeout = String(g.connectTimeout).trim();
-  if (g.tcpFastOpen) obj.tcp_fast_open = true;
   if (g.tcpMultiPath) obj.tcp_multi_path = true;
   if (g.disableTcpKeepAlive) obj.disable_tcp_keep_alive = true;
   if (g.tcpKeepAlive) obj.tcp_keep_alive = String(g.tcpKeepAlive).trim();
   if (g.tcpKeepAliveInterval)
     obj.tcp_keep_alive_interval = String(g.tcpKeepAliveInterval).trim();
-  if (g.udpFragment) obj.udp_fragment = true;
-  if (g.domainResolver)
-    obj.domain_resolver = dnsRef(String(g.domainResolver).trim());
-  if (g.networkStrategy)
-    obj.network_strategy = String(g.networkStrategy).trim();
   const netTypes = lines(g.networkType);
   if (netTypes.length) obj.network_type = netTypes;
   const fbNetTypes = lines(g.fallbackNetworkType);

@@ -1,15 +1,5 @@
 /* Reusable Tailwind @layer components control primitives */
 @layer components {
-  .scrollbar-none {
-    scrollbar-width: none;
-  }
-
-  .scrollbar-none::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-
   /* Opt-in thin zero-shift scrollbar for code editors (reveals on scroll/hover) */
   .subgraft-code-scroll {
     scrollbar-width: auto;

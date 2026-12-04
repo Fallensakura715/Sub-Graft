@@ -1,3 +1,4 @@
+import { markRaw } from "vue";
 import {
   CLIENTS,
   clone,
@@ -7,16 +8,21 @@ import {
   newRule,
 } from "../../shared/model.js";
 
+const REPO_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export function createRepositoryController({
   state,
   cfg,
   api,
+  backendApi,
   save,
   toast,
   openModal,
   closeModal,
 }) {
   let repoSeq = 0;
+  const repoCache = new Map();
+  const repoInFlight = new Map();
 
   function clearRulePicker() {
     state.activeRuleId = null;
@@ -24,30 +30,65 @@ export function createRepositoryController({
     state.selectionFiles.clear();
   }
 
-  async function loadRepo() {
+  function applyRepoData(id, data, { notify = true } = {}) {
+    state.repoFiles = markRaw(Array.isArray(data.files) ? data.files : []);
+    state.repoFolders = markRaw(Array.isArray(data.folders) ? data.folders : []);
+    state.repoFolder = data.folder;
+    state.repoLoaded = id;
+    state.repoError = "";
+    if (state.modal.kind === "rule-picker" && !state.activeRuleId) {
+      for (const file of state.repoFiles) state.selectionFiles.set(file.url, file);
+    }
+    if (notify) toast("已读取 " + state.repoFiles.length + " 个仓库文件");
+  }
+
+  async function loadRepo({ force = false } = {}) {
     const seq = ++repoSeq;
     const id = state.repoId;
     const folder = state.repoFolder;
+    const base = state.project.backend;
+    const normalizedFolder = folder === "__root__" ? "" : folder;
+    const cacheKey = JSON.stringify([base || "", id, normalizedFolder]);
+    const cached = !force ? repoCache.get(cacheKey) : undefined;
+    if (cached && Date.now() < cached.expiresAt) {
+      state.repoBusy = false;
+      applyRepoData(id, cached.data, { notify: false });
+      return;
+    }
+
     state.repoBusy = true;
     state.repoError = "";
     try {
-      const data = await api(
-        "/api/rules?repo=" +
+      let pending = !force ? repoInFlight.get(cacheKey) : undefined;
+      if (!pending) {
+        const url =
+          "/api/rules?repo=" +
           encodeURIComponent(id) +
           (folder
-            ? "&folder=" +
-              encodeURIComponent(folder === "__root__" ? "" : folder)
-            : ""),
-      );
-      if (seq !== repoSeq || id !== state.repoId) return;
-      state.repoFiles = data.files;
-      state.repoFolders = data.folders || [];
-      state.repoFolder = data.folder;
-      state.repoLoaded = id;
-      if (state.modal.kind === "rule-picker" && !state.activeRuleId) {
-        for (const file of state.repoFiles) state.selectionFiles.set(file.url, file);
+            ? "&folder=" + encodeURIComponent(normalizedFolder)
+            : "");
+        const request = backendApi
+          ? backendApi(url, undefined, undefined, base)
+          : api(url, undefined, { base });
+        pending = request
+          .then((data) => {
+            const entry = { data, expiresAt: Date.now() + REPO_CACHE_TTL_MS };
+            repoCache.set(cacheKey, entry);
+            if (!folder && typeof data?.folder === "string") {
+              repoCache.set(JSON.stringify([base || "", id, data.folder]), entry);
+            }
+            return data;
+          })
+          .finally(() => {
+            if (repoInFlight.get(cacheKey) === pending) {
+              repoInFlight.delete(cacheKey);
+            }
+          });
+        repoInFlight.set(cacheKey, pending);
       }
-      toast("已读取 " + data.files.length + " 个仓库文件");
+      const data = await pending;
+      if (seq !== repoSeq || id !== state.repoId || base !== state.project.backend) return;
+      applyRepoData(id, data, { notify: true });
     } catch (error) {
       if (seq !== repoSeq) return;
       state.repoError = error.message;
