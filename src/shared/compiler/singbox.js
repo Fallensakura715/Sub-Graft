@@ -723,23 +723,39 @@ export function singboxConfig(
 
   const nativeByTag = new Map(nativeOutbounds.map((o) => [o.tag, o]));
   const builtGroups = [];
+  const builtEndpoints = Array.isArray(base.endpoints)
+    ? structuredClone(base.endpoints).filter((ep) => !managedNativeTags.has(ep?.tag))
+    : [];
   for (const [idx, g] of allRawGroups.entries()) {
     if (omittedGroups.has(g.name)) continue;
     const active = rawConfig ? isEntryEnabled(rawConfig, "groups", g, idx) : true;
     const baseObj = g.nativeObject || nativeByTag.get(g.nativeTag || g.name) || {};
     if (active) {
-      builtGroups.push(buildSingboxOutbound(activeGroups.get(g.id || g.name), baseObj, ctx));
+      const built = buildSingboxOutbound(activeGroups.get(g.id || g.name), baseObj, ctx);
+      if (SINGBOX_ENDPOINT_TYPES.has(built?.type)) {
+        builtEndpoints.push(built);
+      } else {
+        builtGroups.push(built);
+      }
     } else if (comments) {
       let block;
+      let isEndpoint = false;
       try {
-        block = JSON.stringify(buildSingboxOutbound(g, baseObj, ctx), null, 2);
+        const built = buildSingboxOutbound(g, baseObj, ctx);
+        isEndpoint = SINGBOX_ENDPOINT_TYPES.has(built?.type);
+        block = JSON.stringify(built, null, 2);
       } catch {
         const rawVal = String(g?.values || "").trim();
         block =
           rawVal ||
           JSON.stringify({ type: g?.type, tag: g?.name }, null, 2);
       }
-      addArrayComment(comments, "outbounds", builtGroups.length, block);
+      addArrayComment(
+        comments,
+        isEndpoint ? "endpoints" : "outbounds",
+        isEndpoint ? builtEndpoints.length : builtGroups.length,
+        block,
+      );
     }
   }
   for (const original of nativeOutbounds) {
@@ -747,9 +763,6 @@ export function singboxConfig(
       continue;
     builtGroups.push(original);
   }
-  const builtEndpoints = Array.isArray(base.endpoints)
-    ? structuredClone(base.endpoints)
-    : [];
   const knownTags = new Set([
     ...builtGroups.map((o) => o.tag),
     ...builtEndpoints.map((ep) => ep?.tag).filter(Boolean),

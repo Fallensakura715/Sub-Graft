@@ -647,15 +647,19 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
     const rawRemoteLines =
       client === "quantumultx"
         ? iniSectionLookup(parsed, "filter_remote")
-        : client === "loon"
-          ? iniSectionLookup(parsed, "Remote Rule")
-          : null;
+        : iniSectionLookup(parsed, "Remote Rule");
     const inlineLines = rawInlineLines || [];
     const remoteLines = rawRemoteLines || [];
 
+    const unusedExisting = [...(c.rules || [])];
+    const takeExisting = (predicate) => {
+      const found = unusedExisting.findIndex(predicate);
+      return found >= 0 ? unusedExisting.splice(found, 1)[0] : null;
+    };
+
     const remoteRules = [];
-    for (const raw of remoteLines) {
-      const s = String(raw || "").trim();
+    for (const rawLine of remoteLines) {
+      const s = String(rawLine || "").trim();
       if (!s || /^[#;]/.test(s)) continue;
       const parts = splitIniCsv(s);
       const url = parts[0];
@@ -697,18 +701,25 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
         ...(enabled === false ? { enabled: false } : {}),
         ...(sourceMeta.length ? { sourceMeta } : {}),
       });
+      const matched = takeExisting(
+        (r) =>
+          r.type === "ruleset" &&
+          (r.sources || []).length === 1 &&
+          r.sources[0]?.url === url,
+      );
       remoteRules.push({
         ...newRule(),
+        id: matched?.id || uid(),
         type: "ruleset",
-        name: source.tag,
+        name: source.tag || matched?.name || "",
         policy: rulePolicy,
         sources: [source],
       });
     }
 
     const inlineRules = [];
-    for (const raw of inlineLines) {
-      const s = String(raw || "").trim();
+    for (const rawLine of inlineLines) {
+      const s = String(rawLine || "").trim();
       if (!s || /^[#;]/.test(s)) continue;
       const parts = splitIniCsv(s);
       const rawKind = (parts[0] || "").toUpperCase();
@@ -720,10 +731,17 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       if (client === "shadowrocket" && rawKind === "RULE-SET" && parts.length >= 3 && /^https?:\/\//i.test(parts[1])) {
         const source = buildRuleSource(parts[1]);
         const noResolve = parts.slice(3).some((x) => x.toLowerCase() === "no-resolve");
+        const matched = takeExisting(
+          (r) =>
+            r.type === "ruleset" &&
+            (r.sources || []).length === 1 &&
+            r.sources[0]?.url === parts[1],
+        );
         inlineRules.push({
           ...newRule(),
+          id: matched?.id || uid(),
           type: "ruleset",
-          name: source.tag,
+          name: matched?.name || source.tag,
           policy: normalizeIniPolicy(client, parts[2]),
           sources: [source],
           ...(noResolve ? { noResolve: true } : {}),
@@ -746,21 +764,25 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
             : client !== "quantumultx" && mapped === "geoip" && hasNoResolveFlag
               ? { noResolve: true }
               : {};
+        const matched = takeExisting((r) => r.type === mapped && r.values === parts[1]);
         inlineRules.push({
           ...newRule(),
-          name: parts[0] + " · " + parts[1],
+          id: matched?.id || uid(),
+          name: matched?.name || (parts[0] + " · " + parts[1]),
           type: mapped,
           values: parts[1],
           policy: normalizeIniPolicy(client, parts[2]),
           ...noResolveProp,
         });
       } else {
+        const matched = takeExisting((r) => r.type === "custom" && String(r.values || "").trim() === s);
         inlineRules.push({
           ...newRule(),
-          name: parts[0] || tx("自定义规则", "Custom Rule"),
+          id: matched?.id || uid(),
+          name: matched?.name || parts[0] || tx("自定义规则", "Custom Rule"),
           type: "custom",
           values: s,
-          policy: "DIRECT",
+          policy: matched?.policy || "DIRECT",
         });
       }
     }

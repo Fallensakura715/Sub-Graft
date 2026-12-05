@@ -1,3 +1,4 @@
+import YAML from "yaml";
 import { tx } from "../i18n.js";
 import {
   CLASH_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
@@ -325,15 +326,36 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
     }
     if (Array.isArray(parsed.listeners)) {
       const supported = new Set(CLASH_LISTENER_TYPES.map(([t]) => t));
+      const isManagedListener = (item) => {
+        if (!item || typeof item !== "object" || Array.isArray(item) || !supported.has(item.type)) {
+          return false;
+        }
+        const allowed = new Set(["name", "type", "port", "listen", "proxy", "rule"]);
+        if (["mixed", "socks", "http"].includes(item.type)) allowed.add("users");
+        if (["mixed", "socks", "tproxy"].includes(item.type)) allowed.add("udp");
+        if (item.type === "tunnel") {
+          allowed.add("target");
+          allowed.add("network");
+        }
+        if (Object.keys(item).some((k) => item[k] !== undefined && !allowed.has(k))) return false;
+        if (item.users !== undefined) {
+          if (!Array.isArray(item.users) || item.users.length > 1) return false;
+          const u = item.users[0];
+          if (u && (!u.username || !u.password || Object.keys(u).some((k) => k !== "username" && k !== "password"))) {
+            return false;
+          }
+        }
+        return true;
+      };
       const prev = c.listeners || [];
       c.listeners = parsed.listeners.map((item, idx) => {
-        const match = prev.find((x) => x.name && x.name === item.name);
-        if (!item || typeof item !== "object" || !supported.has(item.type)) {
+        const match = prev.find((x) => x.name && x.name === item?.name);
+        if (!isManagedListener(item)) {
           return {
             ...newClashListener("custom", idx + 1),
             id: match?.id || uid(),
             name: item?.name || tx("自定义监听", "Custom Listener"),
-            values: JSON.stringify(item, null, 2),
+            values: YAML.stringify(item, { lineWidth: 0 }).trimEnd(),
           };
         }
         const auth = Array.isArray(item.users) && item.users[0] ? item.users[0] : null;
@@ -504,7 +526,7 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
         if (target) c.final = target;
         continue;
       }
-      const ruleSetMatch = /^RULE-SET,([^,]+),([^,]+)(,no-resolve)?$/i.exec(trimmed);
+      const ruleSetMatch = /^RULE-SET\s*,\s*([^,]+?)\s*,\s*([^,]+?)(?:\s*,\s*(no-resolve))?$/i.exec(trimmed);
       if (ruleSetMatch && providersByTag.has(ruleSetMatch[1].trim())) {
         const tag = ruleSetMatch[1].trim();
         const policy = ruleSetMatch[2].trim();
@@ -590,7 +612,7 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
     c.rules = nextRules;
 
     if (parsedProviders && typeof parsedProviders === "object" && !Array.isArray(parsedProviders)) {
-      const dnsProviderTags = new Set(
+      const extraProviderTags = new Set(
         [
           ...lines(c.dns?.fakeFilter),
           ...(c.dns?.policies || []).flatMap((pol) => lines(pol.domains)),
@@ -604,11 +626,21 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
               .filter(Boolean),
           ),
       );
-      const dnsRuleProviders = [...dnsProviderTags]
+      const rulesetTags = new Set(
+        nextRules.flatMap((r) => (r.type === "ruleset" ? (r.sources || []).map(fileTag) : [])),
+      );
+      for (const r of nextRules) {
+        if (r.type !== "custom" || typeof r.values !== "string") continue;
+        for (const m of r.values.matchAll(/\bRULE-SET\s*,\s*([^,)\s]+)/gi)) {
+          const tag = m[1].trim();
+          if (tag && !rulesetTags.has(tag)) extraProviderTags.add(tag);
+        }
+      }
+      const extraRuleProviders = [...extraProviderTags]
         .filter((tag) => providersByTag.has(tag))
         .map((tag) => providersByTag.get(tag));
-      if (dnsRuleProviders.length) {
-        c.nativeBase = { ...(c.nativeBase || {}), ruleProviders: dnsRuleProviders };
+      if (extraRuleProviders.length) {
+        c.nativeBase = { ...(c.nativeBase || {}), ruleProviders: extraRuleProviders };
       } else if (c.nativeBase?.ruleProviders) {
         delete c.nativeBase.ruleProviders;
       }

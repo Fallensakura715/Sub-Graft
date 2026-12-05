@@ -2,6 +2,9 @@ import { tx } from "../i18n.js";
 import {
   XRAY_EXTRA_INBOUND_TYPES,
   XRAY_SERVER_INBOUND_PROTOCOLS,
+  isEntryEnabled,
+  lines,
+  newRule,
   uid,
   newXrayExtraInbound,
   newXrayFallback,
@@ -9,8 +12,9 @@ import {
   newXrayInboundUser,
   newXrayWireguardPeer,
 } from "../model.js";
+import { parseJsonc } from "../compiler/shared.js";
 import { isXrayNoMuxNode } from "../xray.js";
-import { boolVal, hostsStr, intVal, listStr } from "./helpers.js";
+import { boolVal, canonicalEqual, hostsStr, intVal, listStr } from "./helpers.js";
 
 const XRAY_EXTRA_INBOUND_TYPE_SET = new Set(
   XRAY_EXTRA_INBOUND_TYPES.map(([t]) => t),
@@ -169,7 +173,7 @@ function syncServerStream(item, stream) {
   }
 }
 
-export function syncXray(section, parsed, c, compiledBalancers = []) {
+export function syncXray(section, parsed, c, compiledBalancers = [], options = {}) {
   const g = (c.general ??= {});
   const d = (c.dns ??= {});
   const i = (c.inbound ??= {});
@@ -613,5 +617,200 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
   if (section === "rules" && parsed.routing && typeof parsed.routing === "object") {
     c.routing ??= {};
     if (parsed.routing.domainStrategy) c.routing.domainStrategy = String(parsed.routing.domainStrategy);
+    if (Array.isArray(parsed.routing.rules)) {
+      const rawRules = parsed.routing.rules.filter(
+        (r) => r && typeof r === "object" && !Array.isArray(r),
+      );
+      const activeBalancers = (c.balancers || []).filter(
+        (b, idx) => b?.tag && isEntryEnabled(c, "balancers", b, idx),
+      );
+      const balancerTags = new Set(activeBalancers.map((b) => b.tag));
+      const effectiveNodes = options?.mode === "template" ? [] : (c.nodes || []);
+      const firstProxyTag = effectiveNodes[0]?.tag || activeBalancers[0]?.tag || "DIRECT";
+      const proxyTarget = balancerTags.has(firstProxyTag)
+        ? { kind: "balancer", tag: firstProxyTag }
+        : { kind: "outbound", tag: firstProxyTag };
+
+      const firstOutboundTag = effectiveNodes[0]?.tag || "DIRECT";
+      const prevFinal = c.final || "PROXY";
+      const prevEmittedFinal =
+        balancerTags.has(prevFinal) ||
+        (prevFinal === "PROXY" && !effectiveNodes.length && activeBalancers.length > 0) ||
+        (prevFinal !== "PROXY" && prevFinal !== firstOutboundTag);
+
+      const isSyntheticCatchAll = (r) => {
+        const keys = Object.keys(r).filter((k) => r[k] !== undefined);
+        if (keys.length !== 2 || r.network !== "tcp,udp") return false;
+        return (
+          (typeof r.outboundTag === "string" && r.outboundTag.trim().length > 0) ||
+          (typeof r.balancerTag === "string" && r.balancerTag.trim().length > 0)
+        );
+      };
+
+      const prevLastRule = (c.rules || []).at(-1);
+      const prevEndedWithExplicitTcpUdp =
+        prevLastRule?.type === "network" &&
+        lines(prevLastRule.values).join(",") === "tcp,udp";
+
+      if (rawRules.length && isSyntheticCatchAll(rawRules.at(-1))) {
+        const trailingCount = rawRules.length >= 2 && isSyntheticCatchAll(rawRules.at(-2)) ? 2 : 1;
+        if (prevEmittedFinal || !prevEndedWithExplicitTcpUdp || trailingCount >= 2) {
+          const catchAll = rawRules.pop();
+          if (catchAll.balancerTag) {
+            const tag = String(catchAll.balancerTag).trim();
+            if (!(prevFinal === "PROXY" && !effectiveNodes.length && activeBalancers[0]?.tag === tag)) {
+              c.final = tag;
+            }
+          } else if (catchAll.outboundTag) {
+            c.final = String(catchAll.outboundTag).trim();
+          }
+        }
+      } else if (prevEmittedFinal && !activeBalancers.length) {
+        c.final = effectiveNodes.length ? "PROXY" : "DIRECT";
+      }
+
+      const unusedExisting = [...(c.rules || [])];
+      const takeExisting = (predicate) => {
+        const idx = unusedExisting.findIndex(predicate);
+        return idx >= 0 ? unusedExisting.splice(idx, 1)[0] : null;
+      };
+      const matchesCustomXray = (existing, targetObj, serialized) => {
+        if (existing?.type !== "custom") return false;
+        const rawText = String(existing.values || "").trim();
+        if (rawText === serialized) return true;
+        if (!rawText) return false;
+        try {
+          return canonicalEqual(parseJsonc(rawText), targetObj);
+        } catch {
+          return false;
+        }
+      };
+      const isStringArray = (val, allowComma = false) =>
+        Array.isArray(val) &&
+        val.length > 0 &&
+        val.every(
+          (item) =>
+            typeof item === "string" &&
+            item.trim().length > 0 &&
+            (allowComma || !item.includes(",")),
+        );
+
+      const nextRules = [];
+      for (const r of rawRules) {
+        const hasOut = typeof r.outboundTag === "string" && r.outboundTag.trim().length > 0;
+        const hasBal = typeof r.balancerTag === "string" && r.balancerTag.trim().length > 0;
+        const targetKind = hasBal ? "balancer" : "outbound";
+        const targetTag = hasBal ? r.balancerTag.trim() : hasOut ? r.outboundTag.trim() : "";
+        const targetKey = hasBal ? "balancerTag" : "outboundTag";
+        const nonTargetKeys = Object.keys(r).filter(
+          (k) => r[k] !== undefined && k !== targetKey,
+        );
+
+        let type = "custom";
+        let values = "";
+
+        if (hasOut !== hasBal && nonTargetKeys.length === 1) {
+          const key = nonTargetKeys[0];
+          const val = r[key];
+          if (key === "domain" && Array.isArray(val) && val.length > 0 && val.every((x) => typeof x === "string" && x.trim())) {
+            const trimmed = val.map((x) => x.trim());
+            if (trimmed.every((x) => x.startsWith("geosite:") && !x.includes(","))) {
+              type = "geosite";
+              values = trimmed.map((x) => x.slice("geosite:".length)).join("\n");
+            } else if (trimmed.every((x) => x.startsWith("full:") && !x.includes(","))) {
+              type = "domain";
+              values = trimmed.map((x) => x.slice("full:".length)).join("\n");
+            } else if (trimmed.every((x) => x.startsWith("domain:") && !x.includes(","))) {
+              type = "domain_suffix";
+              values = trimmed.map((x) => x.slice("domain:".length)).join("\n");
+            } else if (trimmed.every((x) => x.startsWith("regexp:"))) {
+              type = "domain_regex";
+              values = trimmed.map((x) => x.slice("regexp:".length)).join("\n");
+            } else if (
+              trimmed.every(
+                (x) => !/^(?:domain|full|regexp|geosite|ext|keyword|dotless):/.test(x) && !x.includes(","),
+              )
+            ) {
+              type = "domain_keyword";
+              values = trimmed.join("\n");
+            }
+          } else if (key === "ip" && isStringArray(val)) {
+            const trimmed = val.map((x) => x.trim());
+            if (trimmed.every((x) => x.startsWith("geoip:"))) {
+              type = "geoip";
+              values = trimmed.map((x) => x.slice("geoip:".length)).join("\n");
+            } else if (trimmed.every((x) => !x.startsWith("geoip:") && !x.startsWith("ext:"))) {
+              type = "ip_cidr";
+              values = trimmed.join("\n");
+            }
+          } else if (key === "port" && typeof val === "string" && val.trim()) {
+            const parts = val.split(",").map((s) => s.trim()).filter(Boolean);
+            if (parts.length && parts.join(",") === val.trim()) {
+              type = "port";
+              values = parts.join("\n");
+            }
+          } else if (key === "sourceIP" && isStringArray(val)) {
+            type = "source_ip";
+            values = val.map((x) => x.trim()).join("\n");
+          } else if (key === "sourcePort" && typeof val === "string" && val.trim()) {
+            const parts = val.split(",").map((s) => s.trim()).filter(Boolean);
+            if (parts.length && parts.join(",") === val.trim()) {
+              type = "source_port";
+              values = parts.join("\n");
+            }
+          } else if (key === "network" && typeof val === "string" && val.trim()) {
+            const parts = val.split(",").map((s) => s.trim()).filter(Boolean);
+            if (parts.length && parts.join(",") === val.trim()) {
+              type = "network";
+              values = parts.join("\n");
+            }
+          } else if (key === "protocol" && isStringArray(val)) {
+            type = "protocol";
+            values = val.map((x) => x.trim()).join("\n");
+          } else if (key === "inboundTag" && isStringArray(val)) {
+            type = "inbound_tag";
+            values = val.map((x) => x.trim()).join("\n");
+          } else if (key === "user" && isStringArray(val)) {
+            type = "user";
+            values = val.map((x) => x.trim()).join("\n");
+          } else if (key === "process" && isStringArray(val)) {
+            type = "process_name";
+            values = val.map((x) => x.trim()).join("\n");
+          }
+        }
+
+        if (type === "custom") {
+          const serialized = JSON.stringify(r, null, 2);
+          const matched = takeExisting((prev) => matchesCustomXray(prev, r, serialized));
+          nextRules.push({
+            ...newRule(),
+            id: matched?.id || uid(),
+            name: matched?.name || "",
+            type: "custom",
+            values: serialized,
+            policy: targetTag || matched?.policy || "DIRECT",
+          });
+          continue;
+        }
+
+        const matched = takeExisting((prev) => prev.type === type && prev.values === values);
+        const policy =
+          matched?.policy === "PROXY" &&
+          proxyTarget.kind === targetKind &&
+          proxyTarget.tag === targetTag
+            ? "PROXY"
+            : targetTag;
+
+        nextRules.push({
+          ...newRule(),
+          id: matched?.id || uid(),
+          name: matched?.name ?? "",
+          type,
+          values,
+          policy,
+        });
+      }
+      c.rules = nextRules;
+    }
   }
 }
