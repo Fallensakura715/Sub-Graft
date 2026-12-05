@@ -97,6 +97,13 @@ function syncServerStream(item, stream) {
     item.masqueradeStatusCode = intVal(masq.statusCode, "");
     item.masqueradeRewriteHost = boolVal(masq.rewriteHost, false);
     item.masqueradeInsecure = boolVal(masq.insecure, false);
+    item.masqueradeHeaders =
+      masq.headers && typeof masq.headers === "object" && !Array.isArray(masq.headers)
+        ? Object.entries(masq.headers)
+            .filter(([k]) => String(k || "").trim())
+            .map(([k, v]) => `${k}: ${v ?? ""}`)
+            .join("\n")
+        : "";
   }
 
   if (item.security === "tls") {
@@ -124,10 +131,25 @@ function syncServerStream(item, stream) {
     item.realityShow = boolVal(r.show, false);
   }
 
+  const udpMasks = Array.isArray(stream.finalmask?.udp) ? stream.finalmask.udp : [];
   const masks = [
     ...(Array.isArray(stream.finalmask?.tcp) ? stream.finalmask.tcp : []),
-    ...(Array.isArray(stream.finalmask?.udp) ? stream.finalmask.udp : []),
+    ...udpMasks,
   ];
+  const salamanderMask = udpMasks.find((m) => m && m.type === "salamander" && m.settings);
+  item.salamanderPassword = salamanderMask?.settings?.password
+    ? String(salamanderMask.settings.password)
+    : "";
+  const qp = stream.finalmask?.quicParams;
+  if (qp && typeof qp === "object" && !Array.isArray(qp)) {
+    item.quicCongestion = qp.congestion ? String(qp.congestion) : "";
+    item.quicBrutalUp = qp.brutalUp ? String(qp.brutalUp) : "";
+    item.quicBrutalDown = qp.brutalDown ? String(qp.brutalDown) : "";
+  } else {
+    item.quicCongestion = "";
+    item.quicBrutalUp = "";
+    item.quicBrutalDown = "";
+  }
   const filterMask = masks.find((m) => m && m.type === "filter" && m.settings);
   if (filterMask) {
     item.allowedSourceIPs = listStr(filterMask.settings.allowedSourceIPs);

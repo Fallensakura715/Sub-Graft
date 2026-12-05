@@ -19,6 +19,26 @@ export const XRAY_NON_PROXY_PROTOCOLS = new Set([
   "loopback",
 ]);
 
+const XRAY_NO_MUX_PROTOCOLS = new Set([
+  "hysteria",
+  "wireguard",
+  "masque",
+]);
+
+function parseHeaderLines(text) {
+  const map = {};
+  for (const rawLine of String(text || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const idx = line.indexOf(":");
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    const val = line.slice(idx + 1).trim();
+    if (key) map[key] = val;
+  }
+  return Object.keys(map).length ? map : null;
+}
+
 function buildXrayBalancer(b, selector = lines(b.selector)) {
   return {
     tag: String(b.tag || "").trim(),
@@ -188,17 +208,20 @@ function buildXrayServerStream(item) {
     const idle = optInt(item.udpIdleTimeout);
     if (idle !== undefined && idle !== 60) hy.udpIdleTimeout = idle;
     const masqType = String(item.masqueradeType || "").trim();
+    const masqHeaders = parseHeaderLines(item.masqueradeHeaders);
     if (masqType === "proxy") {
       hy.masquerade = {
         type: "proxy",
         url: String(item.masqueradeUrl || "").trim(),
         ...(item.masqueradeRewriteHost ? { rewriteHost: true } : {}),
         ...(item.masqueradeInsecure ? { insecure: true } : {}),
+        ...(masqHeaders ? { headers: masqHeaders } : {}),
       };
     } else if (masqType === "file") {
       hy.masquerade = {
         type: "file",
         dir: String(item.masqueradeDir || "").trim(),
+        ...(masqHeaders ? { headers: masqHeaders } : {}),
       };
     } else if (masqType === "string") {
       const code = optInt(item.masqueradeStatusCode);
@@ -206,6 +229,7 @@ function buildXrayServerStream(item) {
         type: "string",
         content: String(item.masqueradeContent || ""),
         ...(code !== undefined ? { statusCode: code } : {}),
+        ...(masqHeaders ? { headers: masqHeaders } : {}),
       };
     }
     stream.hysteriaSettings = hy;
@@ -274,6 +298,17 @@ function buildXrayServerStream(item) {
     };
   }
 
+  const udpMasks = [];
+  const tcpMasks = [];
+  if (transport === "hysteria") {
+    const salamanderPassword = String(item.salamanderPassword || "").trim();
+    if (salamanderPassword) {
+      udpMasks.push({
+        type: "salamander",
+        settings: { password: salamanderPassword },
+      });
+    }
+  }
   if (allowed.length || blocked.length) {
     const filterMask = {
       type: "filter",
@@ -282,7 +317,28 @@ function buildXrayServerStream(item) {
         ...(blocked.length ? { blockedSourceIPs: blocked } : {}),
       },
     };
-    stream.finalmask = transport === "hysteria" ? { udp: [filterMask] } : { tcp: [filterMask] };
+    if (transport === "hysteria") udpMasks.push(filterMask);
+    else tcpMasks.push(filterMask);
+  }
+  let quicParams;
+  if (transport === "hysteria") {
+    const congestion = String(item.quicCongestion || "").trim();
+    const brutalUp = String(item.quicBrutalUp || "").trim();
+    const brutalDown = String(item.quicBrutalDown || "").trim();
+    if (congestion || brutalUp || brutalDown) {
+      quicParams = {
+        ...(congestion ? { congestion } : {}),
+        ...(brutalUp ? { brutalUp } : {}),
+        ...(brutalDown ? { brutalDown } : {}),
+      };
+    }
+  }
+  if (udpMasks.length || tcpMasks.length || quicParams) {
+    stream.finalmask = {
+      ...(tcpMasks.length ? { tcp: tcpMasks } : {}),
+      ...(udpMasks.length ? { udp: udpMasks } : {}),
+      ...(quicParams ? { quicParams } : {}),
+    };
   }
 
   return stream;
@@ -575,7 +631,12 @@ export function xrayConfig(
   const rawNodes = Array.isArray(config.nodes) ? config.nodes : [];
   const nodes = rawNodes.map((node) => {
     const { _native, _subId, _subIds, ...item } = structuredClone(node);
-    if (o.muxEnabled && !item.mux && !XRAY_NON_PROXY_PROTOCOLS.has(item.protocol)) {
+    if (
+      o.muxEnabled &&
+      !item.mux &&
+      !XRAY_NON_PROXY_PROTOCOLS.has(item.protocol) &&
+      !XRAY_NO_MUX_PROTOCOLS.has(item.protocol)
+    ) {
       item.mux = {
         enabled: true,
         concurrency: optInt(o.muxConcurrency) ?? 8,
@@ -1057,10 +1118,68 @@ function resolveXrayEch(node) {
   return { echConfigList: DEFAULT_XRAY_ECH_DOH };
 }
 
-function isSha256Pin(value) {
-  if (typeof value !== "string") return false;
-  const clean = value.replace(/:/g, "").trim();
-  return /^[0-9a-f]{64}$/i.test(clean);
+function normalizeSha256Pin(value) {
+  if (typeof value !== "string") return "";
+  const clean = value.replace(/[:\s]/g, "").trim();
+  return /^[0-9a-f]{64}$/i.test(clean) ? clean.toLowerCase() : "";
+}
+
+function normalizeXrayBandwidth(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  const m = /^(\d+(?:\.\d+)?)\s*(bps|kbps|mbps|gbps|tbps)?$/i.exec(raw);
+  if (!m) return null;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const unit = (m[2] || "mbps").toLowerCase();
+  return `${m[1]} ${unit}`;
+}
+
+function normalizeXrayHopPorts(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  const parts = raw
+    .replace(/[;]/g, ",")
+    .split(",")
+    .map((s) => s.trim().replace(/\s*[:\-]\s*/g, "-"))
+    .filter(Boolean);
+  if (!parts.length) return null;
+  const normalized = [];
+  let firstPort = null;
+  for (const seg of parts) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(seg);
+    if (!m) return null;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || a > 65535 || b < a || b > 65535) {
+      return null;
+    }
+    if (firstPort === null) firstPort = a;
+    normalized.push(a === b ? String(a) : `${a}-${b}`);
+  }
+  return { port: normalized.join(","), firstPort };
+}
+
+function parseSecondsToken(raw) {
+  const m = /^(\d+)\s*(s|m|h)?$/i.exec(String(raw || "").trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isInteger(n) || n <= 0) return null;
+  const unit = (m[2] || "s").toLowerCase();
+  return unit === "h" ? n * 3600 : unit === "m" ? n * 60 : n;
+}
+
+function normalizeXrayHopInterval(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return undefined;
+  const single = parseSecondsToken(raw);
+  if (single !== null) return single;
+  const rangeMatch = /^(\d+\s*[smh]?)\s*-\s*(\d+\s*[smh]?)$/i.exec(raw);
+  if (!rangeMatch) return null;
+  const a = parseSecondsToken(rangeMatch[1]);
+  const b = parseSecondsToken(rangeMatch[2]);
+  if (a === null || b === null || b < a) return null;
+  return a === b ? a : `${a}-${b}`;
 }
 
 export function clashToXray(nodes, locale = getLocale()) {
@@ -1068,8 +1187,7 @@ export function clashToXray(nodes, locale = getLocale()) {
     const tag = String(node?.name || "").trim();
     const type = String(node?.type || "").toLowerCase();
     const address = String(node?.server || "").trim();
-    const port = Number(node?.port);
-    const endpoint = { address, port };
+    let port = Number(node?.port);
     const unsupported = (detail) => {
       throw Error(
         tx(
@@ -1109,9 +1227,26 @@ export function clashToXray(nodes, locale = getLocale()) {
         },
       };
     }
+
+    let hyHopPorts = null;
+    let hyHopInterval;
+    let hyBrutalUp = "";
+    let hyBrutalDown = "";
+    if (type === "hysteria2") {
+      const hasPorts = node.ports !== undefined && node.ports !== null && String(node.ports).trim() !== "";
+      if (hasPorts) {
+        hyHopPorts = normalizeXrayHopPorts(node.ports);
+        if (!hyHopPorts) unsupported("ports");
+        if (!Number.isInteger(port) || port < 1 || port > 65535) port = hyHopPorts.firstPort;
+      }
+    }
+    const endpoint = { address, port };
     if (!address || !Number.isInteger(port) || port < 1 || port > 65535) unsupported("port");
     for (const key of ["plugin", "smux", "dialer-proxy", "udp-over-tcp", "h2-opts", "http-opts", "reality-opts.pqv"])
       if (key === "reality-opts.pqv" ? node["reality-opts"]?.pqv : node[key]) unsupported(key);
+
+    const rawCertPin = node["tls-fingerprint"] ?? node.fingerprint;
+    const certPin = normalizeSha256Pin(rawCertPin);
     let protocol = type, settings;
     if (type === "vless") {
       if (!node.uuid) unsupported("uuid");
@@ -1145,11 +1280,28 @@ export function clashToXray(nodes, locale = getLocale()) {
         ...(node.username ? { user: node.username, pass: node.password || "" } : {}),
       };
     } else if (type === "hysteria2") {
-      for (const key of ["up", "down", "ports", "hop-interval"])
-        if (node[key]) unsupported(key);
+      if (node.up !== undefined && node.up !== null && String(node.up).trim() !== "") {
+        const parsed = normalizeXrayBandwidth(node.up);
+        if (parsed === null) unsupported("up");
+        hyBrutalUp = parsed;
+      }
+      if (node.down !== undefined && node.down !== null && String(node.down).trim() !== "") {
+        const parsed = normalizeXrayBandwidth(node.down);
+        if (parsed === null) unsupported("down");
+        hyBrutalDown = parsed;
+      }
+      if (
+        node["hop-interval"] !== undefined &&
+        node["hop-interval"] !== null &&
+        String(node["hop-interval"]).trim() !== ""
+      ) {
+        const parsed = normalizeXrayHopInterval(node["hop-interval"]);
+        if (parsed === null) unsupported("hop-interval");
+        hyHopInterval = parsed;
+      }
       if (node.obfs && node.obfs !== "salamander") unsupported("obfs");
       if (node.obfs === "salamander" && !node["obfs-password"]) unsupported("obfs-password");
-      if (node.fingerprint && !isSha256Pin(node.fingerprint)) unsupported("fingerprint");
+      if (rawCertPin && !certPin) unsupported("fingerprint");
       if (!node.password) unsupported("password");
       protocol = "hysteria";
       settings = { ...endpoint, version: 2 };
@@ -1174,7 +1326,7 @@ export function clashToXray(nodes, locale = getLocale()) {
       stream.tlsSettings = {
         serverName: node.servername || node.sni || address,
         ...(node.alpn ? { alpn: Array.isArray(node.alpn) ? node.alpn : [node.alpn] } : {}),
-        ...(isSha256Pin(node.fingerprint) ? { pinnedPeerCertSha256: node.fingerprint } : {}),
+        ...(certPin ? { pinnedPeerCertSha256: certPin } : {}),
         ...(node["client-fingerprint"] ? { fingerprint: node["client-fingerprint"] } : {}),
         ...(ech || {}),
       };
@@ -1185,11 +1337,33 @@ export function clashToXray(nodes, locale = getLocale()) {
     if (type === "hysteria2") {
       if (node.network || reality) unsupported(node.network || "reality-opts");
       stream.network = "hysteria";
-      stream.hysteriaSettings = { version: 2, auth: node.password };
+      const idle = optInt(node["udp-idle-timeout"] ?? node.udpIdleTimeout);
+      stream.hysteriaSettings = {
+        version: 2,
+        auth: node.password,
+        ...(idle && idle !== 60 ? { udpIdleTimeout: idle } : {}),
+      };
+      const finalmask = {};
       if (node.obfs === "salamander" && node["obfs-password"]) {
-        stream.finalmask = {
-          udp: [{ type: "salamander", settings: { password: node["obfs-password"] } }],
+        finalmask.udp = [{ type: "salamander", settings: { password: node["obfs-password"] } }];
+      }
+      const quicParams = {};
+      if (hyBrutalUp || hyBrutalDown) {
+        quicParams.congestion = "brutal";
+        if (hyBrutalUp) quicParams.brutalUp = hyBrutalUp;
+        if (hyBrutalDown) quicParams.brutalDown = hyBrutalDown;
+      }
+      if (hyHopPorts) {
+        quicParams.udpHop = {
+          port: hyHopPorts.port,
+          ...(hyHopInterval !== undefined ? { interval: hyHopInterval } : {}),
         };
+      }
+      if (Object.keys(quicParams).length) {
+        finalmask.quicParams = quicParams;
+      }
+      if (Object.keys(finalmask).length) {
+        stream.finalmask = finalmask;
       }
     } else if (network === "ws" || network === "httpupgrade") {
       const ws = node["ws-opts"] || {};

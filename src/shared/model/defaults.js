@@ -303,7 +303,7 @@ export function newXrayExtraInbound(type = "socks", index = 1) {
     secretKey: "",
     mtu: 1420,
     peers: type === "wireguard" ? [newXrayWireguardPeer()] : [],
-    // Hysteria2 server transport/masquerade fields
+    // Hysteria2 server transport/masquerade/finalmask fields
     udpIdleTimeout: 60,
     masqueradeType: "",
     masqueradeUrl: "",
@@ -312,6 +312,11 @@ export function newXrayExtraInbound(type = "socks", index = 1) {
     masqueradeStatusCode: "",
     masqueradeRewriteHost: false,
     masqueradeInsecure: false,
+    masqueradeHeaders: "",
+    salamanderPassword: "",
+    quicCongestion: "",
+    quicBrutalUp: "",
+    quicBrutalDown: "",
     // Stream transport fields
     transport: defaultTransport,
     xhttpPath: "/xhttp",

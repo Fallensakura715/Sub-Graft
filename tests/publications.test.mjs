@@ -103,11 +103,19 @@ test('mixed Base64 VLESS subscriptions retain compatible nodes through import, r
     assert.deepEqual(full.nodes.map((node) => node.name), ['Unsupported', 'Compatible']);
     assert.deepEqual(full.warnings, []);
     const hysteriaWithObfs = 'hysteria2://test@proxy.example:443?obfs=salamander&obfs-password=demo#Hy2Salamander';
-    const hysteriaWithPorts = 'hysteria2://test@proxy.example:443?mport=20000-30000#Unsupported';
-    const xray = await parseUpstream([hysteriaWithObfs, hysteriaWithPorts, sample('Compatible')].join('\n'), 'xray');
-    assert.deepEqual(xray.nodes.map(({ tag }) => tag), ['Hy2Salamander', 'Compatible']);
+    const hysteriaWithPorts = 'hysteria2://test@proxy.example:443?mport=20000-30000&hop-interval=30s&upmbps=50&downmbps=300#Hy2Hop';
+    const hysteriaUnsupportedObfs = 'hysteria2://test@proxy.example:443?obfs=gecko&obfs-password=demo#UnsupportedObfs';
+    const xray = await parseUpstream([hysteriaWithObfs, hysteriaWithPorts, hysteriaUnsupportedObfs, sample('Compatible')].join('\n'), 'xray');
+    assert.deepEqual(xray.nodes.map(({ tag }) => tag), ['Hy2Salamander', 'Hy2Hop', 'Compatible']);
     assert.equal(xray.nodes[0].streamSettings.finalmask.udp[0].type, 'salamander');
+    assert.deepEqual(xray.nodes[1].streamSettings.finalmask.quicParams, {
+      congestion: 'brutal',
+      brutalUp: '50 mbps',
+      brutalDown: '300 mbps',
+      udpHop: { port: '20000-30000', interval: 30 },
+    });
     assert.match(xray.warnings[0], /已跳过 1 个/);
+    await assert.rejects(() => parseUpstream(hysteriaUnsupportedObfs, 'xray'), /Xray 暂不支持参数或协议 obfs/);
   } finally { await close(app); }
 });
 
@@ -2408,4 +2416,71 @@ test('simplified schema creates 5 SQLite tables and 6 D1 tables without quota an
   } finally {
     rawDb.close();
   }
+});
+
+test('sing-box and Xray Hysteria2 JSON round-trip across all clients', async () => {
+  const { parseUpstreamAll } = await import('../src/server/subscriptions.mjs');
+
+  // sing-box JSON with server_ports only (no server_port), hop_interval, and tls.certificate converts cleanly
+  const sbOnlyPorts = JSON.stringify({
+    outbounds: [{
+      tag: 'SB-Hy2-Hop',
+      type: 'hysteria2',
+      server: '198.51.100.50',
+      server_ports: ['50000:51000'],
+      hop_interval: '20s',
+      up_mbps: 40,
+      down_mbps: 200,
+      password: 'sb-pass',
+      obfs: { type: 'salamander', password: 'sb-obfs' },
+      tls: { enabled: true, server_name: 'hy2.example.com' },
+    }],
+  });
+  const fromSb = await parseUpstreamAll(sbOnlyPorts, 'singbox', undefined, { inputFormat: 'singbox' });
+  assert.equal(fromSb.conversions.clash.nodes[0].ports, '50000-51000');
+  assert.equal(fromSb.conversions.clash.nodes[0]['hop-interval'], 20);
+  assert.equal(fromSb.conversions.xray.nodes[0].settings.port, 50000);
+  assert.equal(fromSb.conversions.xray.nodes[0].streamSettings.finalmask.udp[0].type, 'salamander');
+  assert.deepEqual(fromSb.conversions.xray.nodes[0].streamSettings.finalmask.quicParams, {
+    congestion: 'brutal',
+    brutalUp: '40 mbps',
+    brutalDown: '200 mbps',
+    udpHop: { port: '50000-51000', interval: 20 },
+  });
+
+  // Xray JSON with salamander + quicParams + pinnedPeerCertSha256 converts cleanly to sing-box and Clash
+  const xrJson = JSON.stringify({
+    outbounds: [{
+      tag: 'XR-Hy2-Full',
+      protocol: 'hysteria',
+      settings: { address: '198.51.100.51', port: 8443, version: 2 },
+      streamSettings: {
+        network: 'hysteria',
+        security: 'tls',
+        tlsSettings: {
+          serverName: 'xr.example.com',
+          pinnedPeerCertSha256: 'a'.repeat(64),
+        },
+        hysteriaSettings: { version: 2, auth: 'xr-pass' },
+        finalmask: {
+          udp: [{ type: 'salamander', settings: { password: 'xr-obfs' } }],
+          quicParams: {
+            congestion: 'brutal',
+            brutalUp: '60 mbps',
+            brutalDown: '250 mbps',
+            udpHop: { port: '30000-31000', interval: 25 },
+          },
+        },
+      },
+    }],
+  });
+  const fromXr = await parseUpstreamAll(xrJson, 'xray', undefined, { inputFormat: 'xray' });
+  const toSb = fromXr.conversions.singbox.nodes[0];
+  assert.equal(toSb.type, 'hysteria2');
+  assert.deepEqual(toSb.server_ports, ['30000:31000']);
+  assert.equal(toSb.hop_interval, '25s');
+  assert.equal(toSb.up_mbps, 60);
+  assert.equal(toSb.down_mbps, 250);
+  assert.deepEqual(toSb.obfs, { type: 'salamander', password: 'xr-obfs' });
+  assert.equal(fromXr.conversions.clash.nodes[0].fingerprint, 'a'.repeat(64));
 });

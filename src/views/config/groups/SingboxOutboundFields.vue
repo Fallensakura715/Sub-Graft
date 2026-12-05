@@ -30,6 +30,20 @@ const networkOptions = computed(() => [
 
 const isCustom = computed(() => props.item.type === "custom");
 const isDirect = computed(() => props.item.type === "direct");
+const isHysteria2 = computed(() => props.item.type === "hysteria2");
+
+const obfsTypeOptions = computed(() => [
+  ["none", t("禁用", "Off")],
+  ["salamander", "Salamander"],
+  ["gecko", "Gecko"],
+]);
+
+const bbrProfileOptions = computed(() => [
+  ["default", t("默认", "Default")],
+  ["standard", "standard"],
+  ["conservative", "conservative"],
+  ["aggressive", "aggressive"],
+]);
 const needsServer = computed(
   () => !["tor", "bridge", "tailcat"].includes(props.item.type),
 );
@@ -356,6 +370,120 @@ const detourOptions = computed(() => {
         @update:model-value="item.network = $event"
         @commit="store.save({ markCustom: true })"
       />
+    </div>
+
+    <!-- Hysteria2 dedicated fields (sing-box 1.15) -->
+    <div v-if="isHysteria2" class="space-y-3 border-t border-line-subtle pt-3">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <UiField
+          :label="t('端口跳跃列表 · server_ports', 'Port Hopping Ranges')"
+          :model-value="item.serverPorts || ''"
+          area
+          :rows="2"
+          wide
+          :placeholder="t('每行或逗号分隔，例如 50000:51000', 'One per line or comma-separated, e.g. 50000:51000')"
+          @update:model-value="item.serverPorts = $event"
+          @typing="store.saveTyping(`group-hy-ports:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          :label="t('跳跃间隔 · hop_interval', 'Hop Interval')"
+          :model-value="item.hopInterval || ''"
+          placeholder="30s"
+          @update:model-value="item.hopInterval = $event"
+          @typing="store.saveTyping(`group-hy-hi:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          :label="t('最大跳跃间隔 · hop_interval_max', 'Max Hop Interval')"
+          :model-value="item.hopIntervalMax || ''"
+          placeholder="60s"
+          @update:model-value="item.hopIntervalMax = $event"
+          @typing="store.saveTyping(`group-hy-him:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          :label="t('上行带宽 (Mbps) · up_mbps', 'Uplink (Mbps)')"
+          :model-value="item.upMbps ?? ''"
+          type="number"
+          placeholder="50"
+          @update:model-value="item.upMbps = $event"
+          @typing="store.saveTyping(`group-hy-up:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          :label="t('下行带宽 (Mbps) · down_mbps', 'Downlink (Mbps)')"
+          :model-value="item.downMbps ?? ''"
+          type="number"
+          placeholder="300"
+          @update:model-value="item.downMbps = $event"
+          @typing="store.saveTyping(`group-hy-dn:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          :label="t('混淆类型 · obfs.type', 'Obfuscation Type')"
+          :model-value="item.obfsType || ''"
+          :options="obfsTypeOptions"
+          omit-value="none"
+          inline
+          compact
+          @update:model-value="item.obfsType = $event"
+          @commit="store.save({ markCustom: true })"
+        />
+        <UiField
+          v-if="item.obfsType"
+          :label="t('混淆密码 · obfs.password', 'Obfuscation Password')"
+          :model-value="item.obfsPassword || ''"
+          type="password"
+          sensitive
+          :placeholder="t('填写混淆密码', 'Enter obfs password')"
+          @update:model-value="item.obfsPassword = $event"
+          @typing="store.saveTyping(`group-hy-opw:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          :label="t('BBR 拥塞配置 · bbr_profile', 'BBR Profile')"
+          :model-value="item.bbrProfile || ''"
+          :options="bbrProfileOptions"
+          omit-value="default"
+          inline
+          compact
+          @update:model-value="item.bbrProfile = $event"
+          @commit="store.save({ markCustom: true })"
+        />
+      </div>
+
+      <div class="space-y-2 border-t border-line-subtle pt-2.5">
+        <UiToggleRow
+          :label="t('启用 TLS · tls.enabled', 'Enable TLS')"
+          :model-value="Boolean(item.tlsEnabled)"
+          @update:model-value="item.tlsEnabled = $event; store.save({ markCustom: true })"
+        />
+        <div v-if="item.tlsEnabled || item.tlsServerName || item.tlsInsecure || item.tlsAlpn" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <UiField
+            :label="t('SNI 域名 · tls.server_name', 'TLS Server Name (SNI)')"
+            :model-value="item.tlsServerName || ''"
+            placeholder="example.com"
+            @update:model-value="item.tlsServerName = $event"
+            @typing="store.saveTyping(`group-hy-sni:${item.id}`, { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            :label="t('ALPN · tls.alpn（每行一个）', 'ALPN (one per line)')"
+            :model-value="item.tlsAlpn || ''"
+            placeholder="h3"
+            @update:model-value="item.tlsAlpn = $event"
+            @typing="store.saveTyping(`group-hy-alpn:${item.id}`, { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+        </div>
+        <UiToggleRow
+          v-if="item.tlsEnabled || item.tlsServerName || item.tlsInsecure || item.tlsAlpn"
+          :label="t('跳过证书校验 · tls.insecure', 'Skip TLS Verification')"
+          :model-value="Boolean(item.tlsInsecure)"
+          @update:model-value="item.tlsInsecure = $event; store.save({ markCustom: true })"
+        />
+      </div>
     </div>
 
     <UiDisclosure

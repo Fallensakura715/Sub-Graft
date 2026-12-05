@@ -109,6 +109,7 @@ function stripClientSecrets(rawClient) {
     for (const g of c.groups) {
       if (!g || typeof g !== "object") continue;
       if ("password" in g) g.password = "";
+      if ("obfsPassword" in g) g.obfsPassword = "";
       if ("uuid" in g) g.uuid = "";
       if ("username" in g) g.username = "";
       if (g.nativeObject && typeof g.nativeObject === "object") {
@@ -137,6 +138,7 @@ function stripClientSecrets(rawClient) {
         "password",
         "username",
         "secretKey",
+        "salamanderPassword",
         "realityPrivateKey",
         "realityMldsa65Seed",
         "tlsEchServerKeys",

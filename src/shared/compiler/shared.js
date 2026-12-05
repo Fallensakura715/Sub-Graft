@@ -384,6 +384,30 @@ export const SINGBOX_PROTOCOL_OUTBOUND_KEYS = [
   ...SINGBOX_BASIC_DIALER_JSON_KEYS,
 ];
 
+export const SINGBOX_HYSTERIA2_OUTBOUND_KEYS = [
+  "server_ports",
+  "hop_interval",
+  "hop_interval_max",
+  "up_mbps",
+  "down_mbps",
+  "bbr_profile",
+  "obfs",
+  "tls",
+];
+
+export function normalizeSingboxPortRange(token) {
+  const s = String(token ?? "").trim();
+  if (!s) return null;
+  const m = /^(\d+)(?:\s*[:\-]\s*(\d+))?$/.exec(s);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = m[2] ? Number(m[2]) : a;
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || a > 65535 || b < a || b > 65535) {
+    return null;
+  }
+  return `${a}:${b}`;
+}
+
 export function classifySingboxRuleType(
   rule,
   matchKeys,
