@@ -316,6 +316,7 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
       const files = await walk(dir);
       assert.ok(!files.some((f) => f.includes('private-protection')), name + ' leaked private-protection');
       assert.ok(!files.some((f) => /(^|\/)\.env(\.|$)/.test(f)), name + ' leaked .env');
+      assert.ok(!files.some((f) => /(^|\/)\.dev\.vars($|\.(?!example$))/.test(f)), name + ' leaked .dev.vars');
       assert.ok(!files.some((f) => f === 'tests' || f.startsWith('tests/')), name + ' leaked tests/');
       assert.ok(files.includes('LICENSE'), name + ' missing LICENSE');
     }
@@ -325,6 +326,14 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     const wbPkg = JSON.parse(await readFile(path.join(wb, 'package.json'), 'utf8'));
     assert.deepEqual(Object.keys(wbPkg.dependencies).sort(), ['aws4', 'ipaddr.js', 'yaml']);
     assert.equal(wbPkg.devDependencies, undefined);
+    assert.equal(wbPkg.scripts?.deploy, undefined);
+    assert.ok(wbPkg.cloudflare?.bindings?.SUBGRAFT_STORAGE_KEY?.description);
+    assert.ok(wbPkg.cloudflare?.bindings?.SUBGRAFT_ALLOWED_ORIGINS?.description);
+    assert.ok(wbPkg.cloudflare?.bindings?.SUBGRAFT_PUBLIC?.description);
+    const wbDevVars = await readFile(path.join(wb, '.dev.vars.example'), 'utf8');
+    assert.match(wbDevVars, /^SUBGRAFT_STORAGE_KEY=$/m);
+    const wbGitignore = await readFile(path.join(wb, '.gitignore'), 'utf8');
+    assert.match(wbGitignore, /^!\.dev\.vars\.example$/m);
     const wbWrangler = await readFile(path.join(wb, 'wrangler.toml'), 'utf8');
     assert.doesNotMatch(wbWrangler, /\[assets\]|00000000-0000-0000-0000-000000000000/);
     assert.match(wbWrangler, /SUBGRAFT_ALLOWED_ORIGINS = "\*"/);
@@ -342,6 +351,14 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
 
     // 2. deploy-workers-full: builds frontend + worker, auto-provisioned D1
     const wf = path.join(tmp, 'deploy-workers-full');
+    const wfPkg = JSON.parse(await readFile(path.join(wf, 'package.json'), 'utf8'));
+    assert.equal(wfPkg.scripts?.deploy, undefined);
+    assert.ok(wfPkg.cloudflare?.bindings?.SUBGRAFT_STORAGE_KEY?.description);
+    assert.ok(wfPkg.cloudflare?.bindings?.SUBGRAFT_PUBLIC?.description);
+    const wfDevVars = await readFile(path.join(wf, '.dev.vars.example'), 'utf8');
+    assert.match(wfDevVars, /^SUBGRAFT_STORAGE_KEY=$/m);
+    const wfGitignore = await readFile(path.join(wf, '.gitignore'), 'utf8');
+    assert.match(wfGitignore, /^!\.dev\.vars\.example$/m);
     const wfWrangler = await readFile(path.join(wf, 'wrangler.toml'), 'utf8');
     assert.match(wfWrangler, /pnpm build && node src\/scripts\/prepare-worker\.mjs/);
     assert.match(wfWrangler, /\[assets\]/);
@@ -362,6 +379,9 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
 
     // 4. deploy-frontend: pure static frontend, zero src/server and zero api/
     const fe = path.join(tmp, 'deploy-frontend');
+    const fePkg = JSON.parse(await readFile(path.join(fe, 'package.json'), 'utf8'));
+    assert.equal(fePkg.scripts?.deploy, undefined);
+    assert.equal(await exists(path.join(fe, '.dev.vars.example')), false);
     assert.equal(await exists(path.join(fe, 'src/server')), false);
     assert.equal(await exists(path.join(fe, 'api')), false);
     assert.equal(await exists(path.join(fe, 'public/_headers')), true);
@@ -395,8 +415,15 @@ test('Dockerfile, package.json, railway.json, compose files, workflows, and fron
 
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.license, 'AGPL-3.0-or-later');
+  assert.equal(pkg.scripts?.deploy, undefined);
+  assert.ok(pkg.cloudflare?.bindings?.SUBGRAFT_STORAGE_KEY?.description);
+  assert.ok(pkg.cloudflare?.bindings?.SUBGRAFT_PUBLIC?.description);
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['aws4', 'ipaddr.js', 'postgres', 'yaml']);
   assert.ok(pkg.devDependencies.vue && pkg.devDependencies['qrcode-generator']);
+  const rootDevVars = await readFile(new URL('../.dev.vars.example', import.meta.url), 'utf8');
+  assert.match(rootDevVars, /^SUBGRAFT_STORAGE_KEY=$/m);
+  const rootGitignore = await readFile(new URL('../.gitignore', import.meta.url), 'utf8');
+  assert.match(rootGitignore, /^!\.dev\.vars\.example$/m);
 
   const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
   assert.match(dockerfile, /AS backend/);
