@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { createApiHandler, createProtection, challengeOrigin } from './api-handler.mjs';
 import { buildCsp } from './csp.mjs';
-import { selectEncoding } from './handler.mjs';
-import { compressBuffer, createNodeHttpServer, startNodeServer } from './node-server.mjs';
+import { createNodeHttpServer, startNodeServer } from './node-server.mjs';
 import { publicationOptions, serviceError } from './publications.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -27,6 +28,37 @@ const staticTypes = {
 };
 
 const compressibleStaticExts = new Set(['.js', '.css', '.html', '.json', '.svg']);
+const brotliAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+
+function selectEncoding(acceptEncoding) {
+  if (typeof acceptEncoding !== 'string') return '';
+  let brQ = 0;
+  let gzipQ = 0;
+  for (const raw of acceptEncoding.split(',')) {
+    const [namePart, ...params] = raw.trim().toLowerCase().split(';');
+    const name = namePart.trim();
+    if (name !== 'br' && name !== 'gzip') continue;
+    const qParam = params.map((p) => p.trim()).find((p) => p.startsWith('q='));
+    const q = qParam ? Number(qParam.slice(2)) : 1;
+    if (!Number.isFinite(q) || q <= 0) continue;
+    const clamped = Math.min(1, q);
+    if (name === 'br' && clamped > brQ) brQ = clamped;
+    if (name === 'gzip' && clamped > gzipQ) gzipQ = clamped;
+  }
+  if (brQ === 0 && gzipQ === 0) return '';
+  return brQ >= gzipQ ? 'br' : 'gzip';
+}
+
+function compressBuffer(buffer, encoding) {
+  if (encoding === 'br') {
+    return brotliAsync(buffer, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } });
+  }
+  if (encoding === 'gzip') {
+    return gzipAsync(buffer);
+  }
+  return buffer;
+}
 
 function etagMatches(header, etag) {
   if (typeof header !== 'string' || !header.trim()) return false;
@@ -96,7 +128,6 @@ async function serveStatic(req, res, url, staticRoot = path.join(root, 'dist')) 
 export function createHandler(options = publicationOptions(process.env, { createProtection })) {
   const staticDir = options.staticDir;
   return createApiHandler({
-    compress: compressBuffer,
     serveStatic: (req, res, url) => serveStatic(req, res, url, staticDir),
     ...options,
   });

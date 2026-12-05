@@ -850,7 +850,7 @@ test('Dockerfile.backend copies i18n.js and ip-policy.js matching Dockerfile', a
   }
 });
 
-test('Workers and Vercel serverless handlers return uncompressed /s/<token> payloads (> 1 KB) even with Accept-Encoding: br, gzip', async () => {
+test('Workers, Vercel, and Node backend handlers return uncompressed /s/<token> payloads (> 1 KB) even with Accept-Encoding: br, gzip', async () => {
   const http = await import('node:http');
   const { createApiHandler } = await import('../src/server/api-handler.mjs');
   const { createNodeHttpServer } = await import('../src/server/node-server.mjs');
@@ -963,5 +963,37 @@ test('Workers and Vercel serverless handlers return uncompressed /s/<token> payl
     assert.equal(headRes.body.length, 0);
   } finally {
     await close(vercelServer);
+  }
+
+  // 3. Pure Node backend (api-server.mjs -> createApiServer) also omits app-level compression on /s/<token>
+  const apiServer = createApiServer({ sqlitePath: ':memory:' });
+  const apiBaseUrl = await listen(apiServer);
+  const rawApiReq = (pathname, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.request(apiBaseUrl + pathname, { method: 'GET', headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  try {
+    const pubRes = await fetch(apiBaseUrl + '/api/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client: 'clash', config, sources }),
+    });
+    assert.equal(pubRes.status, 201);
+    const { readToken } = await pubRes.json();
+
+    const pullRes = await rawApiReq('/s/' + readToken, { 'Accept-Encoding': 'br, gzip' });
+    assert.equal(pullRes.status, 200);
+    assert.equal(pullRes.headers['content-encoding'], undefined);
+    assert.equal(pullRes.headers['vary'], undefined);
+    assert.ok(pullRes.body.length > 1024);
+    assert.notEqual(pullRes.body[0], 0x1b);
+    assert.match(pullRes.body.toString('utf8'), /proxy-providers:/);
+  } finally {
+    await close(apiServer);
   }
 });

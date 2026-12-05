@@ -14,25 +14,6 @@ import { createPublications, secretsEqual, serviceError, validToken } from './pu
 const MAX = 12 * 1024 * 1024;
 const requestLocale = new AsyncLocalStorage();
 
-export function selectEncoding(acceptEncoding) {
-  if (typeof acceptEncoding !== 'string') return '';
-  let brQ = 0;
-  let gzipQ = 0;
-  for (const raw of acceptEncoding.split(',')) {
-    const [namePart, ...params] = raw.trim().toLowerCase().split(';');
-    const name = namePart.trim();
-    if (name !== 'br' && name !== 'gzip') continue;
-    const qParam = params.map((p) => p.trim()).find((p) => p.startsWith('q='));
-    const q = qParam ? Number(qParam.slice(2)) : 1;
-    if (!Number.isFinite(q) || q <= 0) continue;
-    const clamped = Math.min(1, q);
-    if (name === 'br' && clamped > brQ) brQ = clamped;
-    if (name === 'gzip' && clamped > gzipQ) gzipQ = clamped;
-  }
-  if (brQ === 0 && gzipQ === 0) return '';
-  return brQ >= gzipQ ? 'br' : 'gzip';
-}
-
 function parseJsonBody(raw) {
   let value;
   try {
@@ -128,10 +109,6 @@ export function createHandler(options) {
         const updateInterval = Number.isSafeInteger(artifact.updateInterval) && artifact.updateInterval >= 1 && artifact.updateInterval <= 8760
           ? String(artifact.updateInterval)
           : '';
-        const raw = Buffer.from(artifact.text, 'utf8');
-        const canCompress = typeof options.compress === 'function' && raw.length > 1024;
-        const encoding = canCompress && req.method !== 'HEAD' ? selectEncoding(req.headers['accept-encoding']) : '';
-        const payload = encoding ? await options.compress(raw, encoding) : raw;
         res.writeHead(200, {
           'Content-Type': type + '; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -139,12 +116,10 @@ export function createHandler(options) {
           'Content-Disposition': 'inline',
           'Content-Security-Policy': "default-src 'none'; sandbox",
           'Referrer-Policy': 'no-referrer',
-          ...(canCompress && { Vary: 'Accept-Encoding' }),
-          ...(encoding && { 'Content-Encoding': encoding }),
           ...(info && { 'Subscription-Userinfo': info }),
           ...(updateInterval && { 'profile-update-interval': updateInterval }),
         });
-        return res.end(req.method === 'HEAD' ? undefined : payload);
+        return res.end(req.method === 'HEAD' ? undefined : artifact.text);
       }
 
       if (url.pathname.startsWith('/api/')) {

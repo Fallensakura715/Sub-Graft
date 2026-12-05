@@ -1,19 +1,4 @@
 import http from 'node:http';
-import { promisify } from 'node:util';
-import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
-
-const brotliAsync = promisify(brotliCompress);
-const gzipAsync = promisify(gzip);
-
-export function compressBuffer(buffer, encoding) {
-  if (encoding === 'br') {
-    return brotliAsync(buffer, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } });
-  }
-  if (encoding === 'gzip') {
-    return gzipAsync(buffer);
-  }
-  return buffer;
-}
 
 export function createNodeHttpServer(handler) {
   const server = http.createServer(handler);
