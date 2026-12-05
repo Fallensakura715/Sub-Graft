@@ -22,6 +22,7 @@ import {
   createDisabledComments,
   customRules,
   deepMerge,
+  enableNodeMatchCache,
   extractConfigSection,
   formatDuration,
   fullConfigSections,
@@ -182,15 +183,23 @@ function clearOverriddenComments(comments, client, section) {
     return;
   }
   comments.extensions.delete(section);
+  const matchesPath = (pathKey) => {
+    const parts = pathKey.split(".");
+    const rootKey = parts[0];
+    if (!configSectionHasKey(client, section, rootKey)) return false;
+    const subkeys = sharedSectionSubkeys[client]?.[rootKey]?.[section];
+    if (subkeys) {
+      return parts.length > 1 && subkeys.includes(parts[1]);
+    }
+    return true;
+  };
   for (const pathKey of [...comments.arrays.keys()]) {
-    const rootKey = pathKey.split(".")[0];
-    if (configSectionHasKey(client, section, rootKey)) {
+    if (matchesPath(pathKey)) {
       comments.arrays.delete(pathKey);
     }
   }
   for (const pathKey of [...comments.maps.keys()]) {
-    const rootKey = pathKey.split(".")[0];
-    if (configSectionHasKey(client, section, rootKey)) {
+    if (matchesPath(pathKey)) {
       comments.maps.delete(pathKey);
     }
   }
@@ -218,6 +227,7 @@ export function compile(
   } else {
     c.nodes = withoutRemoteNodes(c.nodes, remoteSubscriptions);
   }
+  enableNodeMatchCache(c.nodes);
   const omittedGroups = new Set();
   if (mode === "full" && client !== "xray") {
     for (const group of c.groups) {
@@ -349,16 +359,37 @@ export function compile(
         }
       }
       text = appendDisabledIniExtensions(text, rawConfig, client, locale);
-      for (const [section, value] of Object.entries(c.sectionOverrides || {})) {
-        const extra = parseConfigSection(client, section, value, locale);
-        const sections = fullConfigSections.has(section)
-          ? {}
-          : Object.fromEntries(
-              Object.entries(parseIniWithComments(text, locale)).filter(
-                ([name]) => !configSectionHasKey(client, section, name),
-              ),
+      const overrideEntries = Object.entries(c.sectionOverrides || {});
+      if (overrideEntries.length) {
+        let sections = parseIniWithComments(text, locale);
+        const sharedGeneral = client === "loon" || client === "shadowrocket";
+        for (const [section, value] of overrideEntries) {
+          const extra = parseConfigSection(client, section, value, locale);
+          if (fullConfigSections.has(section)) {
+            sections = Object.assign(Object.create(null), extra);
+          } else {
+            const extraHasGeneral = Object.keys(extra).some(
+              (k) => k.toLowerCase() === "general",
             );
-        Object.assign(sections, extra);
+            const nextSections = Object.create(null);
+            for (const [name, vals] of Object.entries(sections)) {
+              if (
+                sharedGeneral &&
+                section === "dns" &&
+                name.toLowerCase() === "general" &&
+                !extraHasGeneral
+              ) {
+                nextSections[name] = vals;
+                continue;
+              }
+              if (!configSectionHasKey(client, section, name)) {
+                nextSections[name] = vals;
+              }
+            }
+            Object.assign(nextSections, extra);
+            sections = nextSections;
+          }
+        }
         text =
           Object.entries(sections)
             .map(

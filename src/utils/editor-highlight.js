@@ -61,7 +61,7 @@ const CONF_MODIFIERS = new Set([
 const YAML_BOOL_RE = /^(?:true|false|null|yes|no|on|off|~)$/i;
 const YAML_NUM_RE =
   /^[+-]?(?:0x[0-9a-fA-F_]+|0o[0-7_]+|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d+)?)$/;
-const JSON_NUM_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/;
+const JSON_NUM_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const CONF_NUM_RE = /^[+-]?\d+(?:\.\d+)?$/;
 const URL_RE = /^(?:https?|tls|quic|h3|udp|tcp|dhcp|system|rcode|ws|wss):\/\//i;
 
@@ -102,6 +102,22 @@ function skipWs(line, start) {
   const len = line.length;
   let i = start;
   while (i < len && isWs(line[i])) i++;
+  return i;
+}
+
+function skipJsonWsAndBlockComments(line, start) {
+  const len = line.length;
+  let i = start;
+  while (i < len) {
+    i = skipWs(line, i);
+    if (line[i] === "/" && line[i + 1] === "*") {
+      const close = line.indexOf("*/", i + 2);
+      if (close < 0) return len;
+      i = close + 2;
+      continue;
+    }
+    break;
+  }
   return i;
 }
 
@@ -156,7 +172,7 @@ function tokenizeJson(lines) {
 
       if (ch === '"') {
         const end = scanQuoted(line, i, '"');
-        const after = skipWs(line, end);
+        const after = skipJsonWsAndBlockComments(line, end);
         const type = line[after] === ":" ? "key" : "string";
         pushToken(tokens, type, line.slice(i, end));
         i = end;
@@ -180,7 +196,8 @@ function tokenizeJson(lines) {
         (ch >= "0" && ch <= "9") ||
         (ch === "-" && line[i + 1] >= "0" && line[i + 1] <= "9")
       ) {
-        const m = JSON_NUM_RE.exec(line.slice(i));
+        JSON_NUM_RE.lastIndex = i;
+        const m = JSON_NUM_RE.exec(line);
         if (m) {
           const end = i + m[0].length;
           const after = line[end];
@@ -288,10 +305,10 @@ function classifyYamlScalar(raw, isRuleHead) {
   return "string";
 }
 
-function tokenizeYamlValue(line, start, tokens, allowRuleHead) {
+function tokenizeYamlValue(line, start, tokens, allowRuleHead, initialFlowDepth = 0) {
   const len = line.length;
   let i = start;
-  let flowDepth = 0;
+  let flowDepth = initialFlowDepth;
   let startsBlockScalar = false;
   let segmentIndex = 0;
 
@@ -416,12 +433,13 @@ function tokenizeYamlValue(line, start, tokens, allowRuleHead) {
     }
   }
 
-  return startsBlockScalar;
+  return { startsBlockScalar, flowDepth };
 }
 
 function tokenizeYaml(lines) {
   const result = [];
   let blockIndent = -1;
+  let flowDepth = 0;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
@@ -458,9 +476,20 @@ function tokenizeYaml(lines) {
       (line.startsWith("---", i) || line.startsWith("...", i)) &&
       (i + 3 === len || isWs(line[i + 3]))
     ) {
+      flowDepth = 0;
       pushToken(tokens, "section", line.slice(i, i + 3));
       i += 3;
-      if (i < len) tokenizeYamlValue(line, i, tokens, false);
+      if (i < len) {
+        const state = tokenizeYamlValue(line, i, tokens, false, flowDepth);
+        flowDepth = state.flowDepth;
+      }
+      result.push(tokens);
+      continue;
+    }
+
+    if (flowDepth > 0) {
+      const state = tokenizeYamlValue(line, i, tokens, false, flowDepth);
+      flowDepth = state.flowDepth;
       result.push(tokens);
       continue;
     }
@@ -501,11 +530,13 @@ function tokenizeYaml(lines) {
         pushToken(tokens, "plain", line.slice(keyEnd, colonIdx));
       }
       pushToken(tokens, "punct", ":");
-      const startsBlock = tokenizeYamlValue(line, colonIdx + 1, tokens, false);
-      if (startsBlock) blockIndent = firstNonWs;
+      const state = tokenizeYamlValue(line, colonIdx + 1, tokens, false, flowDepth);
+      flowDepth = state.flowDepth;
+      if (state.startsBlockScalar) blockIndent = firstNonWs;
     } else {
-      const startsBlock = tokenizeYamlValue(line, i, tokens, hadListDash);
-      if (startsBlock) blockIndent = firstNonWs;
+      const state = tokenizeYamlValue(line, i, tokens, hadListDash, flowDepth);
+      flowDepth = state.flowDepth;
+      if (state.startsBlockScalar) blockIndent = firstNonWs;
     }
 
     result.push(tokens);

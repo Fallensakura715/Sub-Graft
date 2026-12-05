@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
-import { backendDisplayName, CLIENTS } from "@/shared/model.js";
+import { CLIENTS } from "@/shared/model.js";
 import { useI18n } from "@/composables/use-i18n.js";
 import { hasActiveBackend } from "@/utils/api.js";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -13,7 +13,7 @@ const props = defineProps({
 });
 
 const store = useSubGraft();
-const { t, locale, isEn } = useI18n();
+const { t, isEn } = useI18n();
 const syncToken = ref("");
 const tokenVisible = ref(false);
 const syncingToken = ref(false);
@@ -25,13 +25,6 @@ const hasBackend = computed(
 );
 const savedTokenClient = computed(() => store.savedSyncPublication.value?.client);
 const savedToken = computed(() => store.savedSyncPublication.value?.managementToken || "");
-const syncBackendName = computed(() =>
-  store.storedBackend.value
-    ? backendDisplayName(store.storedBackend.value, locale.value)
-    : hasBackend.value
-      ? t("当前后端", "Current Backend")
-      : t("未配置后端", "No Backend"),
-);
 
 watch(
   [() => store.state.project.backend, savedTokenClient, savedToken],
@@ -90,7 +83,7 @@ async function syncByToken() {
         v-model="store.state.project.backend"
         :options="backendOptions"
         :disabled="syncingToken"
-        :aria-label="isEn ? `Sync backend: ${syncBackendName}` : `同步后端：${syncBackendName}`"
+        :aria-label="t('同步后端', 'Sync backend')"
         @change="store.save({ immediatePersist: true })"
       />
       <div class="relative min-w-44 flex-1">

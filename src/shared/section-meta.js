@@ -80,23 +80,46 @@ const iniSections = {
   },
 };
 
+const NON_GENERAL_SECTIONS = ["dns", "rules", "groups", "inbounds", "panel", "mitm"];
+
+const objectSectionArrays = Object.fromEntries(
+  Object.entries(objectSections).map(([client, sections]) => [
+    client,
+    Object.fromEntries(
+      Object.entries(sections).map(([sec, keys]) => [sec, Object.freeze(keys.split(" "))]),
+    ),
+  ]),
+);
+
+const sectionKeySets = {};
+const nonGeneralKeySets = {};
+for (const client of Object.keys(generalSections)) {
+  const isObj = Object.hasOwn(objectSections, client);
+  const norm = (value) => (isObj ? value : value.toLowerCase());
+  const bySec = {
+    general: new Set((generalSections[client] || []).map(norm)),
+  };
+  const nonGeneral = new Set();
+  for (const sec of NON_GENERAL_SECTIONS) {
+    const keys = objectSectionArrays[client]?.[sec] ?? iniSections[client]?.[sec] ?? [];
+    bySec[sec] = new Set(keys.map(norm));
+    for (const k of keys) nonGeneral.add(norm(k));
+  }
+  sectionKeySets[client] = bySec;
+  nonGeneralKeySets[client] = nonGeneral;
+}
+
 export function isObjectConfig(client) {
   return Object.hasOwn(objectSections, client);
 }
 
 export function configSectionKeys(client, section) {
   if (section === "general") return generalSections[client] ?? [];
-  return objectSections[client]?.[section]?.split(" ") ?? iniSections[client]?.[section] ?? [];
+  return objectSectionArrays[client]?.[section] ?? iniSections[client]?.[section] ?? [];
 }
 
 export function configSectionHasKey(client, section, key) {
-  const normalize = isObjectConfig(client) ? (value) => value : (value) => value.toLowerCase();
-  const name = normalize(key);
-  if (configSectionKeys(client, section).some((k) => normalize(k) === name)) return true;
-  return (
-    section === "general" &&
-    !["dns", "rules", "groups", "inbounds", "panel", "mitm"].some((sec) =>
-      configSectionKeys(client, sec).some((k) => normalize(k) === name),
-    )
-  );
+  const name = isObjectConfig(client) ? key : key.toLowerCase();
+  if (sectionKeySets[client]?.[section]?.has(name)) return true;
+  return section === "general" && !nonGeneralKeySets[client]?.has(name);
 }

@@ -28,11 +28,39 @@ export function hasBuiltinBackendDefault() {
   );
 }
 
+export const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+
 export const lines = (v) =>
   String(v ?? "")
     .split(/[\n,]/)
     .map((s) => s.trim())
     .filter(Boolean);
+
+export const splitLines = (v) =>
+  String(v ?? "")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export function newXrayDnsServer(address = "1.1.1.1") {
+  return {
+    id: uid(),
+    address,
+    port: "",
+    queryStrategy: "",
+    domains: "",
+    expectIPs: "",
+    unexpectedIPs: "",
+    timeoutMs: "",
+    tag: "",
+    clientIp: "",
+    disableCache: false,
+    serveStale: false,
+    serveExpiredTTL: "",
+    skipFallback: false,
+    finalQuery: false,
+  };
+}
 
 export function reorder(items, from, to) {
   if (from < 0 || to < 0 || from >= items.length || to >= items.length)
@@ -303,7 +331,7 @@ export function newXrayExtraInbound(type = "socks", index = 1) {
     secretKey: "",
     mtu: 1420,
     peers: type === "wireguard" ? [newXrayWireguardPeer()] : [],
-    // Hysteria2 server transport/masquerade fields
+    // Hysteria2 server transport/masquerade/finalmask fields
     udpIdleTimeout: 60,
     masqueradeType: "",
     masqueradeUrl: "",
@@ -312,6 +340,11 @@ export function newXrayExtraInbound(type = "socks", index = 1) {
     masqueradeStatusCode: "",
     masqueradeRewriteHost: false,
     masqueradeInsecure: false,
+    masqueradeHeaders: "",
+    salamanderPassword: "",
+    quicCongestion: "",
+    quicBrutalUp: "",
+    quicBrutalDown: "",
     // Stream transport fields
     transport: defaultTransport,
     xhttpPath: "/xhttp",
@@ -429,42 +462,7 @@ export function defaultClient(id) {
         fakeDnsPool6: "fc00::/18",
         fakeDnsSize6: 65535,
         hosts: "",
-        servers: [
-          {
-            id: uid(),
-            address: "1.1.1.1",
-            port: "",
-            queryStrategy: "",
-            domains: "",
-            expectIPs: "",
-            unexpectedIPs: "",
-            timeoutMs: "",
-            tag: "",
-            clientIp: "",
-            disableCache: false,
-            serveStale: false,
-            serveExpiredTTL: "",
-            skipFallback: false,
-            finalQuery: false,
-          },
-          {
-            id: uid(),
-            address: "localhost",
-            port: "",
-            queryStrategy: "",
-            domains: "",
-            expectIPs: "",
-            unexpectedIPs: "",
-            timeoutMs: "",
-            tag: "",
-            clientIp: "",
-            disableCache: false,
-            serveStale: false,
-            serveExpiredTTL: "",
-            skipFallback: false,
-            finalQuery: false,
-          },
-        ],
+        servers: [newXrayDnsServer("1.1.1.1"), newXrayDnsServer("localhost")],
       },
       inbound: {
         socks: true,

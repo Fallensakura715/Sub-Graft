@@ -1,4 +1,3 @@
-import { markRaw } from "vue";
 import { resolveLocale } from "../../shared/i18n.js";
 import { CLIENTS } from "../../shared/model.js";
 import { availableNavItems } from "../../utils/nav.js";
@@ -61,10 +60,7 @@ export function createNavigationController({ state, locale, getHandlers }) {
     const nextRepoId = id === "singbox" ? "sing" : "meta";
     if (state.repoId !== nextRepoId) {
       state.repoId = nextRepoId;
-      state.repoFiles = markRaw([]);
-      state.repoFolders = markRaw([]);
-      state.repoFolder = "";
-      state.repoLoaded = "";
+      handlers.resetRepo?.();
     }
     state.selectedFiles.clear();
     state.activeRuleId = null;

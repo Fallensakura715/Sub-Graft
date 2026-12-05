@@ -29,8 +29,7 @@ function optimizeStaticDist() {
       outDir = path.resolve(config.root, config.build.outDir || "dist");
     },
     closeBundle() {
-      // Remove build-time template sources and non-runtime icon docs from static dist output.
-      rmSync(path.join(outDir, "defaults"), { recursive: true, force: true });
+      // Remove non-runtime icon docs from static dist output.
       for (const doc of ["LUCIDE-LICENSE.txt", "SOURCES.md"]) {
         rmSync(path.join(outDir, "client-icons", doc), { force: true });
       }
@@ -55,7 +54,7 @@ export default defineConfig(({ mode }) => {
     plugins: [vue(), tailwindcss(), optimizeStaticDist()],
     define: {
       __SUBGRAFT_TURNSTILE__: JSON.stringify(includesTurnstile(env)),
-      __SUBGRAFT_VERSION__: JSON.stringify(pkg.version || "0.2.0"),
+      __SUBGRAFT_VERSION__: JSON.stringify(pkg.version || "0.2.1"),
     },
     resolve: {
       alias: {

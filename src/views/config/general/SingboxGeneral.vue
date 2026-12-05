@@ -2,6 +2,10 @@
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
+import {
+  detourOptions as getDetourOptions,
+  resolverOptions as getResolverOptions,
+} from "@/utils/singbox-options.js";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -18,15 +22,9 @@ function setGen(key, value) {
   (c.value.general ??= {})[key] = value;
 }
 
-const detourOptions = computed(() =>
-  store.policies({ excludeReject: true }).filter((x) => x !== "DIRECT"),
-);
+const detourOptions = computed(() => getDetourOptions(store));
 
-const resolverOptions = computed(() =>
-  (c.value.dns?.servers || [])
-    .filter((s) => s.type !== "fakeip")
-    .map((s) => s.tag),
-);
+const resolverOptions = computed(() => getResolverOptions(c.value));
 
 const logLevelOptions = computed(() => [
   ["trace", t("trace", "Trace")],

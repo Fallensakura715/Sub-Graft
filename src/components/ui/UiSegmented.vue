@@ -47,11 +47,37 @@ const indicator = useSlidingIndicator(
   () => [effective.value, normalized.value.map(([v, t]) => `${v}:${t}`).join("|")],
 );
 
+const focusableIndex = computed(() => {
+  const idx = normalized.value.findIndex(([v]) => v === effective.value);
+  return idx >= 0 ? idx : 0;
+});
+
 function pick(val) {
   if (props.disabled) return;
   const stored =
     props.omitValue !== undefined && val === props.omitValue ? "" : val;
   emit("update:modelValue", stored);
+}
+
+function handleKeydown(event, idx) {
+  if (props.disabled) return;
+  const len = normalized.value.length;
+  if (!len) return;
+  let nextIdx = -1;
+  if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+    nextIdx = (idx + 1) % len;
+  } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+    nextIdx = (idx + len - 1) % len;
+  } else if (event.key === "Home") {
+    nextIdx = 0;
+  } else if (event.key === "End") {
+    nextIdx = len - 1;
+  }
+  if (nextIdx < 0) return;
+  event.preventDefault();
+  const [val] = normalized.value[nextIdx];
+  pick(val);
+  optRefs.get(val)?.focus({ preventScroll: true });
 }
 </script>
 
@@ -79,13 +105,14 @@ function pick(val) {
     />
 
     <button
-      v-for="[val, text] in normalized"
+      v-for="([val, text], idx) in normalized"
       :key="val"
       :ref="(el) => setOptRef(val, el)"
       type="button"
       role="radio"
       :disabled="disabled"
       :aria-checked="effective === val"
+      :tabindex="disabled ? -1 : idx === focusableIndex ? 0 : -1"
       :class="[
         'relative z-10 inline-flex items-center justify-center rounded-sm border-0 bg-transparent text-center leading-none whitespace-nowrap transition-colors duration-150 ease-subgraft',
         compact
@@ -96,6 +123,7 @@ function pick(val) {
           : 'font-medium text-muted hover:text-ink-strong',
       ]"
       @click="pick(val)"
+      @keydown="handleKeydown($event, idx)"
     >
       {{ text }}
     </button>

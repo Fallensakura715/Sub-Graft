@@ -3,6 +3,10 @@ import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import {
+  networkStrategyOptions as getNetworkStrategyOptions,
+  rejectMethodOptions as getRejectMethodOptions,
+} from "@/utils/singbox-options.js";
+import {
   SINGBOX_SNIFF_PROTOCOLS,
   lines,
   ruleTypeLabel,
@@ -32,11 +36,7 @@ const c = computed(() => store.cfg.value);
 const types = computed(() => ruleTypesFor(client.value, locale.value));
 const routeActionOptions = computed(() => singboxRouteActions(locale.value));
 
-const rejectMethodOptions = computed(() => [
-  ["default", t("default", "Default")],
-  ["drop", t("drop", "Drop")],
-  ["reply", t("reply", "Reply")],
-]);
+const rejectMethodOptions = computed(() => getRejectMethodOptions(t));
 
 const resolveStrategyOptions = computed(() => [
   ["as_is", t("as_is", "As Is")],
@@ -46,11 +46,7 @@ const resolveStrategyOptions = computed(() => [
   ["ipv6_only", t("ipv6_only", "IPv6 Only")],
 ]);
 
-const networkStrategyOptions = computed(() => [
-  ["default", t("default", "Default")],
-  ["fallback", t("fallback", "Fallback")],
-  ["hybrid", t("hybrid", "Hybrid")],
-]);
+const networkStrategyOptions = computed(() => getNetworkStrategyOptions(t));
 
 const typeOptions = computed(() => {
   const rule = props.entry.item;
@@ -73,8 +69,8 @@ function setRuleAction(rule, nextAction) {
     if (!rule.policy || rule.policy === "REJECT" || !allowed.includes(rule.policy)) {
       rule.policy = c.value.final || allowed[0] || "DIRECT";
     }
-  } else if (rule.action === "bypass") {
-    if (rule.policy === "REJECT") rule.policy = "";
+  } else if (rule.action !== "reject" && rule.policy === "REJECT") {
+    rule.policy = "";
   }
   store.save({ markCustom: true });
 }

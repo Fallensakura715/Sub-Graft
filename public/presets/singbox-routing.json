@@ -24,14 +24,7 @@
         }
       ],
       "policy": "DIRECT",
-      "action": "",
-      "nativeRule": {
-        "rule_set": [
-          "GeoSite-Private",
-          "GeoIP-Private"
-        ],
-        "outbound": "🟢 DIRECT"
-      }
+      "action": ""
     },
     {
       "name": "icmp",
@@ -40,11 +33,7 @@
       "values": "icmp",
       "sources": [],
       "policy": "DIRECT",
-      "action": "",
-      "nativeRule": {
-        "network": "icmp",
-        "outbound": "🟢 DIRECT"
-      }
+      "action": ""
     },
     {
       "name": "Anti-AD",
@@ -61,11 +50,7 @@
         }
       ],
       "policy": "REJECT",
-      "action": "reject",
-      "nativeRule": {
-        "rule_set": "Anti-AD",
-        "action": "reject"
-      }
+      "action": "reject"
     },
     {
       "name": "direct",
@@ -74,11 +59,7 @@
       "values": "direct",
       "sources": [],
       "policy": "DIRECT",
-      "action": "",
-      "nativeRule": {
-        "clash_mode": "direct",
-        "outbound": "🟢 DIRECT"
-      }
+      "action": ""
     },
     {
       "name": "global",
@@ -87,11 +68,7 @@
       "values": "global",
       "sources": [],
       "policy": "🟣 Default",
-      "action": "",
-      "nativeRule": {
-        "clash_mode": "global",
-        "outbound": "🟣 Default"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-Bilibili",
@@ -108,11 +85,7 @@
         }
       ],
       "policy": "📺 Bilibili",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoSite-Bilibili",
-        "outbound": "📺 Bilibili"
-      }
+      "action": ""
     },
     {
       "name": "Category-Game-Platforms-Download",
@@ -129,11 +102,7 @@
         }
       ],
       "policy": "📩 Games Download",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "Category-Game-Platforms-Download",
-        "outbound": "📩 Games Download"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-GoogleFCM / GeoSite-Google@cn",
@@ -157,14 +126,7 @@
         }
       ],
       "policy": "🔔 Google CN",
-      "action": "",
-      "nativeRule": {
-        "rule_set": [
-          "GeoSite-GoogleFCM",
-          "GeoSite-Google@cn"
-        ],
-        "outbound": "🔔 Google CN"
-      }
+      "action": ""
     },
     {
       "name": "Category-Games-!CN@cn",
@@ -181,11 +143,7 @@
         }
       ],
       "policy": "DIRECT",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "Category-Games-!CN@cn",
-        "outbound": "🟢 DIRECT"
-      }
+      "action": ""
     },
     {
       "name": "ACL4SSR-SteamRegionCheck",
@@ -202,11 +160,7 @@
         }
       ],
       "policy": "DIRECT",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "ACL4SSR-SteamRegionCheck",
-        "outbound": "🟢 DIRECT"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-Microsoft@cn / GeoSite-Apple@cn / Category-Social-Media-!CN@cn",
@@ -237,15 +191,7 @@
         }
       ],
       "policy": "DIRECT",
-      "action": "",
-      "nativeRule": {
-        "rule_set": [
-          "GeoSite-Microsoft@cn",
-          "GeoSite-Apple@cn",
-          "Category-Social-Media-!CN@cn"
-        ],
-        "outbound": "🟢 DIRECT"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-CN",
@@ -262,13 +208,7 @@
         }
       ],
       "policy": "DIRECT",
-      "action": "",
-      "nativeRule": {
-        "rule_set": [
-          "GeoSite-CN"
-        ],
-        "outbound": "🟢 DIRECT"
-      }
+      "action": ""
     },
     {
       "name": "quic",
@@ -277,11 +217,7 @@
       "values": "quic",
       "sources": [],
       "policy": "REJECT",
-      "action": "reject",
-      "nativeRule": {
-        "protocol": "quic",
-        "action": "reject"
-      }
+      "action": "reject"
     },
     {
       "name": "Category-AI-!CN",
@@ -298,11 +234,7 @@
         }
       ],
       "policy": "🪩 AI",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "Category-AI-!CN",
-        "outbound": "🪩 AI"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-Github",
@@ -319,11 +251,7 @@
         }
       ],
       "policy": "🟣 Default",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoSite-Github",
-        "outbound": "🟣 Default"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-Spotify",
@@ -340,11 +268,7 @@
         }
       ],
       "policy": "🎵 Spotify",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoSite-Spotify",
-        "outbound": "🎵 Spotify"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-TikTok",
@@ -361,11 +285,7 @@
         }
       ],
       "policy": "🎶 TikTok",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoSite-TikTok",
-        "outbound": "🎶 TikTok"
-      }
+      "action": ""
     },
     {
       "name": "Category-Games-!CN",
@@ -382,11 +302,7 @@
         }
       ],
       "policy": "♣️ Games",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "Category-Games-!CN",
-        "outbound": "♣️ Games"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-Telegram",
@@ -403,11 +319,7 @@
         }
       ],
       "policy": "💬 Telegram",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoSite-Telegram",
-        "outbound": "💬 Telegram"
-      }
+      "action": ""
     },
     {
       "name": "Category-Social-Media-!CN",
@@ -424,11 +336,7 @@
         }
       ],
       "policy": "👥 Social Media",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "Category-Social-Media-!CN",
-        "outbound": "👥 Social Media"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-Netflix",
@@ -445,11 +353,7 @@
         }
       ],
       "policy": "📹 Netflix",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoSite-Netflix",
-        "outbound": "📹 Netflix"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-Microsoft",
@@ -466,11 +370,7 @@
         }
       ],
       "policy": "Ⓜ️ Microsoft",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoSite-Microsoft",
-        "outbound": "Ⓜ️ Microsoft"
-      }
+      "action": ""
     },
     {
       "name": "GeoSite-Apple",
@@ -487,11 +387,7 @@
         }
       ],
       "policy": "🍎 Apple",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoSite-Apple",
-        "outbound": "🍎 Apple"
-      }
+      "action": ""
     },
     {
       "name": "GeoLocation-!CN",
@@ -508,11 +404,7 @@
         }
       ],
       "policy": "🟣 Default",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoLocation-!CN",
-        "outbound": "🟣 Default"
-      }
+      "action": ""
     },
     {
       "name": "GeoIP-Private",
@@ -529,11 +421,7 @@
         }
       ],
       "policy": "DIRECT",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoIP-Private",
-        "outbound": "🟢 DIRECT"
-      }
+      "action": ""
     },
     {
       "name": "GeoIP-Telegram",
@@ -550,11 +438,7 @@
         }
       ],
       "policy": "💬 Telegram",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoIP-Telegram",
-        "outbound": "💬 Telegram"
-      }
+      "action": ""
     },
     {
       "name": "GeoIP-Netflix",
@@ -571,11 +455,7 @@
         }
       ],
       "policy": "📹 Netflix",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoIP-Netflix",
-        "outbound": "📹 Netflix"
-      }
+      "action": ""
     },
     {
       "name": "GeoIP-CN",
@@ -592,11 +472,7 @@
         }
       ],
       "policy": "DIRECT",
-      "action": "",
-      "nativeRule": {
-        "rule_set": "GeoIP-CN",
-        "outbound": "🟢 DIRECT"
-      }
+      "action": ""
     }
   ],
   "entryEnabled": {},
@@ -623,20 +499,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🟣 Default",
-        "outbounds": [
-          "🔵 SELECT",
-          "🇭🇰 HK",
-          "🇹🇼 TW",
-          "🇯🇵 JP",
-          "🇸🇬 SG",
-          "🇺🇸 US",
-          "🟡 AUTO"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🟣 Default"
     },
     {
@@ -654,12 +516,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🔵 SELECT",
-        "outbounds": [],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🔵 SELECT",
       "requireMembers": true
     },
@@ -678,17 +534,8 @@
       "tolerance": 80,
       "idleTimeout": "",
       "interruptExistConnections": false,
-      "nativeObject": {
-        "type": "urltest",
-        "tag": "🟡 AUTO",
-        "outbounds": [],
-        "url": "https://www.gstatic.com/generate_204",
-        "interval": "5m0s",
-        "tolerance": 80,
-        "interrupt_exist_connections": false
-      },
       "nativeTag": "🟡 AUTO",
-      "requireMembers": true
+      "omitWhenEmpty": true
     },
     {
       "name": "🪩 AI",
@@ -710,19 +557,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🪩 AI",
-        "outbounds": [
-          "🟣 Default",
-          "🔵 SELECT",
-          "🇺🇸 US",
-          "🇯🇵 JP",
-          "🇸🇬 SG",
-          "🇹🇼 TW"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🪩 AI"
     },
     {
@@ -747,21 +581,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "💬 Telegram",
-        "outbounds": [
-          "🟣 Default",
-          "🇸🇬 SG",
-          "🇭🇰 HK",
-          "🇹🇼 TW",
-          "🇯🇵 JP",
-          "🇺🇸 US",
-          "🔵 SELECT",
-          "🟡 AUTO"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "💬 Telegram"
     },
     {
@@ -786,21 +605,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "👥 Social Media",
-        "outbounds": [
-          "🟣 Default",
-          "🔵 SELECT",
-          "🟡 AUTO",
-          "🇭🇰 HK",
-          "🇹🇼 TW",
-          "🇯🇵 JP",
-          "🇸🇬 SG",
-          "🇺🇸 US"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "👥 Social Media"
     },
     {
@@ -824,20 +628,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🎶 TikTok",
-        "outbounds": [
-          "🟣 Default",
-          "🔵 SELECT",
-          "🇯🇵 JP",
-          "🇺🇸 US",
-          "🇸🇬 SG",
-          "🇹🇼 TW",
-          "🟡 AUTO"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🎶 TikTok"
     },
     {
@@ -859,18 +649,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "📺 Bilibili",
-        "outbounds": [
-          "🟢 DIRECT",
-          "🇭🇰 HK",
-          "🇹🇼 TW",
-          "🟣 Default",
-          "🔵 SELECT"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "📺 Bilibili"
     },
     {
@@ -896,22 +674,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🎵 Spotify",
-        "outbounds": [
-          "🟣 Default",
-          "🔵 SELECT",
-          "🟡 AUTO",
-          "🇭🇰 HK",
-          "🇹🇼 TW",
-          "🇯🇵 JP",
-          "🇸🇬 SG",
-          "🇺🇸 US",
-          "🟢 DIRECT"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🎵 Spotify"
     },
     {
@@ -936,21 +698,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "📹 Netflix",
-        "outbounds": [
-          "🟣 Default",
-          "🔵 SELECT",
-          "🇸🇬 SG",
-          "🇭🇰 HK",
-          "🇹🇼 TW",
-          "🇺🇸 US",
-          "🇯🇵 JP",
-          "🟡 AUTO"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "📹 Netflix"
     },
     {
@@ -975,21 +722,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "♣️ Games",
-        "outbounds": [
-          "🟢 DIRECT",
-          "🟣 Default",
-          "🔵 SELECT",
-          "🇭🇰 HK",
-          "🇯🇵 JP",
-          "🇹🇼 TW",
-          "🇸🇬 SG",
-          "🇺🇸 US"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "♣️ Games"
     },
     {
@@ -1010,17 +742,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "📩 Games Download",
-        "outbounds": [
-          "🟢 DIRECT",
-          "🟣 Default",
-          "🔵 SELECT",
-          "🟡 AUTO"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "📩 Games Download"
     },
     {
@@ -1041,17 +762,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🔔 Google CN",
-        "outbounds": [
-          "🟢 DIRECT",
-          "🟣 Default",
-          "🔵 SELECT",
-          "🟡 AUTO"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🔔 Google CN"
     },
     {
@@ -1072,17 +782,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "Ⓜ️ Microsoft",
-        "outbounds": [
-          "🟢 DIRECT",
-          "🟣 Default",
-          "🔵 SELECT",
-          "🟡 AUTO"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "Ⓜ️ Microsoft"
     },
     {
@@ -1103,17 +802,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🍎 Apple",
-        "outbounds": [
-          "🟢 DIRECT",
-          "🟣 Default",
-          "🔵 SELECT",
-          "🟡 AUTO"
-        ],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🍎 Apple"
     },
     {
@@ -1131,12 +819,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🇭🇰 HK",
-        "outbounds": [],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🇭🇰 HK",
       "omitWhenEmpty": true
     },
@@ -1155,12 +837,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🇹🇼 TW",
-        "outbounds": [],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🇹🇼 TW",
       "omitWhenEmpty": true
     },
@@ -1179,12 +855,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🇯🇵 JP",
-        "outbounds": [],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🇯🇵 JP",
       "omitWhenEmpty": true
     },
@@ -1203,12 +873,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🇸🇬 SG",
-        "outbounds": [],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🇸🇬 SG",
       "omitWhenEmpty": true
     },
@@ -1227,12 +891,6 @@
       "tolerance": "",
       "idleTimeout": "",
       "interruptExistConnections": true,
-      "nativeObject": {
-        "type": "selector",
-        "tag": "🇺🇸 US",
-        "outbounds": [],
-        "interrupt_exist_connections": true
-      },
       "nativeTag": "🇺🇸 US",
       "omitWhenEmpty": true
     },
@@ -1264,10 +922,6 @@
       "networkType": "",
       "fallbackNetworkType": "",
       "fallbackDelay": "",
-      "nativeObject": {
-        "type": "direct",
-        "tag": "🟢 DIRECT"
-      },
       "nativeTag": "🟢 DIRECT"
     }
   ],
@@ -1330,10 +984,8 @@
         "predefined": "",
         "hostsPath": "",
         "interfaceName": "",
-        "native": {
-          "type": "local",
-          "tag": "System-DNS"
-        }
+        "nativeTag": "System-DNS",
+        "nativeType": "local"
       },
       {
         "tag": "FakeIP-DNS",
@@ -1348,12 +1000,8 @@
         "predefined": "",
         "hostsPath": "",
         "interfaceName": "",
-        "native": {
-          "type": "fakeip",
-          "tag": "FakeIP-DNS",
-          "inet4_range": "198.18.0.0/15",
-          "inet6_range": "2001:2::/48"
-        }
+        "nativeTag": "FakeIP-DNS",
+        "nativeType": "fakeip"
       },
       {
         "tag": "Alibaba-DoH",
@@ -1368,13 +1016,8 @@
         "predefined": "",
         "hostsPath": "",
         "interfaceName": "",
-        "native": {
-          "type": "https",
-          "tag": "Alibaba-DoH",
-          "server": "223.5.5.5",
-          "server_port": 443,
-          "path": "/dns-query"
-        }
+        "nativeTag": "Alibaba-DoH",
+        "nativeType": "https"
       },
       {
         "tag": "Google-DoH",
@@ -1389,14 +1032,8 @@
         "predefined": "",
         "hostsPath": "",
         "interfaceName": "",
-        "native": {
-          "type": "https",
-          "tag": "Google-DoH",
-          "detour": "🟣 Default",
-          "server": "8.8.8.8",
-          "server_port": 443,
-          "path": "/dns-query"
-        }
+        "nativeTag": "Google-DoH",
+        "nativeType": "https"
       }
     ],
     "rules": [
@@ -1412,11 +1049,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "rule_set": "GeoSite-Private",
-          "server": "System-DNS"
-        }
+        "clientSubnet": ""
       },
       {
         "type": "rule_set",
@@ -1430,11 +1063,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "rule_set": "Anti-AD",
-          "action": "reject"
-        }
+        "clientSubnet": ""
       },
       {
         "type": "clash_mode",
@@ -1448,11 +1077,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "clash_mode": "direct",
-          "server": "System-DNS"
-        }
+        "clientSubnet": ""
       },
       {
         "type": "rule_set",
@@ -1466,11 +1091,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "rule_set": "FakeIP-Filter",
-          "server": "System-DNS"
-        }
+        "clientSubnet": ""
       },
       {
         "type": "clash_mode",
@@ -1484,11 +1105,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "clash_mode": "global",
-          "server": "Google-DoH"
-        }
+        "clientSubnet": ""
       },
       {
         "type": "domain",
@@ -1502,15 +1119,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "domain": [
-            "cloudflare-ech.com",
-            "crypto.cloudflare.com",
-            "encryptedsni.com"
-          ],
-          "server": "Alibaba-DoH"
-        }
+        "clientSubnet": ""
       },
       {
         "type": "rule_set",
@@ -1524,15 +1133,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "rule_set": [
-            "Category-Games-!CN@cn",
-            "Category-Game-Platforms-Download",
-            "ACL4SSR-SteamRegionCheck"
-          ],
-          "server": "System-DNS"
-        }
+        "clientSubnet": ""
       },
       {
         "type": "rule_set",
@@ -1546,11 +1147,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "rule_set": "GeoSite-Bilibili",
-          "server": "Alibaba-DoH"
-        }
+        "clientSubnet": ""
       },
       {
         "type": "rule_set",
@@ -1564,17 +1161,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "rule_set": [
-            "Category-Social-Media-!CN@cn",
-            "GeoSite-Microsoft@cn",
-            "GeoSite-Apple@cn",
-            "GeoSite-Google@cn",
-            "GeoSite-CN"
-          ],
-          "server": "Alibaba-DoH"
-        }
+        "clientSubnet": ""
       },
       {
         "type": "query_type",
@@ -1588,14 +1175,7 @@
         "disableCache": false,
         "disableOptimisticCache": false,
         "rewriteTtl": "",
-        "clientSubnet": "",
-        "nativeRule": {
-          "query_type": [
-            "A",
-            "AAAA"
-          ],
-          "server": "FakeIP-DNS"
-        }
+        "clientSubnet": ""
       }
     ],
     "final": "Google-DoH",
@@ -1624,18 +1204,7 @@
       "routeExclude": "",
       "routeAddress": "",
       "udpTimeout": "",
-      "udpMapping": false,
-      "native": {
-        "type": "tun",
-        "tag": "tun-in",
-        "mtu": 9000,
-        "address": [
-          "172.18.0.1/30",
-          "fdfe:dcba:9876::1/126"
-        ],
-        "auto_route": true,
-        "strict_route": true
-      }
+      "udpMapping": false
     }
   ],
   "panel": {

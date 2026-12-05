@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto';
-import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { createApiHandler, createProtection, challengeOrigin } from './api-handler.mjs';
-import { compressBuffer, selectEncoding } from './handler.mjs';
+import { buildCsp } from './csp.mjs';
+import { createNodeHttpServer, startNodeServer } from './node-server.mjs';
 import { publicationOptions, serviceError } from './publications.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const staticCsp = buildCsp(challengeOrigin);
 
 const staticTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -25,6 +28,37 @@ const staticTypes = {
 };
 
 const compressibleStaticExts = new Set(['.js', '.css', '.html', '.json', '.svg']);
+const brotliAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+
+function selectEncoding(acceptEncoding) {
+  if (typeof acceptEncoding !== 'string') return '';
+  let brQ = 0;
+  let gzipQ = 0;
+  for (const raw of acceptEncoding.split(',')) {
+    const [namePart, ...params] = raw.trim().toLowerCase().split(';');
+    const name = namePart.trim();
+    if (name !== 'br' && name !== 'gzip') continue;
+    const qParam = params.map((p) => p.trim()).find((p) => p.startsWith('q='));
+    const q = qParam ? Number(qParam.slice(2)) : 1;
+    if (!Number.isFinite(q) || q <= 0) continue;
+    const clamped = Math.min(1, q);
+    if (name === 'br' && clamped > brQ) brQ = clamped;
+    if (name === 'gzip' && clamped > gzipQ) gzipQ = clamped;
+  }
+  if (brQ === 0 && gzipQ === 0) return '';
+  return brQ >= gzipQ ? 'br' : 'gzip';
+}
+
+function compressBuffer(buffer, encoding) {
+  if (encoding === 'br') {
+    return brotliAsync(buffer, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } });
+  }
+  if (encoding === 'gzip') {
+    return gzipAsync(buffer);
+  }
+  return buffer;
+}
 
 function etagMatches(header, etag) {
   if (typeof header !== 'string' || !header.trim()) return false;
@@ -69,8 +103,6 @@ async function serveStatic(req, res, url, staticRoot = path.join(root, 'dist')) 
       : isIndex
         ? 'no-cache'
         : '';
-  const challengeSources = challengeOrigin ? ' ' + challengeOrigin : '';
-  const frameSources = challengeOrigin || "'none'";
   const baseHeaders = {
     'Content-Type': Object.hasOwn(staticTypes, ext) ? staticTypes[ext] : 'application/octet-stream',
     ...(cacheControl && { 'Cache-Control': cacheControl }),
@@ -78,8 +110,7 @@ async function serveStatic(req, res, url, staticRoot = path.join(root, 'dist')) 
     ...(compressible && { Vary: 'Accept-Encoding' }),
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy':
-      `default-src 'self'; script-src 'self'${challengeSources}; frame-src ${frameSources}; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+    'Content-Security-Policy': staticCsp,
   };
   if (etag && etagMatches(req.headers['if-none-match'], etag)) {
     res.writeHead(304, baseHeaders);
@@ -103,27 +134,9 @@ export function createHandler(options = publicationOptions(process.env, { create
 }
 
 export function createServer(overrides = {}) {
-  const handler = createHandler({ ...publicationOptions(process.env, { createProtection }), ...overrides });
-  const server = http.createServer(handler);
-  server.on('close', () => { void handler.close(); });
-  return Object.assign(server, { cleanup: handler.cleanup });
+  return createNodeHttpServer(createHandler({ ...publicationOptions(process.env, { createProtection }), ...overrides }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.PORT || 3210);
-  const host = process.env.HOST || '127.0.0.1';
-  const server = createServer();
-  server.on('error', (error) => {
-    console.error(error.code === 'EADDRINUSE'
-      ? '端口 ' + port + ' 已被占用，请先停止占用该端口的服务再启动 SubGraft。'
-      : 'SubGraft 服务启动失败' + (error.code ? '（' + error.code + '）' : '。'));
-    process.exitCode = 1;
-  });
-  server.listen(port, host, () => {
-    console.log('SubGraft: http://' + host + ':' + port);
-    void server.cleanup().catch(() => console.error('发布存储初始化或清理失败'));
-    const cleanup = setInterval(() => { void server.cleanup().catch(() => {}); }, 3600000);
-    cleanup.unref();
-    server.on('close', () => clearInterval(cleanup));
-  });
+  startNodeServer(createServer, { label: 'SubGraft', serviceName: 'SubGraft' });
 }

@@ -14,18 +14,23 @@ import {
   singboxRuleAction,
   supportsRemoteSubscriptions,
 } from "../model.js";
+import { isRestrictedHost } from "../ip-policy.js";
 import { isObjectConfig } from "../section-meta.js";
 import {
   SINGBOX_REMOVED_OUTBOUND_TYPES,
   SINGBOX_SERVERLESS_DNS_TYPES,
+  singboxDnsSupportsDialer,
   compileNodeRegex,
   customRules,
   groupIncludedSubscriptions,
   groupSources,
   members,
+  normalizeSingboxPortRange,
+  optInt,
   parseJsonc,
   ruleMap,
   sectionError,
+  singboxDomainResolverTag,
   sources,
   unique,
   validateConf,
@@ -46,13 +51,24 @@ function isValidPort(val) {
   return Number.isInteger(p) && p >= 1 && p <= 65535;
 }
 
-function isValidPortSpec(val) {
+function isValidPortSpec(val, { allowColonAndOpenEnded = false } = {}) {
   const s = String(val || "").trim();
-  if (!/^\d+(?:-\d+)?$/.test(s)) return false;
-  const parts = s.split("-").map(Number);
-  if (parts.some((p) => !Number.isInteger(p) || p < 1 || p > 65535)) return false;
-  if (parts.length === 2 && parts[0] > parts[1]) return false;
-  return true;
+  if (/^\d+$/.test(s)) return isValidPort(s);
+  const closed = allowColonAndOpenEnded
+    ? /^(\d+)\s*[:\-]\s*(\d+)$/.exec(s)
+    : /^(\d+)-(\d+)$/.exec(s);
+  if (closed) {
+    const a = Number(closed[1]);
+    const b = Number(closed[2]);
+    return isValidPort(a) && isValidPort(b) && a <= b;
+  }
+  if (allowColonAndOpenEnded) {
+    const openStart = /^(\d+)\s*:$/.exec(s);
+    if (openStart) return isValidPort(openStart[1]);
+    const openEnd = /^:\s*(\d+)$/.exec(s);
+    if (openEnd) return isValidPort(openEnd[1]);
+  }
+  return false;
 }
 
 function collectGroupTags(c, client, addError, locale = getLocale()) {
@@ -126,10 +142,41 @@ function validateXray(c, balancerTags, addError, addWarning, locale = getLocale(
         ),
       );
     validateNodeFilters(b, label, addError, locale);
+    if (b.strategy === "leastPing" && !c.general?.observatoryEnabled) {
+      addWarning(
+        "groups",
+        tx(
+          label + " 使用 leastPing 策略，请在常规设置中启用连接观测（observatory）",
+          label + " uses leastPing strategy; enable observatory in General settings",
+          locale,
+        ),
+      );
+    } else if (
+      b.strategy === "leastLoad" &&
+      (!c.general?.observatoryEnabled || c.general?.observatoryMode !== "burstObservatory")
+    ) {
+      addWarning(
+        "groups",
+        tx(
+          label + " 使用 leastLoad 策略，请在常规设置中启用突发观测（burstObservatory）",
+          label + " uses leastLoad strategy; enable burstObservatory mode in General settings",
+          locale,
+        ),
+      );
+    }
   }
 
   if (c.inbound?.socks && !isValidPort(c.inbound.socksPort))
     addError("inbounds", tx("SOCKS 端口必须是 1–65535", "SOCKS port must be between 1 and 65535", locale));
+  if (
+    c.inbound?.socks &&
+    c.inbound.socksAuth === "password" &&
+    !String(c.inbound.socksUsername || "").trim()
+  )
+    addError(
+      "inbounds",
+      tx("SOCKS 密码认证需要填写用户名", "SOCKS password authentication requires a username", locale),
+    );
   if (c.inbound?.http && !isValidPort(c.inbound.httpPort))
     addError("inbounds", tx("HTTP 端口必须是 1–65535", "HTTP port must be between 1 and 65535", locale));
   if (c.inbound?.dnsInbound && !isValidPort(c.inbound.dnsPort))
@@ -174,6 +221,20 @@ function validateXray(c, balancerTags, addError, addWarning, locale = getLocale(
           locale,
         ),
       );
+    if (
+      item.type === "socks" &&
+      item.auth === "password" &&
+      !String(item.username || "").trim()
+    ) {
+      addError(
+        "inbounds",
+        tx(
+          "入站 " + (tag || "socks") + " 的密码认证需要填写用户名",
+          'Inbound "' + (tag || "socks") + '" password authentication requires a username',
+          locale,
+        ),
+      );
+    }
     if (XRAY_SERVER_INBOUND_PROTOCOLS.has(item.type)) {
       const label = tag || item.type;
       const transport = item.type === "hysteria" ? "hysteria" : item.transport || "raw";
@@ -216,9 +277,65 @@ function validateXray(c, balancerTags, addError, addWarning, locale = getLocale(
           addWarning("inbounds", tx("入站 " + label + " 尚未填写用户密码", 'Inbound "' + label + '" has no Trojan password set', locale));
         }
       } else if (item.type === "hysteria") {
+        if (security !== "tls") {
+          addError(
+            "inbounds",
+            tx(
+              "入站 " + label + " 的 Hysteria2 必须启用 TLS 安全层",
+              'Inbound "' + label + '" Hysteria2 requires TLS security',
+              locale,
+            ),
+          );
+        }
         const users = item.users || [];
         if (!users.length || users.every((u) => !String(u?.auth || "").trim())) {
           addWarning("inbounds", tx("入站 " + label + " 尚未填写 Hysteria2 认证密码", 'Inbound "' + label + '" has no Hysteria2 auth password set', locale));
+        }
+        const masqType = String(item.masqueradeType || "").trim();
+        if (masqType === "proxy" && !String(item.masqueradeUrl || "").trim()) {
+          addError(
+            "inbounds",
+            tx(
+              "入站 " + label + " 的 Hysteria2 反代伪装缺少目标地址 url",
+              'Inbound "' + label + '" Hysteria2 proxy masquerade is missing target url',
+              locale,
+            ),
+          );
+        } else if (masqType === "file" && !String(item.masqueradeDir || "").trim()) {
+          addError(
+            "inbounds",
+            tx(
+              "入站 " + label + " 的 Hysteria2 文件伪装缺少目录路径 dir",
+              'Inbound "' + label + '" Hysteria2 file masquerade is missing directory path',
+              locale,
+            ),
+          );
+        } else if (masqType === "string" && String(item.masqueradeStatusCode ?? "").trim()) {
+          const code = optInt(item.masqueradeStatusCode);
+          if (code === undefined || code < 100 || code > 599) {
+            addError(
+              "inbounds",
+              tx(
+                "入站 " + label + " 的 Hysteria2 文本伪装状态码须在 100–599 之间",
+                'Inbound "' + label + '" Hysteria2 string masquerade statusCode must be between 100 and 599',
+                locale,
+              ),
+            );
+          }
+        }
+        if (
+          String(item.quicCongestion || "").trim() === "brutal" &&
+          !String(item.quicBrutalUp || "").trim() &&
+          !String(item.quicBrutalDown || "").trim()
+        ) {
+          addWarning(
+            "inbounds",
+            tx(
+              "入站 " + label + " 启用了 Brutal 拥塞控制，建议填写 brutalUp 或 brutalDown 带宽",
+              'Inbound "' + label + '" uses Brutal congestion control; set brutalUp or brutalDown bandwidth',
+              locale,
+            ),
+          );
         }
       } else if (item.type === "shadowsocks") {
         const hasUsers = (item.users || []).some((u) => String(u?.password || "").trim());
@@ -314,12 +431,13 @@ function validateNodeFilters(group, label, addError, locale = getLocale()) {
   return valid;
 }
 
-function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, locale = getLocale()) {
+function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, addWarning = () => {}, locale = getLocale()) {
   const isGroupEntry = (g) =>
     client !== "singbox" || SINGBOX_GROUP_TYPES.has(g.type);
 
   for (const g of c.groups) {
     if (!isGroupEntry(g)) {
+      let extraObj = null;
       if (
         client === "singbox" &&
         g.type !== "custom" &&
@@ -337,6 +455,8 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
                 locale,
               ),
             );
+          } else {
+            extraObj = parsed;
           }
         } catch (err) {
           addError(
@@ -344,6 +464,89 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
             tx(
               "出站 " + g.name + " 的额外 JSON 无效：" + err.message,
               "Invalid extra JSON for outbound \"" + g.name + "\": " + err.message,
+              locale,
+            ),
+          );
+        }
+      }
+      if (client === "singbox" && g.type === "hysteria2") {
+        const label = g.name || "hysteria2";
+        const rawPort = g.serverPort ?? g.server_port ?? g.port;
+        if (String(rawPort ?? "").trim() && !isValidPort(rawPort)) {
+          addError(
+            "groups",
+            tx(
+              "出站 " + label + " 的端口必须是 1–65535",
+              "Outbound \"" + label + "\" server_port must be between 1 and 65535",
+              locale,
+            ),
+          );
+        }
+        const formPorts = String(g.serverPorts || "")
+          .split(/[\r\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const entry of formPorts) {
+          if (!normalizeSingboxPortRange(entry)) {
+            addError(
+              "groups",
+              tx(
+                "出站 " + label + " 的跳跃端口格式无效：" + entry + "（应为 50000:51000 或单端口）",
+                "Outbound \"" + label + "\" has invalid server_ports entry: " + entry + " (use start:end or a valid port)",
+                locale,
+              ),
+            );
+          }
+        }
+        if (extraObj && extraObj.server_ports !== undefined) {
+          if (!Array.isArray(extraObj.server_ports)) {
+            addError(
+              "groups",
+              tx(
+                "出站 " + label + " 的 server_ports 须为字符串数组",
+                "Outbound \"" + label + "\" server_ports must be an array of strings",
+                locale,
+              ),
+            );
+          } else {
+            for (const entry of extraObj.server_ports) {
+              const s = String(entry ?? "").trim();
+              if (!/^\d+:\d+$/.test(s) || !normalizeSingboxPortRange(s)) {
+                addError(
+                  "groups",
+                  tx(
+                    "出站 " + label + " 的 server_ports 项格式无效：" + s + "（sing-box 要求冒号格式如 50000:51000）",
+                    "Outbound \"" + label + "\" has invalid server_ports item: " + s + " (sing-box requires colon format like 50000:51000)",
+                    locale,
+                  ),
+                );
+              }
+            }
+          }
+        }
+        for (const [field, name] of [[g.upMbps, "up_mbps"], [g.downMbps, "down_mbps"]]) {
+          if (String(field ?? "").trim()) {
+            const val = optInt(field);
+            if (val === undefined || val <= 0) {
+              addError(
+                "groups",
+                tx(
+                  "出站 " + label + " 的 " + name + " 须为正整数",
+                  "Outbound \"" + label + "\" " + name + " must be a positive integer",
+                  locale,
+                ),
+              );
+            }
+          }
+        }
+        const obfsType = String(extraObj?.obfs?.type ?? g.obfsType ?? "").trim();
+        const obfsPass = String(extraObj?.obfs?.password ?? g.obfsPassword ?? "");
+        if (obfsType === "salamander" && !obfsPass) {
+          addWarning(
+            "groups",
+            tx(
+              "出站 " + label + " 启用了 Salamander 混淆，但尚未填写混淆密码",
+              "Outbound \"" + label + "\" uses Salamander obfs without an obfs password",
               locale,
             ),
           );
@@ -495,7 +698,7 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError, 
     "custom",
     "native",
   ]);
-  for (const r of c.rules.filter((r) => r.enabled)) {
+  for (const r of (c.rules || []).filter((r) => r.enabled !== false)) {
     if (r.type === "custom") {
       try {
         customRules(r, client, locale);
@@ -549,7 +752,7 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError, 
         tx("规则「" + r.name + "」的策略不存在", "Rule \"" + r.name + "\" references a missing policy", locale),
       );
     }
-    if (r.type === "ruleset" && !r.sources.length)
+    if (r.type === "ruleset" && !(r.sources || []).length)
       addError(
         "rules",
         tx("规则「" + r.name + "」尚未选择规则集", "Rule \"" + r.name + "\" has no ruleset selected", locale),
@@ -596,7 +799,7 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError, 
       }
       if (
         client === "clash" &&
-        f.ext === "mrs" &&
+        String(f.ext || "").toLowerCase() === "mrs" &&
         (f.behavior || inferBehavior(f.path)) === "classical"
       )
         addError(
@@ -608,7 +811,10 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError, 
           ),
         );
     }
-    if (r.type === "port" && lines(r.values).some((x) => !isValidPortSpec(x)))
+    if (
+      r.type === "port" &&
+      lines(r.values).some((x) => !isValidPortSpec(x, { allowColonAndOpenEnded: client === "singbox" }))
+    )
       addError(
         "rules",
         tx(
@@ -750,7 +956,9 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning, loc
           locale,
         ),
       );
-    if (s.resolver && (!dnsServerTags.has(s.resolver) || s.resolver === s.tag))
+    if (!singboxDnsSupportsDialer(s.type)) continue;
+    const resolverTag = singboxDomainResolverTag(s.resolver);
+    if (resolverTag && (!dnsServerTags.has(resolverTag) || resolverTag === s.tag))
       addError(
         "dns",
         tx(
@@ -784,14 +992,18 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning, loc
         tx("DNS 规则的动作无效：" + r.action, "Invalid DNS rule action: " + r.action, locale),
       );
     const dnsAction = r.action || "route";
-    if ((dnsAction === "route" || dnsAction === "evaluate") && !dnsServerTags.has(r.server))
+    const targetDnsServer = r.server || r.nativeRule?.server || c.dns.final;
+    if ((dnsAction === "route" || dnsAction === "evaluate") && !dnsServerTags.has(targetDnsServer))
       addError("dns", tx("DNS 规则的目标服务器不存在", "DNS rule target server does not exist", locale));
     if (r.type === "native") {
       if (!r.nativeRule)
         addError("dns", tx("DNS 原生规则缺少客户端规则对象", "Native DNS rule is missing the client rule object", locale));
     } else if (!lines(r.values).length) {
       addError("dns", tx("DNS 规则缺少匹配内容", "DNS rule is missing match criteria", locale));
-    } else if (r.type === "port" && lines(r.values).some((x) => !isValidPortSpec(x))) {
+    } else if (
+      r.type === "port" &&
+      lines(r.values).some((x) => !isValidPortSpec(x, { allowColonAndOpenEnded: true }))
+    ) {
       addError(
         "dns",
         tx(
@@ -816,7 +1028,7 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning, loc
     }
     return (
       (!r.action || r.action === "route") &&
-      dnsServerByTag.get(r.server)?.type === "fakeip"
+      dnsServerByTag.get(r.server || r.nativeRule?.server || c.dns.final)?.type === "fakeip"
     );
   });
   if (c.dns.servers.some((s) => s.type === "fakeip") && !hasFakeipRuleRef)
@@ -826,28 +1038,23 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning, loc
       "general",
       tx("NTP 出站策略不存在：" + c.general.ntpDetour, "NTP detour policy does not exist: " + c.general.ntpDetour, locale),
     );
-  if (
-    c.general?.ntpEnabled &&
-    c.general?.ntpDomainResolver &&
-    !dnsServerTags.has(c.general.ntpDomainResolver)
-  )
+  const ntpResolverTag = singboxDomainResolverTag(c.general?.ntpDomainResolver);
+  if (c.general?.ntpEnabled && ntpResolverTag && !dnsServerTags.has(ntpResolverTag))
     addError(
       "general",
       tx(
-        "NTP 域名解析器不存在：" + c.general.ntpDomainResolver,
-        "NTP domain resolver does not exist: " + c.general.ntpDomainResolver,
+        "NTP 域名解析器不存在：" + ntpResolverTag,
+        "NTP domain resolver does not exist: " + ntpResolverTag,
         locale,
       ),
     );
-  if (
-    c.route?.defaultDomainResolver &&
-    !dnsServerTags.has(c.route.defaultDomainResolver)
-  )
+  const defaultResolverTag = singboxDomainResolverTag(c.route?.defaultDomainResolver);
+  if (defaultResolverTag && !dnsServerTags.has(defaultResolverTag))
     addError(
       "rules",
       tx(
-        "默认域名解析器不存在：" + c.route.defaultDomainResolver,
-        "Default domain resolver does not exist: " + c.route.defaultDomainResolver,
+        "默认域名解析器不存在：" + defaultResolverTag,
+        "Default domain resolver does not exist: " + defaultResolverTag,
         locale,
       ),
     );
@@ -860,7 +1067,20 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning, loc
         locale,
       ),
     );
-  if (!outboundNameSet.has(c.ruleDownload || "PROXY"))
+  const baseRuleSets = new Map(
+    (c.nativeBase?.route?.rule_set || [])
+      .filter((x) => x && typeof x === "object" && x.tag)
+      .map((x) => [x.tag, x]),
+  );
+  const needsFallbackRuleDownload =
+    !c.ruleDownload &&
+    sources(c).some((f) => {
+      const old = baseRuleSets.get(f.tag);
+      if (typeof old?.http_client === "string" && old.http_client.trim()) return false;
+      const oldDetour = old?.http_client && typeof old.http_client === "object" ? old.http_client.detour : "";
+      return !oldDetour;
+    });
+  if ((c.ruleDownload && !outboundNameSet.has(c.ruleDownload)) || (needsFallbackRuleDownload && !outboundNameSet.has("PROXY")))
     addError("rules", tx("规则下载策略不存在", "Ruleset download policy does not exist", locale));
 }
 
@@ -952,7 +1172,7 @@ export function validate(c, client, mode = "template", { remoteSubscriptions = [
   else if (!outboundNameSet.has(c.final))
     addError("rules", tx("兜底策略不存在：" + c.final, "Final policy does not exist: " + c.final, locale));
 
-  validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, locale);
+  validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, addWarning, locale);
   validateRemoteProviders(c, client, addError, locale);
   for (const file of sources(c)) {
     try {
@@ -1042,6 +1262,18 @@ export function validateEditor({ client, scope, text, section = "", locale = get
     } catch (error) {
       errors = [error.message];
     }
+  } else if (scope === "outbound-extra") {
+    const trimmed = String(text || "").trim();
+    if (trimmed) {
+      try {
+        const value = parseJsonc(trimmed, locale);
+        if (!value || typeof value !== "object" || Array.isArray(value)) {
+          throw Error(tx("配置片段必须是对象", "Config fragment must be an object", locale));
+        }
+      } catch (error) {
+        errors = [error.message];
+      }
+    }
   } else if (
     scope === "fragment" ||
     scope === "outbound" ||
@@ -1089,11 +1321,11 @@ const PUBLISHED_INI_SECTIONS = {
   ]),
   loon: new Set([
     "general", "proxy", "remote proxy", "remote filter", "proxy group",
-    "rule", "remote rule", "host", "rewrite", "mitm", "script",
+    "rule", "remote rule", "host", "rewrite", "mitm", "script", "plugin",
   ]),
   shadowrocket: new Set([
     "general", "proxy", "proxy group", "remote proxy", "rule", "remote rule",
-    "host", "url rewrite", "mitm",
+    "host", "url rewrite", "mitm", "module",
   ]),
 };
 
@@ -1209,100 +1441,6 @@ export function assertSingbox115Config(config, locale = getLocale()) {
   }
 }
 
-function isRestrictedIpv4Octets(a, b, c, d) {
-  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  if (a >= 224) return true;
-  return false;
-}
-
-function parseIpv6Words(raw) {
-  const addr = raw.split("%")[0].toLowerCase();
-  const parts = addr.split("::");
-  if (parts.length > 2) return null;
-  const parseSide = (side) => {
-    if (!side) return [];
-    const tokens = side.split(":");
-    const words = [];
-    for (let idx = 0; idx < tokens.length; idx++) {
-      const tok = tokens[idx];
-      if (tok.includes(".") && idx === tokens.length - 1) {
-        const v4 = tok.split(".").map(Number);
-        if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-          return null;
-        }
-        words.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
-      } else if (/^[0-9a-f]{1,4}$/.test(tok)) {
-        words.push(parseInt(tok, 16));
-      } else {
-        return null;
-      }
-    }
-    return words;
-  };
-  const left = parseSide(parts[0]);
-  if (!left) return null;
-  if (parts.length === 1) return left.length === 8 ? left : null;
-  const right = parseSide(parts[1]);
-  if (!right || left.length + right.length >= 8) return null;
-  return [...left, ...new Array(8 - left.length - right.length).fill(0), ...right];
-}
-
-function isRestrictedHost(rawHostname) {
-  const host = String(rawHostname || "")
-    .replace(/^\[|\]$/g, "")
-    .toLowerCase()
-    .replace(/\.+$/, "");
-  if (!host) return true;
-  if (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "ip6-localhost" ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal")
-  ) {
-    return true;
-  }
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
-    const [a, b, c, d] = host.split(".").map(Number);
-    return isRestrictedIpv4Octets(a, b, c, d);
-  }
-  if (host.includes(":")) {
-    const w = parseIpv6Words(host);
-    if (!w) return true;
-    if (w.every((n) => n === 0)) return true;
-    if (w.slice(0, 7).every((n) => n === 0) && w[7] === 1) return true;
-    if (w.slice(0, 6).every((n) => n === 0)) return true;
-    if (w.slice(0, 5).every((n) => n === 0) && w[5] === 0xffff) {
-      return isRestrictedIpv4Octets(
-        (w[6] >> 8) & 0xff,
-        w[6] & 0xff,
-        (w[7] >> 8) & 0xff,
-        w[7] & 0xff,
-      );
-    }
-    if (
-      w[0] === 0x0064 &&
-      w[1] === 0xff9b &&
-      (w[2] === 0x0001 || (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0))
-    ) {
-      return true;
-    }
-    if ((w[0] & 0xfe00) === 0xfc00) return true;
-    if ((w[0] & 0xffc0) === 0xfe80 || (w[0] & 0xffc0) === 0xfec0) return true;
-    if ((w[0] & 0xff00) === 0xff00) return true;
-    if (w[0] === 0x0100 && w[1] === 0 && w[2] === 0 && w[3] === 0) return true;
-    if (w[0] === 0x2001 && w[1] === 0x0db8) return true;
-  }
-  return false;
-}
-
 function assertHttpUrl(value, label, policy = {}, locale = getLocale()) {
   let parsed;
   try {
@@ -1336,18 +1474,26 @@ function assertHttpUrl(value, label, policy = {}, locale = getLocale()) {
   }
 }
 
+const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+
 function extractIniRemoteProxyUrl(rawLine) {
   const trimmed = String(rawLine || "").trim();
   const eq = trimmed.indexOf("=");
-  if (eq >= 0 && !/^https?:\/\//i.test(trimmed)) {
+  if (eq >= 0 && !URL_SCHEME_RE.test(trimmed)) {
     return trimmed.slice(eq + 1).split(",")[0]?.trim() || "";
   }
   return trimmed.split(",")[0]?.trim() || "";
 }
 
+function extractScriptPathUrl(rawLine) {
+  const match = /(?:^|[\s,])script-path\s*=\s*(?:"([^"]+)"|([^,\s]+))/i.exec(String(rawLine || ""));
+  return (match?.[1] || match?.[2] || "").trim();
+}
+
 export function validatePublishedArtifact(client, text, policy = {}) {
   const locale = policy?.locale ?? getLocale();
   const remoteSubLabel = tx("远程订阅", "Remote subscription", locale);
+  const remoteResLabel = tx("远程资源", "Remote resource", locale);
   if (!Object.hasOwn(CLIENTS, client)) throw Error(tx("未知客户端", "Unknown client", locale));
   if (typeof text !== "string" || !text.trim()) {
     throw Error(tx("发布的配置内容不能为空", "Published config content cannot be empty", locale));
@@ -1386,6 +1532,21 @@ export function validatePublishedArtifact(client, text, policy = {}) {
       for (const provider of Object.values(parsed["proxy-providers"])) {
         if (provider && typeof provider === "object" && provider.url !== undefined) {
           assertHttpUrl(provider.url, remoteSubLabel, policy, locale);
+        }
+      }
+    }
+    if (typeof parsed["external-ui-url"] === "string" && parsed["external-ui-url"].trim()) {
+      assertHttpUrl(parsed["external-ui-url"], remoteResLabel, policy, locale);
+    }
+    if (
+      parsed["geox-url"] &&
+      typeof parsed["geox-url"] === "object" &&
+      !Array.isArray(parsed["geox-url"])
+    ) {
+      for (const key of ["geoip", "geosite", "mmdb", "asn"]) {
+        const val = parsed["geox-url"][key];
+        if (typeof val === "string" && val.trim()) {
+          assertHttpUrl(val, remoteResLabel, policy, locale);
         }
       }
     }
@@ -1429,6 +1590,10 @@ export function validatePublishedArtifact(client, text, policy = {}) {
             validateRuleSourceUrl(entry.url, locale);
           }
         }
+      }
+      const uiUrl = parsed.experimental?.clash_api?.external_ui_download_url;
+      if (typeof uiUrl === "string" && uiUrl.trim()) {
+        assertHttpUrl(uiUrl, remoteResLabel, policy, locale);
       }
     }
   } else {
@@ -1483,6 +1648,36 @@ export function validatePublishedArtifact(client, text, policy = {}) {
         for (const rawLine of list) {
           const url = extractIniRemoteProxyUrl(rawLine);
           if (url) assertHttpUrl(url, remoteSubLabel, policy, locale);
+        }
+      } else if (client === "quantumultx" && lower === "rewrite_remote") {
+        for (const rawLine of list) {
+          const url = rawLine.split(",")[0]?.trim();
+          if (url && URL_SCHEME_RE.test(url)) {
+            assertHttpUrl(url, remoteResLabel, policy, locale);
+          }
+        }
+      } else if (client === "loon" && lower === "script") {
+        for (const rawLine of list) {
+          const scriptPath = extractScriptPathUrl(rawLine);
+          if (scriptPath && URL_SCHEME_RE.test(scriptPath)) {
+            assertHttpUrl(scriptPath, remoteResLabel, policy, locale);
+          }
+          if (!scriptPath) {
+            const directUrl = extractIniRemoteProxyUrl(rawLine);
+            if (directUrl && URL_SCHEME_RE.test(directUrl)) {
+              assertHttpUrl(directUrl, remoteResLabel, policy, locale);
+            }
+          }
+        }
+      } else if (
+        (client === "loon" && lower === "plugin") ||
+        (client === "shadowrocket" && lower === "module")
+      ) {
+        for (const rawLine of list) {
+          const url = extractIniRemoteProxyUrl(rawLine);
+          if (url && URL_SCHEME_RE.test(url)) {
+            assertHttpUrl(url, remoteResLabel, policy, locale);
+          }
         }
       }
     }

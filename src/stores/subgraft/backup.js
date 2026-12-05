@@ -12,7 +12,7 @@ import {
   encodeBase64Json,
   parseBackupText,
 } from "../../utils/backup.js";
-import { defaultPreferences } from "./state.js";
+import { defaultPreferences, saveNavState } from "./state.js";
 import { filterManualNodes, tagNodesWithSub } from "./subscriptions.js";
 
 const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
@@ -43,6 +43,8 @@ export function createBackupController({
   save,
   toast,
   markAllHydrated,
+  applyTheme,
+  applyLocale,
 }) {
   const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
   const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
@@ -136,6 +138,10 @@ export function createBackupController({
     markAllHydrated?.();
     state.project = validated;
     state.editedSources.clear();
+    state.expandedEntries.clear();
+    state.pendingDnsServer = null;
+    state.pendingMitmHost = false;
+    state.pendingMitmHostIndex = null;
     state.manualNodesText = "";
     state.manualNodesTextByClient = {};
     state.manualNodesErrorsByClient = {};
@@ -145,9 +151,17 @@ export function createBackupController({
     state.previewDraft = "";
     state.previewVerified = "";
     state.previewEdited = false;
+    state.sectionPreviewResult = null;
+    state.sectionDraft = "";
+    state.sectionBaseline = "";
+    state.sectionEditMode = false;
+    state.editorDirty = false;
     state.appView = "convert";
     state.page = "general";
     state.configRevision++;
+    applyTheme?.();
+    applyLocale?.();
+    saveNavState(state);
     save({ immediatePersist: true });
     toast(
       full

@@ -135,6 +135,11 @@ export function stringifyJsonWithComments(
           );
         }
       }
+      for (const idx of [...slotMap.keys()].filter((k) => k > value.length).sort((a, b) => a - b)) {
+        for (const block of slotMap.get(idx)) {
+          pushCommentedBlock(linesOut, block, childPad);
+        }
+      }
       return "[\n" + linesOut.join("\n") + "\n" + pad + "]";
     }
 

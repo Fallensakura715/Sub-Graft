@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, useId } from "vue";
+import { computed, onBeforeUnmount, ref, useId } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { readUpload } from "@/utils/backup.js";
@@ -23,6 +23,7 @@ const tab = ref(props.initialTab === "import" ? "import" : "export");
 const importText = ref("");
 const error = ref("");
 const copied = ref(false);
+let copiedTimer = null;
 const exportTextareaRef = ref(null);
 const importTextareaRef = ref(null);
 const exportId = useId();
@@ -43,7 +44,9 @@ async function copyEncoded() {
   try {
     await store.copyBase64Backup();
     copied.value = true;
-    setTimeout(() => {
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => {
+      copiedTimer = null;
       copied.value = false;
     }, 1800);
   } catch (err) {
@@ -80,6 +83,11 @@ function submitImport() {
     error.value = err.message || t("导入失败", "Import failed");
   }
 }
+
+onBeforeUnmount(() => {
+  clearTimeout(copiedTimer);
+  copiedTimer = null;
+});
 </script>
 
 <template>
