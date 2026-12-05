@@ -849,3 +849,119 @@ test('Dockerfile.backend copies i18n.js and ip-policy.js matching Dockerfile', a
     assert.ok(backendDocker.includes(file), 'Dockerfile.backend missing ' + file);
   }
 });
+
+test('Workers and Vercel serverless handlers return uncompressed /s/<token> payloads (> 1 KB) even with Accept-Encoding: br, gzip', async () => {
+  const http = await import('node:http');
+  const { createApiHandler } = await import('../src/server/api-handler.mjs');
+  const { createNodeHttpServer } = await import('../src/server/node-server.mjs');
+  const { D1_SCHEMA_STATEMENTS } = await import('../.runtime/worker/d1-schema.mjs');
+
+  const config = createPreset('clash', 'routing');
+  const sources = [{ id: 's1', name: 'Demo', url: 'https://sub.example.com/feed' }];
+
+  // 1. Cloudflare Workers runtime must leave /s/<token> uncompressed so the edge does not double-compress
+  const d1 = createFakeD1();
+  const runtime = {
+    initializeUtilities: () => ({ parse: () => [], produce: () => '' }),
+    schemaStatements: D1_SCHEMA_STATEMENTS,
+    allowPostgresStorage: false,
+  };
+  const env = {
+    DB: d1,
+    SUBGRAFT_PUBLIC: '0',
+    SUBGRAFT_ALLOWED_ORIGINS: '*',
+    SUBGRAFT_STORAGE_KEY: 'worker-no-compress-regression-key-at-least-32-chars',
+  };
+  try {
+    const pubRes = await handleWorkerApiRequest(
+      new Request('https://api.workers.dev/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://web.pages.dev' },
+        body: JSON.stringify({ client: 'clash', config, sources }),
+      }),
+      env,
+      runtime,
+    );
+    assert.equal(pubRes.status, 201);
+    const { url } = await pubRes.json();
+
+    for (const acceptEncoding of ['br, gzip', 'br', 'gzip']) {
+      const pullRes = await handleWorkerApiRequest(
+        new Request(url, { headers: { 'Accept-Encoding': acceptEncoding } }),
+        env,
+        runtime,
+      );
+      assert.equal(pullRes.status, 200);
+      assert.equal(pullRes.headers.get('content-encoding'), null);
+      assert.equal(pullRes.headers.get('vary'), null);
+      const raw = new Uint8Array(await pullRes.arrayBuffer());
+      assert.ok(raw.byteLength > 1024, 'expected routing config > 1 KB');
+      assert.notEqual(raw[0], 0x1b, 'response must not start with raw Brotli byte 0x1B');
+      assert.ok(!(raw[0] === 0x1f && raw[1] === 0x8b), 'response must not be gzip-compressed');
+      const yamlText = new TextDecoder().decode(raw);
+      assert.match(yamlText, /proxy-providers:/);
+      assert.match(yamlText, /rules:/);
+    }
+
+    const headRes = await handleWorkerApiRequest(
+      new Request(url, { method: 'HEAD', headers: { 'Accept-Encoding': 'br, gzip' } }),
+      env,
+      runtime,
+    );
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get('content-encoding'), null);
+    assert.equal((await headRes.arrayBuffer()).byteLength, 0);
+  } finally {
+    d1.close();
+  }
+
+  // 2. Vercel serverless entrypoint (api/subgraft.mjs -> createApiHandler) must also omit app-level compression
+  const vercelEntry = await readFile(new URL('../api/subgraft.mjs', import.meta.url), 'utf8');
+  assert.match(vercelEntry, /createApiHandler/);
+  assert.doesNotMatch(vercelEntry, /server\.mjs|compressBuffer|\bcompress\s*:/);
+
+  const vercelServer = createNodeHttpServer(createApiHandler({
+    ...publicationOptions({}),
+    sqlitePath: ':memory:',
+    runtimeMode: 'full',
+  }));
+  const baseUrl = await listen(vercelServer);
+  const rawReq = (pathname, headers = {}, method = 'GET') => new Promise((resolve, reject) => {
+    const req = http.request(baseUrl + pathname, { method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  try {
+    const pubRes = await fetch(baseUrl + '/api/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client: 'clash', config, sources }),
+    });
+    assert.equal(pubRes.status, 201);
+    const { readToken } = await pubRes.json();
+
+    for (const acceptEncoding of ['br, gzip', 'br', 'gzip']) {
+      const pullRes = await rawReq('/s/' + readToken, { 'Accept-Encoding': acceptEncoding });
+      assert.equal(pullRes.status, 200);
+      assert.equal(pullRes.headers['content-encoding'], undefined);
+      assert.equal(pullRes.headers['vary'], undefined);
+      assert.ok(pullRes.body.length > 1024, 'expected routing config > 1 KB');
+      assert.notEqual(pullRes.body[0], 0x1b, 'response must not start with raw Brotli byte 0x1B');
+      assert.ok(!(pullRes.body[0] === 0x1f && pullRes.body[1] === 0x8b), 'response must not be gzip-compressed');
+      const yamlText = pullRes.body.toString('utf8');
+      assert.match(yamlText, /proxy-providers:/);
+      assert.match(yamlText, /rules:/);
+    }
+
+    const headRes = await rawReq('/s/' + readToken, { 'Accept-Encoding': 'br, gzip' }, 'HEAD');
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers['content-encoding'], undefined);
+    assert.equal(headRes.body.length, 0);
+  } finally {
+    await close(vercelServer);
+  }
+});
