@@ -76,10 +76,12 @@ export function useDragSort(onCommit) {
   let moveListenersBound = false;
   let gridAnimations = [];
   let gridMotionClipped = false;
+  let unmounted = false;
 
   function cancelGridAnimations() {
-    for (const animation of gridAnimations) animation.cancel();
+    const pending = gridAnimations;
     gridAnimations = [];
+    for (const animation of pending) animation.cancel();
   }
 
   function bindActivePointerListeners() {
@@ -93,7 +95,7 @@ export function useDragSort(onCommit) {
     window.addEventListener("touchmove", handleTouchMove, { passive: false });
     window.addEventListener("touchend", handleTouchEnd, { passive: false });
     window.addEventListener("touchcancel", handleTouchEnd);
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("blur", handleBlur);
     window.addEventListener("resize", refreshScrollBounds);
   }
@@ -107,7 +109,7 @@ export function useDragSort(onCommit) {
     window.removeEventListener("touchmove", handleTouchMove);
     window.removeEventListener("touchend", handleTouchEnd);
     window.removeEventListener("touchcancel", handleTouchEnd);
-    window.removeEventListener("keydown", handleKeyDown);
+    window.removeEventListener("keydown", handleKeyDown, true);
     window.removeEventListener("blur", handleBlur);
     window.removeEventListener("resize", refreshScrollBounds);
   }
@@ -198,10 +200,17 @@ export function useDragSort(onCommit) {
         start.clipPath = `inset(${Math.max(0, -y)}px ${Math.max(0, x)}px ${Math.max(0, y)}px ${Math.max(0, -x)}px)`;
         end.clipPath = "inset(0px)";
       }
-      gridAnimations.push(peer.animate([start, end], {
+      const animation = peer.animate([start, end], {
         duration: SIBLING_DURATION,
         easing: SMOOTH_EASE,
-      }));
+      });
+      const cleanup = () => {
+        const idx = gridAnimations.indexOf(animation);
+        if (idx !== -1) gridAnimations.splice(idx, 1);
+      };
+      animation.onfinish = cleanup;
+      animation.oncancel = cleanup;
+      gridAnimations.push(animation);
     }
   }
 
@@ -689,8 +698,27 @@ export function useDragSort(onCommit) {
     }
 
     // Settle the floating copy cleanly onto the resting slot without container clipping
+    let settleCancelled = false;
+    let settleFinalized = false;
+    let settleAnim = null;
+    const done = () => {
+      if (settleFinalized) return;
+      settleFinalized = true;
+      floatingEl.remove();
+      card.classList.remove("is-drag-source");
+      if (settling === settleHandle) settling = null;
+    };
+    const settleHandle = {
+      flush: () => {
+        settleCancelled = true;
+        settleAnim?.cancel();
+        done();
+      },
+    };
+    settling = settleHandle;
+
     void nextTick(() => {
-      if (changed) {
+      if (changed && !unmounted) {
         cancelAnimationFrame(commitRafId);
         commitRafId = requestAnimationFrame(() => {
           commitRafId = 0;
@@ -698,9 +726,8 @@ export function useDragSort(onCommit) {
         });
       }
 
-      if (!card.isConnected || !floatingEl.isConnected) {
-        floatingEl?.remove();
-        card?.classList.remove("is-drag-source");
+      if (settleCancelled || !card.isConnected || !floatingEl.isConnected) {
+        done();
         return;
       }
 
@@ -712,13 +739,12 @@ export function useDragSort(onCommit) {
         Math.abs(dropDx - targetDx) < 0.5 &&
         Math.abs(dropDy - targetDy) < 0.5
       ) {
-        floatingEl.remove();
-        card.classList.remove("is-drag-source");
+        done();
         return;
       }
 
       const fromShadow = getComputedStyle(floatingEl).boxShadow;
-      const anim = floatingEl.animate(
+      settleAnim = floatingEl.animate(
         [
           {
             transform: `translate3d(${dropDx.toFixed(2)}px, ${dropDy.toFixed(2)}px, 0)`,
@@ -732,23 +758,7 @@ export function useDragSort(onCommit) {
         { duration: 160, easing: SMOOTH_EASE },
       );
 
-      let finalized = false;
-      const done = () => {
-        if (finalized) return;
-        finalized = true;
-        floatingEl.remove();
-        card.classList.remove("is-drag-source");
-        if (settling?.anim === anim) settling = null;
-      };
-
-      settling = {
-        anim,
-        flush: () => {
-          anim.cancel();
-          done();
-        },
-      };
-      anim.finished.then(done, done);
+      settleAnim.finished.then(done, done);
     });
   }
 
@@ -769,6 +779,7 @@ export function useDragSort(onCommit) {
   function handleKeyDown(event) {
     if (event.key === "Escape" && drag?.active) {
       event.preventDefault();
+      event.stopPropagation();
       finishDrag(true);
     }
   }
@@ -786,6 +797,7 @@ export function useDragSort(onCommit) {
   });
 
   onBeforeUnmount(() => {
+    unmounted = true;
     cancelAnimationFrame(commitRafId);
     cancelGridAnimations();
     commitRafId = 0;

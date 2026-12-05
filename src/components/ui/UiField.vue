@@ -22,7 +22,6 @@ const props = defineProps({
   wide: { type: Boolean, default: undefined },
   narrow: { type: Boolean, default: false },
   sensitive: { type: Boolean, default: false },
-  inForm: { type: Boolean, default: false },
   placeholder: { type: String, default: "" },
   help: { type: String, default: "" },
   omitValue: { type: String, default: undefined },
@@ -40,6 +39,7 @@ const useSegmented = computed(
   () =>
     Boolean(props.options) &&
     !props.dropdown &&
+    !props.clearable &&
     props.options.length >= 2 &&
     props.options.length <= 5,
 );
@@ -184,15 +184,13 @@ function handleChoice(value) {
       @blur="emit('commit', modelValue)"
     />
 
-    <!-- Password input wrapped in <form> (when standalone) with visibility toggle -->
-    <component
-      :is="inForm ? 'div' : 'form'"
+    <!-- Password input wrapped in <form> with visibility toggle -->
+    <form
       v-else-if="isPassword"
       :class="['relative flex w-full min-w-0 items-center', inlineControlClass]"
       @submit.prevent
     >
       <input
-        v-if="!inForm"
         type="text"
         name="username"
         autocomplete="username"
@@ -222,7 +220,7 @@ function handleChoice(value) {
       >
         <UiIcon :name="showSecret ? 'eyeOff' : 'eye'" :size="15" />
       </button>
-    </component>
+    </form>
 
     <input
       v-else

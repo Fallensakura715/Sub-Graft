@@ -22,12 +22,230 @@ const SCROLL_OVERSCAN_LINES = 12;
 const HIGHLIGHT_DEBOUNCE_LINES = 600;
 const HIGHLIGHT_DEBOUNCE_MS = 80;
 const COMPLETION_DEBOUNCE_MS = 120;
+const COMPLETION_POPUP_MAX_WIDTH = 280;
+const COMPLETION_POPUP_MAX_HEIGHT = 224;
+const COMPLETION_FLIP_THRESHOLD = 160;
 
 function countLines(text) {
   let lines = 1;
   let idx = -1;
   while ((idx = text.indexOf("\n", idx + 1)) !== -1) lines++;
   return lines;
+}
+
+function normalizeHighlightFormat(format) {
+  const fmt = String(format || "yaml").toLowerCase();
+  if (fmt === "text" || fmt === "plain" || fmt === "txt") return "text";
+  if (fmt === "json" || fmt === "jsonc") return "json";
+  if (fmt === "conf" || fmt === "ini") return "conf";
+  return "yaml";
+}
+
+function initialLineState(fmt) {
+  if (fmt === "json") return false;
+  if (fmt === "yaml") return "-1:0";
+  return 0;
+}
+
+function leadingWhitespaceCount(line) {
+  let i = 0;
+  const len = line.length;
+  while (i < len && (line[i] === " " || line[i] === "\t")) i++;
+  return i;
+}
+
+function isYamlDocMarker(line, start) {
+  const len = line.length;
+  if (!line.startsWith("---", start) && !line.startsWith("...", start)) return false;
+  const after = line[start + 3];
+  return start + 3 === len || after === " " || after === "\t";
+}
+
+function scanJsonBlockComment(line, inBlockComment) {
+  let inBlock = inBlockComment;
+  let i = 0;
+  const len = line.length;
+  while (i < len) {
+    if (inBlock) {
+      const end = line.indexOf("*/", i);
+      if (end < 0) return true;
+      inBlock = false;
+      i = end + 2;
+      continue;
+    }
+    const ch = line[i];
+    if (ch === '"') {
+      i++;
+      while (i < len) {
+        if (line[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (line[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && line[i + 1] === "/") return false;
+    if (ch === "/" && line[i + 1] === "*") {
+      const end = line.indexOf("*/", i + 2);
+      if (end < 0) return true;
+      i = end + 2;
+      continue;
+    }
+    i++;
+  }
+  return inBlock;
+}
+
+function updateYamlFlowDepth(tokens, initialDepth) {
+  let depth = initialDepth;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.type !== "punct") continue;
+    for (let j = 0; j < tok.text.length; j++) {
+      const ch = tok.text[j];
+      if (ch === "{" || ch === "[") depth++;
+      else if (ch === "}" || ch === "]") depth = Math.max(0, depth - 1);
+    }
+  }
+  return depth;
+}
+
+function yamlTokensStartBlockScalar(tokens) {
+  let hasBlockKeyword = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.type === "section") return false;
+    if (tok.type === "keyword" && (tok.text[0] === "|" || tok.text[0] === ">")) {
+      hasBlockKeyword = true;
+    }
+  }
+  return hasBlockKeyword;
+}
+
+function parseYamlState(state) {
+  const sep = state.indexOf(":");
+  return [Number(state.slice(0, sep)), Number(state.slice(sep + 1))];
+}
+
+function tokenizeLineWithState(line, fmt, prevState) {
+  if (fmt === "text") {
+    return { tokens: line ? [{ type: "plain", text: line }] : [], state: 0 };
+  }
+  if (fmt === "conf") {
+    return { tokens: tokenizeCode(line, "conf")[0] || [], state: 0 };
+  }
+  if (fmt === "json") {
+    if (!prevState) {
+      const tokens = tokenizeCode(line, "json")[0] || [];
+      const nextState = line.includes("/*") ? scanJsonBlockComment(line, false) : false;
+      return { tokens, state: nextState };
+    }
+    if (!line.includes("*/")) {
+      return { tokens: line ? [{ type: "comment", text: line }] : [], state: true };
+    }
+    const tokens = tokenizeCode("/*\n" + line, "json")[1] || [];
+    return { tokens, state: scanJsonBlockComment(line, true) };
+  }
+  let [blockIndent, flowDepth] = parseYamlState(prevState);
+  const firstNonWs = leadingWhitespaceCount(line);
+  if (firstNonWs === line.length) {
+    return { tokens: line ? [{ type: "plain", text: line }] : [], state: prevState };
+  }
+  if (blockIndent >= 0) {
+    if (firstNonWs > blockIndent) {
+      const tokens =
+        firstNonWs > 0
+          ? [
+              { type: "plain", text: line.slice(0, firstNonWs) },
+              { type: "string", text: line.slice(firstNonWs) },
+            ]
+          : [{ type: "string", text: line }];
+      return { tokens, state: prevState };
+    }
+    blockIndent = -1;
+  }
+  if (line[firstNonWs] === "#") {
+    const tokens =
+      firstNonWs > 0
+        ? [
+            { type: "plain", text: line.slice(0, firstNonWs) },
+            { type: "comment", text: line.slice(firstNonWs) },
+          ]
+        : [{ type: "comment", text: line }];
+    return { tokens, state: `-1:${flowDepth}` };
+  }
+  if (isYamlDocMarker(line, firstNonWs)) {
+    const tokens = tokenizeCode(line, "yaml")[0] || [];
+    return { tokens, state: `-1:${updateYamlFlowDepth(tokens, 0)}` };
+  }
+  if (flowDepth > 0) {
+    const tokens = tokenizeCode(`x: ${"{".repeat(flowDepth)}\n${line}`, "yaml")[1] || [];
+    return { tokens, state: `-1:${updateYamlFlowDepth(tokens, flowDepth)}` };
+  }
+  const tokens = tokenizeCode(line, "yaml")[0] || [];
+  const nextFlow = updateYamlFlowDepth(tokens, 0);
+  const nextBlock = yamlTokensStartBlockScalar(tokens) ? firstNonWs : -1;
+  return { tokens, state: `${nextBlock}:${nextFlow}` };
+}
+
+function computeFullExitStates(lines, tokenLines, fmt) {
+  const states = new Array(lines.length);
+  if (fmt === "text" || fmt === "conf") {
+    states.fill(0);
+    return states;
+  }
+  if (fmt === "json") {
+    let inBlock = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (inBlock || line.includes("/*")) {
+        inBlock = scanJsonBlockComment(line, inBlock);
+      }
+      states[i] = inBlock;
+    }
+    return states;
+  }
+  let blockIndent = -1;
+  let flowDepth = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const firstNonWs = leadingWhitespaceCount(line);
+    if (firstNonWs === line.length) {
+      states[i] = `${blockIndent}:${flowDepth}`;
+      continue;
+    }
+    if (blockIndent >= 0) {
+      if (firstNonWs > blockIndent) {
+        states[i] = `${blockIndent}:${flowDepth}`;
+        continue;
+      }
+      blockIndent = -1;
+    }
+    if (line[firstNonWs] === "#") {
+      states[i] = `-1:${flowDepth}`;
+      continue;
+    }
+    const toks = tokenLines[i] || [];
+    if (isYamlDocMarker(line, firstNonWs)) {
+      flowDepth = updateYamlFlowDepth(toks, 0);
+      states[i] = `-1:${flowDepth}`;
+      continue;
+    }
+    if (flowDepth > 0) {
+      flowDepth = updateYamlFlowDepth(toks, flowDepth);
+      states[i] = `-1:${flowDepth}`;
+      continue;
+    }
+    flowDepth = updateYamlFlowDepth(toks, 0);
+    blockIndent = yamlTokensStartBlockScalar(toks) ? firstNonWs : -1;
+    states[i] = `${blockIndent}:${flowDepth}`;
+  }
+  return states;
 }
 
 const props = defineProps({
@@ -47,6 +265,7 @@ const store = useSubGraft();
 const { t, locale, isEn } = useI18n();
 const editorId = useId();
 const textareaRef = ref(null);
+const completionPopupRef = ref(null);
 const completionListRef = ref(null);
 const gutterInnerRef = ref(null);
 const highlightRef = ref(null);
@@ -62,7 +281,11 @@ const completionItems = ref([]);
 const completionKinds = ref({});
 const completionRange = ref(null);
 const completionIndex = ref(0);
-const completionPos = ref({ top: 0, left: 0 });
+const completionStyle = ref({});
+
+const isComposing = ref(false);
+const highlightStale = ref(false);
+const showHighlightOverlay = computed(() => !isComposing.value && !highlightStale.value);
 
 let validationTimer = null;
 let validationSeq = 0;
@@ -71,6 +294,12 @@ let completionSeq = 0;
 let highlightTimer = null;
 let scrollRaf = 0;
 let resizeObserver;
+let completionListenersBound = false;
+
+let cachedFormat = "";
+let cachedLines = [];
+let cachedTokens = [];
+let cachedExitStates = [];
 
 const activeTheme = computed(
   () => store.prefs.value.editorTheme || DEFAULT_EDITOR_THEME,
@@ -87,6 +316,7 @@ const gutterWidth = computed(
 );
 
 const scrollTop = ref(0);
+const scrollLeft = ref(0);
 const viewportHeight = ref(props.rows * EDITOR_LINE_HEIGHT);
 const firstRenderedLine = computed(() =>
   Math.min(
@@ -100,27 +330,125 @@ const lastRenderedLine = computed(() =>
     Math.ceil((scrollTop.value + viewportHeight.value) / EDITOR_LINE_HEIGHT) + SCROLL_OVERSCAN_LINES,
   ),
 );
+const virtualOffsetY = computed(
+  () => firstRenderedLine.value * EDITOR_LINE_HEIGHT - scrollTop.value,
+);
+const gutterTransformStyle = computed(() => ({
+  transform: `translate3d(0, ${virtualOffsetY.value}px, 0)`,
+}));
+const highlightTransformStyle = computed(() => ({
+  transform: `translate3d(${-scrollLeft.value}px, ${virtualOffsetY.value}px, 0)`,
+}));
+
 const highlightedLines = shallowRef([]);
 const renderedHighlights = computed(() =>
   highlightedLines.value.slice(firstRenderedLine.value, lastRenderedLine.value),
 );
+
+function diffLineBounds(oldLines, nextLines) {
+  const minLen = Math.min(oldLines.length, nextLines.length);
+  let firstDiff = 0;
+  while (firstDiff < minLen && oldLines[firstDiff] === nextLines[firstDiff]) {
+    firstDiff++;
+  }
+  let suffixMatch = 0;
+  while (
+    oldLines.length - 1 - suffixMatch >= firstDiff &&
+    nextLines.length - 1 - suffixMatch >= firstDiff &&
+    oldLines[oldLines.length - 1 - suffixMatch] ===
+      nextLines[nextLines.length - 1 - suffixMatch]
+  ) {
+    suffixMatch++;
+  }
+  return {
+    firstDiff,
+    oldEnd: oldLines.length - suffixMatch,
+    newEnd: nextLines.length - suffixMatch,
+  };
+}
+
+function updateHighlightCache(text, format) {
+  const fmt = normalizeHighlightFormat(format);
+  const nextLines = text.split("\n");
+
+  if (fmt !== cachedFormat || !cachedLines.length) {
+    const tokens = tokenizeCode(text, format);
+    cachedFormat = fmt;
+    cachedLines = nextLines;
+    cachedTokens = tokens;
+    cachedExitStates = computeFullExitStates(nextLines, tokens, fmt);
+    highlightedLines.value = tokens;
+    return;
+  }
+
+  const { firstDiff, oldEnd, newEnd } = diffLineBounds(cachedLines, nextLines);
+  if (firstDiff === cachedLines.length && firstDiff === nextLines.length) {
+    return;
+  }
+
+  const nextTokens = cachedTokens.slice(0, firstDiff);
+  const nextStates = cachedExitStates.slice(0, firstDiff);
+  let state = firstDiff > 0 ? cachedExitStates[firstDiff - 1] : initialLineState(fmt);
+
+  for (let i = firstDiff; i < newEnd; i++) {
+    const res = tokenizeLineWithState(nextLines[i], fmt, state);
+    nextTokens.push(res.tokens);
+    nextStates.push(res.state);
+    state = res.state;
+  }
+
+  let expectedOldEntry = oldEnd > 0 ? cachedExitStates[oldEnd - 1] : initialLineState(fmt);
+  let tailNewIdx = newEnd;
+  let tailOldIdx = oldEnd;
+
+  while (tailNewIdx < nextLines.length && state !== expectedOldEntry) {
+    const res = tokenizeLineWithState(nextLines[tailNewIdx], fmt, state);
+    nextTokens.push(res.tokens);
+    nextStates.push(res.state);
+    state = res.state;
+    expectedOldEntry = cachedExitStates[tailOldIdx];
+    tailNewIdx++;
+    tailOldIdx++;
+  }
+
+  for (let i = tailOldIdx; i < cachedTokens.length; i++) {
+    nextTokens.push(cachedTokens[i]);
+    nextStates.push(cachedExitStates[i]);
+  }
+
+  cachedLines = nextLines;
+  cachedTokens = nextTokens;
+  cachedExitStates = nextStates;
+  highlightedLines.value = nextTokens;
+}
 
 watch(
   [normalizedText, () => props.format],
   ([text, format], previous) => {
     clearTimeout(highlightTimer);
     highlightTimer = null;
-    if (
-      !previous?.[0] ||
-      format !== previous[1] ||
-      props.readonly ||
-      lineCount.value <= HIGHLIGHT_DEBOUNCE_LINES
-    ) {
-      highlightedLines.value = tokenizeCode(text, format);
+    const fmt = normalizeHighlightFormat(format);
+    const sameFormat = previous && fmt === cachedFormat && cachedLines.length > 0;
+
+    if (!previous?.[0] || !sameFormat || props.readonly) {
+      updateHighlightCache(text, format);
+      highlightStale.value = false;
+      return;
+    }
+
+    const nextLines = text.split("\n");
+    const { firstDiff, oldEnd, newEnd } = diffLineBounds(cachedLines, nextLines);
+    const changedSpan = Math.max(oldEnd - firstDiff, newEnd - firstDiff);
+
+    if (changedSpan <= HIGHLIGHT_DEBOUNCE_LINES) {
+      updateHighlightCache(text, format);
+      highlightStale.value = false;
     } else {
+      highlightStale.value = true;
       highlightTimer = setTimeout(() => {
         highlightTimer = null;
-        highlightedLines.value = tokenizeCode(text, format);
+        updateHighlightCache(normalizedText.value, props.format);
+        highlightStale.value = false;
       }, HIGHLIGHT_DEBOUNCE_MS);
     }
   },
@@ -196,6 +524,13 @@ function scheduleCheck(text) {
     return;
   }
   clearTimeout(validationTimer);
+  if (props.scope === "outbound-extra" && !String(text || "").trim()) {
+    diagnostics.value = [];
+    diagnosticIndex.value = 0;
+    activeDiagnosticIndex.value = 0;
+    statusState.value = "idle";
+    return;
+  }
   statusState.value = "pending";
   const seq = ++validationSeq;
   validationTimer = setTimeout(() => {
@@ -223,16 +558,8 @@ function flushScroll() {
   scrollRaf = 0;
   const editor = textareaRef.value;
   if (!editor) return;
-  const top = editor.scrollTop;
-  const left = editor.scrollLeft;
-  scrollTop.value = top;
-  const offsetY = firstRenderedLine.value * EDITOR_LINE_HEIGHT - top;
-  if (gutterInnerRef.value) {
-    gutterInnerRef.value.style.transform = `translate3d(0, ${offsetY}px, 0)`;
-  }
-  if (highlightRef.value) {
-    highlightRef.value.style.transform = `translate3d(${-left}px, ${offsetY}px, 0)`;
-  }
+  scrollTop.value = editor.scrollTop;
+  scrollLeft.value = editor.scrollLeft;
 }
 
 function syncScroll() {
@@ -240,11 +567,124 @@ function syncScroll() {
   scrollRaf = requestAnimationFrame(flushScroll);
 }
 
+function onEditorScroll() {
+  if (completionOpen.value) {
+    cancelCompletions();
+  }
+  syncScroll();
+}
+
+function onViewportChange(event) {
+  if (!completionOpen.value) return;
+  if (
+    event?.type === "scroll" &&
+    event.target instanceof Node &&
+    completionPopupRef.value?.contains(event.target)
+  ) {
+    return;
+  }
+  cancelCompletions();
+}
+
+function bindCompletionListeners() {
+  if (completionListenersBound || typeof window === "undefined") return;
+  completionListenersBound = true;
+  window.addEventListener("resize", onViewportChange);
+  window.addEventListener("scroll", onViewportChange, {
+    capture: true,
+    passive: true,
+  });
+}
+
+function unbindCompletionListeners() {
+  if (!completionListenersBound || typeof window === "undefined") return;
+  completionListenersBound = false;
+  window.removeEventListener("resize", onViewportChange);
+  window.removeEventListener("scroll", onViewportChange, true);
+}
+
+function hideCompletionPopover() {
+  try {
+    if (completionPopupRef.value?.matches?.(":popover-open")) {
+      completionPopupRef.value.hidePopover();
+    }
+  } catch {
+    // Ignore environments without Popover API
+  }
+}
+
 function cancelCompletions(close = true) {
   clearTimeout(completionTimer);
   completionTimer = null;
   completionSeq++;
-  if (close) completionOpen.value = false;
+  if (close) {
+    hideCompletionPopover();
+    unbindCompletionListeners();
+    completionOpen.value = false;
+  }
+}
+
+watch(completionOpen, (open) => {
+  if (!open) {
+    hideCompletionPopover();
+    unbindCompletionListeners();
+  }
+});
+
+watch(completionIndex, (idx) => {
+  if (!completionOpen.value) return;
+  void nextTick(() => {
+    const item = completionListRef.value?.children?.[idx];
+    item?.scrollIntoView?.({ block: "nearest" });
+  });
+});
+
+function positionCompletionPopup(editor) {
+  const rect = editor.getBoundingClientRect();
+  const pad = 8;
+  const gap = 4;
+  const before = editor.value.slice(0, editor.selectionStart);
+  const lineIdx = countLines(before) - 1;
+  const colIdx = before.length - before.lastIndexOf("\n") - 1;
+  const charWidth = 7.8;
+
+  const popupWidth = Math.min(
+    COMPLETION_POPUP_MAX_WIDTH,
+    Math.max(160, window.innerWidth - pad * 2),
+  );
+  const rawCaretTop = rect.top + 8 + lineIdx * EDITOR_LINE_HEIGHT - editor.scrollTop;
+  const caretTop = Math.max(
+    rect.top,
+    Math.min(rawCaretTop, rect.bottom - EDITOR_LINE_HEIGHT),
+  );
+  const caretBottom = caretTop + EDITOR_LINE_HEIGHT;
+
+  const rawCaretLeft = rect.left + 12 + colIdx * charWidth - editor.scrollLeft;
+  const anchoredLeft = Math.max(rect.left + 8, Math.min(rawCaretLeft, rect.right - 24));
+  const left = Math.max(
+    pad,
+    Math.min(anchoredLeft, window.innerWidth - popupWidth - pad),
+  );
+
+  const spaceBelow = window.innerHeight - caretBottom - gap - pad;
+  const spaceAbove = caretTop - gap - pad;
+  const openAbove = spaceBelow < COMPLETION_FLIP_THRESHOLD && spaceAbove > spaceBelow;
+  const maxHeight = Math.min(
+    COMPLETION_POPUP_MAX_HEIGHT,
+    Math.max(96, openAbove ? spaceAbove : spaceBelow),
+  );
+
+  completionStyle.value = openAbove
+    ? {
+        left: `${left}px`,
+        bottom: `${Math.max(pad, window.innerHeight - caretTop + gap)}px`,
+        maxHeight: `${maxHeight}px`,
+      }
+    : {
+        left: `${left}px`,
+        top: `${Math.max(pad, Math.min(caretBottom + gap, window.innerHeight - maxHeight - pad))}px`,
+        maxHeight: `${maxHeight}px`,
+      };
 }
 
 function onFocus() {
@@ -259,6 +699,7 @@ async function openCompletions(explicit = false, expectedSeq) {
     !editor ||
     props.readonly ||
     props.format === "text" ||
+    isComposing.value ||
     editor.selectionStart !== editor.selectionEnd
   ) {
     cancelCompletions();
@@ -277,6 +718,7 @@ async function openCompletions(explicit = false, expectedSeq) {
       editor !== textareaRef.value ||
       props.readonly ||
       props.format === "text" ||
+      isComposing.value ||
       editor.selectionStart !== editor.selectionEnd
     ) {
       return;
@@ -284,7 +726,7 @@ async function openCompletions(explicit = false, expectedSeq) {
   }
   const range = engine(editor.value, editor.selectionStart, {
     format: props.format,
-    scope: props.scope,
+    scope: props.scope === "outbound-extra" ? "outbound" : props.scope,
     client: store.state.project.client,
     section:
       props.scope === "section-preview"
@@ -292,7 +734,7 @@ async function openCompletions(explicit = false, expectedSeq) {
         : props.section,
   });
   if (!range?.fields?.length) {
-    completionOpen.value = false;
+    cancelCompletions();
     return;
   }
   const prefix = (range.prefix || "").toLowerCase();
@@ -306,7 +748,7 @@ async function openCompletions(explicit = false, expectedSeq) {
     .slice(0, 40);
 
   if (!filtered.length || (!explicit && !prefix && filtered.length > 24)) {
-    completionOpen.value = false;
+    cancelCompletions();
     return;
   }
 
@@ -315,20 +757,21 @@ async function openCompletions(explicit = false, expectedSeq) {
   completionKinds.value = range.kinds || {};
   completionIndex.value = 0;
 
-  // Approximate caret position relative to editor surface
-  const before = editor.value.slice(0, editor.selectionStart);
-  const lineIdx = countLines(before) - 1;
-  const colIdx = before.length - before.lastIndexOf("\n") - 1;
-  const charWidth = 7.8;
-  const gw = gutterWidth.value;
-  completionPos.value = {
-    top: Math.max(24, (lineIdx + 1) * EDITOR_LINE_HEIGHT - editor.scrollTop + 8),
-    left: Math.min(
-      Math.max(gw + 8, gw + 12 + colIdx * charWidth - editor.scrollLeft),
-      Math.max(gw + 8, gw + editor.clientWidth - 180),
-    ),
-  };
+  positionCompletionPopup(editor);
   completionOpen.value = true;
+  bindCompletionListeners();
+  await nextTick();
+  if (!completionOpen.value) return;
+  try {
+    if (
+      completionPopupRef.value &&
+      !completionPopupRef.value.matches?.(":popover-open")
+    ) {
+      completionPopupRef.value.showPopover?.();
+    }
+  } catch {
+    // Fallback to fixed positioning
+  }
 }
 
 function applyEdit(edit) {
@@ -359,6 +802,23 @@ function insertCompletion(field) {
   });
 }
 
+function onCompositionStart() {
+  isComposing.value = true;
+  cancelCompletions();
+}
+
+function onCompositionEnd(event) {
+  isComposing.value = false;
+  const val = event?.target?.value;
+  if (typeof val === "string" && val !== props.modelValue) {
+    diagnostics.value = [];
+    emit("update:modelValue", val);
+    emit("typing", val);
+    scheduleCheck(val);
+  }
+  syncScroll();
+}
+
 function onInput(event) {
   const val = event.target.value;
   diagnostics.value = [];
@@ -370,10 +830,10 @@ function onInput(event) {
   completionTimer = null;
   if (
     props.format !== "text" &&
+    !isComposing.value &&
     !event.isComposing &&
     [
       "insertText",
-      "insertCompositionText",
       "deleteContentBackward",
       "deleteContentForward",
     ].includes(event.inputType)
@@ -391,7 +851,9 @@ function onInput(event) {
 
 function onKeydown(event) {
   const editor = textareaRef.value;
-  if (!editor || event.isComposing || event.defaultPrevented) return;
+  if (!editor || isComposing.value || event.isComposing || event.defaultPrevented) {
+    return;
+  }
 
   if (
     !props.readonly &&
@@ -430,7 +892,7 @@ function onKeydown(event) {
     }
     if (event.key === "Escape") {
       event.preventDefault();
-      completionOpen.value = false;
+      cancelCompletions();
       return;
     }
     if (
@@ -438,7 +900,7 @@ function onKeydown(event) {
         event.key,
       )
     ) {
-      completionOpen.value = false;
+      cancelCompletions();
     }
   }
 
@@ -447,7 +909,7 @@ function onKeydown(event) {
 
   if (key === "Tab" || key === "Enter") {
     event.preventDefault();
-    completionOpen.value = false;
+    cancelCompletions();
     applyEdit(
       key === "Tab"
         ? indentationEdit(value, start, end, event.shiftKey)
@@ -462,7 +924,7 @@ function onKeydown(event) {
   const next = value[start];
   if (key === "Backspace" && start === end && EDITOR_PAIRS[prev] === next) {
     event.preventDefault();
-    completionOpen.value = false;
+    cancelCompletions();
     applyEdit({ start: start - 1, end: start + 1, text: "" });
     return;
   }
@@ -482,7 +944,7 @@ function onKeydown(event) {
 
   if (["}", "]", ")", '"'].includes(key) && next === key && start === end) {
     event.preventDefault();
-    completionOpen.value = false;
+    cancelCompletions();
     editor.setSelectionRange(start + 1, start + 1);
     return;
   }
@@ -545,7 +1007,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   clearTimeout(validationTimer);
-  cancelCompletions(false);
+  cancelCompletions(true);
   clearTimeout(highlightTimer);
   if (scrollRaf) {
     cancelAnimationFrame(scrollRaf);
@@ -576,7 +1038,11 @@ defineExpose({
         class="subgraft-editor-gutter"
         :style="{ width: `${gutterWidth}px` }"
       >
-        <div ref="gutterInnerRef" class="subgraft-editor-gutter-inner">
+        <div
+          ref="gutterInnerRef"
+          class="subgraft-editor-gutter-inner"
+          :style="gutterTransformStyle"
+        >
           <div
             v-for="n in lastRenderedLine - firstRenderedLine"
             :key="firstRenderedLine + n"
@@ -593,9 +1059,11 @@ defineExpose({
       <div :class="['subgraft-editor-body', tall ? 'flex min-h-0 flex-col' : '']">
         <div class="subgraft-editor-highlight-clip">
           <pre
+            v-show="showHighlightOverlay"
             ref="highlightRef"
             aria-hidden="true"
             class="subgraft-editor-layer subgraft-editor-highlight"
+            :style="highlightTransformStyle"
           ><span
               v-for="(tokens, lineIdx) in renderedHighlights"
               :key="firstRenderedLine + lineIdx"
@@ -623,52 +1091,59 @@ defineExpose({
           wrap="off"
           spellcheck="false"
           :class="[
-            'subgraft-editor-layer subgraft-editor-textarea is-highlighted',
+            'subgraft-editor-layer subgraft-editor-textarea',
+            showHighlightOverlay ? 'is-highlighted' : '',
             tall ? 'h-full min-h-0 flex-1 resize-none' : 'min-h-36 resize-y',
             readonly ? 'cursor-text' : '',
           ]"
           @focus="onFocus"
           @input="onInput"
+          @compositionstart="onCompositionStart"
+          @compositionend="onCompositionEnd"
           @keydown="onKeydown"
-          @scroll.passive="syncScroll"
+          @scroll.passive="onEditorScroll"
           @blur="cancelCompletions()"
           @pointerdown="cancelCompletions()"
         />
         <UiScrollbar :target="textareaRef" axis="both" :watch-key="modelValue.length" />
       </div>
 
-      <div
-        v-if="completionOpen && completionItems.length"
-        :style="{ top: `${completionPos.top}px`, left: `${completionPos.left}px` }"
-        class="animate-subgraft-completion absolute z-30 flex max-h-56 w-[min(280px,calc(100%-12px))] flex-col overflow-hidden rounded-xl border border-line bg-popover shadow-popover"
-        @mousedown.prevent
-      >
+      <Teleport to="body">
         <div
-          ref="completionListRef"
-          role="listbox"
-          class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
+          v-if="completionOpen && completionItems.length"
+          ref="completionPopupRef"
+          popover="manual"
+          :style="completionStyle"
+          class="animate-subgraft-completion fixed inset-auto z-[100] m-0 flex w-[min(280px,calc(100vw-16px))] flex-col overflow-hidden rounded-xl border border-line bg-popover text-ink shadow-popover"
+          @mousedown.prevent
         >
-          <button
-          v-for="(field, idx) in completionItems"
-          :key="field"
-          type="button"
-          role="option"
-          :aria-selected="idx === completionIndex"
-          class="subgraft-menu-item font-mono text-xs"
-          @click="insertCompletion(field)"
-          @mouseenter="completionIndex = idx"
-        >
-          <span class="min-w-0 truncate">{{ field }}</span>
-          <span
-            v-if="completionKinds[field]"
-            class="subgraft-badge font-sans font-medium"
+          <div
+            ref="completionListRef"
+            role="listbox"
+            class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
           >
-            {{ completionKinds[field] }}
-          </span>
-          </button>
+            <button
+              v-for="(field, idx) in completionItems"
+              :key="field"
+              type="button"
+              role="option"
+              :aria-selected="idx === completionIndex"
+              class="subgraft-menu-item font-mono text-xs"
+              @click="insertCompletion(field)"
+              @mouseenter="completionIndex = idx"
+            >
+              <span class="min-w-0 truncate">{{ field }}</span>
+              <span
+                v-if="completionKinds[field]"
+                class="subgraft-badge font-sans font-medium"
+              >
+                {{ completionKinds[field] }}
+              </span>
+            </button>
+          </div>
+          <UiScrollbar :target="completionListRef" :inset="4" :watch-key="completionItems.length" />
         </div>
-        <UiScrollbar :target="completionListRef" :inset="4" :watch-key="completionItems.length" />
-      </div>
+      </Teleport>
     </div>
 
     <div

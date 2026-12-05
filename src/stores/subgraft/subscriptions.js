@@ -84,21 +84,52 @@ export function mergeSubscriptionNodes(subs, clientKey, existing = [], { keepUnc
   const rawSubs = toRaw(subs) || [];
   const rawExisting = toRaw(existing) || [];
   const byContent = new Map();
-  const cachedIds = keepUncached && new Set(rawSubs
-    .filter((sub) => Array.isArray(subscriptionNodes(sub, clientKey)))
-    .map(({ id }) => id));
-  const manual = rawExisting.filter((node) => {
-    const ids = sourceIds(node);
-    return !ids.length || ids.includes(SUBSCRIPTION_MANUAL_ID) || (cachedIds && ids.every((id) => !cachedIds.has(id)));
-  });
-  for (const sub of [{ id: SUBSCRIPTION_MANUAL_ID, nodesByClient: { [clientKey]: manual } }, ...rawSubs]) {
+  const validSubIds = new Set(rawSubs.map(({ id }) => id));
+  const cachedIds = keepUncached
+    ? new Set(
+        rawSubs
+          .filter((sub) => Array.isArray(subscriptionNodes(sub, clientKey)))
+          .map(({ id }) => id),
+      )
+    : null;
+  const retained = [];
+  for (const node of rawExisting) {
+    const raw = toRaw(node);
+    const ids = sourceIds(raw);
+    if (!ids.length) {
+      retained.push(raw);
+      continue;
+    }
+    const keptIds = [];
+    if (ids.includes(SUBSCRIPTION_MANUAL_ID)) {
+      keptIds.push(SUBSCRIPTION_MANUAL_ID);
+    }
+    if (cachedIds) {
+      for (const id of ids) {
+        if (id !== SUBSCRIPTION_MANUAL_ID && validSubIds.has(id) && !cachedIds.has(id)) {
+          keptIds.push(id);
+        }
+      }
+    }
+    if (keptIds.length) {
+      const { _subId, ...rest } = raw;
+      retained.push(
+        raw && typeof raw === "object" && !Array.isArray(raw)
+          ? markRaw({ ...rest, _subIds: keptIds })
+          : raw,
+      );
+    }
+  }
+  for (const sub of [{ id: SUBSCRIPTION_MANUAL_ID, nodesByClient: { [clientKey]: retained } }, ...rawSubs]) {
     const list = toRaw(subscriptionNodes(sub, clientKey)) || [];
     for (const rawItem of list) {
       const raw = toRaw(rawItem);
       const clean = stripNodeMeta(raw);
       const fp = JSON.stringify(clean);
       const membership = sourceIds(raw);
-      const ids = membership.length ? membership : [sub.id];
+      const ids = sub.id === SUBSCRIPTION_MANUAL_ID
+        ? (membership.length ? membership : [SUBSCRIPTION_MANUAL_ID])
+        : [sub.id];
       const prev = byContent.get(fp);
       if (prev) {
         prev._subIds = [...new Set([...(prev._subIds || []), ...ids])];
@@ -149,11 +180,27 @@ export function createSubscriptionController({
     backendApi
       ? backendApi(path, data, undefined, base)
       : api(path, data, { base, locale: currentLocale() });
-  const sourceFlightKey = (base, id, url) => JSON.stringify([base || "", id, url]);
+  const sourceFlightKey = (base, id, url, force = false) =>
+    JSON.stringify([base || "", id, url, Boolean(force)]);
 
   function hasUncachedSubscriptionSources(client = state.project.client) {
     return state.project.subscriptions.some(
       (source) => source.url && !Array.isArray(subscriptionNodes(source, client)),
+    );
+  }
+
+  function hasEmbeddedSubscriptionNodes(client = state.project.client) {
+    const config = state.project.clients[client];
+    if (!config || usesRemoteSubscriptions(client, config) || excludesSubscriptionNodes(client, config)) {
+      return false;
+    }
+    const subs = state.project.subscriptions || [];
+    if (subs.some((sub) => Boolean(sub?.url) || (subscriptionNodes(sub, client)?.length || 0) > 0)) {
+      return true;
+    }
+    const subIds = new Set(subs.map((sub) => sub.id));
+    return (toRaw(config.nodes) || []).some((node) =>
+      nodeSubscriptionIds(node).some((id) => subIds.has(id)),
     );
   }
 
@@ -227,9 +274,9 @@ export function createSubscriptionController({
     const reused = [];
     const toFetch = [];
     for (const source of withUrl) {
-      const fKey = sourceFlightKey(base, source.id, source.url);
-      const existing = inFlightSources.get(fKey);
-      if (existing) {
+      const existingForce = inFlightSources.get(sourceFlightKey(base, source.id, source.url, true));
+      const existing = existingForce || (!force ? inFlightSources.get(sourceFlightKey(base, source.id, source.url, false)) : undefined);
+      if (existing && (!force || existing.force)) {
         reused.push({ source, entry: existing });
       } else {
         toFetch.push(source);
@@ -240,7 +287,7 @@ export function createSubscriptionController({
     if (toFetch.length) {
       const flightKeys = toFetch.map((source) => ({
         sourceId: source.id,
-        fKey: sourceFlightKey(base, source.id, source.url),
+        fKey: sourceFlightKey(base, source.id, source.url, force),
       }));
       batchTask = (async () => {
         try {
@@ -276,7 +323,7 @@ export function createSubscriptionController({
         }
       })();
       for (const { sourceId, fKey } of flightKeys) {
-        inFlightSources.set(fKey, { promise: batchTask, silent, sourceId });
+        inFlightSources.set(fKey, { promise: batchTask, silent, force: Boolean(force), sourceId });
         state.refreshingSourceIds.add(sourceId);
       }
     }
@@ -598,7 +645,7 @@ export function createSubscriptionController({
 
   function rebuildClientNodes() {
     for (const [client, config] of Object.entries(state.project.clients)) {
-      config.nodes = mergeSubscriptionNodes(state.project.subscriptions, client, config.nodes);
+      config.nodes = mergeSubscriptionNodes(state.project.subscriptions, client, config.nodes, { keepUncached: true });
     }
   }
 
@@ -744,6 +791,14 @@ export function createSubscriptionController({
     if (usesRemoteSubscriptions(resolvedClient, targetConfig)) {
       throw Error(tr("当前客户端处于远程订阅模式，节点文件为只读预览。", "This client uses remote subscriptions; its node file is read-only."));
     }
+    if (!hasIndex && hasEmbeddedSubscriptionNodes(resolvedClient)) {
+      throw Error(
+        tr(
+          "汇总节点文件包含订阅来源节点，为只读预览；请编辑单个订阅或使用「导入节点」修改手动节点。",
+          "The combined node file includes subscription nodes and is read-only. Edit an individual subscription or use Import Nodes to modify manual nodes.",
+        ),
+      );
+    }
     const sourceId = hasIndex ? state.project.subscriptions[index]?.id : null;
     if (hasIndex && !sourceId) {
       throw Error(tr("订阅不存在", "Subscription not found"));
@@ -769,6 +824,7 @@ export function createSubscriptionController({
           state.project.subscriptions,
           resolvedClient,
           targetConfig.nodes,
+          { keepUncached: true },
         );
       }
       state.editedSources.add(resolvedClient);
@@ -805,10 +861,11 @@ export function createSubscriptionController({
 
     const currentTarget = state.project.clients[resolvedClient];
     if (!hasIndex) {
-      currentTarget.nodes = mergeSubscriptionNodes(
+      currentTarget.nodes = replaceManualNodes(
         state.project.subscriptions,
         resolvedClient,
-        tagNodesWithSub(d.nodes, SUBSCRIPTION_MANUAL_ID),
+        currentTarget.nodes,
+        d.nodes,
       );
       currentTarget.nodeWarnings = d.warnings || [];
       clearClientManualText(resolvedClient);
@@ -826,6 +883,7 @@ export function createSubscriptionController({
         state.project.subscriptions,
         resolvedClient,
         currentTarget.nodes,
+        { keepUncached: true },
       );
     }
     state.editedSources.add(resolvedClient);
@@ -859,6 +917,7 @@ export function createSubscriptionController({
           state.project.subscriptions,
           clientKey,
           state.project.clients[clientKey].nodes,
+          { keepUncached: true },
         );
       }
     }
@@ -867,6 +926,7 @@ export function createSubscriptionController({
 
   return {
     hasUncachedSubscriptionSources,
+    hasEmbeddedSubscriptionNodes,
     ensureSubscriptionNodes,
     manualNodes,
     getManualImportDraft,

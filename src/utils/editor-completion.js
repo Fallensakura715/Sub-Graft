@@ -53,13 +53,69 @@ const propKinds = (client, properties = {}) =>
     ]),
   );
 
-// Single-pass JSONC scanner: simultaneously checks comment state at `position`,
-// captures the parser frame at `start`, and builds full `data` for schema resolution.
+function parseJsonStringToken(token) {
+  if (token.length < 2 || token[0] !== '"' || token[token.length - 1] !== '"') {
+    return null;
+  }
+  if (!token.includes("\\")) return token.slice(1, -1);
+  try {
+    return JSON.parse(token);
+  } catch {
+    return null;
+  }
+}
+
+function parseJsonScalarToken(token) {
+  if (token[0] === '"') {
+    const parsed = parseJsonStringToken(token);
+    return parsed !== null ? parsed : token;
+  }
+  if (token === "true") return true;
+  if (token === "false") return false;
+  if (token === "null") return null;
+  const num = Number(token);
+  if (token !== "" && Number.isFinite(num)) return num;
+  try {
+    return JSON.parse(token);
+  } catch {
+    return token;
+  }
+}
+
+function isInsideJsonString(text, position) {
+  const lineStart = position ? text.lastIndexOf("\n", position - 1) + 1 : 0;
+  let inStr = false;
+  for (let i = lineStart; i < position; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === '"') inStr = false;
+    } else if (ch === '"') {
+      inStr = true;
+    } else if (ch === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      if (close < 0 || close >= position) return false;
+      i = close + 1;
+    } else if (ch === "/" && text[i + 1] === "/") {
+      return false;
+    }
+  }
+  return inStr;
+}
+
+// Single-pass bounded JSONC scanner: checks comment state at `position`,
+// captures the parser frame at `start`, skips sibling subtrees after capture,
+// and exits early once targetFrame's enclosing object closes.
 function scanJsonAt(text, start, position) {
   const stack = [];
   let data;
   let captured = false;
   let targetFrame;
+  let stopDepth = 0;
+  let skipDepth = 0;
   const snapshotFrame = () => {
     const top = stack.at(-1);
     if (!top) return undefined;
@@ -70,6 +126,12 @@ function scanJsonAt(text, start, position) {
       isArray: Array.isArray(top.data),
       arrayLength: Array.isArray(top.data) ? top.data.length : 0,
     };
+  };
+  const computeStopDepth = () => {
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (!Array.isArray(stack[i].data)) return i + 1;
+    }
+    return stack.length;
   };
   const add = (value) => {
     const frame = stack.at(-1);
@@ -106,6 +168,7 @@ function scanJsonAt(text, start, position) {
     if (!captured && tokStart >= start) {
       captured = true;
       targetFrame = snapshotFrame();
+      stopDepth = computeStopDepth();
       if (!targetFrame || !["key", "value"].includes(targetFrame.state)) {
         return { insideComment: false, frame: targetFrame, data };
       }
@@ -120,41 +183,49 @@ function scanJsonAt(text, start, position) {
         };
       }
       targetFrame = snapshotFrame();
+      stopDepth = computeStopDepth();
       if (!targetFrame || !["key", "value"].includes(targetFrame.state)) {
         return { insideComment: false, frame: targetFrame, data };
       }
+    }
+
+    if (skipDepth > 0) {
+      if (token === "{" || token === "[") skipDepth++;
+      else if (token === "}" || token === "]") skipDepth--;
+      continue;
     }
 
     const frame = stack.at(-1);
     if (token === "{" || token === "[") {
       const value = token === "{" ? Object.create(null) : [];
       const path = add(value);
-      if (path)
+      if (captured && stack.length >= stopDepth) {
+        skipDepth = 1;
+      } else if (path) {
         stack.push({
           data: value,
           path,
           state: token === "{" ? "key" : "value",
         });
+      }
     } else if (token === "}" || token === "]") {
-      if (frame && Array.isArray(frame.data) === (token === "]")) stack.pop();
+      if (frame && Array.isArray(frame.data) === (token === "]")) {
+        stack.pop();
+        if (captured && tokStart >= position && stack.length < stopDepth) {
+          break;
+        }
+      }
     } else if (token === ",") {
       if (frame) frame.state = Array.isArray(frame.data) ? "value" : "key";
     } else if (token === ":") {
       if (frame?.state === "colon") frame.state = "value";
     } else if (frame?.state === "key") {
-      if (!token.startsWith("\"") || !token.endsWith("\"")) continue;
-      try {
-        frame.key = JSON.parse(token);
-      } catch {
-        continue;
-      }
+      const key = parseJsonStringToken(token);
+      if (key === null) continue;
+      frame.key = key;
       frame.state = "colon";
     } else if (frame?.state === "value") {
-      try {
-        add(JSON.parse(token));
-      } catch {
-        add(token);
-      }
+      add(parseJsonScalarToken(token));
     }
   }
   if (!captured) targetFrame = snapshotFrame();
@@ -184,7 +255,11 @@ function jsonRoot(client, scope, section, data) {
 }
 
 function jsonCompletion(text, position, { client, scope, section }) {
-  const partial = matches(/"?[\w$./-]*$/, text.slice(0, position));
+  const inQuotes = isInsideJsonString(text, position);
+  const partial = matches(
+    inQuotes ? /"[\w$./+,-]*$/ : /[\w$./+-]*$/,
+    text.slice(0, position),
+  );
   const start = position - partial.length,
     prefix = partial.replace(/^"/, "");
   const { insideComment, frame, data } = scanJsonAt(text, start, position);
@@ -192,8 +267,8 @@ function jsonCompletion(text, position, { client, scope, section }) {
     return null;
   const isKey = frame.state === "key";
   const tail = isKey
-    ? matches(/^[\w$./-]*"?[ \t]*(?::[ \t]*)?/, text.slice(position))
-    : matches(/^[\w$./-]*"?/, text.slice(position));
+    ? matches(/^[\w$./+-]*"?[ \t]*(?::[ \t]*)?/, text.slice(position))
+    : matches(inQuotes ? /^[\w$./+,-]*"?/ : /^[\w$./+-]*"?/, text.slice(position));
   const root = jsonRoot(client, scope, section, data);
   const path = isKey
     ? frame.path
@@ -208,7 +283,10 @@ function jsonCompletion(text, position, { client, scope, section }) {
   const kinds = isKey
     ? propKinds(client, shape.properties)
     : Object.fromEntries(fields.map((name) => [name, "val"]));
-  const numeric = ["number", "integer", "boolean"].includes(schemaType(shape));
+  const choices = schemaChoices(shape);
+  const numeric = choices.length
+    ? choices.every((c) => typeof c === "number" || typeof c === "boolean")
+    : ["number", "integer", "boolean"].includes(schemaType(shape));
   return {
     start,
     end: position + tail.length,
@@ -290,13 +368,15 @@ function parseYamlLineContent(content, indent) {
     (content.length === 1 || content.charCodeAt(1) === 32 || content.charCodeAt(1) === 9)
   ) {
     const afterDash = content.slice(1);
-    const trimmedAfter = afterDash.replace(/^[ \t]+/, "");
+    const leadingWs = /^[ \t]+/.exec(afterDash)?.[0] || "";
+    const keyIndent = indent + 1 + indentWidth(leadingWs);
+    const trimmedAfter = afterDash.slice(leadingWs.length);
     if (!trimmedAfter || trimmedAfter.startsWith("#")) {
-      return { isDash: true, indent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
+      return { isDash: true, indent, keyIndent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
     }
     const kv = parseYamlMappingFragment(trimmedAfter);
-    if (kv) return { isDash: true, indent, ...kv };
-    return { isDash: true, indent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
+    if (kv) return { isDash: true, indent, keyIndent, ...kv };
+    return { isDash: true, indent, keyIndent, key: null, hasVal: false, val: undefined, isBlockScalar: false };
   }
   const kv = parseYamlMappingFragment(content);
   if (kv) return { isDash: false, indent, ...kv };
@@ -405,6 +485,13 @@ function scanYamlContext(text, lineStart, before, keyMatch, valueMatch) {
               }
             } else if (parsed.indent < targetIndent) {
               if (parsed.isDash) {
+                if (
+                  parsed.isBlockScalar &&
+                  reversedPath.length === 0 &&
+                  targetIndent > parsed.keyIndent
+                ) {
+                  return null;
+                }
                 if (parsed.key && !Object.hasOwn(activeNode, parsed.key)) {
                   activeNode[parsed.key] = parsed.val;
                 }
@@ -430,10 +517,20 @@ function scanYamlContext(text, lineStart, before, keyMatch, valueMatch) {
             // mode === "seq"
             if (parsed.indent < targetIndent) {
               if (parsed.isDash) {
+                if (
+                  parsed.isBlockScalar &&
+                  reversedPath.length <= 1 &&
+                  targetIndent > parsed.keyIndent
+                ) {
+                  return null;
+                }
                 reversedPath.push(0);
                 activeNode = [activeNode];
                 targetIndent = parsed.indent;
               } else if (parsed.key) {
+                if (parsed.isBlockScalar && reversedPath.length <= 1) {
+                  return null;
+                }
                 reversedPath.push(parsed.key);
                 const parentObj = Object.create(null);
                 parentObj[parsed.key] = activeNode;
@@ -509,9 +606,9 @@ function yamlCompletion(
   const ctx = scanYamlContext(text, lineStart, before, keyMatch, valueMatch);
   if (!ctx) return null;
   const { data, path } = ctx;
-  const listRule = path?.some(
-    (part) => part === "rules" || part === "sub-rules",
-  );
+  const listRule =
+    Boolean(path?.length) &&
+    (path.includes("rules") || (path[0] === "sub-rules" && path.length >= 2));
   if (listRule) {
     const list = words(clashRuleTypes);
     return {
@@ -525,8 +622,21 @@ function yamlCompletion(
   }
   if (!path) return null;
   let root = editorRootSchema(client, scope, section);
-  if (scope === "node-import" && Array.isArray(data))
-    root = configSchemas.clash.properties.proxies;
+  if (scope === "node-import") {
+    const proxiesSchema = configSchemas.clash.properties.proxies;
+    if (Array.isArray(data)) {
+      root = proxiesSchema;
+    } else if (!Object.hasOwn(data || {}, "proxies")) {
+      const proxy = schemaNode(client, proxiesSchema.items, data, true);
+      root = {
+        ...proxy,
+        properties: {
+          ...proxy.properties,
+          proxies: proxiesSchema,
+        },
+      };
+    }
+  }
   const shape = schemaAt(client, path, data, root, true);
   const existing = at(data, path);
   const fields = keyMatch
@@ -552,6 +662,25 @@ function yamlCompletion(
   };
 }
 
+function confRowSchema(shape) {
+  const item =
+    shape?.items?.anyOf?.find((entry) => entry?.type === "object") ||
+    shape?.items;
+  return item?.properties || null;
+}
+
+function confRowOptions(shape, name) {
+  const rowProps = confRowSchema(shape);
+  if (rowProps?.options?.properties) return rowProps.options.properties;
+  return /remote|plugin/i.test(name)
+    ? iniOptions.remote
+    : /group|policy/i.test(name)
+      ? iniOptions.group
+      : /proxy|server_local/i.test(name)
+        ? iniOptions.node
+        : {};
+}
+
 function confCompletion(
   text,
   position,
@@ -559,10 +688,11 @@ function confCompletion(
   lineStart,
   before,
 ) {
+  if (/^[ \t]*(?:#|;|\/\/)/.test(text.slice(lineStart))) return null;
   const schema = editorRootSchema(client, scope, section);
   const heading = /^[ \t]*\[([\w -]*)$/.exec(before);
   if (heading) {
-    const fields = Object.keys(schema.properties);
+    const fields = Object.keys(schema.properties || {});
     return {
       start: position - heading[1].length,
       end: position + matches(/^[\w -]*\]?/, text.slice(position)).length,
@@ -577,19 +707,14 @@ function confCompletion(
       .at(-1)?.[1]
       .trim() || "";
   const name = iniSectionName(client, title);
-  const shape = configSchemas[client].properties[name];
+  const shape = schema?.properties?.[name];
   const isRule =
-    scope === "rule" || ["rule", "filter_local"].includes(name.toLowerCase());
+    scope === "rule" ||
+    (Boolean(shape) && ["rule", "filter_local"].includes(name.toLowerCase()));
   const optionVal = /,(\s*[\w-]+)\s*=\s*([\w.-]*)$/.exec(before);
   if (optionVal && !isRule && shape?.ini === "rows") {
     const optKey = optionVal[1].trim();
-    const options = /remote|plugin/i.test(name)
-      ? iniOptions.remote
-      : /group|policy/i.test(name)
-        ? iniOptions.group
-        : /proxy|server_local/i.test(name)
-          ? iniOptions.node
-          : {};
+    const options = confRowOptions(shape, name);
     const vals = values(options[optKey] || {});
     if (vals.length) {
       return {
@@ -602,30 +727,32 @@ function confCompletion(
       };
     }
   }
-  const value = /^\s*([\w-]+)\s*=\s*([\w.-]*)$/.exec(before);
-  if (value && !isRule) {
-    const prefix = value[2],
-      options = values(shape?.properties?.[value[1]] || {});
-    if (name === "Proxy Group") options.push(...words(iniOptions.groupTypes));
-    return {
-      start: position - prefix.length,
-      end: position + matches(/^[\w.-]*/, text.slice(position)).length,
-      prefix,
-      fields: options,
-      kinds: Object.fromEntries(options.map((v) => [v, "val"])),
-      insert: (key) => key,
-    };
+  const value = /^([^=#;\r\n]+?)\s*=\s*([\w.-]*)$/.exec(before);
+  if (value && !isRule && shape) {
+    const key = value[1].trim();
+    const prefix = value[2];
+    const options = values(shape?.properties?.[key] || {});
+    const rowType = confRowSchema(shape)?.type;
+    if (shape?.ini === "rows" && rowType && (name === "Proxy Group" || name === "Remote Filter")) {
+      options.push(...values(rowType));
+    } else if (name === "Proxy Group") {
+      options.push(...words(iniOptions.groupTypes));
+    }
+    if (options.length || shape?.ini === "directives") {
+      return {
+        start: position - prefix.length,
+        end: position + matches(/^[\w.-]*/, text.slice(position)).length,
+        prefix,
+        fields: options,
+        kinds: Object.fromEntries(options.map((v) => [v, "val"])),
+        insert: (k) => k,
+      };
+    }
   }
   const option = /,(\s*[\w-]*)$/.exec(before);
   if (option && !isRule && shape?.ini === "rows") {
     const prefix = option[1].trimStart();
-    const options = /remote|plugin/i.test(name)
-      ? iniOptions.remote
-      : /group|policy/i.test(name)
-        ? iniOptions.group
-        : /proxy|server_local/i.test(name)
-          ? iniOptions.node
-          : {};
+    const options = confRowOptions(shape, name);
     return {
       start: position - prefix.length,
       end:
@@ -637,7 +764,7 @@ function confCompletion(
     };
   }
   const prefix = /^[ \t]*([\w-]*)$/.exec(before)?.[1];
-  if (prefix === undefined) return null;
+  if (prefix === undefined || (!isRule && !shape)) return null;
   const fields = isRule
     ? words(iniRuleTypes[client])
     : shape?.ini === "directives"

@@ -19,6 +19,7 @@ const props = defineProps({
   unsavedMessage: { type: String, default: "" },
   saveAndExitLabel: { type: String, default: "" },
   titleId: { type: String, default: "editor-unsaved-title" },
+  beforeClose: { type: Function, default: null },
 });
 
 const emit = defineEmits(["save", "discard"]);
@@ -57,6 +58,7 @@ function selectTheme(id, close) {
 
 function requestClose() {
   if (props.busy) return;
+  if (props.beforeClose?.() === false) return;
   if (confirmExit.value) {
     confirmExit.value = false;
     return;

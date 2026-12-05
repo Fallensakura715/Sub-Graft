@@ -26,6 +26,35 @@ export function getLoadedCompletion() {
   return completionFn;
 }
 
+function isInsideQuotes(str, format) {
+  let quote = "";
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (quote) {
+      if (quote === '"' && ch === "\\") {
+        i++;
+        continue;
+      }
+      if (quote === "'" && ch === "'" && format === "yaml" && str[i + 1] === "'") {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || (format === "yaml" && ch === "'")) {
+      quote = ch;
+    } else if (
+      format === "yaml" &&
+      ch === "#" &&
+      (i === 0 || str[i - 1] === " " || str[i - 1] === "\t")
+    ) {
+      break;
+    } else if (format === "json" && ch === "/" && str[i + 1] === "/") {
+      break;
+    }
+  }
+  return Boolean(quote);
+}
+
 export function newlineEdit(text, start, end, format) {
   if (format === "text" || format === "plain") {
     return { start, end, text: "\n" };
@@ -40,17 +69,27 @@ export function newlineEdit(text, start, end, format) {
     const previousIndent = indent.replace(/(?: {1,2}|\t)$/, "");
     return { start: lineStart, end, text: previousIndent };
   }
+  const inQuotes = isInsideQuotes(before, format);
   const significant = (
-    format === "yaml" ? content.replace(/[ \t]+#.*$/, "") : content
+    format === "yaml" && !inQuotes ? content.replace(/[ \t]+#.*$/, "") : content
   ).trimEnd();
-  const close = format !== "conf" && brackets[significant.at(-1)];
+  const close = !inQuotes && format !== "conf" && brackets[significant.at(-1)];
   const yamlBlock =
-    format === "yaml" && /^[^#]*:(?:[ \t]+[|>][+-]?)?$/.test(significant);
+    !inQuotes &&
+    format === "yaml" &&
+    /^[^#]*:(?:[ \t]+[|>][+-]?)?$/.test(significant);
+  const yamlListMapping =
+    !inQuotes && Boolean(yamlList && /^-[ \t]+[\w$.-]+:/.test(content));
   let nextIndent = indent;
-  if (close || yamlBlock || (yamlList && /^-\s+[\w-]+:/.test(content)))
+  if (yamlList && yamlBlock) {
+    nextIndent += " ".repeat(yamlList[0].length) + indentUnit;
+  } else if (yamlListMapping) {
+    nextIndent += " ".repeat(yamlList[0].length) + (close ? indentUnit : "");
+  } else if (close || yamlBlock) {
     nextIndent += indentUnit;
-  if (yamlList && yamlBlock) nextIndent += " ".repeat(yamlList[0].length);
-  if (yamlList && nextIndent === indent) nextIndent += "- ";
+  } else if (yamlList && !inQuotes) {
+    nextIndent += "- ";
+  }
   const newline = "\n" + nextIndent;
   return close && after?.[1] === close
     ? {
@@ -122,7 +161,30 @@ export function editorDiagnostic(message, text) {
   if (!line && /unexpected end of json|unterminated/i.test(message))
     rawOffset = text.length;
   if (!line && rawOffset === null) {
-    const token = message.match(/unexpected token ['"](.+?)['"]/i)?.[1];
+    const v8 = message.match(
+      /unexpected token '([\s\S]+?)',\s*(\.\.\.)?"([\s\S]+?)"(?:\.\.\.)?\s+is not valid JSON/i,
+    );
+    if (v8) {
+      const [, token, hasLeadEllipsis, snippet] = v8;
+      const snipIdx = text.indexOf(snippet);
+      if (snipIdx >= 0) {
+        const target = hasLeadEllipsis
+          ? Math.min(10, Math.max(0, snippet.length - token.length))
+          : 0;
+        let best = -1;
+        let pos = snippet.indexOf(token);
+        while (pos >= 0) {
+          if (best < 0 || Math.abs(pos - target) < Math.abs(best - target)) {
+            best = pos;
+          }
+          pos = snippet.indexOf(token, pos + 1);
+        }
+        rawOffset = snipIdx + Math.max(0, best);
+      }
+    }
+  }
+  if (!line && rawOffset === null) {
+    const token = message.match(/unexpected token ['"]([\s\S]+?)['"]/i)?.[1];
     if (token) rawOffset = text.indexOf(token);
   }
   if (!line && rawOffset === null) {
@@ -140,11 +202,11 @@ export function editorDiagnostic(message, text) {
     line = prefix.length;
     column = prefix.at(-1).length + 1;
   }
-  const parts = text.split(/\r?\n/);
+  const chunks = text.match(/[^\n]*(?:\n|$)/g) || [];
   const offset = line
-    ? parts
+    ? chunks
         .slice(0, line - 1)
-        .reduce((sum, part) => sum + part.length + 1, 0) +
+        .reduce((sum, chunk) => sum + chunk.length, 0) +
       Math.max(0, column - 1)
     : 0;
   return { message, line, column, offset };

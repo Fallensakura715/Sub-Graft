@@ -184,7 +184,7 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       g.hijackDns = kv.get("hijack-dns") || "";
       g.proxyTestUrl = kv.get("proxy-test-url") || "";
       g.internetTestUrl = kv.get("internet-test-url") || "";
-      g.testTimeout = intVal(kv.get("test-timeout"), 5);
+      g.testTimeout = intVal(kv.get("test-timeout"), "");
       g.resourceParser = kv.get("resource-parser") || "";
       g.ssidTrigger = kv.get("ssid-trigger") || "";
       g.geoipUrl = kv.get("geoip-url") || "";
@@ -244,9 +244,9 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       const dnsLines = iniSectionLookup(parsed, "dns") || [];
       const servers = [];
       const policies = [];
-      let doh = "",
-        doq = "",
-        civ4 = "",
+      const dohList = [];
+      const doqList = [];
+      let civ4 = "",
         civ6 = "",
         noSys = false,
         noV6 = false,
@@ -257,17 +257,21 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
         if (l === "no-system") noSys = true;
         else if (l === "no-ipv6") noV6 = true;
         else if (l === "prefer-doh3") doh3 = true;
-        else if (/^doh-server\s*=/i.test(l)) doh = l.split("=").slice(1).join("=").trim();
-        else if (/^doq-server\s*=/i.test(l)) doq = l.split("=").slice(1).join("=").trim();
-        else if (/^circumvent-ipv4-answer\s*=/i.test(l)) civ4 = l.split("=").slice(1).join("=").trim();
+        else if (/^doh-server\s*=/i.test(l)) {
+          const val = l.split("=").slice(1).join("=").trim();
+          if (val) dohList.push(val);
+        } else if (/^doq-server\s*=/i.test(l)) {
+          const val = l.split("=").slice(1).join("=").trim();
+          if (val) doqList.push(val);
+        } else if (/^circumvent-ipv4-answer\s*=/i.test(l)) civ4 = l.split("=").slice(1).join("=").trim();
         else if (/^circumvent-ipv6-answer\s*=/i.test(l)) civ6 = l.split("=").slice(1).join("=").trim();
         else if (/^server\s*=\s*\//i.test(l)) policies.push(l);
         else if (/^server\s*=/i.test(l)) servers.push(l.split("=").slice(1).join("=").trim());
         else policies.push(l);
       }
       d.servers = servers.join("\n");
-      d.doh = doh;
-      d.doq = doq;
+      d.doh = dohList.join("\n");
+      d.doq = doqList.join("\n");
       d.policies = policies.join("\n");
       d.circumventIpv4 = civ4;
       d.circumventIpv6 = civ6;
@@ -280,6 +284,7 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
         const kv = iniKV(genLines);
         d.servers = kv.has("dns-server") ? String(kv.get("dns-server")) : "";
         if (client === "loon") {
+          if (kv.has("ip-mode")) d.ipMode = String(kv.get("ip-mode"));
           d.doh = kv.get("doh-server") || "";
           d.doq = kv.get("doq-server") || "";
         } else {
@@ -302,6 +307,8 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       m.hostname = "";
       m.h2 = false;
       m.skipCertVerify = false;
+      m.p12 = "";
+      m.passphrase = "";
     } else {
       const kv = iniKV(mitmLines);
       m.h2 = boolVal(kv.get("h2"), false);
@@ -309,10 +316,12 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
         kv.get("skip-server-cert-verify") ?? kv.get("skip_validating_cert"),
         false,
       );
-      if (kv.has("ca-p12") || kv.has("p12"))
-        m.p12 = String(kv.get("ca-p12") ?? kv.get("p12") ?? "");
-      if (kv.has("ca-passphrase") || kv.has("passphrase"))
-        m.passphrase = String(kv.get("ca-passphrase") ?? kv.get("passphrase") ?? "");
+      m.p12 = kv.has("ca-p12") || kv.has("p12")
+        ? String(kv.get("ca-p12") ?? kv.get("p12") ?? "")
+        : "";
+      m.passphrase = kv.has("ca-passphrase") || kv.has("passphrase")
+        ? String(kv.get("ca-passphrase") ?? kv.get("passphrase") ?? "")
+        : "";
       m.hostname = kv.has("hostname")
         ? String(kv.get("hostname"))
             .split(",")
@@ -497,7 +506,7 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       let hasDynamicFilter = false;
       let url = existing?.url || "https://www.gstatic.com/generate_204";
       let interval = existing?.interval ?? 300;
-      let tolerance = existing?.tolerance ?? "";
+      let tolerance = "";
 
       for (const part of parts) {
         const opt = /^([a-zA-Z0-9_-]+)\s*=\s*(.*)$/.exec(part);
@@ -597,9 +606,20 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
         } catch {
           // Malformed existing filter cannot be matched.
         }
-      } else if (!hasDynamicFilter && !selectedRemote.length && !previousRemote.length && existing) {
-        finalFilter = existing.filter || "";
-        excludeFilter = existing.excludeFilter || "";
+      } else if (!hasDynamicFilter && existing) {
+        const clientManagedSubs = excludesSubscriptionNodes(client, c);
+        const existingHasClientSubs = existingSubs.some((id) => id !== SUBSCRIPTION_MANUAL_ID);
+        const filterWasRendered =
+          selectedRemote.length > 0 ||
+          previousRemote.length > 0 ||
+          (existingSubs.length > 0 &&
+            (options.mode === "template" ||
+              (client === "shadowrocket" && clientManagedSubs && existingHasClientSubs) ||
+              (!localConfig.nodes.length && !extraNodeNames.size)));
+        if (!filterWasRendered) {
+          finalFilter = existing.filter || "";
+          excludeFilter = existing.excludeFilter || "";
+        }
       }
 
       nextGroups.push({
@@ -615,6 +635,7 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
         ...(filterTag ? { filterTag } : {}),
         ...(sourceMeta.length ? { sourceMeta } : {}),
         ...(existing?.omitWhenEmpty ? { omitWhenEmpty: true } : {}),
+        ...(existing?.requireMembers ? { requireMembers: true } : {}),
       });
     }
     if (nextGroups.length) c.groups = preserveOmittedGroups(prev, nextGroups, options.baselineGroupNames);
@@ -622,13 +643,15 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
   }
 
   if (section === "rules") {
-    const inlineLines = iniSectionLookup(parsed, "Rule", "filter_local") || [];
-    const remoteLines =
+    const rawInlineLines = iniSectionLookup(parsed, "Rule", "filter_local");
+    const rawRemoteLines =
       client === "quantumultx"
-        ? iniSectionLookup(parsed, "filter_remote") || []
+        ? iniSectionLookup(parsed, "filter_remote")
         : client === "loon"
-          ? iniSectionLookup(parsed, "Remote Rule") || []
-          : [];
+          ? iniSectionLookup(parsed, "Remote Rule")
+          : null;
+    const inlineLines = rawInlineLines || [];
+    const remoteLines = rawRemoteLines || [];
 
     const remoteRules = [];
     for (const raw of remoteLines) {
@@ -709,19 +732,27 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       }
       const mapped = INI_RULE_KIND_MAP[rawKind];
       const extraFlags = parts.slice(3).map((x) => x.toLowerCase());
+      const hasNoResolveFlag =
+        extraFlags.length === 1 && extraFlags[0] === "no-resolve";
       const validFlags =
         extraFlags.length === 0 ||
         (client !== "quantumultx" &&
-          mapped === "ip_cidr" &&
-          extraFlags.length === 1 &&
-          extraFlags[0] === "no-resolve");
+          (mapped === "ip_cidr" || mapped === "geoip") &&
+          hasNoResolveFlag);
       if (mapped && parts.length >= 3 && validFlags) {
+        const noResolveProp =
+          client !== "quantumultx" && mapped === "ip_cidr" && !hasNoResolveFlag
+            ? { noResolve: false }
+            : client !== "quantumultx" && mapped === "geoip" && hasNoResolveFlag
+              ? { noResolve: true }
+              : {};
         inlineRules.push({
           ...newRule(),
           name: parts[0] + " · " + parts[1],
           type: mapped,
           values: parts[1],
           policy: normalizeIniPolicy(client, parts[2]),
+          ...noResolveProp,
         });
       } else {
         inlineRules.push({
@@ -734,7 +765,7 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       }
     }
 
-    if (inlineRules.length || remoteRules.length) {
+    if (rawInlineLines !== null || rawRemoteLines !== null) {
       c.rules = client === "quantumultx"
         ? [...remoteRules, ...inlineRules]
         : [...inlineRules, ...remoteRules];

@@ -1,23 +1,15 @@
 import { getLocale, isEnglish, tx } from "../shared/i18n.js";
 import { CLIENTS } from "../shared/model.js";
 
-function utf8ToBase64(text) {
-  const bytes = new TextEncoder().encode(String(text));
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
 export function buildImportUrl(url, client, name = "SubGraft") {
-  if (!url || !Object.hasOwn(CLIENTS, client) || client === "xray") return "";
+  if (!url || !Object.hasOwn(CLIENTS, client) || client === "xray" || client === "quantumultx") return "";
   const encoded = encodeURIComponent(url),
     title = encodeURIComponent(name);
   return {
     clash: `clash://install-config?url=${encoded}&name=${title}`,
     singbox: `sing-box://import-remote-profile?url=${encoded}#${title}`,
     loon: `loon://import?sub=${encoded}`,
-    quantumultx: `quantumult-x:///update-configuration?remote-resource=${encoded}`,
-    shadowrocket: `sub://${utf8ToBase64(url)}`,
+    shadowrocket: `shadowrocket://config/add/${encodeURI(url)}`,
   }[client];
 }
 
