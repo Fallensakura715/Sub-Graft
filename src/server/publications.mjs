@@ -17,8 +17,11 @@ export function serviceError(status, message) {
 }
 
 function integer(env, key, defaultValue, min = 1) {
-  if (!env[key]) return defaultValue;
-  const value = Number(env[key]);
+  const raw = env[key];
+  if (raw === undefined || raw === null) return defaultValue;
+  const text = typeof raw === 'string' ? raw.trim() : raw;
+  if (text === '') return defaultValue;
+  const value = Number(text);
   if (!Number.isSafeInteger(value) || value < min) throw Error(key + ' 设置无效');
   return value;
 }
@@ -107,8 +110,8 @@ export function publicationOptions(env = process.env, { openDatabase, driver: fo
     allowPostgresStorage: postgresStorageEnabled,
     postgresStorageHosts: (env.SUBGRAFT_POSTGRES_STORAGE_HOSTS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean),
     refreshMs: integer(env, 'SUBGRAFT_REFRESH_SECONDS', publicMode ? 60 : 0, publicMode ? 15 : 0) * 1000,
-    unusedMs: integer(env, 'SUBGRAFT_UNUSED_DAYS', 30) * day,
-    unbuiltMs: integer(env, 'SUBGRAFT_NEVER_PULLED_DAYS', 7) * day,
+    unusedMs: integer(env, 'SUBGRAFT_UNUSED_DAYS', publicMode ? 30 : 0, 0) * day,
+    unbuiltMs: integer(env, 'SUBGRAFT_NEVER_PULLED_DAYS', publicMode ? 7 : 0, 0) * day,
     maxSources: integer(env, 'SUBGRAFT_MAX_SOURCES', 8),
     maxConfigBytes: integer(env, 'SUBGRAFT_MAX_CONFIG_BYTES', 512 * 1024),
     maxArtifactBytes: integer(env, 'SUBGRAFT_MAX_ARTIFACT_BYTES', 1024 * 1024),
@@ -152,7 +155,8 @@ export function publicationOptions(env = process.env, { openDatabase, driver: fo
 
 function expired(row, options, now) {
   const lastUsed = Number(row.last_used);
-  return lastUsed > 0 ? lastUsed <= now - options.unusedMs : Number(row.created) <= now - options.unbuiltMs;
+  if (lastUsed > 0) return options.unusedMs > 0 && lastUsed <= now - options.unusedMs;
+  return options.unbuiltMs > 0 && Number(row.created) <= now - options.unbuiltMs;
 }
 
 export function secretsEqual(a, b) {
@@ -1005,7 +1009,8 @@ export function createPublications(options, compileRequest) {
     }
     if (!resolved) throw serviceError(503, '订阅暂不可用，请稍后重试');
     const lastUsed = Number(latest.last_used);
-    if (pull && (lastUsed === 0 || now - lastUsed >= Math.min(3600000, options.unusedMs / 4))) {
+    const touchInterval = options.unusedMs > 0 ? Math.min(3600000, options.unusedMs / 4) : 3600000;
+    if (pull && (lastUsed === 0 || now - lastUsed >= touchInterval)) {
       await db.all('UPDATE subgraft_publication SET last_used = ? WHERE id = ? AND last_used < ?', now, latest.id, now);
     }
     return resolved;
@@ -1116,10 +1121,29 @@ export function createPublications(options, compileRequest) {
     await db.transaction(async (tx) => {
       await protection?.cleanup?.(tx, now);
       await snapshots.cleanup(tx, now);
-      const rows = await tx.all(`SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE (last_used = 0 AND created <= ?) OR (last_used > 0 AND last_used <= ?) LIMIT 50`,
-        now - options.unbuiltMs, now - options.unusedMs);
-      for (const row of rows) await removeRow(tx, row);
-      await tx.all('DELETE FROM subgraft_workspace WHERE touched <= ? AND NOT EXISTS (SELECT 1 FROM subgraft_publication AS p WHERE p.workspace_id = subgraft_workspace.id)', now - options.unusedMs);
+      const conditions = [];
+      const params = [];
+      if (options.unbuiltMs > 0) {
+        conditions.push('(last_used = 0 AND created <= ?)');
+        params.push(now - options.unbuiltMs);
+      }
+      if (options.unusedMs > 0) {
+        conditions.push('(last_used > 0 AND last_used <= ?)');
+        params.push(now - options.unusedMs);
+      }
+      if (conditions.length) {
+        const rows = await tx.all(
+          `SELECT ${publicationMetaColumns()} FROM subgraft_publication WHERE ${conditions.join(' OR ')} LIMIT 50`,
+          ...params,
+        );
+        for (const row of rows) await removeRow(tx, row);
+      }
+      if (options.unusedMs > 0) {
+        await tx.all(
+          'DELETE FROM subgraft_workspace WHERE touched <= ? AND NOT EXISTS (SELECT 1 FROM subgraft_publication AS p WHERE p.workspace_id = subgraft_workspace.id)',
+          now - options.unusedMs,
+        );
+      }
     });
     const jobs = await db.transaction(async (tx) => {
       const jobs = await tx.all('SELECT * FROM subgraft_cleanup WHERE due <= ? ORDER BY due ASC LIMIT 12', now);
