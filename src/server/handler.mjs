@@ -183,7 +183,7 @@ export function createHandler(options) {
           return sendJson(200, {
             ok: true, name: 'SubGraft', mode: options.serveStatic ? 'full' : 'backend', version: 2, publicUrl,
             database: options.driver, refreshSeconds: options.refreshMs / 1000,
-            unusedDays: options.unusedMs / 86400000, neverPulledDays: options.unbuiltMs / 86400000,
+            unusedDays: (options.unusedMs || 0) / 86400000, neverPulledDays: (options.unbuiltMs || 0) / 86400000,
             maxSources: options.maxSources, maxPublicationsPerBrowser: options.maxPerOwner,
             requestsPerLinkMinute: options.protection?.requestsPerLinkMinute ?? null,
             storage: ['default', ...userStorage],

@@ -150,7 +150,7 @@ async function doImport() {
     <div class="mb-3 flex flex-wrap items-center justify-between gap-2 max-md:mb-2.5">
       <h2 class="flex items-center gap-1.5 text-base font-semibold text-ink-strong">
         <UiIcon name="link" :size="15" class="text-accent" />
-        <span>{{ t("客户端拉取链接", "Client Subscription Link") }}</span>
+        <span>{{ t("客户端配置订阅", "Client Config Subscription") }}</span>
       </h2>
       <div
         v-if="supportsRemote"
@@ -184,7 +184,7 @@ async function doImport() {
         :name="linkInputId"
         type="text"
         readonly
-        :aria-label="t('客户端拉取链接', 'Client subscription link')"
+        :aria-label="t('客户端配置订阅', 'Client config subscription')"
         :value="store.pullUrl.value"
         :placeholder="store.syncing.value ? t('正在同步链接', 'Syncing link...') : t('生成后显示订阅链接', 'Subscription link will appear here')"
         class="subgraft-input h-11 min-h-11 flex-1 truncate font-mono text-sm"
