@@ -1,13 +1,5 @@
 import postgres from 'postgres';
-import { toPostgresPlaceholders } from './http-sql.mjs';
-
-const rlsStatements = [
-  'ALTER TABLE subgraft_lock ENABLE ROW LEVEL SECURITY',
-  'ALTER TABLE subgraft_workspace ENABLE ROW LEVEL SECURITY',
-  'ALTER TABLE subgraft_publication ENABLE ROW LEVEL SECURITY',
-  'ALTER TABLE subgraft_source_snapshot ENABLE ROW LEVEL SECURITY',
-  'ALTER TABLE subgraft_cleanup ENABLE ROW LEVEL SECURITY',
-];
+import { rlsStatements, toPostgresPlaceholders } from './http-sql.mjs';
 
 function postgresQuery(connection) {
   return {

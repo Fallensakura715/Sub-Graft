@@ -1,30 +1,69 @@
-import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import YAML from 'yaml';
 import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
   embedsSubscriptionNodes,
   excludesSubscriptionNodes,
-  onlyManualNodes,
-  withoutRemoteNodes,
-} from '../shared/model.js';
+} from '../shared/model/clients.js';
+import { onlyManualNodes, withoutRemoteNodes } from '../shared/model/entries.js';
 import { isObjectConfig } from '../shared/section-meta.js';
-import { mergeNodes, parseNodes } from '../shared/compiler.js';
+import { mergeNodes, parseNodes } from '../shared/compiler/nodes.js';
 import { clashToXray } from '../shared/xray.js';
-import { upstreamRequest, upstreamUrl } from './upstream.mjs';
+import { PROXY_UTILS_SHA256 } from './proxy-utils-meta.mjs';
+import { upstreamUrl } from './upstream-policy.mjs';
 
 const targets = { clash: 'ClashMeta', singbox: 'sing-box', loon: 'Loon', quantumultx: 'QX', shadowrocket: 'Surge' };
 const statKeys = ['upload', 'download', 'total', 'expire'];
-const digest = '02bf720da79b1840fa5fcef2ad7d2ef5ebaeb9e9712f7f5ccfb6d6c0e85e1a69';
 let utilityPromise;
+let loadNodeUpstreamRequest;
+
+async function defaultUpstreamRequest(target, opts) {
+  loadNodeUpstreamRequest ??= import(new URL('./upstream.mjs', import.meta.url).href)
+    .then((mod) => mod.upstreamRequest)
+    .catch((error) => {
+      loadNodeUpstreamRequest = undefined;
+      throw error;
+    });
+  const upstreamRequest = await loadNodeUpstreamRequest;
+  return upstreamRequest(target, opts);
+}
 
 async function loadUtilities() {
+  const [{ createHash }, { mkdir, readFile, rename, writeFile }] = await Promise.all([
+    import('node:crypto'),
+    import('node:fs/promises'),
+  ]);
   const code = await readFile(new URL('./vendor/proxy-utils.esm.mjs', import.meta.url));
-  if (createHash('sha256').update(code).digest('hex') !== digest) throw Error('节点转换模块校验失败');
+  if (createHash('sha256').update(code).digest('hex') !== PROXY_UTILS_SHA256) throw Error('节点转换模块校验失败');
   // Disable the upstream host runtime and its input logging in this embedded instance.
   const prelude = 'const process = undefined; const Promise = class extends globalThis.Promise {}; const console = {log(){},info(){},warn(){},error(){},debug(){}};\n';
-  return import('data:text/javascript;base64,' + Buffer.from(prelude + code.toString('utf8')).toString('base64'));
+  const wrapped = prelude + code.toString('utf8');
+  const wrappedDigest = createHash('sha256').update(wrapped).digest('hex');
+  try {
+    const cacheDir = new URL('../../.runtime/', import.meta.url);
+    const cacheFile = new URL(`proxy-utils-node-${wrappedDigest.slice(0, 16)}.mjs`, cacheDir);
+    let ready = false;
+    try {
+      const existing = await readFile(cacheFile);
+      ready = createHash('sha256').update(existing).digest('hex') === wrappedDigest;
+    } catch {}
+    if (!ready) {
+      await mkdir(cacheDir, { recursive: true });
+      const tmpFile = new URL(`proxy-utils-node-${process.pid}-${Date.now()}.tmp.mjs`, cacheDir);
+      await writeFile(tmpFile, wrapped, { mode: 0o600 });
+      await rename(tmpFile, cacheFile);
+    }
+    return await import(cacheFile.href);
+  } catch {
+    return import('data:text/javascript;base64,' + Buffer.from(wrapped).toString('base64'));
+  }
+}
+
+function defaultUtilities() {
+  return (utilityPromise ??= loadUtilities().catch((error) => {
+    utilityPromise = undefined;
+    throw error;
+  }));
 }
 
 const NODE_INPUT_FORMATS = new Set(["auto", "uri", "base64", ...Object.keys(CLIENTS)]);
@@ -219,39 +258,59 @@ export function normalizeSources(sources, options, { allowInvalidUrls = false, k
   });
 }
 
-function decodeSubscription(text) {
-  const encoded = text.replace(/\s/g, '');
-  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) return text;
+function decodeBase64Core(text, { strict = false } = {}) {
+  const encoded = String(text || '').replace(/\s/g, '');
+  if (!encoded || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
+    if (strict) throw Error('内容不是有效的 Base64 编码');
+    return text;
+  }
   const bytes = Buffer.from(encoded, 'base64');
   if (!bytes.length || ![bytes.toString('base64').replace(/=+$/, ''), bytes.toString('base64url')]
     .includes(encoded.replace(/=+$/, '')) || (encoded.includes('=') && encoded.length % 4 !== 0)) {
-    throw Error('订阅 Base64 编码无效');
+    throw Error(strict ? '内容不是有效的 Base64 编码' : '订阅 Base64 编码无效');
   }
+  let decoded;
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim();
+    decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim();
   } catch {
-    throw Error('订阅 Base64 内容不是有效的 UTF-8 文本');
+    throw Error(strict ? 'Base64 内容不是有效的 UTF-8 文本' : '订阅 Base64 内容不是有效的 UTF-8 文本');
   }
+  if (strict && !decoded) throw Error('Base64 解码结果为空');
+  return decoded;
 }
 
-function decodeStrictBase64(text) {
-  const encoded = String(text || "").replace(/\s/g, "");
-  if (!encoded || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
-    throw Error("内容不是有效的 Base64 编码");
+const decodeSubscription = (text) => decodeBase64Core(text, { strict: false });
+const decodeStrictBase64 = (text) => decodeBase64Core(text, { strict: true });
+
+function formatSingboxServerPorts(serverPorts) {
+  if (!Array.isArray(serverPorts) || !serverPorts.length) return { ports: "", firstPort: null };
+  const out = [];
+  let firstPort = null;
+  for (const raw of serverPorts) {
+    const s = String(raw ?? "").trim();
+    const m = /^(\d+)(?:\s*[:\-]\s*(\d+))?$/.exec(s);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || a > 65535 || b < a || b > 65535) continue;
+    if (firstPort === null) firstPort = a;
+    out.push(a === b ? String(a) : `${a}-${b}`);
   }
-  const bytes = Buffer.from(encoded, "base64");
-  if (!bytes.length || ![bytes.toString("base64").replace(/=+$/, ""), bytes.toString("base64url")]
-    .includes(encoded.replace(/=+$/, "")) || (encoded.includes("=") && encoded.length % 4 !== 0)) {
-    throw Error("内容不是有效的 Base64 编码");
+  return { ports: out.join(","), firstPort };
+}
+
+function parseHopIntervalValue(value) {
+  if (value === undefined || value === null) return undefined;
+  const raw = String(value).trim();
+  if (!raw) return undefined;
+  const m = /^(\d+)\s*(s|m|h)?$/i.exec(raw);
+  if (m) {
+    const n = Number(m[1]);
+    if (!Number.isInteger(n) || n <= 0) return undefined;
+    const u = (m[2] || "s").toLowerCase();
+    return u === "h" ? n * 3600 : u === "m" ? n * 60 : n;
   }
-  try {
-    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim();
-    if (!decoded) throw Error("Base64 解码结果为空");
-    return decoded;
-  } catch (error) {
-    if (error.message === "Base64 解码结果为空") throw error;
-    throw Error("Base64 内容不是有效的 UTF-8 文本");
-  }
+  return raw;
 }
 
 function applySingboxTls(proxy, tls, { useSni = false } = {}) {
@@ -264,6 +323,17 @@ function applySingboxTls(proxy, tls, { useSni = false } = {}) {
   if (tls.insecure) proxy['skip-cert-verify'] = true;
   if (tls.alpn) proxy.alpn = Array.isArray(tls.alpn) ? tls.alpn : [tls.alpn];
   if (tls.utls?.fingerprint) proxy['client-fingerprint'] = tls.utls.fingerprint;
+  if (tls.certificate) {
+    const pem = Array.isArray(tls.certificate) ? tls.certificate.join("\n") : String(tls.certificate);
+    if (pem.trim()) proxy['ca-str'] = pem.replace(/\r\n/g, "\n");
+  }
+  if (tls.certificate_path) proxy.ca = String(tls.certificate_path);
+  const certSha = Array.isArray(tls.certificate_sha256) ? tls.certificate_sha256[0] : tls.certificate_sha256;
+  if (certSha) proxy['tls-fingerprint'] = String(certSha);
+  const pubSha = Array.isArray(tls.certificate_public_key_sha256)
+    ? tls.certificate_public_key_sha256[0]
+    : tls.certificate_public_key_sha256;
+  if (pubSha) proxy['tls-pubkey-sha256'] = String(pubSha);
   if (tls.reality?.enabled && tls.reality.public_key) {
     proxy['reality-opts'] = {
       'public-key': tls.reality.public_key,
@@ -283,7 +353,51 @@ function applySingboxTls(proxy, tls, { useSni = false } = {}) {
   }
 }
 
-function applySingboxTransport(proxy, transport) {
+function parsePluginOpts(raw) {
+  const out = {};
+  for (const part of String(raw || '').split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq === -1) out[trimmed.toLowerCase()] = true;
+    else out[trimmed.slice(0, eq).trim().toLowerCase()] = trimmed.slice(eq + 1).trim();
+  }
+  return out;
+}
+
+function applySingboxSsPlugin(proxy, plugin, pluginOpts) {
+  if (!plugin) return true;
+  const name = String(plugin).trim().toLowerCase();
+  const opts = parsePluginOpts(pluginOpts);
+  if (name === 'obfs-local' || name === 'simple-obfs' || name === 'obfs') {
+    const mode = typeof opts.obfs === 'string' ? opts.obfs : typeof opts.mode === 'string' ? opts.mode : '';
+    if (mode && mode !== 'http' && mode !== 'tls') return false;
+    const host = typeof opts['obfs-host'] === 'string' && opts['obfs-host']
+      ? opts['obfs-host']
+      : typeof opts.host === 'string' && opts.host
+        ? opts.host
+        : '';
+    proxy.plugin = 'obfs';
+    proxy['plugin-opts'] = { mode: mode || 'http', ...(host ? { host } : {}) };
+    return true;
+  }
+  if (name === 'v2ray-plugin') {
+    const mode = typeof opts.mode === 'string' ? opts.mode : 'websocket';
+    if (mode !== 'websocket') return false;
+    proxy.plugin = 'v2ray-plugin';
+    proxy['plugin-opts'] = {
+      mode: 'websocket',
+      ...(opts.tls === true || opts.tls === 'true' || opts.tls === '1' ? { tls: true } : {}),
+      ...(typeof opts.host === 'string' && opts.host ? { host: opts.host } : {}),
+      ...(typeof opts.path === 'string' && opts.path ? { path: opts.path } : {}),
+      ...(opts.mux !== undefined ? { mux: opts.mux !== '0' && opts.mux !== 'false' && opts.mux !== false } : {}),
+    };
+    return true;
+  }
+  return false;
+}
+
+function applySingboxTransport(proxy, transport, { tlsEnabled = Boolean(proxy.tls) } = {}) {
   if (!transport || typeof transport !== 'object' || !transport.type) return true;
   if (transport.type === 'ws') {
     proxy.network = 'ws';
@@ -301,10 +415,11 @@ function applySingboxTransport(proxy, transport) {
     return true;
   }
   if (transport.type === 'http') {
-    proxy.network = proxy.tls ? 'h2' : 'http';
-    proxy[proxy.tls ? 'h2-opts' : 'http-opts'] = {
+    const isH2 = Boolean(tlsEnabled);
+    proxy.network = isH2 ? 'h2' : 'http';
+    proxy[isH2 ? 'h2-opts' : 'http-opts'] = {
       ...(transport.host ? { host: Array.isArray(transport.host) ? transport.host : [transport.host] } : {}),
-      ...(transport.path ? { path: proxy.tls ? transport.path : [transport.path] } : {}),
+      ...(transport.path ? { path: isH2 ? transport.path : [transport.path] } : {}),
     };
     return true;
   }
@@ -324,7 +439,11 @@ function singboxJsonToClash(decoded) {
   const nodes = parseNodes(decoded, 'singbox');
   const proxies = [];
   for (const n of nodes) {
-    const port = Number(n.server_port);
+    const hyPorts = n.type === 'hysteria2' ? formatSingboxServerPorts(n.server_ports) : { ports: "", firstPort: null };
+    let port = Number(n.server_port);
+    if ((!Number.isInteger(port) || port < 1 || port > 65535) && hyPorts.firstPort) {
+      port = hyPorts.firstPort;
+    }
     if (!n.tag || !n.server || !Number.isInteger(port) || port < 1 || port > 65535) continue;
     let proxy = null;
     if (n.type === 'shadowsocks') {
@@ -338,6 +457,7 @@ function singboxJsonToClash(decoded) {
         password: n.password,
         ...(n.udp_over_tcp ? { 'udp-over-tcp': true } : {}),
       };
+      if (!applySingboxSsPlugin(proxy, n.plugin, n.plugin_opts)) continue;
     } else if (n.type === 'vmess') {
       if (!n.uuid) continue;
       proxy = {
@@ -351,7 +471,7 @@ function singboxJsonToClash(decoded) {
         udp: true,
       };
       applySingboxTls(proxy, n.tls);
-      if (!applySingboxTransport(proxy, n.transport)) continue;
+      if (!applySingboxTransport(proxy, n.transport, { tlsEnabled: Boolean(n.tls?.enabled) })) continue;
     } else if (n.type === 'vless') {
       if (!n.uuid) continue;
       proxy = {
@@ -364,20 +484,23 @@ function singboxJsonToClash(decoded) {
         udp: true,
       };
       applySingboxTls(proxy, n.tls);
-      if (!applySingboxTransport(proxy, n.transport)) continue;
+      if (!applySingboxTransport(proxy, n.transport, { tlsEnabled: Boolean(n.tls?.enabled) })) continue;
     } else if (n.type === 'trojan') {
       if (!n.password) continue;
       proxy = { name: n.tag, type: 'trojan', server: n.server, port, password: n.password, udp: true };
       applySingboxTls(proxy, n.tls, { useSni: true });
-      if (!applySingboxTransport(proxy, n.transport)) continue;
+      if (!applySingboxTransport(proxy, n.transport, { tlsEnabled: Boolean(n.tls?.enabled) || n.type === 'trojan' })) continue;
     } else if (n.type === 'hysteria2') {
       if (!n.password) continue;
+      const hopInterval = parseHopIntervalValue(n.hop_interval);
       proxy = {
         name: n.tag,
         type: 'hysteria2',
         server: n.server,
         port,
         password: n.password,
+        ...(hyPorts.ports ? { ports: hyPorts.ports } : {}),
+        ...(hopInterval !== undefined ? { 'hop-interval': hopInterval } : {}),
         ...(n.up_mbps ? { up: n.up_mbps + ' Mbps' } : {}),
         ...(n.down_mbps ? { down: n.down_mbps + ' Mbps' } : {}),
         ...(n.obfs?.type ? { obfs: n.obfs.type, ...(n.obfs.password ? { 'obfs-password': n.obfs.password } : {}) } : {}),
@@ -438,6 +561,7 @@ function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false 
     if (tls.allowInsecure) proxy['skip-cert-verify'] = true;
     if (tls.alpn) proxy.alpn = Array.isArray(tls.alpn) ? tls.alpn : [tls.alpn];
     if (tls.fingerprint) proxy['client-fingerprint'] = tls.fingerprint;
+    if (tls.pinnedPeerCertSha256) proxy['tls-fingerprint'] = String(tls.pinnedPeerCertSha256);
     if (tls.echConfigList) {
       const raw = String(tls.echConfigList).trim();
       if (raw) {
@@ -479,10 +603,16 @@ function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false 
   if (allowHysteria && network === 'hysteria') return true;
   if (network === 'ws') {
     const ws = stream.wsSettings || {};
+    const wsHeaders = ws.headers && typeof ws.headers === 'object' && !Array.isArray(ws.headers)
+      ? { ...ws.headers }
+      : {};
+    if (ws.host && !Object.keys(wsHeaders).some((k) => k.toLowerCase() === 'host')) {
+      wsHeaders.Host = ws.host;
+    }
     proxy.network = 'ws';
     proxy['ws-opts'] = {
       ...(ws.path ? { path: ws.path } : {}),
-      ...(ws.headers ? { headers: ws.headers } : {}),
+      ...(Object.keys(wsHeaders).length ? { headers: wsHeaders } : {}),
     };
     return true;
   }
@@ -585,11 +715,37 @@ function xrayJsonToClash(decoded) {
         ...(u?.user ? { username: u.user, password: u.pass || '' } : {}),
       };
       if (!applyXrayStream(proxy, n.streamSettings)) continue;
-    } else if (proto === 'hysteria' && n.settings?.version === 2) {
-      const port = Number(n.settings?.port);
-      const auth = n.streamSettings?.hysteriaSettings?.auth;
-      if (!n.settings?.address || !Number.isInteger(port) || !auth) continue;
+    } else if (
+      proto === 'hysteria' &&
+      (n.settings?.version === 2 || n.streamSettings?.hysteriaSettings?.version === 2)
+    ) {
+      const hySettings = n.streamSettings?.hysteriaSettings || {};
+      const finalmask = n.streamSettings?.finalmask || {};
+      const udpHop = finalmask.quicParams?.udpHop;
+      const hopPortsRaw = udpHop?.port ? String(udpHop.port).trim() : "";
+      let port = Number(n.settings?.port);
+      if ((!Number.isInteger(port) || port < 1 || port > 65535) && hopPortsRaw) {
+        const firstMatch = /^(\d+)/.exec(hopPortsRaw);
+        if (firstMatch) port = Number(firstMatch[1]);
+      }
+      const auth = hySettings.auth;
+      if (!n.settings?.address || !Number.isInteger(port) || port < 1 || port > 65535 || !auth) continue;
       proxy = { name: n.tag, type: 'hysteria2', server: n.settings.address, port, password: auth };
+      if (hySettings.udpIdleTimeout) proxy['udp-idle-timeout'] = Number(hySettings.udpIdleTimeout);
+      const udpMasks = Array.isArray(finalmask.udp) ? finalmask.udp : [];
+      const salamander = udpMasks.find((m) => m?.type === 'salamander' && m?.settings?.password);
+      if (salamander) {
+        proxy.obfs = 'salamander';
+        proxy['obfs-password'] = String(salamander.settings.password);
+      }
+      const qp = finalmask.quicParams;
+      if (qp && typeof qp === 'object') {
+        if (qp.brutalUp) proxy.up = String(qp.brutalUp);
+        if (qp.brutalDown) proxy.down = String(qp.brutalDown);
+        if (hopPortsRaw) proxy.ports = hopPortsRaw;
+        const hopInt = parseHopIntervalValue(udpHop?.interval);
+        if (hopInt !== undefined) proxy['hop-interval'] = hopInt;
+      }
       if (!applyXrayStream(proxy, n.streamSettings, { useSni: true, allowHysteria: true })) continue;
     }
     if (proxy) proxies.push(proxy);
@@ -597,8 +753,43 @@ function xrayJsonToClash(decoded) {
   return { proxies, sourceCount: nodes.length };
 }
 
+function normalizeHysteriaUriLines(text) {
+  if (!/^(?:hysteria2|hy2):\/\//im.test(text)) return text;
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      if (!/^\s*(?:hysteria2|hy2):\/\//i.test(line)) return line;
+      const hashIdx = line.indexOf("#");
+      const head = hashIdx >= 0 ? line.slice(0, hashIdx) : line;
+      const tail = hashIdx >= 0 ? line.slice(hashIdx) : "";
+      const fixedHead = head.replace(
+        /([?&](?:hop-interval|hop_interval)=)(\d+)([smh])(?=&|$)/gi,
+        (_, prefix, num, unit) => {
+          const n = Number(num);
+          const u = unit.toLowerCase();
+          const sec = u === "h" ? n * 3600 : u === "m" ? n * 60 : n;
+          return prefix + sec;
+        },
+      );
+      return fixedHead + tail;
+    })
+    .join("\n");
+}
+
+const INI_SECTION_RE = /^\s*\[[^\]]+\]\s*$/m;
+const PROXY_URI_RE = /^(?:ss|ssr|vmess|vless|trojan|hysteria|hysteria2|hy2|tuic|anytls|socks|socks5|socks5h|http|https|wireguard|wg|snell|juicity|mieru|naive\+https|naive\+quic):\/\//im;
+const NON_HTTP_PROXY_URI_RE = /^(?:ss|ssr|vmess|vless|trojan|hysteria|hysteria2|hy2|tuic|anytls|socks|socks5|socks5h|wireguard|wg|snell|juicity|mieru|naive\+https|naive\+quic):\/\//im;
+
+function hasUriLines(decoded) {
+  if (INI_SECTION_RE.test(decoded)) return false;
+  if (/^\s*(?:proxies|outbounds|proxy-providers|rule-providers)\s*:/m.test(decoded) || /^\s*[{[]/.test(decoded)) {
+    return NON_HTTP_PROXY_URI_RE.test(decoded);
+  }
+  return PROXY_URI_RE.test(decoded);
+}
+
 function parseSubStoreInput(decoded, parse) {
-  const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
+  const hasUri = hasUriLines(decoded);
   if (!hasUri) {
     // Wrap bare Clash proxy YAML arrays or single proxy objects under `proxies:`
     // so Sub-Store does not misparse them with its line-based fallback parser.
@@ -616,7 +807,7 @@ function parseSubStoreInput(decoded, parse) {
     } catch {}
   }
   try {
-    const parsed = parse(decoded);
+    const parsed = parse(normalizeHysteriaUriLines(decoded));
     if (parsed?.length) return { parsed, sourceCount: parsed.length };
   } catch {}
   if (!hasUri) {
@@ -645,7 +836,7 @@ function isInlineEchConfig(value) {
 }
 
 function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback = true, sourceCount = parsed?.length || 0, skipDirectObjectParse = false, clashNodes = null } = {}) {
-  const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
+  const hasUri = hasUriLines(decoded);
   if (!skipDirectObjectParse && !hasUri && isObjectConfig(client)) {
     try {
       return { nodes: parseNodes(decoded, client), warnings: [] };
@@ -706,15 +897,17 @@ function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniF
         return { nodes: parseNodes(decoded, client), warnings: [] };
       } catch {}
     }
-    const types = error?.message?.match(/未适配的 Xray 参数 ([\w.-]+)/)?.[1];
+    const types =
+      error?.message?.match(/未适配的 Xray 参数 ([\w.-]+)/)?.[1] ||
+      error?.message?.match(/(?:Xray 暂不支持该节点配置|Unsupported Xray node configuration)[:：].*\(([^)]+)\)/)?.[1];
     throw Error(types ? 'Xray 暂不支持参数或协议 ' + types : '无法解析订阅节点，或来源含目标客户端不支持的协议');
   }
 }
 
-export async function parseUpstream(text, client, utilities = () => (utilityPromise ??= loadUtilities())) {
+export async function parseUpstream(text, client, utilities = defaultUtilities) {
   if (!Object.hasOwn(CLIENTS, client)) throw Error('未知客户端');
   const decoded = decodeSubscription(text.trim());
-  const hasUri = /^[a-z][\w+.-]*:\/\//im.test(decoded);
+  const hasUri = hasUriLines(decoded);
   if (!hasUri && isObjectConfig(client)) {
     try {
       return { nodes: parseNodes(decoded, client), warnings: [] };
@@ -743,7 +936,7 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
     }
     let parsed = null;
     try {
-      parsed = parse(trimmed);
+      parsed = parse(normalizeHysteriaUriLines(trimmed));
     } catch {}
     if (!parsed?.length) throw Error("无法解析节点链接，请检查链接格式或协议是否受支持");
     return { decoded: trimmed, parsed, sourceCount: parsed.length, nativeByClient: null };
@@ -795,7 +988,7 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
 export async function parseUpstreamAll(
   text,
   client,
-  utilities = () => (utilityPromise ??= loadUtilities()),
+  utilities = defaultUtilities,
   { inputFormat = "auto", compact = false, throwOnPrimaryError = true } = {},
 ) {
   if (!Object.hasOwn(CLIENTS, client)) throw Error("未知客户端");
@@ -870,17 +1063,51 @@ export async function parseUpstreamAll(
   };
 }
 
+const SAFE_UPSTREAM_ERRORS = new Set([
+  '上游地址无效',
+  '公共后端的上游地址须使用 HTTPS',
+  '上游地址须使用 HTTP 或 HTTPS',
+  '公共后端的上游地址须使用默认 HTTPS 端口 443',
+  '上游地址不能在域名前包含用户名或密码',
+  '上游地址不能包含 # 片段',
+  '上游地址指向受限网络',
+  '上游域名解析失败',
+  '上游重定向不受支持',
+  '上游重定向地址无效',
+  '上游响应超过大小限制',
+  '上游响应解压失败',
+  '上游响应编码不受支持',
+]);
+
+function parseUpdateInterval(value) {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const text = String(raw ?? '').trim();
+  if (!/^\d+$/.test(text)) return null;
+  const hours = Number(text);
+  if (!Number.isSafeInteger(hours) || hours < 1 || hours > 8760) return null;
+  return hours;
+}
+
 export async function fetchSource(url, options) {
-  const request = options.request || upstreamRequest;
+  const request = options.request || defaultUpstreamRequest;
   const params = {
     method: 'GET', maxBytes: options.upstreamBytes, signal: AbortSignal.timeout(options.upstreamTimeout),
     // Some providers only send subscription-userinfo to recognized clients.
-    policy: options.policy, headers: { 'Accept-Encoding': 'identity', 'User-Agent': 'clash.meta/v1.19.34' },
+    policy: { ...options.policy, ignoreFragment: true },
+    headers: { 'Accept-Encoding': 'identity', 'User-Agent': 'clash.meta/v1.19.34' },
   };
   let response;
   try {
     response = await request(url, params);
-  } catch {}
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') {
+      throw Error('拉取失败（上游请求超时）');
+    }
+    if (SAFE_UPSTREAM_ERRORS.has(error?.message)) {
+      throw Error('拉取失败（' + error.message + '）');
+    }
+    throw Error('拉取失败');
+  }
   if (!response || response.status < 200 || response.status >= 300) {
     const status = response ? '（上游 HTTP ' + response.status + '）' : '';
     throw Error('拉取失败' + status);
@@ -888,9 +1115,11 @@ export async function fetchSource(url, options) {
   const rawUserinfo =
     findHeader(response.headers, 'subscription-userinfo') ??
     findHeader(response.headers, 'subscription_userinfo');
+  const updateInterval = parseUpdateInterval(findHeader(response.headers, 'profile-update-interval'));
   return {
     text: response.text,
     info: parseUserinfo(rawUserinfo) || parseBodyUserinfo(response.text),
+    ...(updateInterval !== null && { updateInterval }),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -929,7 +1158,14 @@ export async function compilePublished(data, options, compileRequest, getSnapsho
     try {
       const snapshot = await getSnapshot(source);
       const converted = await parseUpstream(snapshot.text, data.client, options.loadUtilities);
-      return { ...source, ...converted, info: snapshot.info, updatedAt: snapshot.updatedAt, version: snapshot.version };
+      return {
+        ...source,
+        ...converted,
+        info: snapshot.info,
+        ...(snapshot.updateInterval !== undefined && { updateInterval: snapshot.updateInterval }),
+        updatedAt: snapshot.updatedAt,
+        version: snapshot.version,
+      };
     } catch (error) {
       if (error.status) throw error;
       throw Error('订阅「' + source.name + '」' + error.message);
@@ -949,5 +1185,13 @@ export async function compilePublished(data, options, compileRequest, getSnapsho
   const sourceStats = fetched.filter(({ updatedAt }) => updatedAt)
     .map(({ id, info, nodes, updatedAt }) => ({ id, info, updatedAt, nodeCount: nodes.length }));
   const sourceVersions = new Map(fetched.map(({ url, version }) => [url, version]));
-  return { ...result, info: data.sources.length === 1 ? fetched[0]?.info : null, sourceStats, sourceVersions, isStatic: data.sources.length === 0 };
+  const updateInterval = data.sources.length === 1 ? (fetched[0]?.updateInterval ?? null) : null;
+  return {
+    ...result,
+    info: data.sources.length === 1 ? fetched[0]?.info : null,
+    ...(updateInterval !== null && { updateInterval }),
+    sourceStats,
+    sourceVersions,
+    isStatic: data.sources.length === 0,
+  };
 }

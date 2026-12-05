@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, markRaw, onMounted, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { turnstileUnavailableText } from "@/utils/api.js";
+import { storageOptions as getStorageOptions } from "@/utils/storage.js";
 import StorageFields from "@/components/subgraft/StorageFields.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -13,11 +14,7 @@ import { TurnstileModal } from "./turnstile-component.js";
 const props = defineProps({ manage: Boolean });
 const store = useSubGraft();
 const { t, locale } = useI18n();
-const storageOptions = computed(() => [
-  ["default", t("默认", "Default")],
-  ["s3", t("S3 兼容 API", "S3-Compatible API")],
-  ["postgres", t("PostgreSQL 数据库 URL", "PostgreSQL Database URL")],
-]);
+const storageOptions = computed(() => getStorageOptions(locale.value));
 const pullUrl = store.pullUrl;
 const busy = ref(false);
 const info = ref(null);
@@ -33,7 +30,7 @@ const hasActivePublication = computed(() => hasPublication.value && !store.recor
 const managementToken = computed(() => store.workspaceToken.value || (hasActivePublication.value ? store.record.value.managementToken : ""));
 const publishedClients = store.publishedClients;
 const needsChallenge = computed(() => Boolean(info.value?.turnstileSiteKey &&
-  !store.workspaceToken.value && (!hasPublication.value || asNew.value) && !store.hasVerification()));
+  !store.workspaceToken.value && (!hasActivePublication.value || asNew.value) && !store.hasVerification()));
 const replaceBinding = ref(false);
 const creds = ref(store.getBackendStorageDraft(store.storedBackend.value, storage.value));
 const editStorage = computed(() => ["s3", "postgres"].includes(storage.value) &&
@@ -41,7 +38,7 @@ const editStorage = computed(() => ["s3", "postgres"].includes(storage.value) &&
 const storageUnavailable = computed(() => editStorage.value && info.value && !info.value.storage.includes(storage.value));
 const tokenVisible = ref(false);
 const confirmTokenRotation = ref(false);
-const actionLabel = computed(() => hasPublication.value && !asNew.value &&
+const actionLabel = computed(() => hasActivePublication.value && !asNew.value &&
   (store.hasUnpublishedChanges.value || replaceBinding.value || storage.value !== existingStorage.value)
   ? t("更新配置", "Update Config") : t("生成链接", "Generate Link"));
 
@@ -76,7 +73,7 @@ function publish() {
     const binding = editStorage.value ? { mode: storage.value, ...creds.value }
       : storage.value === "default" ? { mode: "default" } : undefined;
     try {
-      if (!hasPublication.value || asNew.value || store.hasUnpublishedChanges.value ||
+      if (!hasActivePublication.value || asNew.value || store.hasUnpublishedChanges.value ||
           replaceBinding.value || storage.value !== existingStorage.value) {
         await store.publishConfig(binding, challenge.value, { asNew: asNew.value });
       }
@@ -114,16 +111,15 @@ async function exportKind(mode) {
         store.state.previewDraft !== store.state.compileResult?.text);
     if (edited) {
       const result = store.validatePreviewExport(store.state.previewDraft);
-      store.state.compileResult = {
+      store.state.compileResult = markRaw({
         ...result,
         mode: "full",
         client: store.state.project.client,
-      };
+        ...(result.errors.length ? {} : { text: store.state.previewDraft }),
+      });
       store.state.previewVerified = result.errors.length
         ? ""
         : store.state.previewDraft;
-      if (!result.errors.length)
-        store.state.compileResult.text = store.state.previewDraft;
     } else {
       await store.generatePreview(mode);
     }

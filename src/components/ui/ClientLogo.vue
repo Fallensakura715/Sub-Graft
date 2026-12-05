@@ -7,7 +7,7 @@ const props = defineProps({
 });
 
 const src = computed(
-  () => `${import.meta.env.BASE_URL}client-icons/${props.client}.png`,
+  () => `${import.meta.env.BASE_URL}client-icons/${props.client}.webp`,
 );
 
 const sizeClass = computed(

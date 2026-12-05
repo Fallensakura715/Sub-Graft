@@ -35,6 +35,7 @@ function setGen(key, value) {
             :label="t('网卡模式 · interface-mode', 'Interface Mode')"
             :model-value="g.interfaceMode || ''"
             :options="[['auto', 'auto'], ['wifi', 'wifi'], ['cellular', 'cellular']]"
+            dropdown
             inline
             clearable
             :placeholder="t('默认', 'Default')"
@@ -45,6 +46,7 @@ function setGen(key, value) {
             :label="t('域名拒绝方式 · domain-reject-mode', 'Domain Reject Mode')"
             :model-value="g.domainRejectMode || ''"
             :options="[['DNS', 'DNS'], ['HTTP', 'HTTP'], ['CLOSE', 'CLOSE']]"
+            dropdown
             inline
             clearable
             :placeholder="t('默认', 'Default')"
@@ -55,6 +57,7 @@ function setGen(key, value) {
             :label="t('DNS 拒绝应答 · dns-reject-mode', 'DNS Reject Response')"
             :model-value="g.dnsRejectMode || ''"
             :options="[['LoopbackIP', 'LoopbackIP'], ['NXDOMAIN', 'NXDOMAIN']]"
+            dropdown
             inline
             clearable
             :placeholder="t('默认', 'Default')"
@@ -65,6 +68,7 @@ function setGen(key, value) {
             :label="t('UDP 回退策略 · udp-fallback-mode', 'UDP Fallback Policy')"
             :model-value="g.udpFallbackMode || ''"
             :options="[['REJECT', 'REJECT'], ['DIRECT', 'DIRECT']]"
+            dropdown
             inline
             clearable
             :placeholder="t('默认', 'Default')"
@@ -304,6 +308,7 @@ function setGen(key, value) {
             :label="t('屏蔽 QUIC · block-quic', 'Block QUIC')"
             :model-value="g.blockQuic || ''"
             :options="[['all', 'all'], ['on', 'on'], ['off', 'off']]"
+            dropdown
             inline
             clearable
             :placeholder="t('默认', 'Default')"
@@ -314,6 +319,7 @@ function setGen(key, value) {
             :label="t('UDP 不支持行为 · udp-policy-not-supported-behaviour', 'Unsupported UDP Behavior')"
             :model-value="g.udpPolicyNotSupportedBehaviour || ''"
             :options="[['REJECT', 'REJECT'], ['DIRECT', 'DIRECT']]"
+            dropdown
             inline
             clearable
             :placeholder="t('默认', 'Default')"

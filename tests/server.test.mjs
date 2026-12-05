@@ -375,6 +375,11 @@ test('vercel.mjs covers / and /index.html with strict CSP and /(.*) with nosniff
   assert.equal(catchAll.get('X-Content-Type-Options'), 'nosniff');
   assert.equal(catchAll.get('Referrer-Policy'), 'no-referrer');
   assert.doesNotMatch(source, /"value":\s+[^"\s]/);
+  assert.doesNotMatch(source, /"headers":\s+[^[\s]/);
+  // Vercel CI/CD parses the headers block statically: it must be pure inline JSON literals (no identifier refs)
+  const headersMatch = source.match(/"headers":\s*(\[[\s\S]*\])\s*\n\};/);
+  assert.ok(headersMatch, 'vercel.mjs must end with a static literal headers array');
+  assert.deepEqual(JSON.parse(headersMatch[1]), config.headers);
 });
 
 test('static server compresses compressible files with br/gzip and serves ETag/304 and Cache-Control headers', async () => {
@@ -443,9 +448,8 @@ test('static server compresses compressible files with br/gzip and serves ETag/3
   }
 });
 
-test('/api/rules sets Cache-Control and forwards GITHUB_TOKEN, and /s/<token> compresses responses over 1 KB', async () => {
+test('/api/rules sets Cache-Control and forwards GITHUB_TOKEN, and /s/<token> stays uncompressed even over 1 KB', async () => {
   const http = await import('node:http');
-  const zlib = await import('node:zlib');
   const originalFetch = globalThis.fetch;
   const originalToken = process.env.GITHUB_TOKEN;
   const seenAuth = [];
@@ -483,7 +487,7 @@ test('/api/rules sets Cache-Control and forwards GITHUB_TOKEN, and /s/<token> co
     assert.equal(rulesRes.headers.get('cache-control'), 'public, max-age=300, stale-while-revalidate=600');
     assert.ok(seenAuth.length > 0 && seenAuth.every((h) => h === 'Bearer ghp_test_token_123'));
 
-    // Publish a Clash routing config (> 1 KB) and verify /s/<token> br & gzip compression
+    // Publish a Clash routing config (> 1 KB) and verify /s/<token> never applies app-level compression
     const config = createPreset('clash', 'routing');
     const pubRes = await originalFetch(baseUrl + '/api/publish', {
       method: 'POST',
@@ -497,18 +501,20 @@ test('/api/rules sets Cache-Control and forwards GITHUB_TOKEN, and /s/<token> co
     assert.equal(plain.status, 200);
     assert.ok(plain.body.length > 1024);
     assert.equal(plain.headers['content-encoding'], undefined);
-    assert.equal(plain.headers['vary'], 'Accept-Encoding');
+    assert.equal(plain.headers['vary'], undefined);
 
     const br = await rawGet('/s/' + readToken, { 'Accept-Encoding': 'br, gzip' });
     assert.equal(br.status, 200);
-    assert.equal(br.headers['content-encoding'], 'br');
-    assert.equal(br.headers['vary'], 'Accept-Encoding');
-    assert.equal(zlib.brotliDecompressSync(br.body).toString('utf8'), plain.body.toString('utf8'));
+    assert.equal(br.headers['content-encoding'], undefined);
+    assert.equal(br.headers['vary'], undefined);
+    assert.notEqual(br.body[0], 0x1b);
+    assert.equal(br.body.toString('utf8'), plain.body.toString('utf8'));
 
     const gz = await rawGet('/s/' + readToken, { 'Accept-Encoding': 'gzip' });
     assert.equal(gz.status, 200);
-    assert.equal(gz.headers['content-encoding'], 'gzip');
-    assert.equal(zlib.gunzipSync(gz.body).toString('utf8'), plain.body.toString('utf8'));
+    assert.equal(gz.headers['content-encoding'], undefined);
+    assert.equal(gz.headers['vary'], undefined);
+    assert.equal(gz.body.toString('utf8'), plain.body.toString('utf8'));
   } finally {
     globalThis.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.GITHUB_TOKEN;

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import { useI18n } from "@/composables/use-i18n.js";
 import { usePopover } from "@/composables/use-popover.js";
 import UiIcon from "./UiIcon.vue";
@@ -18,6 +18,8 @@ const emit = defineEmits(["update:modelValue"]);
 const { t, isEn } = useI18n();
 const resolvedPlaceholder = computed(() => props.placeholder || t("留空使用默认", "Leave blank for default"));
 
+const listboxId = useId();
+const optionId = (idx) => `${listboxId}-opt-${idx}`;
 const activeIndex = ref(0);
 const triggerRef = ref(null);
 const clearBtnRef = ref(null);
@@ -107,6 +109,18 @@ function clearAll() {
   triggerRef.value?.focus({ preventScroll: true });
 }
 
+function scrollActiveOptionIntoView() {
+  void nextTick(() => {
+    scrollRef.value?.children?.[activeIndex.value]?.scrollIntoView?.({
+      block: "nearest",
+    });
+  });
+}
+
+watch(visible, (isVisible) => {
+  if (isVisible) scrollActiveOptionIntoView();
+});
+
 function handleTriggerKeydown(event) {
   if (!open.value || !visible.value) {
     if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
@@ -121,6 +135,7 @@ function handleTriggerKeydown(event) {
     if (!len) return;
     activeIndex.value =
       (activeIndex.value + (event.key === "ArrowDown" ? 1 : len - 1)) % len;
+    scrollActiveOptionIntoView();
     return;
   }
   if (event.key === "Enter" || event.key === " ") {
@@ -138,6 +153,8 @@ function handleTriggerKeydown(event) {
       type="button"
       role="combobox"
       :aria-expanded="open && visible"
+      :aria-controls="open ? listboxId : undefined"
+      :aria-activedescendant="open && visible && normalized[activeIndex] ? optionId(activeIndex) : undefined"
       :aria-label="ariaLabel ? (isEn ? `${ariaLabel}: ${summaryLabel}` : `${ariaLabel}：${summaryLabel}`) : undefined"
       :title="selectedItems.length ? summaryLabel : undefined"
       :disabled="disabled"
@@ -204,6 +221,7 @@ function handleTriggerKeydown(event) {
       class="subgraft-popover flex flex-col overflow-hidden rounded-xl border border-line bg-popover text-ink shadow-popover"
     >
       <div
+        :id="listboxId"
         ref="scrollRef"
         role="listbox"
         aria-multiselectable="true"
@@ -211,6 +229,7 @@ function handleTriggerKeydown(event) {
       >
         <button
         v-for="([val, label], idx) in normalized"
+        :id="optionId(idx)"
         :key="val"
         type="button"
         role="option"

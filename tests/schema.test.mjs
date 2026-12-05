@@ -792,3 +792,270 @@ test("Xray v26.x editor completions cover server inbounds, REALITY/TLS server fi
   assert.ok(burstSampling.fields.includes("sampling"));
   assert.ok(!burstSampling.fields.includes("samplingCount"));
 });
+
+test("clashToXray supports Hysteria2 quicParams (brutal/udpHop), tls-fingerprint, port-range-only, and global mux skips hysteria/wireguard", () => {
+  const pinUpper = "B2:FA:12:3E:E3:E1:6B:08:54:EA:B1:A9:78:CD:A5:1B:BC:06:A2:A1:FF:78:2B:4A:0F:A6:5F:6A:B2:B6:36:56";
+  const pinLower = pinUpper.replace(/:/g, "").toLowerCase();
+  const [hy2Full, hy2HopOnly, vless, wg] = clashToXray([
+    {
+      name: "Hy2-Full",
+      type: "hysteria2",
+      server: "198.51.100.10",
+      port: 8882,
+      password: "secret",
+      sni: "addons.mozilla.org",
+      "tls-fingerprint": pinUpper,
+      up: "50 Mbps",
+      down: "300 Mbps",
+      ports: "50000-51000",
+      "hop-interval": "30s",
+      obfs: "salamander",
+      "obfs-password": "obfs-secret",
+      "udp-idle-timeout": 120,
+    },
+    {
+      name: "Hy2-HopOnly",
+      type: "hysteria2",
+      server: "198.51.100.11",
+      ports: "20000:20010,20020",
+      "hop-interval": "15s-30s",
+      password: "secret",
+      sni: "hy2.example.com",
+    },
+    {
+      name: "Vless-Mux",
+      type: "vless",
+      server: "198.51.100.12",
+      port: 443,
+      uuid: "11111111-1111-4111-8111-111111111111",
+      tls: true,
+      servername: "example.com",
+    },
+    {
+      name: "WG-NoMux",
+      type: "wireguard",
+      server: "198.51.100.13",
+      port: 51820,
+      ip: "10.0.0.2/32",
+      "private-key": "wg-priv",
+      "public-key": "wg-pub",
+    },
+  ]);
+
+  assert.equal(hy2Full.protocol, "hysteria");
+  assert.equal(hy2Full.settings.port, 8882);
+  assert.equal(hy2Full.streamSettings.tlsSettings.pinnedPeerCertSha256, pinLower);
+  assert.equal(hy2Full.streamSettings.hysteriaSettings.udpIdleTimeout, 120);
+  assert.equal(hy2Full.streamSettings.finalmask.udp[0].type, "salamander");
+  assert.equal(hy2Full.streamSettings.finalmask.udp[0].settings.password, "obfs-secret");
+  assert.deepEqual(hy2Full.streamSettings.finalmask.quicParams, {
+    congestion: "brutal",
+    brutalUp: "50 mbps",
+    brutalDown: "300 mbps",
+    udpHop: { port: "50000-51000", interval: 30 },
+  });
+
+  assert.equal(hy2HopOnly.settings.port, 20000);
+  assert.deepEqual(hy2HopOnly.streamSettings.finalmask.quicParams, {
+    udpHop: { port: "20000-20010,20020", interval: "15-30" },
+  });
+
+  assert.throws(() => clashToXray([{ name: "BadObfs", type: "hysteria2", server: "1.1.1.1", port: 443, password: "p", obfs: "gecko" }]), /\(obfs\)/);
+  assert.throws(() => clashToXray([{ name: "BadPorts", type: "hysteria2", server: "1.1.1.1", port: 443, password: "p", ports: "99999-100" }]), /\(ports\)/);
+  assert.throws(() => clashToXray([{ name: "BadInt", type: "hysteria2", server: "1.1.1.1", port: 443, password: "p", ports: "1000-2000", "hop-interval": "invalid" }]), /\(hop-interval\)/);
+
+  // Global mux applies to VLESS but skips Hysteria2 and WireGuard
+  const cfg = createPreset("xray", "simple");
+  cfg.nodes = [hy2Full, vless, wg];
+  cfg.outbound.muxEnabled = true;
+  const compiled = compile(cfg, "xray", { mode: "full" });
+  assert.deepEqual(compiled.errors, []);
+  const outByTag = new Map(compiled.config.outbounds.map((o) => [o.tag, o]));
+  assert.equal(outByTag.get("Vless-Mux").mux?.enabled, true);
+  assert.equal(outByTag.get("Hy2-Full").mux, undefined);
+  assert.equal(outByTag.get("WG-NoMux").mux, undefined);
+});
+
+test("Xray Hysteria2 server inbound compiles, validates, redacts, and round-trips salamander, quicParams, and masquerade headers", () => {
+  const cfg = createPreset("xray", "server-hysteria2");
+  const hy2 = cfg.extraInbounds[0];
+  hy2.users = [{ ...newXrayInboundUser("hysteria"), auth: "hy2-auth-secret", email: "hy2@example.com" }];
+  hy2.salamanderPassword = "sal-secret-password";
+  hy2.allowedSourceIPs = "10.0.0.0/8";
+  hy2.quicCongestion = "brutal";
+  hy2.quicBrutalUp = "100 mbps";
+  hy2.quicBrutalDown = "200 mbps";
+  hy2.masqueradeHeaders = "Server: nginx\nX-Frame-Options: DENY";
+
+  const res = compile(cfg, "xray", { mode: "full" });
+  assert.deepEqual(res.errors, []);
+  const inb = res.config.inbounds.find((i) => i.tag === "hy2-in");
+  assert.deepEqual(inb.streamSettings.hysteriaSettings.masquerade.headers, {
+    Server: "nginx",
+    "X-Frame-Options": "DENY",
+  });
+  assert.equal(inb.streamSettings.finalmask.udp.length, 2);
+  assert.deepEqual(inb.streamSettings.finalmask.udp[0], {
+    type: "salamander",
+    settings: { password: "sal-secret-password" },
+  });
+  assert.deepEqual(inb.streamSettings.finalmask.udp[1], {
+    type: "filter",
+    settings: { allowedSourceIPs: ["10.0.0.0/8"] },
+  });
+  assert.deepEqual(inb.streamSettings.finalmask.quicParams, {
+    congestion: "brutal",
+    brutalUp: "100 mbps",
+    brutalDown: "200 mbps",
+  });
+
+  const ext = extractConfigSection(res, "xray", "inbounds");
+  const synced = syncSectionToConfig("xray", "inbounds", ext.text, cfg);
+  assert.deepEqual(synced.errors, []);
+  assert.equal(synced.exactMatch, true);
+  assert.equal(synced.config.extraInbounds[0].salamanderPassword, "sal-secret-password");
+  assert.equal(synced.config.extraInbounds[0].quicCongestion, "brutal");
+  assert.equal(synced.config.extraInbounds[0].quicBrutalUp, "100 mbps");
+  assert.equal(synced.config.extraInbounds[0].quicBrutalDown, "200 mbps");
+  assert.equal(synced.config.extraInbounds[0].masqueradeHeaders, "Server: nginx\nX-Frame-Options: DENY");
+
+  const stripped = stripSecrets({ clients: { xray: cfg }, subscriptions: [] }).clients.xray;
+  assert.equal(stripped.extraInbounds[0].users[0].auth, "");
+  assert.equal(stripped.extraInbounds[0].salamanderPassword, "");
+  assert.equal(stripped.extraInbounds[0].quicCongestion, "brutal");
+  assert.equal(stripped.extraInbounds[0].masqueradeHeaders, "Server: nginx\nX-Frame-Options: DENY");
+
+  // Validation catches non-TLS, missing masquerade url, and invalid statusCode
+  const bad = structuredClone(cfg);
+  bad.extraInbounds[0].security = "none";
+  bad.extraInbounds[0].masqueradeUrl = "";
+  const badRes = compile(bad, "xray", { mode: "template" });
+  assert.ok(badRes.errors.some((e) => e.includes("TLS")));
+  assert.ok(badRes.errors.some((e) => e.includes("url")));
+});
+
+test("sing-box 1.15 Hysteria2 outbound compiles structured fields + extra JSON, validates, redacts secrets, and round-trips losslessly", () => {
+  const cfg = createPreset("singbox", "simple");
+  cfg.groups.push({
+    id: "sb-hy2-1",
+    name: "Hy2-Direct",
+    type: "hysteria2",
+    server: "hy2.example.com",
+    serverPort: 8882,
+    password: "hy2-secret-password",
+    serverPorts: "50000-51000\n52000",
+    hopInterval: "30s",
+    hopIntervalMax: "60s",
+    upMbps: 50,
+    downMbps: 300,
+    obfsType: "gecko",
+    obfsPassword: "gecko-secret-password",
+    bbrProfile: "aggressive",
+    tlsEnabled: true,
+    tlsServerName: "addons.mozilla.org",
+    tlsInsecure: true,
+    tlsAlpn: "h3",
+    values: JSON.stringify({
+      obfs: { min_packet_size: 64, max_packet_size: 1024 },
+      tls: { certificate: ["-----BEGIN CERTIFICATE-----\nDEMO\n-----END CERTIFICATE-----"] },
+      brutal_debug: true,
+      idle_timeout: "45s",
+    }, null, 2),
+  });
+
+  const res = compile(cfg, "singbox", { mode: "template" });
+  assert.deepEqual(res.errors, []);
+  const out = res.config.outbounds.find((o) => o.tag === "Hy2-Direct");
+  assert.equal(out.type, "hysteria2");
+  assert.equal(out.server, "hy2.example.com");
+  assert.equal(out.server_port, 8882);
+  assert.deepEqual(out.server_ports, ["50000:51000", "52000:52000"]);
+  assert.equal(out.hop_interval, "30s");
+  assert.equal(out.hop_interval_max, "60s");
+  assert.equal(out.up_mbps, 50);
+  assert.equal(out.down_mbps, 300);
+  assert.equal(out.bbr_profile, "aggressive");
+  assert.deepEqual(out.obfs, {
+    type: "gecko",
+    password: "gecko-secret-password",
+    min_packet_size: 64,
+    max_packet_size: 1024,
+  });
+  assert.deepEqual(out.tls, {
+    enabled: true,
+    server_name: "addons.mozilla.org",
+    insecure: true,
+    alpn: ["h3"],
+    certificate: ["-----BEGIN CERTIFICATE-----\nDEMO\n-----END CERTIFICATE-----"],
+  });
+  assert.equal(out.brutal_debug, true);
+  assert.equal(out.idle_timeout, "45s");
+
+  // Lossless round-trip via section-sync
+  const ext = extractConfigSection(res, "singbox", "groups");
+  const synced = syncSectionToConfig("singbox", "groups", ext.text, cfg, { mode: "template" });
+  assert.deepEqual(synced.errors, []);
+  assert.equal(synced.exactMatch, true);
+  const syncedGroup = synced.config.groups.find((g) => g.name === "Hy2-Direct");
+  assert.equal(syncedGroup.obfsType, "gecko");
+  assert.equal(syncedGroup.obfsPassword, "gecko-secret-password");
+  assert.equal(syncedGroup.bbrProfile, "aggressive");
+  assert.equal(syncedGroup.tlsServerName, "addons.mozilla.org");
+  assert.equal(syncedGroup.tlsEnabled, true);
+  const syncedExtra = JSON.parse(syncedGroup.values);
+  assert.deepEqual(syncedExtra.obfs, { min_packet_size: 64, max_packet_size: 1024 });
+  assert.deepEqual(syncedExtra.tls, { certificate: ["-----BEGIN CERTIFICATE-----\nDEMO\n-----END CERTIFICATE-----"] });
+  assert.equal(syncedExtra.brutal_debug, true);
+
+  // Secret stripping redacts password + obfsPassword while keeping non-sensitive fields and values
+  const stripped = stripSecrets({ clients: { singbox: cfg }, subscriptions: [] }).clients.singbox;
+  const strippedHy2 = stripped.groups.find((g) => g.name === "Hy2-Direct");
+  assert.equal(strippedHy2.password, "");
+  assert.equal(strippedHy2.obfsPassword, "");
+  assert.equal(strippedHy2.obfsType, "gecko");
+  assert.equal(strippedHy2.serverPorts, "50000-51000\n52000");
+  assert.equal(strippedHy2.tlsServerName, "addons.mozilla.org");
+  assert.ok(strippedHy2.values.includes("brutal_debug"));
+
+  // Validation catches invalid server_ports format in extra JSON and negative bandwidth
+  const bad = structuredClone(cfg);
+  const badHy2 = bad.groups.find((g) => g.name === "Hy2-Direct");
+  badHy2.upMbps = -5;
+  badHy2.values = JSON.stringify({ server_ports: ["50000-51000"] });
+  const badRes = compile(bad, "singbox", { mode: "template" });
+  assert.ok(badRes.errors.some((e) => e.includes("server_ports")));
+  assert.ok(badRes.errors.some((e) => e.includes("up_mbps")));
+});
+
+test('sing-box 1.15 nested oneOf completion resolves inbounds/outbounds/services, DNSRule.query_type, and JSON/YAML/CONF edge cases', () => {
+  // C4: sing-box inbounds & outbounds do not collapse to anytls
+  const inbText = '{\n  "inbounds": [\n    {\n      "type": ""\n    }\n  ]\n}';
+  const inbPos = inbText.indexOf('""') + 1;
+  const inbComp = editorCompletion(inbText, inbPos, { client: 'singbox', format: 'json', scope: 'full' });
+  const inbLabels = inbComp?.fields || [];
+  assert.ok(inbLabels.includes('tun') && inbLabels.includes('mixed') && inbLabels.includes('socks'), 'inbounds type choices: ' + inbLabels.join(','));
+
+  const outText = '{\n  "outbounds": [\n    {\n      "type": ""\n    }\n  ]\n}';
+  const outPos = outText.indexOf('""') + 1;
+  const outComp = editorCompletion(outText, outPos, { client: 'singbox', format: 'json', scope: 'full' });
+  const outLabels = outComp?.fields || [];
+  assert.ok(outLabels.includes('selector') && outLabels.includes('urltest') && outLabels.includes('direct'), 'outbounds type choices: ' + outLabels.join(','));
+
+  // H17: DNSRule.query_type array completion
+  const qtText = '{\n  "dns": {\n    "rules": [\n      {\n        "query_type": [""]\n      }\n    ]\n  }\n}';
+  const qtPos = qtText.indexOf('""') + 1;
+  const qtComp = editorCompletion(qtText, qtPos, { client: 'singbox', format: 'json', scope: 'full' });
+  assert.ok((qtComp?.fields || []).includes('A') && (qtComp?.fields || []).includes('AAAA'));
+
+  // H17: JSON enum with comma/plus (Xray "tcp,udp" & "fakedns+others")
+  const xrNet = '{\n  "routing": {\n    "rules": [\n      {\n        "network": "tcp,"\n      }\n    ]\n  }\n}';
+  const xrNetComp = editorCompletion(xrNet, xrNet.indexOf('tcp,') + 4, { client: 'xray', format: 'json', scope: 'full' });
+  assert.ok((xrNetComp?.fields || []).includes('tcp,udp'));
+
+  // H17: Loon emoji/spaced group name & comment line suppression
+  const loonGrp = '[Proxy Group]\n🟣 Default = ';
+  const loonComp = editorCompletion(loonGrp, loonGrp.length, { client: 'loon', format: 'conf', scope: 'full' });
+  assert.ok((loonComp?.fields || []).includes('select'));
+  const loonCmt = '[General]\n# dns-s';
+  assert.equal(editorCompletion(loonCmt, loonCmt.length, { client: 'loon', format: 'conf', scope: 'full' }), null);
+});

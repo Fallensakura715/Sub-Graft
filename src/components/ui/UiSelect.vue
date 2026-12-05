@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import { CLIENTS } from "@/shared/model.js";
 import { useI18n } from "@/composables/use-i18n.js";
 import { usePopover } from "@/composables/use-popover.js";
@@ -23,6 +23,8 @@ const emit = defineEmits(["update:modelValue", "change"]);
 const { t, isEn } = useI18n();
 const resolvedPlaceholder = computed(() => props.placeholder || t("请选择", "Select"));
 
+const listboxId = useId();
+const optionId = (idx) => `${listboxId}-opt-${idx}`;
 const activeIndex = ref(0);
 const triggerRef = ref(null);
 const clearBtnRef = ref(null);
@@ -108,6 +110,18 @@ function clearValue() {
   triggerRef.value?.focus({ preventScroll: true });
 }
 
+function scrollActiveOptionIntoView() {
+  void nextTick(() => {
+    scrollRef.value?.children?.[activeIndex.value]?.scrollIntoView?.({
+      block: "nearest",
+    });
+  });
+}
+
+watch(visible, (isVisible) => {
+  if (isVisible) scrollActiveOptionIntoView();
+});
+
 function handleKeydown(event) {
   if (!open.value || !visible.value) {
     if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
@@ -122,6 +136,7 @@ function handleKeydown(event) {
     if (!len) return;
     activeIndex.value =
       (activeIndex.value + (event.key === "ArrowDown" ? 1 : len - 1)) % len;
+    scrollActiveOptionIntoView();
     return;
   }
   if (event.key === "Enter" || event.key === " ") {
@@ -139,6 +154,8 @@ function handleKeydown(event) {
       type="button"
       role="combobox"
       :aria-expanded="open && visible"
+      :aria-controls="open ? listboxId : undefined"
+      :aria-activedescendant="open && visible && normalized[activeIndex] ? optionId(activeIndex) : undefined"
       :aria-label="ariaLabel ? (isEn ? `${ariaLabel}: ${currentLabel}` : `${ariaLabel}：${currentLabel}`) : undefined"
       :disabled="disabled"
       :class="[
@@ -206,12 +223,14 @@ function handleKeydown(event) {
       class="subgraft-popover flex flex-col overflow-hidden rounded-xl border border-line bg-popover text-ink shadow-popover"
     >
       <div
+        :id="listboxId"
         ref="scrollRef"
         role="listbox"
         class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
       >
         <button
         v-for="([val, label], idx) in normalized"
+        :id="optionId(idx)"
         :key="val"
         type="button"
         role="option"

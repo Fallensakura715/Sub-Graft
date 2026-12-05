@@ -103,11 +103,19 @@ test('mixed Base64 VLESS subscriptions retain compatible nodes through import, r
     assert.deepEqual(full.nodes.map((node) => node.name), ['Unsupported', 'Compatible']);
     assert.deepEqual(full.warnings, []);
     const hysteriaWithObfs = 'hysteria2://test@proxy.example:443?obfs=salamander&obfs-password=demo#Hy2Salamander';
-    const hysteriaWithPorts = 'hysteria2://test@proxy.example:443?mport=20000-30000#Unsupported';
-    const xray = await parseUpstream([hysteriaWithObfs, hysteriaWithPorts, sample('Compatible')].join('\n'), 'xray');
-    assert.deepEqual(xray.nodes.map(({ tag }) => tag), ['Hy2Salamander', 'Compatible']);
+    const hysteriaWithPorts = 'hysteria2://test@proxy.example:443?mport=20000-30000&hop-interval=30s&upmbps=50&downmbps=300#Hy2Hop';
+    const hysteriaUnsupportedObfs = 'hysteria2://test@proxy.example:443?obfs=gecko&obfs-password=demo#UnsupportedObfs';
+    const xray = await parseUpstream([hysteriaWithObfs, hysteriaWithPorts, hysteriaUnsupportedObfs, sample('Compatible')].join('\n'), 'xray');
+    assert.deepEqual(xray.nodes.map(({ tag }) => tag), ['Hy2Salamander', 'Hy2Hop', 'Compatible']);
     assert.equal(xray.nodes[0].streamSettings.finalmask.udp[0].type, 'salamander');
+    assert.deepEqual(xray.nodes[1].streamSettings.finalmask.quicParams, {
+      congestion: 'brutal',
+      brutalUp: '50 mbps',
+      brutalDown: '300 mbps',
+      udpHop: { port: '20000-30000', interval: 30 },
+    });
     assert.match(xray.warnings[0], /已跳过 1 个/);
+    await assert.rejects(() => parseUpstream(hysteriaUnsupportedObfs, 'xray'), /Xray 暂不支持参数或协议 obfs/);
   } finally { await close(app); }
 });
 
@@ -850,7 +858,7 @@ test('the default publication database uses its own URL and exposes only the sto
     assert.equal(result.status, 201);
     const publication = await result.json();
     assert.equal(publication.storage, 'default');
-    assert.equal(stored.size, 1);
+    assert.equal(stored.size, 2);
     assert.equal((await fetch(publication.url)).status, 200);
     assert.equal(stored.size, 2);
     assert.equal((await post(url + '/api/publish/revoke', {}, publication.managementToken)).status, 200);
@@ -2407,5 +2415,287 @@ test('simplified schema creates 5 SQLite tables and 6 D1 tables without quota an
     assert.deepEqual(rawDb.prepare('SELECT part FROM subgraft_blob WHERE object_key = ?').all('snapshot:' + bigSnap.id), []);
   } finally {
     rawDb.close();
+  }
+});
+
+test('sing-box and Xray Hysteria2 JSON round-trip across all clients', async () => {
+  const { parseUpstreamAll } = await import('../src/server/subscriptions.mjs');
+
+  // sing-box JSON with server_ports only (no server_port), hop_interval, and tls.certificate converts cleanly
+  const sbOnlyPorts = JSON.stringify({
+    outbounds: [{
+      tag: 'SB-Hy2-Hop',
+      type: 'hysteria2',
+      server: '198.51.100.50',
+      server_ports: ['50000:51000'],
+      hop_interval: '20s',
+      up_mbps: 40,
+      down_mbps: 200,
+      password: 'sb-pass',
+      obfs: { type: 'salamander', password: 'sb-obfs' },
+      tls: { enabled: true, server_name: 'hy2.example.com' },
+    }],
+  });
+  const fromSb = await parseUpstreamAll(sbOnlyPorts, 'singbox', undefined, { inputFormat: 'singbox' });
+  assert.equal(fromSb.conversions.clash.nodes[0].ports, '50000-51000');
+  assert.equal(fromSb.conversions.clash.nodes[0]['hop-interval'], 20);
+  assert.equal(fromSb.conversions.xray.nodes[0].settings.port, 50000);
+  assert.equal(fromSb.conversions.xray.nodes[0].streamSettings.finalmask.udp[0].type, 'salamander');
+  assert.deepEqual(fromSb.conversions.xray.nodes[0].streamSettings.finalmask.quicParams, {
+    congestion: 'brutal',
+    brutalUp: '40 mbps',
+    brutalDown: '200 mbps',
+    udpHop: { port: '50000-51000', interval: 20 },
+  });
+
+  // Xray JSON with salamander + quicParams + pinnedPeerCertSha256 converts cleanly to sing-box and Clash
+  const xrJson = JSON.stringify({
+    outbounds: [{
+      tag: 'XR-Hy2-Full',
+      protocol: 'hysteria',
+      settings: { address: '198.51.100.51', port: 8443, version: 2 },
+      streamSettings: {
+        network: 'hysteria',
+        security: 'tls',
+        tlsSettings: {
+          serverName: 'xr.example.com',
+          pinnedPeerCertSha256: 'a'.repeat(64),
+        },
+        hysteriaSettings: { version: 2, auth: 'xr-pass' },
+        finalmask: {
+          udp: [{ type: 'salamander', settings: { password: 'xr-obfs' } }],
+          quicParams: {
+            congestion: 'brutal',
+            brutalUp: '60 mbps',
+            brutalDown: '250 mbps',
+            udpHop: { port: '30000-31000', interval: 25 },
+          },
+        },
+      },
+    }],
+  });
+  const fromXr = await parseUpstreamAll(xrJson, 'xray', undefined, { inputFormat: 'xray' });
+  const toSb = fromXr.conversions.singbox.nodes[0];
+  assert.equal(toSb.type, 'hysteria2');
+  assert.deepEqual(toSb.server_ports, ['30000:31000']);
+  assert.equal(toSb.hop_interval, '25s');
+  assert.equal(toSb.up_mbps, 60);
+  assert.equal(toSb.down_mbps, 250);
+  assert.deepEqual(toSb.obfs, { type: 'salamander', password: 'xr-obfs' });
+  assert.equal(fromXr.conversions.clash.nodes[0].fingerprint, 'a'.repeat(64));
+});
+
+
+test('self-hosted mode disables idle publication expiry by default while keeping internal GC active', async () => {
+  const day = 86400000;
+  const key = Buffer.alloc(32, 9).toString('base64');
+
+  // 1. publicationOptions defaults & explicit overrides
+  const localDefault = publicationOptions({});
+  assert.equal(localDefault.publicMode, false);
+  assert.equal(localDefault.unusedMs, 0);
+  assert.equal(localDefault.unbuiltMs, 0);
+
+  const cloudSelfHosted = publicationOptions({
+    SUBGRAFT_PUBLIC: '0',
+    SUBGRAFT_STORAGE_KEY: key,
+  }, { driver: 'd1' });
+  assert.equal(cloudSelfHosted.publicMode, false);
+  assert.equal(cloudSelfHosted.unusedMs, 0);
+  assert.equal(cloudSelfHosted.unbuiltMs, 0);
+
+  const publicDefault = publicationOptions({
+    SUBGRAFT_PUBLIC: '1',
+    SUBGRAFT_PUBLIC_URL: 'https://subgraft.example',
+    SUBGRAFT_STORAGE_KEY: key,
+  });
+  assert.equal(publicDefault.publicMode, true);
+  assert.equal(publicDefault.unusedMs, 30 * day);
+  assert.equal(publicDefault.unbuiltMs, 7 * day);
+
+  // Explicit 0 disables expiry in public mode; explicit positive enables it in self-hosted mode
+  const publicDisabled = publicationOptions({
+    SUBGRAFT_PUBLIC: '1',
+    SUBGRAFT_PUBLIC_URL: 'https://subgraft.example',
+    SUBGRAFT_STORAGE_KEY: key,
+    SUBGRAFT_UNUSED_DAYS: '0',
+    SUBGRAFT_NEVER_PULLED_DAYS: '0',
+  });
+  assert.equal(publicDisabled.unusedMs, 0);
+  assert.equal(publicDisabled.unbuiltMs, 0);
+
+  const selfHostedCustom = publicationOptions({
+    SUBGRAFT_PUBLIC: '0',
+    SUBGRAFT_UNUSED_DAYS: '14',
+    SUBGRAFT_NEVER_PULLED_DAYS: '3',
+  });
+  assert.equal(selfHostedCustom.unusedMs, 14 * day);
+  assert.equal(selfHostedCustom.unbuiltMs, 3 * day);
+
+  // Whitespace falls back to mode default; negative / non-integer values throw
+  const publicWhitespace = publicationOptions({
+    SUBGRAFT_PUBLIC: '1',
+    SUBGRAFT_PUBLIC_URL: 'https://subgraft.example',
+    SUBGRAFT_STORAGE_KEY: key,
+    SUBGRAFT_UNUSED_DAYS: '   ',
+  });
+  assert.equal(publicWhitespace.unusedMs, 30 * day);
+  assert.throws(() => publicationOptions({ SUBGRAFT_UNUSED_DAYS: '-1' }), /SUBGRAFT_UNUSED_DAYS/);
+  assert.throws(() => publicationOptions({ SUBGRAFT_NEVER_PULLED_DAYS: '-1' }), /SUBGRAFT_NEVER_PULLED_DAYS/);
+
+  // 2. Self-hosted runtime: never expires publications/workspaces, still cleans snapshots & deferred objects
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'subgraft-no-expiry-'));
+  const sqlitePath = path.join(dir, 'sqlite.db');
+  const stored = new Map();
+  const objects = {
+    async put(_binding, objKey, value) { stored.set(objKey, value); },
+    async get(_binding, objKey) { return stored.get(objKey); },
+    async remove(_binding, objKey) { stored.delete(objKey); },
+  };
+  const app = createServer({
+    sqlitePath,
+    publicMode: false,
+    allowUserStorage: true,
+    objects,
+    unusedMs: 0,
+    unbuiltMs: 0,
+    request: async () => good(),
+  });
+  const url = await listen(app);
+  let db;
+  try {
+    const health = await (await fetch(url + '/api/health')).json();
+    assert.equal(health.unusedDays, 0);
+    assert.equal(health.neverPulledDays, 0);
+
+    const s3Storage = {
+      mode: 's3',
+      endpoint: 'https://s3.example.com',
+      bucket: 'subgraft-test',
+      region: 'auto',
+      accessKeyId: 'ak',
+      secretAccessKey: 'sk',
+    };
+    const wsToken = 'w'.repeat(32);
+    const pub1Res = await post(url + '/api/publish', {
+      client: 'clash',
+      config: createPreset('clash', 'simple'),
+      sources: [source('one', 'First')],
+      storage: s3Storage,
+      newManagementToken: wsToken,
+    });
+    assert.equal(pub1Res.status, 201);
+    const pub1 = await pub1Res.json();
+
+    // Update pub1 so an obsolete S3 object is enqueued into subgraft_cleanup
+    const pub1Upd = await post(url + '/api/publish', {
+      client: 'clash',
+      config: createPreset('clash', 'simple'),
+      sources: [source('one', 'First')],
+      storage: s3Storage,
+    }, wsToken);
+    assert.equal(pub1Upd.status, 200);
+
+    // Publish a 2nd dynamic client (singbox) under the same workspace and pull it once
+    const pub2Res = await post(url + '/api/publish', {
+      client: 'singbox',
+      config: createPreset('singbox', 'simple'),
+      sources: [source('one', 'First')],
+    }, wsToken);
+    assert.equal(pub2Res.status, 201);
+    const pub2 = await pub2Res.json();
+    assert.equal((await fetch(pub2.url)).status, 200);
+
+    db = await openDatabase({ driver: 'sqlite', sqlitePath });
+    // Verify rapid second pull throttles last_used updates even when unusedMs === 0
+    const [{ last_used: firstTouch }] = await db.all(
+      'SELECT last_used FROM subgraft_publication WHERE client = ?',
+      'singbox',
+    );
+    assert.ok(Number(firstTouch) > 0);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal((await fetch(pub2.url)).status, 200);
+    const [{ last_used: secondTouch }] = await db.all(
+      'SELECT last_used FROM subgraft_publication WHERE client = ?',
+      'singbox',
+    );
+    assert.equal(Number(secondTouch), Number(firstTouch));
+
+    // Backdate everything by 100 days (never-pulled pub1, pulled pub2, empty extra workspace, and source snapshot)
+    const oldTs = Date.now() - 100 * day;
+    await db.all('UPDATE subgraft_publication SET created = ? WHERE client = ?', oldTs, 'clash');
+    await db.all('UPDATE subgraft_publication SET created = ?, last_used = ? WHERE client = ?', oldTs, oldTs, 'singbox');
+    await db.all(
+      'INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)',
+      'empty-ws',
+      'empty-digest',
+      'owner-empty',
+      oldTs,
+    );
+    await db.all('UPDATE subgraft_source_snapshot SET updated = ?', oldTs);
+    await db.all('UPDATE subgraft_cleanup SET due = ?', oldTs);
+    const pendingJobsBefore = await db.all('SELECT id FROM subgraft_cleanup');
+    assert.ok(pendingJobsBefore.length > 0);
+    const snapshotsBefore = await db.all('SELECT id FROM subgraft_source_snapshot');
+    assert.ok(snapshotsBefore.length > 0);
+
+    // Run cleanup: obsolete objects and old snapshots MUST be cleaned, publications & workspaces MUST survive
+    const cleaned = await app.cleanup();
+    assert.equal(cleaned.failed, 0);
+    assert.ok(cleaned.processed > 0);
+    assert.deepEqual(await db.all('SELECT id FROM subgraft_cleanup'), []);
+    assert.deepEqual(await db.all('SELECT id FROM subgraft_source_snapshot'), []);
+    assert.equal((await db.all('SELECT id FROM subgraft_publication')).length, 2);
+    assert.equal((await db.all('SELECT id FROM subgraft_workspace WHERE id = ?', 'empty-ws')).length, 1);
+    assert.equal((await fetch(pub1.url)).status, 200);
+    assert.equal((await fetch(pub2.url)).status, 200);
+  } finally {
+    if (db) await db.close();
+    await close(app);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await rm(dir, { recursive: true, force: true });
+  }
+
+  // 3. Independent expiry thresholds: unusedMs=0 with unbuiltMs>0 expires only never-pulled rows
+  const dir2 = await mkdtemp(path.join(os.tmpdir(), 'subgraft-partial-expiry-'));
+  const sqlitePath2 = path.join(dir2, 'sqlite.db');
+  const app2 = createServer({
+    sqlitePath: sqlitePath2,
+    publicMode: false,
+    unusedMs: 0,
+    unbuiltMs: 10000,
+    request: async () => good(),
+  });
+  const url2 = await listen(app2);
+  let db2;
+  try {
+    const wsToken2 = 'p'.repeat(32);
+    const neverPulled = await (await post(url2 + '/api/publish', {
+      client: 'clash',
+      config: createPreset('clash', 'simple'),
+      newManagementToken: wsToken2,
+    })).json();
+    const pulled = await (await post(url2 + '/api/publish', {
+      client: 'singbox',
+      config: createPreset('singbox', 'simple'),
+      sources: [source('one', 'First')],
+    }, wsToken2)).json();
+    assert.equal((await fetch(pulled.url)).status, 200);
+
+    db2 = await openDatabase({ driver: 'sqlite', sqlitePath: sqlitePath2 });
+    const oldTs = Date.now() - 100 * day;
+    await db2.all('UPDATE subgraft_publication SET created = ? WHERE client = ?', oldTs, 'clash');
+    await db2.all('UPDATE subgraft_publication SET created = ?, last_used = ? WHERE client = ?', oldTs, oldTs, 'singbox');
+
+    assert.equal((await fetch(neverPulled.url)).status, 404);
+    assert.equal((await fetch(pulled.url)).status, 200);
+    await app2.cleanup();
+    const remaining = await db2.all('SELECT client FROM subgraft_publication');
+    assert.deepEqual(remaining.map((r) => r.client), ['singbox']);
+  } finally {
+    if (db2) await db2.close();
+    await close(app2);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await rm(dir2, { recursive: true, force: true });
   }
 });

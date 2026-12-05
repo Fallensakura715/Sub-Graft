@@ -37,7 +37,7 @@ export function createProtection({ publicMode, publicUrl, allowedOrigins, driver
   if (turnstile && (!env.TURNSTILE_SECRET_KEY || !env.TURNSTILE_SITE_KEY)) {
     throw Error('启用 Turnstile 需要配置站点密钥和服务端密钥');
   }
-  if (turnstile && !publicUrl && !allowedOrigins.length) {
+  if (turnstile && !publicUrl && !allowedOrigins.some((origin) => origin !== '*')) {
     throw Error('启用 Turnstile 需要配置公开站点地址或允许来源');
   }
   const options = {

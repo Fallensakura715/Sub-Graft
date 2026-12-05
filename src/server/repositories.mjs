@@ -1,8 +1,9 @@
-import { REPOS, inferBehavior } from "../shared/model.js";
+import { REPOS, inferBehavior } from "../shared/model/clients.js";
 
 const TREE_TTL_MS = 300000;
 const MAX_TREES = 100;
 const trees = new Map();
+const pendingTrees = new Map();
 
 function getCachedTree(key) {
   const entry = trees.get(key);
@@ -32,41 +33,49 @@ async function tree(repo, ref, githubToken) {
   const key = repo.id + ":" + ref;
   const cached = getCachedTree(key);
   if (cached) return cached;
-  const token = String(
-    githubToken || (typeof process !== "undefined" ? process.env?.GITHUB_TOKEN : "") || "",
-  ).trim();
-  const response = await fetch(
-    "https://api.github.com/repos/" +
-      repo.owner +
-      "/" +
-      repo.repo +
-      "/git/trees/" +
-      ref,
-    {
-      headers: {
-        Accept: "application/vnd.github+json",
-        "User-Agent": "SubGraft",
-        ...(token && { Authorization: "Bearer " + token }),
+  const inflight = pendingTrees.get(key);
+  if (inflight) return inflight;
+  const promise = (async () => {
+    const token = String(
+      githubToken || (typeof process !== "undefined" ? process.env?.GITHUB_TOKEN : "") || "",
+    ).trim();
+    const response = await fetch(
+      "https://api.github.com/repos/" +
+        repo.owner +
+        "/" +
+        repo.repo +
+        "/git/trees/" +
+        ref,
+      {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "SubGraft",
+          ...(token && { Authorization: "Bearer " + token }),
+        },
+        signal: AbortSignal.timeout(30000),
       },
-      signal: AbortSignal.timeout(30000),
-    },
-  );
-  if (!response.ok) {
-    throw Error(
-      response.status === 403
-        ? "GitHub API 请求额度已用完，请稍后重试。"
-        : "GitHub 返回 HTTP " + response.status,
     );
-  }
-  const data = await response.json();
-  if (!Array.isArray(data?.tree)) {
-    throw Error("GitHub 返回了无效的目录结构");
-  }
-  if (data.truncated) {
-    throw Error("这个目录的文件树被 GitHub 截断，请选择更小的目录。");
-  }
-  setCachedTree(key, data);
-  return data;
+    if (!response.ok) {
+      throw Error(
+        response.status === 403
+          ? "GitHub API 请求额度已用完，请稍后重试。"
+          : "GitHub 返回 HTTP " + response.status,
+      );
+    }
+    const data = await response.json();
+    if (!Array.isArray(data?.tree)) {
+      throw Error("GitHub 返回了无效的目录结构");
+    }
+    if (data.truncated) {
+      throw Error("这个目录的文件树被 GitHub 截断，请选择更小的目录。");
+    }
+    setCachedTree(key, data);
+    return data;
+  })().finally(() => {
+    if (pendingTrees.get(key) === promise) pendingTrees.delete(key);
+  });
+  pendingTrees.set(key, promise);
+  return promise;
 }
 
 export async function listRepository(id, requestedFolder, { githubToken } = {}) {

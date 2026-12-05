@@ -26,14 +26,17 @@ watch(
     if (isVisible && msg) {
       rendered.value = true;
       await nextTick();
+      if (!props.visible || !props.message) return;
       const el = toastRef.value;
       if (!el) return;
       try {
-        if (!el.matches(":popover-open")) el.showPopover();
+        if (el.matches(":popover-open")) el.hidePopover();
+        el.showPopover();
       } catch {
         // Fallback when Popover API is unavailable
       }
       frameId = requestAnimationFrame(() => {
+        if (!props.visible || !props.message) return;
         active.value = true;
       });
     } else if (rendered.value) {

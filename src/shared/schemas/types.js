@@ -16,8 +16,12 @@ export function fields(...groups) {
 }
 
 export function variant(key, common, variants, fallback) {
+  const keys = Array.isArray(key) ? key : [key];
+  const discriminator = Object.fromEntries(
+    keys.map(k => [k, choice(...Object.keys(variants))]),
+  );
   return {
-    ...object({ ...common, [key]: choice(...Object.keys(variants)) }),
-    variant: { key, variants, fallback },
+    ...object({ ...common, ...discriminator }),
+    variant: { key: keys[0], keys, variants, fallback },
   };
 }

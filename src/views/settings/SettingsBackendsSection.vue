@@ -20,10 +20,15 @@ async function testBackend(target) {
   try {
     const d = await store.backendInfo(target.url, true);
     const ms = Math.round(performance.now() - started);
+    const expiryLabel = Number(d.unusedDays) > 0
+      ? (isEn.value ? `${d.unusedDays}d idle` : `${d.unusedDays} 天闲置`)
+      : Number(d.neverPulledDays) > 0
+        ? (isEn.value ? `${d.neverPulledDays}d unpulled` : `${d.neverPulledDays} 天未拉取清理`)
+        : (isEn.value ? "no expiry" : "永不过期");
     store.toast(
       isEn.value
-        ? `${ms} ms · ${d.database} · ${d.refreshSeconds}s cache · ${d.unusedDays}d idle`
-        : `${ms} ms · ${d.database} · ${d.refreshSeconds} 秒缓存 · ${d.unusedDays} 天闲置`,
+        ? `${ms} ms · ${d.database} · ${d.refreshSeconds}s cache · ${expiryLabel}`
+        : `${ms} ms · ${d.database} · ${d.refreshSeconds} 秒缓存 · ${expiryLabel}`,
     );
   } catch (err) {
     store.toast(err.message);

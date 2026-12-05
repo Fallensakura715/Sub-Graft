@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
+import { groupIncludedSubscriptions } from "@/shared/model.js";
 import { matchGroupNodes } from "@/shared/compiler.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -26,6 +27,7 @@ const strategyOptions = computed(() => [
 ]);
 
 const defaultMemberOptions = computed(() => {
+  if (client.value !== "singbox" || props.item.type !== "select") return [];
   const g = props.item;
   const selfName = String(g.name || "").trim();
   const seen = new Set();
@@ -37,11 +39,7 @@ const defaultMemberOptions = computed(() => {
     out.push(name);
   };
   for (const m of g.members || []) push(m);
-  for (const p of store.policies({ excludeReject: true })) push(p);
-  const includesNodes = Array.isArray(g.includeSubscriptions)
-    ? g.includeSubscriptions.length > 0
-    : Boolean(g.includeNodes);
-  if (includesNodes) {
+  if (groupIncludedSubscriptions(g).length > 0) {
     try {
       for (const name of matchGroupNodes(g, c.value.nodes || [])) push(name);
     } catch {
@@ -253,6 +251,7 @@ function setMeta(key, value) {
       />
       <template v-if="client === 'shadowrocket'">
         <UiField
+          v-if="item.type !== 'select'"
           :label="t('测速超时（秒）· timeout', 'Test Timeout (s)')"
           :model-value="getMeta('timeout')"
           type="number"
@@ -262,6 +261,7 @@ function setMeta(key, value) {
           @commit="store.endEditGroup()"
         />
         <UiField
+          v-if="item.type === 'select'"
           :label="t('默认选中索引 · select', 'Default Selected Index')"
           :model-value="getMeta('select')"
           type="number"

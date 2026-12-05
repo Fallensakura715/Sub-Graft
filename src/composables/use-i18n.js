@@ -1,4 +1,4 @@
-import { computed, onUnmounted, ref } from "vue";
+import { computed, getCurrentInstance, onUnmounted, ref } from "vue";
 import { useSubGraft } from "@/stores";
 import { getLocale, setLocale as setGlobalLocale, subscribeLocale } from "@/shared/i18n.js";
 
@@ -24,7 +24,7 @@ export function useI18n() {
   const stop = subscribeLocale((next) => {
     fallbackLocale.value = next;
   });
-  onUnmounted(stop);
+  if (getCurrentInstance()) onUnmounted(stop);
 
   const isEn = computed(() => fallbackLocale.value === "en");
   const t = (zh, en) => (fallbackLocale.value === "en" ? en : zh);

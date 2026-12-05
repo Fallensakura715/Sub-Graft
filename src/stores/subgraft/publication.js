@@ -1,6 +1,7 @@
 import { computed, ref, toRaw } from "vue";
 import { resolveLocale, tx } from "../../shared/i18n.js";
 import { BUILTIN_TEMPLATE_NAMES, CLIENTS, clone, embedsSubscriptionNodes, publicTemplate, SUBSCRIPTION_MANUAL_ID, usesRemoteSubscriptions } from "../../shared/model.js";
+import { download } from "../../utils/backup.js";
 import { buildImportUrl } from "../../utils/subscriptions.js";
 import { hasActiveBackend, resolveApiBase, turnstileEnabled, turnstileUnavailableText } from "../../utils/api.js";
 import { hydratePublishedSources, mergeSubscriptionNodes, subscriptionNodes, tagNodesWithSub } from "./subscriptions.js";
@@ -117,6 +118,8 @@ export function createPublicationController({
   let pendingTokens = load(pendingTokensKey, {});
   const health = new Map();
   const verifications = ref(new Map());
+  const verificationTimers = new Map();
+  const pendingChallenges = new Map();
   const versions = ref(new Map());
   const lastSyncedAt = new Map();
   const lastWorkspaceSyncedAt = new Map();
@@ -125,6 +128,30 @@ export function createPublicationController({
   const batchPublishing = ref(false);
   let latestSync = 0;
   const storageDrafts = new Map();
+
+  function invalidateInFlightSync() {
+    latestSync++;
+    syncing.value = false;
+  }
+
+  function loadRegistryBase() {
+    try {
+      if (typeof localStorage === "undefined") return { ...registry.value };
+      const raw = localStorage.getItem(registryKey);
+      if (raw === null) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...parsed } : {};
+    } catch {
+      return { ...registry.value };
+    }
+  }
+
+  function updateRegistry(mutate) {
+    const next = loadRegistryBase();
+    mutate(next);
+    registry.value = next;
+    return persist(registryKey, next);
+  }
   const versionKey = (client = state.project.client, base = state.project.backend) =>
     JSON.stringify([state.project.publicationScope, client, resolveApiBase(base)]);
   const scopeBackendKey = (base = state.project.backend) =>
@@ -197,14 +224,21 @@ export function createPublicationController({
       if (result.verification) {
         const { token, expires } = result.verification;
         verifications.value.set(base, { token, expires });
+        clearTimeout(verificationTimers.get(base));
         const timer = setTimeout(() => {
+          if (verificationTimers.get(base) === timer) verificationTimers.delete(base);
           if (verifications.value.get(base)?.token === token) verifications.value.delete(base);
         }, Math.max(0, expires - Date.now()));
         timer?.unref?.();
+        verificationTimers.set(base, timer);
       }
       return result;
     } catch (error) {
-      if (verification && error.status === 403) verifications.value.delete(base);
+      if (verification && error.status === 403) {
+        clearTimeout(verificationTimers.get(base));
+        verificationTimers.delete(base);
+        verifications.value.delete(base);
+      }
       throw error;
     }
   }
@@ -236,17 +270,26 @@ export function createPublicationController({
   }
 
   async function getChallenge(base = state.project.backend) {
-    const siteKey = requiredSiteKey(await backendInfo(base), base);
-    if (!siteKey) return undefined;
-    const previous = { ...state.modal };
-    return new Promise((resolve, reject) => {
-      const restore = () => previous.open ? openModal(previous.kind, previous.title, previous.props) : closeModal();
-      openModal("turnstile", tr("人机验证", "Human Verification"), {
-        siteKey,
-        complete: (value) => { restore(); resolve(value); },
-        cancel: () => { restore(); reject(Error(tr("已取消人机验证", "Verification canceled"))); },
+    const cacheKey = resolveApiBase(base);
+    const existing = pendingChallenges.get(cacheKey);
+    if (existing) return existing;
+    const task = (async () => {
+      const siteKey = requiredSiteKey(await backendInfo(base), base);
+      if (!siteKey) return undefined;
+      const previous = { ...state.modal };
+      return new Promise((resolve, reject) => {
+        const restore = () => previous.open ? openModal(previous.kind, previous.title, previous.props) : closeModal();
+        openModal("turnstile", tr("人机验证", "Human Verification"), {
+          siteKey,
+          complete: (value) => { restore(); resolve(value); },
+          cancel: () => { restore(); reject(Error(tr("已取消人机验证", "Verification canceled"))); },
+        });
       });
+    })().finally(() => {
+      if (pendingChallenges.get(cacheKey) === task) pendingChallenges.delete(cacheKey);
     });
+    pendingChallenges.set(cacheKey, task);
+    return task;
   }
 
   function configPayload({ includeSourceNodes = true, client = state.project.client } = {}) {
@@ -295,7 +338,7 @@ export function createPublicationController({
     void key.value;
     return record.value ? publicationVersion(configPayload()) : "";
   });
-  const hasUnpublishedChanges = computed(() => Boolean(record.value &&
+  const hasUnpublishedChanges = computed(() => Boolean(record.value && !record.value.stale &&
     (versions.value.get(key.value) !== currentVersion.value || hasPendingEditorEdits())));
 
   const updatablePublishedClients = computed(() => {
@@ -367,6 +410,7 @@ export function createPublicationController({
     const stats = new Map(state.project.subscriptions.map(({ id, info, updatedAt }) => [id, { info, updatedAt }]));
     const sources = payload.sources.map((source) => ({ ...source, ...stats.get(source.id) }));
     const result = await backendApi("/api/publish", { ...payload, sources, ...(artifact ? { artifact } : {}), storage, challenge, sourceIds, newManagementToken }, headers(management), base);
+    invalidateInFlightSync();
     const value = {
       url: result.url || old?.url || "", managementToken: result.managementToken || management || newManagementToken,
       storage: result.storage || storage?.mode || old?.storage || "default",
@@ -381,12 +425,11 @@ export function createPublicationController({
         state.editedSources.delete(payload.client);
       }
     }
-    const next = { ...load(registryKey, registry.value), ...registry.value };
-    if (!old) delete next[registryKeyForClient];
-    next[registryKeyForClient] = value;
-    if (result.workspace) next[workspaceKey(base)] = { managementToken: value.managementToken };
-    registry.value = next;
-    const saved = persist(registryKey, next);
+    const saved = updateRegistry((next) => {
+      if (!old) delete next[registryKeyForClient];
+      next[registryKeyForClient] = value;
+      if (result.workspace) next[workspaceKey(base)] = { managementToken: value.managementToken };
+    });
     if (saved && newManagementToken) {
       pendingTokens = { ...load(pendingTokensKey, pendingTokens) };
       if (pendingTokens[pendingKey] === newManagementToken) {
@@ -421,6 +464,7 @@ export function createPublicationController({
     const result = await backendApi("/api/publish/" + action, {
       ...(action !== "rotate-management" || refreshLink ? { client } : {}),
     }, headers(management), base);
+    invalidateInFlightSync();
     if (result.revoked) {
       saveRecord(currentKey, undefined);
       const clientVersionKey = versionKey(client, base);
@@ -428,23 +472,23 @@ export function createPublicationController({
       lastSyncedAt.delete(clientVersionKey);
       draftVersions.delete(clientVersionKey);
     } else if (result.managementToken) {
-      const next = { ...load(registryKey, registry.value), ...registry.value };
-      const workspace = workspaceKey(base);
-      for (const entry of backendPublicationKeys(next, base)) {
-        if (next[entry]?.managementToken === management) {
-          next[entry] = {
-            ...next[entry],
-            managementToken: result.managementToken,
-            ...(entry === currentKey && result.url && { url: result.url }),
-          };
+      updateRegistry((next) => {
+        const workspace = workspaceKey(base);
+        for (const entry of backendPublicationKeys(next, base)) {
+          if (next[entry]?.managementToken === management) {
+            next[entry] = {
+              ...next[entry],
+              managementToken: result.managementToken,
+              ...(entry === currentKey && result.url && { url: result.url }),
+            };
+          }
         }
-      }
-      if (next[workspace]) next[workspace] = { managementToken: result.managementToken };
-      registry.value = next;
-      persist(registryKey, next);
+        if (next[workspace]) next[workspace] = { managementToken: result.managementToken };
+      });
       // Older backends rotate only the management token in this endpoint.
       if (refreshLink && !result.url) {
         const rotated = await backendApi("/api/publish/rotate", { client }, headers(result.managementToken), base);
+        invalidateInFlightSync();
         const current = registry.value[currentKey];
         if (current?.managementToken === result.managementToken) {
           saveRecord(currentKey, { ...current, url: rotated.url });
@@ -557,10 +601,16 @@ export function createPublicationController({
 
   function hasVolatileDraft() {
     if (state.previewEdited) return true;
-    if (state.editedSources.has(state.project.client)) return true;
-    const payload = configPayload();
-    const hasSecrets = payload.sources.length > 0 || hasClientSecrets(payload.config);
-    return Boolean(hasSecrets && versions.value.get(key.value) !== publicationVersion(payload));
+    if (state.editedSources.size > 0) return true;
+    const hasActiveSources = state.project.subscriptions.some((source) => Boolean(source?.url));
+    let sourcesBackedUp = false;
+    for (const client of Object.keys(CLIENTS)) {
+      const payload = configPayload({ client });
+      const synced = versions.value.get(versionKey(client)) === publicationVersion(payload);
+      if (hasActiveSources && synced) sourcesBackedUp = true;
+      if (hasClientSecrets(payload.config) && !synced) return true;
+    }
+    return Boolean(hasActiveSources && !sourcesBackedUp);
   }
 
   async function copyPullLink() {
@@ -569,15 +619,48 @@ export function createPublicationController({
     toast(tr("订阅链接已复制", "Subscription link copied"));
   }
 
-  function importPullLink() {
+  async function importPullLink() {
     if (!pullUrl.value) throw Error(tr("请先生成订阅链接", "Please generate a subscription link first"));
     if (state.project.client === "xray") {
-      const link = document.createElement("a");
-      link.href = pullUrl.value;
-      link.download = "xray.json";
-      link.click();
+      const url = pullUrl.value;
+      let sameOrigin = false;
+      try {
+        sameOrigin =
+          Boolean(globalThis.location?.origin) &&
+          new URL(url, globalThis.location.href).origin === globalThis.location.origin;
+      } catch {
+        sameOrigin = false;
+      }
+      if (sameOrigin) {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "xray.json";
+        link.click();
+        return;
+      }
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw Error(tr(`下载失败（HTTP ${res.status}）`, `Download failed (HTTP ${res.status})`));
+        const text = await res.text();
+        download("xray.json", text, "application/json");
+      } catch {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
     } else {
-      location.href = buildImportUrl(pullUrl.value, state.project.client, state.project.name);
+      const target = buildImportUrl(pullUrl.value, state.project.client, state.project.name);
+      if (!target) {
+        await navigator.clipboard.writeText(pullUrl.value);
+        toast(
+          state.project.client === "quantumultx"
+            ? tr(
+                "Quantumult X 不支持一键覆盖完整配置，已复制配置链接，请在客户端「设置 → 下载配置文件」中粘贴导入",
+                "Quantumult X does not support one-click full-profile import. Link copied—paste it in Settings → Download Profile.",
+              )
+            : tr("订阅链接已复制", "Subscription link copied"),
+        );
+        return;
+      }
+      location.href = target;
     }
   }
 
@@ -723,21 +806,20 @@ export function createPublicationController({
   }
 
   function rememberWorkspace(managementToken, base, importedTokens = []) {
-    const next = { ...load(registryKey, registry.value), ...registry.value, [workspaceKey(base)]: { managementToken } };
-    for (const entry of backendPublicationKeys(next, base)) {
-      if (importedTokens.includes(next[entry]?.managementToken)) next[entry] = { ...next[entry], managementToken };
-    }
-    registry.value = next;
-    persist(registryKey, next);
+    updateRegistry((next) => {
+      next[workspaceKey(base)] = { managementToken };
+      for (const entry of backendPublicationKeys(next, base)) {
+        if (importedTokens.includes(next[entry]?.managementToken)) next[entry] = { ...next[entry], managementToken };
+      }
+    });
   }
 
   function saveRecord(currentKey, value, { preferForSync = false } = {}) {
-    const next = { ...load(registryKey, registry.value), ...registry.value };
-    // Keep the most recently created or claimed publication last for settings.
-    if (preferForSync || !value) delete next[currentKey];
-    if (value) next[currentKey] = value;
-    registry.value = next;
-    return persist(registryKey, next);
+    return updateRegistry((next) => {
+      // Keep the most recently created or claimed publication last for settings.
+      if (preferForSync || !value) delete next[currentKey];
+      if (value) next[currentKey] = value;
+    });
   }
 
   function applySyncedDraft(client, rawDraft, backend, { old, managementToken, restoreSources = false, baseline }) {
@@ -991,6 +1073,7 @@ export function createPublicationController({
     if (workspace) {
       if (!clients.length) {
         if (key.value !== currentKey) throw Error(tr("当前项目、客户端或后端已切换", "The active project, client, or backend has changed"));
+        invalidateInFlightSync();
         rememberWorkspace(managementToken, backend, workspace.importedTokens);
         toast(tr("已保存管理令牌", "Management token saved"));
         return;
@@ -1029,6 +1112,7 @@ export function createPublicationController({
     }
     if (!allDrafts.length) throw Error(tr("发布不存在或管理凭据无效", "Publication not found or invalid management token"));
     if (key.value !== currentKey) throw Error(tr("当前项目、客户端或后端已切换", "The active project, client, or backend has changed"));
+    invalidateInFlightSync();
     const activeDraft = allDrafts.find(({ client }) => client === state.project.client) || allDrafts[0];
     switchClient(activeDraft.client, { deferSave: true });
     const sources = new Map();
@@ -1090,12 +1174,20 @@ export function createPublicationController({
     toast(tr("已载入发布配置、订阅来源和节点", "Loaded published config, subscriptions, and nodes"));
   }
 
+  function dispose() {
+    for (const timer of verificationTimers.values()) clearTimeout(timer);
+    verificationTimers.clear();
+    pendingChallenges.clear();
+    health.clear();
+    invalidateInFlightSync();
+  }
+
   return {
     backendApi, backendInfo, getChallenge, requiredSiteKey, hasVerification, storedBackend,
     getBackendStorageDraft, setBackendStorageDraft, record, publishedClients, updatablePublishedClients,
     pullUrl, publishConfig, publishAllPublished, publicationStorage, manage,
     hasVolatileDraft, hasUnpublishedChanges, hasUnpublishedChangesFor, syncing, batchPublishing,
     syncPublication, syncWorkspace, copyPullLink, importPullLink, claimPublication,
-    savedSyncPublication, reloadPublicationRecords, workspaceToken,
+    savedSyncPublication, reloadPublicationRecords, workspaceToken, dispose,
   };
 }

@@ -36,17 +36,34 @@ export function schemaType(schema) {
 }
 
 function resolve(client, schema) {
-  if (!schema?.$ref) return schema || {};
-  const key = schema.$ref.replace(/^#\/\$defs\//, "");
-  return configSchemas[client].$defs?.[key] || {};
+  let current = schema;
+  const seen = new Set();
+  while (current?.$ref && !seen.has(current.$ref)) {
+    seen.add(current.$ref);
+    const key = current.$ref.replace(/^#\/\$defs\//, "");
+    current = configSchemas[client].$defs?.[key] || {};
+  }
+  return current || {};
 }
 
 export function schemaChoices(schema = {}) {
-  return schema.enum || (Object.hasOwn(schema, "const") ? [schema.const] : []);
+  if (schema.enum) return schema.enum;
+  if (Object.hasOwn(schema, "const")) return [schema.const];
+  if (Array.isArray(schema.variants) && schema.type !== "array" && schema.type !== "object") {
+    const out = [];
+    for (const variant of schema.variants) {
+      for (const choice of schemaChoices(variant)) {
+        if (!out.includes(choice)) out.push(choice);
+      }
+    }
+    return out;
+  }
+  return [];
 }
 
 function fitsType(value, type) {
-  return !type || (type === "integer" ? Number.isInteger(value) : valueType(value) === type);
+  if (!type || value === undefined) return false;
+  return type === "integer" ? Number.isInteger(value) : valueType(value) === type;
 }
 
 function mergeProperties(target, current) {
@@ -57,12 +74,62 @@ function mergeProperties(target, current) {
   }
 }
 
+function flattenOptions(client, list, seen = new Set()) {
+  const out = [];
+  for (const raw of list || []) {
+    const item = resolve(client, raw);
+    const nested = item.oneOf || item.anyOf;
+    if (nested && !item.properties && !item.allOf && !item.variant) {
+      if (seen.has(item)) continue;
+      seen.add(item);
+      out.push(...flattenOptions(client, nested, seen));
+      seen.delete(item);
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function isObjectOption(item) {
+  return schemaType(item) === "object" || Boolean(item.properties || item.allOf || item.variant);
+}
+
+function resolveObjectUnion(client, objectOptions, schema, value, allUnknown) {
+  const normalized = objectOptions.map(item =>
+    item.allOf || item.variant ? schemaNode(client, item, value, allUnknown) : item);
+  const properties = Object.create(null);
+  const selectors = new Set(normalized.flatMap(item => Object.entries(item.properties || {})
+    .filter(([, field]) => Object.hasOwn(resolve(client, field), "const")).map(([key]) => key)));
+  const matches = normalized.filter(item => [...selectors].every(key => {
+    if (value?.[key] === undefined) return true;
+    const choices = schemaChoices(resolve(client, item.properties?.[key]));
+    return !choices.length || choices.includes(value[key]);
+  }));
+  const ranked = matches.find(item => (item.required || []).every(key => value?.[key] !== undefined));
+  const selected = ranked || matches[0] || normalized[0];
+  mergeProperties(properties, selected?.properties);
+  if (allUnknown && matches.length > 1) for (const item of matches) mergeProperties(properties, item.properties);
+  for (const item of normalized) for (const [key, field] of Object.entries(item.properties || {})) {
+    const resolvedField = resolve(client, field);
+    if (Object.hasOwn(resolvedField, "const")) mergeProperties(properties, { [key]: resolvedField });
+  }
+  return {
+    ...schema,
+    type: "object",
+    properties,
+    required: selected?.required || [],
+    additionalProperties: selected?.additionalProperties,
+  };
+}
+
 // Resolve a node with its current discriminator and retain the choices that can change it.
 export function schemaNode(client, input, value, allUnknown = false) {
   const schema = resolve(client, input);
   if (schema.variant) {
-    const { key, variants, fallback } = schema.variant;
-    const selected = value?.[key] ?? fallback;
+    const { key, keys, variants, fallback } = schema.variant;
+    const lookupKeys = keys || [key];
+    const selected = lookupKeys.map(k => value?.[k]).find(v => v !== undefined) ?? fallback;
     const properties = { ...schema.properties };
     if (selected !== undefined && Object.hasOwn(variants, selected)) mergeProperties(properties, variants[selected]);
     else if (allUnknown) for (const variant of Object.values(variants)) mergeProperties(properties, variant);
@@ -77,30 +144,60 @@ export function schemaNode(client, input, value, allUnknown = false) {
     return { ...schema, type: "object", properties, required: [...required],
       ...(schema.unevaluatedProperties === false ? { additionalProperties: false } : {}) };
   }
-  const options = (schema.oneOf || schema.anyOf)?.map(item => resolve(client, item));
-  if (!options) return schema;
+  const rawOptions = schema.oneOf || schema.anyOf;
+  if (!rawOptions) return schema;
 
-  const objectOptions = options.filter(item => schemaType(item) === "object")
-    .map(item => item.allOf ? schemaNode(client, item, value, allUnknown) : item);
-  if (objectOptions.length === options.length) {
-    const properties = Object.create(null);
-    const selectors = new Set(objectOptions.flatMap(item => Object.entries(item.properties || {})
-      .filter(([, field]) => Object.hasOwn(resolve(client, field), "const")).map(([key]) => key)));
-    const matches = objectOptions.filter(item => [...selectors].every(key => {
-      if (value?.[key] === undefined) return true;
-      const choices = schemaChoices(resolve(client, item.properties?.[key]));
-      return !choices.length || choices.includes(value[key]);
-    }));
-    const ranked = matches.find(item => (item.required || []).every(key => value?.[key] !== undefined));
-    mergeProperties(properties, (ranked || matches[0])?.properties);
-    if (allUnknown && matches.length > 1) for (const item of matches) mergeProperties(properties, item.properties);
-    for (const item of objectOptions) for (const [key, field] of Object.entries(item.properties || {}))
-      if (Object.hasOwn(resolve(client, field), "const")) mergeProperties(properties, { [key]: resolve(client, field) });
-    const selected = ranked || matches[0];
-    return { ...schema, type: "object", properties, required: selected?.required || [], additionalProperties: selected?.additionalProperties };
+  const options = flattenOptions(client, rawOptions);
+  if (!options.length) return schema;
+
+  const objectOptions = options.filter(isObjectOption);
+  if (objectOptions.length && objectOptions.length === options.length) {
+    return resolveObjectUnion(client, objectOptions, schema, value, allUnknown);
   }
-  const selected = options.find(item => fitsType(value, schemaType(item))) || options[0];
-  const variants = [...new Map(options.map(item => [schemaType(item), item])).values()];
+
+  // Collapse multiple object branches into a single discriminated object option for mixed unions
+  // (e.g. CertificateProviderReference: string | oneOf[acme, cloudflare-origin-ca, tailscale]).
+  const collapsed = [];
+  let objectInserted = false;
+  for (const item of options) {
+    if (isObjectOption(item)) {
+      if (objectInserted) continue;
+      objectInserted = true;
+      collapsed.push(
+        objectOptions.length > 1
+          ? resolveObjectUnion(client, objectOptions, {}, value, allUnknown)
+          : (item.allOf || item.variant ? schemaNode(client, item, value, allUnknown) : item),
+      );
+    } else {
+      collapsed.push(item);
+    }
+  }
+
+  let selected = collapsed.find(item => fitsType(value, schemaType(item)));
+  if (!selected) {
+    selected =
+      (value === undefined && collapsed.find(item => schemaChoices(item).length)) ||
+      collapsed[0];
+  }
+  if (selected?.oneOf || selected?.anyOf || selected?.allOf || selected?.variant) {
+    selected = schemaNode(client, selected, value, allUnknown);
+  }
+
+  const variants = [...new Map(collapsed.map(item => [schemaType(item), item])).values()];
+  if (value === undefined || typeof value === "string") {
+    const source = typeof value === "string"
+      ? collapsed.filter(item => schemaType(item) === "string")
+      : collapsed;
+    const choices = [];
+    for (const item of source) {
+      for (const choice of schemaChoices(item)) {
+        if (!choices.includes(choice)) choices.push(choice);
+      }
+    }
+    if (choices.length) {
+      return { ...selected, enum: choices, variants };
+    }
+  }
   return { ...selected, variants };
 }
 
