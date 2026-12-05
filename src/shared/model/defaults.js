@@ -190,17 +190,96 @@ export function newClashListener(type = "mixed", index = 1) {
   };
 }
 
+export function newXrayInboundUser(type = "vless") {
+  if (type === "vless") {
+    return { id: uid(), uuid: "", flow: "xtls-rprx-vision", email: "", level: 0 };
+  }
+  if (type === "vmess") {
+    return { id: uid(), uuid: "", email: "", level: 0 };
+  }
+  if (type === "trojan") {
+    return { id: uid(), password: "", email: "", level: 0 };
+  }
+  if (type === "hysteria") {
+    return { id: uid(), auth: "", email: "", level: 0 };
+  }
+  if (type === "shadowsocks") {
+    return { id: uid(), password: "", method: "", email: "", level: 0 };
+  }
+  return { id: uid(), email: "", level: 0 };
+}
+
+export function newXrayWireguardPeer() {
+  return {
+    id: uid(),
+    publicKey: "",
+    preSharedKey: "",
+    allowedIPs: "10.0.0.2/32",
+    keepAlive: 0,
+    email: "",
+    level: 0,
+  };
+}
+
+export function newXrayFallback() {
+  return {
+    id: uid(),
+    name: "",
+    alpn: "",
+    path: "",
+    dest: "",
+    xver: 0,
+  };
+}
+
+export function newXrayFinalRule() {
+  return {
+    id: uid(),
+    action: "block",
+    network: "",
+    port: "",
+    ip: "",
+    blockDelay: "",
+  };
+}
+
 export function newXrayExtraInbound(type = "socks", index = 1) {
   if (type === "custom")
     return { id: uid(), type: "custom", enabled: true, name: "", values: "" };
-  const ports = { socks: 10818, http: 10819, tunnel: 1054 };
+  const isServer = ["vless", "vmess", "trojan", "shadowsocks", "hysteria", "wireguard"].includes(type);
+  const ports = {
+    vless: 443,
+    trojan: 443,
+    vmess: 443,
+    hysteria: 443,
+    shadowsocks: 8388,
+    wireguard: 51820,
+    socks: 10818,
+    http: 10819,
+    tunnel: 1054,
+  };
+  const tagPrefix = {
+    vless: "vless-in",
+    trojan: "trojan-in",
+    vmess: "vmess-in",
+    hysteria: "hy2-in",
+    shadowsocks: "ss-in",
+    wireguard: "wg-in",
+    socks: "socks-in",
+    http: "http-in",
+    tunnel: "tunnel-in",
+  };
+  const defaultSecurity =
+    type === "vless" ? "reality" : type === "trojan" || type === "hysteria" ? "tls" : "none";
+  const defaultTransport = type === "hysteria" ? "hysteria" : "raw";
   return {
     id: uid(),
     type,
     enabled: true,
-    tag: type + "-in-" + index,
-    listen: "127.0.0.1",
+    tag: (tagPrefix[type] || type + "-in") + "-" + index,
+    listen: isServer ? "0.0.0.0" : "127.0.0.1",
     port: (ports[type] || 10818) + (index > 1 ? index - 1 : 0),
+    // Local inbound fields (socks/http/tunnel)
     auth: "noauth",
     username: "",
     password: "",
@@ -210,6 +289,60 @@ export function newXrayExtraInbound(type = "socks", index = 1) {
     targetPort: 53,
     network: "tcp,udp",
     followRedirect: false,
+    // Server inbound protocol fields
+    sniffing: type !== "wireguard",
+    users: ["vless", "vmess", "trojan", "hysteria"].includes(type)
+      ? [newXrayInboundUser(type)]
+      : [],
+    decryption: "none",
+    flow: "",
+    fallbacks: [],
+    method: "2022-blake3-aes-128-gcm",
+    email: "",
+    // WireGuard server fields
+    secretKey: "",
+    mtu: 1420,
+    peers: type === "wireguard" ? [newXrayWireguardPeer()] : [],
+    // Hysteria2 server transport/masquerade fields
+    udpIdleTimeout: 60,
+    masqueradeType: "",
+    masqueradeUrl: "",
+    masqueradeDir: "",
+    masqueradeContent: "",
+    masqueradeStatusCode: "",
+    masqueradeRewriteHost: false,
+    masqueradeInsecure: false,
+    // Stream transport fields
+    transport: defaultTransport,
+    xhttpPath: "/xhttp",
+    xhttpHost: "",
+    xhttpMode: "auto",
+    wsPath: "/ws",
+    wsHost: "",
+    grpcServiceName: "",
+    grpcAuthority: "",
+    acceptProxyProtocol: false,
+    // Stream security fields (TLS / REALITY)
+    security: defaultSecurity,
+    tlsCertFile: "",
+    tlsKeyFile: "",
+    tlsAlpn: type === "hysteria" ? "h3" : "",
+    tlsMinVersion: "",
+    tlsRejectUnknownSni: false,
+    tlsEchServerKeys: "",
+    realityTarget: "www.microsoft.com:443",
+    realityServerNames: "www.microsoft.com",
+    realityPrivateKey: "",
+    realityShortIds: "0123456789abcdef",
+    realityXver: 0,
+    realityMinClientVer: "",
+    realityMaxClientVer: "",
+    realityMaxTimeDiff: "",
+    realityMldsa65Seed: "",
+    realityShow: false,
+    // FinalMask inbound source IP filter
+    allowedSourceIPs: "",
+    blockedSourceIPs: "",
   };
 }
 
@@ -276,6 +409,8 @@ export function defaultClient(id) {
         observatoryConcurrency: false,
         burstSamplingCount: 3,
         burstTimeout: "5s",
+        burstConnectivity: "",
+        burstHttpMethod: "",
       },
       dns: {
         queryStrategy: "UseIP",
@@ -304,6 +439,11 @@ export function defaultClient(id) {
             expectIPs: "",
             unexpectedIPs: "",
             timeoutMs: "",
+            tag: "",
+            clientIp: "",
+            disableCache: false,
+            serveStale: false,
+            serveExpiredTTL: "",
             skipFallback: false,
             finalQuery: false,
           },
@@ -316,6 +456,11 @@ export function defaultClient(id) {
             expectIPs: "",
             unexpectedIPs: "",
             timeoutMs: "",
+            tag: "",
+            clientIp: "",
+            disableCache: false,
+            serveStale: false,
+            serveExpiredTTL: "",
             skipFallback: false,
             finalQuery: false,
           },
@@ -343,8 +488,11 @@ export function defaultClient(id) {
         tunMtu: 1500,
         tunGateway: "",
         tunDns: "",
+        tunDesc: "",
+        tunAutoSystemRoutingTable: "",
         tunAutoOutboundsInterface: "",
         tunAutoSystemDns: false,
+        tunAutoSystemWfpBlockLeak: "",
         dnsInbound: false,
         dnsTag: "dns-in",
         dnsListen: "127.0.0.1",
@@ -361,6 +509,8 @@ export function defaultClient(id) {
       extraInbounds: [],
       outbound: {
         directDomainStrategy: "AsIs",
+        directProxyProtocol: 0,
+        finalRules: [],
         fragmentEnabled: false,
         fragmentPackets: "tlshello",
         fragmentLength: "100-200",
@@ -744,10 +894,19 @@ export function hydratePresetConfig(raw, mode = "simple") {
     config.dns?.servers,
     config.dns?.rules,
     config.dns?.policies,
+    config.outbound?.finalRules,
     ...Object.values(config.nativeExtensionEntries || {}),
   ]) {
     for (const entry of entries || []) {
       if (entry && typeof entry === "object") entry.id = uid();
+    }
+  }
+  for (const inb of config.extraInbounds || []) {
+    if (!inb || typeof inb !== "object") continue;
+    for (const sub of [inb.users, inb.peers, inb.fallbacks]) {
+      for (const entry of sub || []) {
+        if (entry && typeof entry === "object") entry.id = uid();
+      }
     }
   }
   if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, mode)) {
