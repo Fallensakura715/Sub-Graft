@@ -106,6 +106,10 @@ export function createHandler(options) {
         const artifactTypes = { json: 'application/json', yaml: 'application/yaml', conf: 'text/plain' };
         const type = Object.hasOwn(artifactTypes, artifact.extension) ? artifactTypes[artifact.extension] : 'text/plain';
         const info = userinfoHeader(artifact.info);
+        const raw = Buffer.from(artifact.text, 'utf8');
+        // const encoding = raw.length > 1024 ? selectEncoding(req.headers['accept-encoding']) : '';
+        const encoding = '';
+        const payload = encoding ? await compressBuffer(raw, encoding) : raw;
         const updateInterval = Number.isSafeInteger(artifact.updateInterval) && artifact.updateInterval >= 1 && artifact.updateInterval <= 8760
           ? String(artifact.updateInterval)
           : '';
