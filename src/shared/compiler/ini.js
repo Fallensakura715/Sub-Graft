@@ -1,10 +1,11 @@
 import { getLocale, tx } from "../i18n.js";
+import { FORBIDDEN_KEYS } from "../model.js";
 
-const FORBIDDEN_INI_SECTIONS = new Set(["__proto__", "prototype", "constructor"]);
+const QX_REPEATABLE_DNS_KEYS = new Set(["server", "doh-server", "doq-server", "address"]);
 
 function parseIniSectionName(rawName, locale = getLocale()) {
   const name = rawName.trim();
-  if (!name || FORBIDDEN_INI_SECTIONS.has(name)) {
+  if (!name || FORBIDDEN_KEYS.has(name)) {
     throw Error(
       tx(
         "CONF 包含无效的配置段名称：" + rawName,
@@ -103,7 +104,7 @@ function mergeIniSectionLines(existingLines, incomingLines, sectionName) {
   const isRepeatable = (k) =>
     secKey === "policy" ||
     secKey === "server_local" ||
-    (secKey === "dns" && k === "server") ||
+    (secKey === "dns" && QX_REPEATABLE_DNS_KEYS.has(k)) ||
     (incomingKeyCounts.get(k) || 0) > 1 ||
     (existingKeyCounts.get(k) || 0) > 1;
 

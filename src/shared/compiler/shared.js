@@ -2,6 +2,7 @@ import YAML from "yaml";
 import { getLocale, tx } from "../i18n.js";
 import {
   CLIENTS,
+  FORBIDDEN_KEYS,
   REPOS,
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
@@ -10,7 +11,7 @@ import {
   lines,
   nodeSubscriptionIds,
 } from "../model.js";
-export { groupIncludedSubscriptions };
+export { FORBIDDEN_KEYS, groupIncludedSubscriptions };
 import { parseJsonc } from "./jsonc.js";
 
 export {
@@ -68,6 +69,25 @@ export const optInt = (value) => {
   return Number.isFinite(n) && Number.isInteger(n) ? n : undefined;
 };
 
+export function triBool(val) {
+  if (val === true || val === "true") return true;
+  if (val === false || val === "false") return false;
+  return undefined;
+}
+
+export function normalizeSingboxInboundNetwork(val) {
+  if (Array.isArray(val)) {
+    const parts = val.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
+    if (parts.includes("tcp") && parts.includes("udp")) return "";
+    return parts[0] || "";
+  }
+  const s = String(val || "").trim();
+  if (!s) return "";
+  const parts = s.toLowerCase().split(/[\s,]+/).filter(Boolean);
+  if (parts.includes("tcp") && parts.includes("udp")) return "";
+  return s;
+}
+
 const GO_DURATION_RE = /^(?:(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h))+$/i;
 
 export function parseDurationSeconds(v) {
@@ -114,9 +134,14 @@ export function parseHostsMap(text) {
   for (const raw of String(text || "").split(/\r?\n/)) {
     const item = raw.trim();
     if (!item || /^[#;]/.test(item)) continue;
-    const match = /^([^\s=:]+)\s*(?:=|:|\s+)\s*(.+)$/.exec(item);
+    const match =
+      /^\s*([^\s=]+)\s*=\s*(.+)$/.exec(item) ||
+      /^\s*([^\s=]+?):\s+(.+)$/.exec(item) ||
+      /^\s*([^\s=]+)\s+(.+)$/.exec(item);
     if (!match) continue;
-    const [, host, target] = match;
+    const host = match[1].trim();
+    const target = match[2].trim();
+    if (!host || !target || FORBIDDEN_KEYS.has(host)) continue;
     const values = target
       .split(",")
       .map((v) => v.trim())
@@ -219,9 +244,18 @@ function hasNestedQuantifier(body) {
   return false;
 }
 
+const REGEX_CACHE_LIMIT = 256;
+const compiledRegexCache = new Map();
+
 export function compileNodeRegex(pattern, locale = getLocale()) {
   const raw = String(pattern || "").trim();
   if (!raw) return null;
+  const cached = compiledRegexCache.get(raw);
+  if (cached) {
+    compiledRegexCache.delete(raw);
+    compiledRegexCache.set(raw, cached);
+    return cached;
+  }
   if (raw.length > MAX_NODE_REGEX_LENGTH) {
     throw new Error(
       tx(
@@ -252,7 +286,13 @@ export function compileNodeRegex(pattern, locale = getLocale()) {
     );
   }
   try {
-    return new RegExp(body, flags);
+    const re = new RegExp(body, flags);
+    if (compiledRegexCache.size >= REGEX_CACHE_LIMIT) {
+      const oldestKey = compiledRegexCache.keys().next().value;
+      if (oldestKey !== undefined) compiledRegexCache.delete(oldestKey);
+    }
+    compiledRegexCache.set(raw, re);
+    return re;
   } catch (err) {
     throw new Error(
       tx(
@@ -271,23 +311,53 @@ export function groupSources(g, subscriptions) {
     : subIds.flatMap((id) => subscriptions.filter((source) => source.id === id));
 }
 
+const NODE_MATCH_CACHE = Symbol("subgraft.nodeMatchCache");
+const defaultNodeName = (node) => node?.name || node?.tag;
+
+export function enableNodeMatchCache(nodes) {
+  if (!Array.isArray(nodes)) return nodes;
+  Object.defineProperty(nodes, NODE_MATCH_CACHE, {
+    value: new Map(),
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  return nodes;
+}
+
 export function matchGroupNodes(
   group,
   nodes,
-  nameOf = (node) => node?.name || node?.tag,
+  nameOf = defaultNodeName,
   locale = getLocale(),
 ) {
   const subIds = groupIncludedSubscriptions(group);
   if (!subIds.length || !nodes?.length) return [];
+  const cache = nameOf === defaultNodeName ? nodes[NODE_MATCH_CACHE] : null;
+  const cacheKey = cache
+    ? `${subIds.join("\x1f")}\0${group.filter || ""}\0${group.excludeFilter || ""}`
+    : "";
+  if (cache && cache.has(cacheKey)) {
+    return cache.get(cacheKey).slice();
+  }
   const include = compileNodeRegex(group.filter, locale);
   const exclude = compileNodeRegex(group.excludeFilter, locale);
   const all = subIds.includes(SUBSCRIPTION_ALL_ID);
-  return nodes.flatMap((node) => {
+  const subSet = all ? null : new Set(subIds);
+  const matched = [];
+  for (const node of nodes) {
+    if (isSingboxCarrierNode(node)) continue;
     const ids = nodeSubscriptionIds(node);
-    if (!all && !(ids.length ? ids : [SUBSCRIPTION_MANUAL_ID]).some((id) => subIds.includes(id))) return [];
+    if (!all && !(ids.length ? ids : [SUBSCRIPTION_MANUAL_ID]).some((id) => subSet.has(id))) {
+      continue;
+    }
     const name = nameOf(node);
-    return name && (!include || include.test(name)) && !exclude?.test(name) ? [name] : [];
-  });
+    if (name && (!include || include.test(name)) && !exclude?.test(name)) {
+      matched.push(name);
+    }
+  }
+  if (cache) cache.set(cacheKey, matched);
+  return cache ? matched.slice() : matched;
 }
 
 export function members(g, c, locale = getLocale()) {
@@ -327,8 +397,30 @@ const DIALER_JSON_KEYS = [
   "fallback_delay",
 ];
 
+export const SINGBOX_DIALER_JSON_KEYS = DIALER_JSON_KEYS;
 export const SINGBOX_REMOVED_OUTBOUND_TYPES = new Set(["block", "dns"]);
 export const SINGBOX_SERVERLESS_OUTBOUND_TYPES = new Set(["tor", "bridge", "tailcat"]);
+export const SINGBOX_ENDPOINT_TYPES = new Set([
+  "wireguard",
+  "tailscale",
+  "masque-client",
+  "masque-server",
+  "openconnect",
+  "openvpn-client",
+  "openvpn-server",
+]);
+
+export function isSingboxEndpointNode(node) {
+  return Boolean(
+    node &&
+      typeof node === "object" &&
+      (node._singboxEndpoint === true || SINGBOX_ENDPOINT_TYPES.has(node.type)),
+  );
+}
+
+export function isSingboxCarrierNode(node) {
+  return Boolean(node && typeof node === "object" && node.type === "shadowtls");
+}
 export const SINGBOX_SERVERLESS_DNS_TYPES = new Set([
   "fakeip",
   "local",
@@ -340,6 +432,12 @@ export const SINGBOX_SERVERLESS_DNS_TYPES = new Set([
   "openconnect",
   "openvpn",
 ]);
+
+export const SINGBOX_SERVERLESS_DIALER_DNS_TYPES = new Set(["local", "dhcp", "mdns"]);
+
+export function singboxDnsSupportsDialer(type) {
+  return !SINGBOX_SERVERLESS_DNS_TYPES.has(type) || SINGBOX_SERVERLESS_DIALER_DNS_TYPES.has(type);
+}
 
 export const SINGBOX_DNS_RULE_MATCH_KEYS = [
   "domain",
@@ -384,6 +482,147 @@ export const SINGBOX_PROTOCOL_OUTBOUND_KEYS = [
   ...SINGBOX_BASIC_DIALER_JSON_KEYS,
 ];
 
+export const SINGBOX_HYSTERIA2_OUTBOUND_KEYS = [
+  "server_ports",
+  "hop_interval",
+  "hop_interval_max",
+  "up_mbps",
+  "down_mbps",
+  "bbr_profile",
+  "obfs",
+  "tls",
+];
+
+export const SINGBOX_MANAGED_DNS_SERVER_KEYS = [
+  "type",
+  "tag",
+  "server",
+  "server_port",
+  "path",
+  "domain_resolver",
+  "detour",
+  "inet4_range",
+  "inet6_range",
+  "predefined",
+  "interface",
+];
+export const SINGBOX_MANAGED_DNS_RULE_MATCH_KEYS = [...SINGBOX_DNS_RULE_MATCH_KEYS, "port_range"];
+export const SINGBOX_MANAGED_DNS_RULE_ACTION_KEYS = [
+  "strategy",
+  "action",
+  "server",
+  "method",
+  "no_drop",
+  "rcode",
+  "answer",
+  "disable_cache",
+  "disable_optimistic_cache",
+  "rewrite_ttl",
+  "client_subnet",
+];
+export const SINGBOX_MANAGED_ROUTE_RULE_MATCH_KEYS = [...SINGBOX_ROUTE_RULE_MATCH_KEYS, "port_range"];
+export const SINGBOX_MANAGED_ROUTE_RULE_ACTION_KEYS = [
+  "action",
+  "outbound",
+  "method",
+  "no_drop",
+  "sniffer",
+  "timeout",
+  "server",
+  "strategy",
+  "override_address",
+  "override_port",
+  "network_strategy",
+  "fallback_delay",
+  "udp_timeout",
+];
+export const SINGBOX_MANAGED_OUTBOUND_KEYS = [
+  "outbounds",
+  "default",
+  "url",
+  "interval",
+  "tolerance",
+  "idle_timeout",
+  "interrupt_exist_connections",
+  ...SINGBOX_PROTOCOL_OUTBOUND_KEYS,
+];
+export const SINGBOX_MANAGED_INBOUND_KEYS = [
+  "type",
+  "tag",
+  "stack",
+  "interface_name",
+  "address",
+  "mtu",
+  "auto_route",
+  "strict_route",
+  "auto_redirect",
+  "dns_mode",
+  "dns_address",
+  "udp_timeout",
+  "udp_mapping",
+  "route_exclude_address",
+  "route_address",
+  "listen",
+  "listen_port",
+  "users",
+  "set_system_proxy",
+  "tcp_fast_open",
+  "tcp_multi_path",
+  "udp_fragment",
+  "network",
+  "override_address",
+  "override_port",
+];
+export const SINGBOX_MANAGED_ROUTE_KEYS = [
+  "rules",
+  "rule_set",
+  "final",
+  "auto_detect_interface",
+  "default_domain_resolver",
+  "find_process",
+  "override_android_vpn",
+  "default_interface",
+  "default_network_strategy",
+];
+export const SINGBOX_MANAGED_EXPERIMENTAL_KEYS = ["cache_file", "clash_api", "v2ray_api"];
+
+export function formatSingboxDomainResolver(val, dnsRef = (x) => x) {
+  if (!val) return undefined;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    return trimmed ? dnsRef(trimmed) : undefined;
+  }
+  if (typeof val === "object" && !Array.isArray(val)) {
+    const out = structuredClone(val);
+    if (typeof out.server === "string" && out.server.trim()) {
+      out.server = dnsRef(out.server.trim());
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export function singboxDomainResolverTag(val) {
+  if (typeof val === "string") return val.trim();
+  if (val && typeof val === "object" && !Array.isArray(val) && typeof val.server === "string") {
+    return val.server.trim();
+  }
+  return "";
+}
+
+export function normalizeSingboxPortRange(token) {
+  const s = String(token ?? "").trim();
+  if (!s) return null;
+  const m = /^(\d+)(?:\s*[:\-]\s*(\d+))?$/.exec(s);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = m[2] ? Number(m[2]) : a;
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || a > 65535 || b < a || b > 65535) {
+    return null;
+  }
+  return `${a}:${b}`;
+}
+
 export function classifySingboxRuleType(
   rule,
   matchKeys,
@@ -416,8 +655,8 @@ export function extractSingboxDialerFields(
     domainResolver:
       typeof o.domain_resolver === "string"
         ? o.domain_resolver
-        : o.domain_resolver?.server
-          ? String(o.domain_resolver.server)
+        : o.domain_resolver && typeof o.domain_resolver === "object" && !Array.isArray(o.domain_resolver)
+          ? structuredClone(o.domain_resolver)
           : "",
     networkStrategy: o.network_strategy ? String(o.network_strategy) : "",
   };
@@ -457,8 +696,10 @@ export function applySingboxDialerFields(
   if (g.connectTimeout) obj.connect_timeout = String(g.connectTimeout).trim();
   if (g.tcpFastOpen) obj.tcp_fast_open = true;
   if (g.udpFragment) obj.udp_fragment = true;
-  if (g.domainResolver)
-    obj.domain_resolver = dnsRef(String(g.domainResolver).trim());
+  if (g.domainResolver) {
+    const resolved = formatSingboxDomainResolver(g.domainResolver, dnsRef);
+    if (resolved !== undefined) obj.domain_resolver = resolved;
+  }
   if (g.networkStrategy)
     obj.network_strategy = String(g.networkStrategy).trim();
   if (basicOnly) return obj;
@@ -494,8 +735,8 @@ export function applySingboxDialerFields(
 
 export function sources(c) {
   const map = new Map();
-  for (const r of c.rules.filter((x) => x.enabled && x.type === "ruleset"))
-    for (const f of r.sources) map.set(fileTag(f), f);
+  for (const r of (c.rules || []).filter((x) => x.enabled !== false && x.type === "ruleset"))
+    for (const f of r.sources || []) map.set(fileTag(f), f);
   return [...map].map(([tag, f]) => ({ tag, ...f }));
 }
 
@@ -658,4 +899,14 @@ export function validateRuleSourceUrl(url, locale = getLocale()) {
       ),
     );
   return u.toString();
+}
+
+export function omitKeys(source, keys) {
+  if (!source || typeof source !== "object") return {};
+  const drop = new Set(keys);
+  const out = {};
+  for (const [k, v] of Object.entries(source)) {
+    if (!drop.has(k)) out[k] = structuredClone(v);
+  }
+  return out;
 }

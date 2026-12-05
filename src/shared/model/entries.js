@@ -13,12 +13,16 @@ export const isEntryEnabled = (config, kind, item, index = 0) =>
   config.entryEnabled?.[entryStateKey(kind, item, index)] !== false;
 
 export function activeClientConfig(config) {
-  const c = clone(config),
-    active = (kind) => (item, index) => isEntryEnabled(c, kind, item, index);
-  const disabledRuleSources = (c.rules || [])
-    .filter((item, index) => !active("rules")(item, index))
-    .flatMap((rule) => rule.sources || [])
-    .map(fileTag);
+  const { nodes: rawNodes, ...rest } = config || {};
+  const c = clone(rest);
+  c.nodes = Array.isArray(rawNodes) ? rawNodes.slice() : [];
+  const active = (kind) => (item, index) => isEntryEnabled(c, kind, item, index);
+  const disabledRuleSources = new Set(
+    (c.rules || [])
+      .filter((item, index) => !active("rules")(item, index))
+      .flatMap((rule) => rule.sources || [])
+      .map(fileTag),
+  );
   if (Array.isArray(c.rules)) c.rules = c.rules.filter(active("rules"));
   if (Array.isArray(c.groups)) c.groups = c.groups.filter(active("groups"));
   if (Array.isArray(c.balancers))
@@ -47,7 +51,7 @@ export function activeClientConfig(config) {
     const key = path.slice(4);
     if (typeof c.dns?.[key] === "string") {
       const value = c.dns[key],
-        separator = /,\s/.test(value) ? ", " : "\n";
+        separator = /,/.test(value) && !/\n/.test(value) ? ", " : "\n";
       c.dns[key] = lines(value)
         .filter(active("dns.textServers:" + path))
         .join(separator);
@@ -83,7 +87,7 @@ export function activeClientConfig(config) {
     );
     c.nativeBase.route.rule_set = c.nativeBase.route.rule_set.filter(
       (source) =>
-        !disabledRuleSources.includes(source.tag) ||
+        !disabledRuleSources.has(source.tag) ||
         retainedSources.has(source.tag) ||
         retainedDnsTags.has(source.tag),
     );
@@ -98,7 +102,7 @@ export function nodeSubscriptionIds(node) {
 
 export function stripNodeMeta(node) {
   if (!node || typeof node !== "object") return node;
-  const { _subId, _subIds, ...rest } = node;
+  const { _subId, _subIds, _singboxEndpoint, ...rest } = node;
   return rest;
 }
 
