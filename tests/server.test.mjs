@@ -375,6 +375,11 @@ test('vercel.mjs covers / and /index.html with strict CSP and /(.*) with nosniff
   assert.equal(catchAll.get('X-Content-Type-Options'), 'nosniff');
   assert.equal(catchAll.get('Referrer-Policy'), 'no-referrer');
   assert.doesNotMatch(source, /"value":\s+[^"\s]/);
+  assert.doesNotMatch(source, /"headers":\s+[^[\s]/);
+  // Vercel CI/CD parses the headers block statically: it must be pure inline JSON literals (no identifier refs)
+  const headersMatch = source.match(/"headers":\s*(\[[\s\S]*\])\s*\n\};/);
+  assert.ok(headersMatch, 'vercel.mjs must end with a static literal headers array');
+  assert.deepEqual(JSON.parse(headersMatch[1]), config.headers);
 });
 
 test('static server compresses compressible files with br/gzip and serves ETag/304 and Cache-Control headers', async () => {
