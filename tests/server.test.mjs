@@ -28,6 +28,13 @@ test('static presets directory serves all client presets while legacy default-te
       assert.equal(data.templateId,mode);
       assert.equal(data.templateName, mode === "routing" ? "完整分流+去广告" : "默认分流");
     }
+    for(const mode of ['client-tun','server-reality','server-xhttp','server-hysteria2','server-ss2022']){
+      const response=await fetch(url+'/presets/xray-'+mode+'.json');
+      const data=await response.json();
+      assert.equal(response.status,200,'xray '+mode);
+      assert.equal(data.templateId,mode);
+      assert.ok(data.templateName,'xray '+mode+' templateName');
+    }
   }finally{await close(app);}
 });
 

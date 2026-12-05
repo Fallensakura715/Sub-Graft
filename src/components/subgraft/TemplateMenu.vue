@@ -18,6 +18,36 @@ const builtInTemplates = computed(() =>
   templatesFor(store.state.project.client, locale.value),
 );
 
+const builtInGroups = computed(() => {
+  const list = builtInTemplates.value;
+  if (!list.some((tpl) => tpl.group)) {
+    return [
+      {
+        key: "builtin",
+        label: t("内置模板", "Built-in Templates"),
+        items: list,
+      },
+    ];
+  }
+  const groups = [];
+  const byKey = new Map();
+  for (const tpl of list) {
+    const key = tpl.group || "builtin";
+    let grp = byKey.get(key);
+    if (!grp) {
+      grp = {
+        key,
+        label: tpl.groupLabel || t("内置模板", "Built-in Templates"),
+        items: [],
+      };
+      byKey.set(key, grp);
+      groups.push(grp);
+    }
+    grp.items.push(tpl);
+  }
+  return groups;
+});
+
 const customTemplates = computed(() =>
   store.state.project.customTemplates.filter(
     (t) => t.client === store.state.project.client,
@@ -35,29 +65,31 @@ async function onChooseTemplate(id) {
 </script>
 
 <template>
-  <div class="subgraft-menu-heading">{{ t("内置模板", "Built-in Templates") }}</div>
-  <button
-    v-for="tpl in builtInTemplates"
-    :key="tpl.id"
-    type="button"
-    role="menuitemradio"
-    :aria-checked="store.cfg.value.templateId === tpl.id"
-    :class="[
-      'subgraft-menu-item',
-      store.cfg.value.templateId === tpl.id
-        ? 'bg-hover font-semibold text-ink-strong'
-        : '',
-    ]"
-    @click="onChooseTemplate(tpl.id)"
-  >
-    <span class="truncate">{{ tpl.name }}</span>
-    <UiIcon
-      v-if="store.cfg.value.templateId === tpl.id"
-      name="check"
-      :size="14"
-      class="shrink-0 text-accent"
-    />
-  </button>
+  <template v-for="(grp, gIdx) in builtInGroups" :key="grp.key">
+    <div :class="['subgraft-menu-heading', gIdx > 0 ? 'mt-1' : '']">{{ grp.label }}</div>
+    <button
+      v-for="tpl in grp.items"
+      :key="tpl.id"
+      type="button"
+      role="menuitemradio"
+      :aria-checked="store.cfg.value.templateId === tpl.id"
+      :class="[
+        'subgraft-menu-item',
+        store.cfg.value.templateId === tpl.id
+          ? 'bg-hover font-semibold text-ink-strong'
+          : '',
+      ]"
+      @click="onChooseTemplate(tpl.id)"
+    >
+      <span class="truncate">{{ tpl.name }}</span>
+      <UiIcon
+        v-if="store.cfg.value.templateId === tpl.id"
+        name="check"
+        :size="14"
+        class="shrink-0 text-accent"
+      />
+    </button>
+  </template>
 
   <template v-if="customTemplates.length">
     <div class="subgraft-menu-heading mt-1">{{ t("我的模板", "My Templates") }}</div>
