@@ -8,8 +8,18 @@
     "node": ">=24.11.0"
   },
   "packageManager": "pnpm@11.25.0",
-  "scripts": {
-    "deploy": "wrangler deploy"
+  "cloudflare": {
+    "bindings": {
+      "SUBGRAFT_STORAGE_KEY": {
+        "description": "加密存储订阅源与发布配置的密钥（支持 32 字节 Base64、64 位 Hex，或任意不少于 32 位的随机字符串；可用 `openssl rand -base64 32` 生成）。"
+      },
+      "SUBGRAFT_PUBLIC": {
+        "description": "是否启用公开实例限流模式（自用填 `0`，公开部署填 `1`）。"
+      },
+      "SUBGRAFT_ALLOWED_ORIGINS": {
+        "description": "允许跨域访问的前端域名列表，多个用英文逗号分隔；默认 `*`，生产环境建议改为你的前端完整域名。"
+      }
+    }
   },
   "dependencies": {
     "aws4": "1.13.2",
