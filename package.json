@@ -1,6 +1,6 @@
 {
   "name": "subgraft-workers-backend",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-or-later",
@@ -22,8 +22,6 @@
     }
   },
   "dependencies": {
-    "aws4": "1.13.2",
-    "ipaddr.js": "2.2.0",
     "yaml": "2.8.1"
   }
 }

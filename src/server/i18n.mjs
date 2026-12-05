@@ -49,6 +49,9 @@ const EXACT_TRANSLATIONS = new Map([
   ["上游重定向不受支持", "Upstream redirects are not supported"],
   ["上游重定向地址无效", "Invalid upstream redirect URL"],
   ["上游响应超过大小限制", "Upstream response exceeds size limit"],
+  ["上游请求超时", "Upstream request timed out"],
+  ["上游响应解压失败", "Failed to decompress upstream response"],
+  ["上游响应编码不受支持", "Unsupported upstream response encoding"],
 
   // repositories.mjs
   ["GitHub API 请求额度已用完，请稍后重试。", "GitHub API rate limit exceeded; please retry later."],
@@ -216,6 +219,10 @@ const PATTERN_TRANSLATIONS = [
   [
     /^拉取失败（上游 HTTP (\d+)）$/,
     (_, status) => `Fetch failed (upstream HTTP ${status})`,
+  ],
+  [
+    /^拉取失败（(.+)）$/,
+    (_, reason) => `Fetch failed (${translateEn(reason)})`,
   ],
   [
     /^GitHub 返回 HTTP (\d+)$/,
