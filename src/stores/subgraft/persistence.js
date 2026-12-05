@@ -1,6 +1,6 @@
 import { markRaw, toRaw } from "vue";
 import { normalizeLocale, saveSavedLocale, setLocale as setGlobalLocale } from "../../shared/i18n.js";
-import { SUBSCRIPTION_MANUAL_ID, nodeSubscriptionIds, stripSecrets } from "../../shared/model.js";
+import { SUBSCRIPTION_MANUAL_ID, clone, nodeSubscriptionIds, stripSecrets } from "../../shared/model.js";
 import { createEditHistory } from "../../utils/history.js";
 import { availableNavItems } from "../../utils/nav.js";
 import { STORAGE_KEY, defaultPreferences, saveNavState, saveUnhydratedClients } from "./state.js";
@@ -40,6 +40,7 @@ export function createPersistenceController({
   scheduleCompile,
   unhydratedClients,
   onClientEdited,
+  onRepoReset,
 }) {
   const history = createEditHistory(50);
   const subNodeCache = new Map();
@@ -298,9 +299,27 @@ export function createPersistenceController({
 
     const { preview, ...projectState } = snapshot;
     const changedClient = state.project.client !== snapshot.project.client;
-    const activeLocale = state.project.preferences?.locale;
-    projectState.project.preferences ??= defaultPreferences();
-    if (activeLocale) projectState.project.preferences.locale = activeLocale;
+    const livePrefs = toRaw(state.project.preferences);
+    const liveBackend = state.project.backend;
+    projectState.project.preferences = livePrefs
+      ? clone(livePrefs)
+      : defaultPreferences();
+    const liveBackends = Array.isArray(projectState.project.preferences.backends)
+      ? projectState.project.preferences.backends
+      : [];
+    const liveBackendValid =
+      typeof liveBackend === "string" &&
+      (liveBackend === ""
+        ? liveBackends.some((b) => b?.url === "") || !liveBackends.length
+        : liveBackends.some((b) => b?.url === liveBackend) || liveBackend === projectState.project.backend);
+    if (liveBackendValid) {
+      projectState.project.backend = liveBackend;
+    } else if (!liveBackends.some((b) => b?.url === projectState.project.backend)) {
+      projectState.project.backend =
+        projectState.project.preferences.defaultBackend ??
+        liveBackends[0]?.url ??
+        "";
+    }
 
     const restoredSubs = projectState.project.subscriptions || [];
     for (const sub of restoredSubs) {
@@ -364,9 +383,14 @@ export function createPersistenceController({
       const nextRepoId = state.project.client === "singbox" ? "sing" : "meta";
       if (state.repoId !== nextRepoId) {
         state.repoId = nextRepoId;
-        state.repoLoaded = state.repoFolder = state.repoError = "";
-        state.repoFiles = markRaw([]);
-        state.repoFolders = markRaw([]);
+        if (onRepoReset) {
+          onRepoReset();
+        } else {
+          state.repoBusy = false;
+          state.repoLoaded = state.repoFolder = state.repoError = "";
+          state.repoFiles = markRaw([]);
+          state.repoFolders = markRaw([]);
+        }
       }
     }
     if (preview) state.compileResult = markRaw(preview);

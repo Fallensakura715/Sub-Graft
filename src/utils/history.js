@@ -64,16 +64,5 @@ export function createEditHistory(limit = 50) {
     canRedo() {
       return future.length > 0;
     },
-    undoCount() {
-      return past.length;
-    },
-    redoCount() {
-      return future.length;
-    },
-    clear() {
-      past.length = 0;
-      future.length = 0;
-      lastGroup = undefined;
-    },
   };
 }

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onDeactivated, ref, useId, watch } from "vue";
+import { computed, markRaw, onDeactivated, ref, useId, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import {
@@ -7,6 +7,7 @@ import {
   supportsOptionalSubscriptionNodes,
   supportsRemoteSubscriptions,
 } from "@/shared/model.js";
+import { buildImportUrl } from "@/utils/subscriptions.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
@@ -20,6 +21,9 @@ const challengeSiteKey = ref("");
 const linkInputId = useId();
 
 const client = computed(() => store.state.project.client);
+const hasImportScheme = computed(() =>
+  Boolean(buildImportUrl("https://example.invalid/s/token", client.value)),
+);
 const supportsRemote = computed(() => supportsRemoteSubscriptions(client.value));
 const supportsOptionalSubNodes = computed(() =>
   supportsOptionalSubscriptionNodes(client.value),
@@ -103,9 +107,9 @@ async function openPreview() {
       saved.mode === "full"
         ? saved
         : await store.previewRemote();
-    if (client.value !== requestedClient || store.state.appView !== "convert") return;
+    if (!d || client.value !== requestedClient || store.state.appView !== "convert") return;
     if (d.errors?.length) {
-      store.state.compileResult = { ...d, client: requestedClient };
+      store.state.compileResult = markRaw({ ...d, client: requestedClient });
       store.navigate("config", "general");
       return;
     }
@@ -138,7 +142,7 @@ async function updateAllLinks() {
 
 async function doImport() {
   try {
-    store.importPullLink();
+    await store.importPullLink();
   } catch (err) {
     store.toast(err.message);
   }
@@ -216,21 +220,26 @@ async function doImport() {
         <UiButton
           size="lg"
           :disabled="!linkReady"
+          :title="!hasImportScheme && client !== 'xray' ? t('Quantumult X 不支持一键覆盖完整配置，请复制链接并在「设置 → 下载配置文件」中粘贴导入', 'Quantumult X does not support one-click full-profile import. Copy the link and paste it in Settings → Download Profile.') : undefined"
           class="max-md:ml-auto max-[420px]:flex-1"
           @click="doImport"
         >
           <Transition name="subgraft-subtle-fade" mode="out-in">
             <span
-              :key="client === 'xray' ? 'download' : 'import'"
+              :key="client === 'xray' ? 'download' : hasImportScheme ? 'import' : 'copy-guide'"
               class="inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <template v-if="client === 'xray'">
                 <UiIcon name="download" :size="14" />
                 <span>{{ t("下载 Xray 配置", "Download Xray Config") }}</span>
               </template>
-              <template v-else>
+              <template v-else-if="hasImportScheme">
                 <span>{{ isEn ? `Import to ${CLIENTS[client].name}` : `导入 ${CLIENTS[client].name}` }}</span>
                 <UiIcon name="external" :size="14" />
+              </template>
+              <template v-else>
+                <UiIcon name="copy" :size="14" />
+                <span>{{ t("复制配置链接", "Copy Config Link") }}</span>
               </template>
             </span>
           </Transition>
@@ -256,6 +265,17 @@ async function doImport() {
         </UiButton>
       </div>
     </div>
+    <p
+      v-if="!hasImportScheme && client !== 'xray'"
+      class="mt-2 text-xs leading-relaxed text-muted"
+    >
+      {{
+        t(
+          "Quantumult X 不支持一键覆盖完整配置：请复制上方链接并在客户端「设置 → 下载配置文件」中粘贴，或点击预览后下载 .conf 文件。",
+          "Quantumult X does not support one-click full-profile import: copy the link above into Settings → Download Profile, or preview and download the .conf file.",
+        )
+      }}
+    </p>
     <div v-if="challengeSiteKey" class="mt-2 flex flex-wrap items-center gap-2">
       <TurnstileModal v-if="TurnstileModal" inline :site-key="challengeSiteKey" :complete="(proof) => proof && publish(proof)" />
       <UiButton size="sm" @click="challengeSiteKey = ''">{{ t("取消验证", "Cancel Verification") }}</UiButton>

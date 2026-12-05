@@ -1,7 +1,7 @@
 import { getLocale, tx } from "../shared/i18n.js";
 
 export const turnstileEnabled = typeof __SUBGRAFT_TURNSTILE__ !== "undefined" && __SUBGRAFT_TURNSTILE__;
-export const turnstileUnavailable = "此后端要求人机验证，但当前页面未包含 Turnstile。请选择其他后端。";
+const turnstileUnavailable = "此后端要求人机验证，但当前页面未包含 Turnstile。请选择其他后端。";
 export const turnstileUnavailableText = (locale = getLocale()) =>
   tx(
     turnstileUnavailable,
@@ -46,7 +46,7 @@ function configuredApiOrigin() {
 
 const defaultApiOrigin = configuredApiOrigin();
 const currentOrigin = globalThis.location?.origin || "";
-export const frontendOnlyMode =
+const frontendOnlyMode =
   import.meta.env?.VITE_SUBGRAFT_FRONTEND_ONLY === "1" && !defaultApiOrigin;
 export const hasBuiltinBackend = !frontendOnlyMode;
 export const builtinBackendAddress = defaultApiOrigin || (hasBuiltinBackend ? currentOrigin : "");

@@ -2,29 +2,10 @@ import {
   BUILTIN_TEMPLATE_NAMES,
   defaultClient,
   newRule,
-  uid,
+  newXrayDnsServer,
 } from "../shared/model.js";
 
-function xrayDnsServer(overrides = {}) {
-  return {
-    id: uid(),
-    address: "",
-    port: "",
-    queryStrategy: "",
-    domains: "",
-    expectIPs: "",
-    unexpectedIPs: "",
-    timeoutMs: "",
-    tag: "",
-    clientIp: "",
-    disableCache: false,
-    serveStale: false,
-    serveExpiredTTL: "",
-    skipFallback: false,
-    finalQuery: false,
-    ...overrides,
-  };
-}
+const xrayDnsServer = (overrides = {}) => ({ ...newXrayDnsServer(""), ...overrides });
 
 function xrayRule(name, type, values, policy = "DIRECT") {
   return {

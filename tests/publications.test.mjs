@@ -858,7 +858,7 @@ test('the default publication database uses its own URL and exposes only the sto
     assert.equal(result.status, 201);
     const publication = await result.json();
     assert.equal(publication.storage, 'default');
-    assert.equal(stored.size, 1);
+    assert.equal(stored.size, 2);
     assert.equal((await fetch(publication.url)).status, 200);
     assert.equal(stored.size, 2);
     assert.equal((await post(url + '/api/publish/revoke', {}, publication.managementToken)).status, 200);

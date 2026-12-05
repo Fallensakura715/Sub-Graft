@@ -5,11 +5,19 @@ import {
   isEntryEnabled,
 } from "../model.js";
 import {
-  SINGBOX_DNS_RULE_MATCH_KEYS,
+  SINGBOX_ENDPOINT_TYPES,
   SINGBOX_HYSTERIA2_OUTBOUND_KEYS,
-  SINGBOX_PROTOCOL_OUTBOUND_KEYS,
+  SINGBOX_MANAGED_DNS_RULE_ACTION_KEYS as MANAGED_DNS_RULE_ACTION_KEYS,
+  SINGBOX_MANAGED_DNS_RULE_MATCH_KEYS as MANAGED_DNS_RULE_MATCH_KEYS,
+  SINGBOX_MANAGED_DNS_SERVER_KEYS as MANAGED_DNS_SERVER_KEYS,
+  SINGBOX_MANAGED_EXPERIMENTAL_KEYS as MANAGED_EXPERIMENTAL_KEYS,
+  SINGBOX_MANAGED_INBOUND_KEYS as MANAGED_INBOUND_KEYS,
+  SINGBOX_MANAGED_OUTBOUND_KEYS as MANAGED_OUTBOUND_KEYS,
+  SINGBOX_MANAGED_ROUTE_KEYS as MANAGED_ROUTE_KEYS,
+  SINGBOX_MANAGED_ROUTE_RULE_ACTION_KEYS as MANAGED_ROUTE_RULE_ACTION_KEYS,
+  SINGBOX_MANAGED_ROUTE_RULE_MATCH_KEYS as MANAGED_ROUTE_RULE_MATCH_KEYS,
   SINGBOX_REMOVED_OUTBOUND_TYPES,
-  SINGBOX_ROUTE_RULE_MATCH_KEYS,
+  SINGBOX_SERVERLESS_DIALER_DNS_TYPES,
   SINGBOX_SERVERLESS_DNS_TYPES,
   SINGBOX_SERVERLESS_OUTBOUND_TYPES,
   addArrayComment,
@@ -17,7 +25,11 @@ import {
   customRules,
   deepMerge,
   formatDuration,
+  formatSingboxDomainResolver,
+  isSingboxEndpointNode,
   members,
+  normalizeSingboxInboundNetwork,
+  omitKeys,
   normalizeSingboxPortRange,
   optInt,
   parseHostsMap,
@@ -34,146 +46,69 @@ const MANAGED_TOP_KEYS = [
   "certificate",
   "inbounds",
   "outbounds",
+  "endpoints",
   "route",
   "experimental",
 ];
-const MANAGED_DNS_SERVER_KEYS = [
-  "type",
-  "tag",
-  "server",
-  "server_port",
-  "path",
-  "domain_resolver",
-  "detour",
-  "inet4_range",
-  "inet6_range",
-  "predefined",
-  "interface",
-];
-const MANAGED_DNS_RULE_MATCH_KEYS = [...SINGBOX_DNS_RULE_MATCH_KEYS, "port_range"];
-const MANAGED_DNS_RULE_ACTION_KEYS = [
-  "strategy",
-  "action",
-  "server",
-  "method",
-  "no_drop",
-  "rcode",
-  "answer",
-  "disable_cache",
-  "disable_optimistic_cache",
-  "rewrite_ttl",
-  "client_subnet",
-];
-const MANAGED_ROUTE_RULE_MATCH_KEYS = [...SINGBOX_ROUTE_RULE_MATCH_KEYS, "port_range"];
-const MANAGED_ROUTE_RULE_ACTION_KEYS = [
-  "action",
-  "outbound",
-  "method",
-  "no_drop",
-  "sniffer",
-  "timeout",
-  "server",
-  "strategy",
-  "override_address",
-  "override_port",
-  "network_strategy",
-  "fallback_delay",
-  "udp_timeout",
-];
+
+const SINGBOX_OUTBOUND_USER_TYPES = new Set(["socks", "http", "naive", "ssh"]);
+const SINGBOX_OUTBOUND_PASSWORD_TYPES = new Set([
+  "socks",
+  "http",
+  "naive",
+  "ssh",
+  "shadowsocks",
+  "trojan",
+  "hysteria2",
+  "tuic",
+  "anytls",
+  "shadowtls",
+]);
+const SINGBOX_OUTBOUND_UUID_TYPES = new Set(["vmess", "vless", "tuic"]);
+const SINGBOX_OUTBOUND_METHOD_TYPES = new Set(["shadowsocks"]);
+const SINGBOX_OUTBOUND_NETWORK_TYPES = new Set([
+  "socks",
+  "shadowsocks",
+  "vmess",
+  "trojan",
+  "vless",
+  "hysteria",
+  "hysteria2",
+  "tuic",
+]);
 
 function applySingboxPortMatch(o, values) {
   const ports = [];
   const ranges = [];
-  for (const v of values) {
+  for (const raw of values) {
+    const v = String(raw || "").trim();
     if (/^\d+$/.test(v)) {
       ports.push(Number(v));
     } else {
-      const m = /^(\d+)-(\d+)$/.exec(v);
-      if (m) ranges.push(m[1] + ":" + m[2]);
+      const closed = /^(\d+)\s*[:\-]\s*(\d+)$/.exec(v);
+      if (closed) {
+        ranges.push(closed[1] + ":" + closed[2]);
+      } else {
+        const openStart = /^(\d+)\s*:$/.exec(v);
+        const openEnd = /^:\s*(\d+)$/.exec(v);
+        if (openStart) ranges.push(openStart[1] + ":");
+        else if (openEnd) ranges.push(":" + openEnd[1]);
+      }
     }
   }
   if (ports.length) o.port = ports;
   if (ranges.length) o.port_range = ranges;
 }
 
-function normalizeSingboxInboundNetwork(val) {
-  if (Array.isArray(val)) {
-    const parts = val.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
-    if (parts.includes("tcp") && parts.includes("udp")) return "";
-    return parts[0] || "";
-  }
-  const s = String(val || "").trim();
-  if (!s) return "";
-  const parts = s.toLowerCase().split(/[\s,]+/).filter(Boolean);
-  if (parts.includes("tcp") && parts.includes("udp")) return "";
-  return s;
-}
-const MANAGED_OUTBOUND_KEYS = [
-  "outbounds",
-  "default",
-  "url",
-  "interval",
-  "tolerance",
-  "idle_timeout",
-  "interrupt_exist_connections",
-  ...SINGBOX_PROTOCOL_OUTBOUND_KEYS,
-];
-const MANAGED_INBOUND_KEYS = [
-  "type",
-  "tag",
-  "stack",
-  "interface_name",
-  "address",
-  "mtu",
-  "auto_route",
-  "strict_route",
-  "auto_redirect",
-  "dns_mode",
-  "dns_address",
-  "udp_timeout",
-  "udp_mapping",
-  "route_exclude_address",
-  "route_address",
-  "listen",
-  "listen_port",
-  "users",
-  "set_system_proxy",
-  "tcp_fast_open",
-  "tcp_multi_path",
-  "udp_fragment",
-  "network",
-  "override_address",
-  "override_port",
-];
-const MANAGED_ROUTE_KEYS = [
-  "rules",
-  "rule_set",
-  "final",
-  "auto_detect_interface",
-  "default_domain_resolver",
-  "find_process",
-  "override_android_vpn",
-  "default_interface",
-  "default_network_strategy",
-];
-const MANAGED_EXPERIMENTAL_KEYS = ["cache_file", "clash_api", "v2ray_api"];
-
-function omitKeys(source, keys) {
-  if (!source || typeof source !== "object") return {};
-  const excluded = new Set(keys);
-  const out = {};
-  for (const [k, v] of Object.entries(source)) {
-    if (!excluded.has(k)) out[k] = structuredClone(v);
-  }
-  return out;
-}
 
 function buildSingboxDnsServer(s, { outboundRef, dnsRef }) {
+  const nativeType = s.native?.type || s.nativeType;
   const extras =
-    s.native && (!s.native.type || s.native.type === s.type)
+    s.native && (!nativeType || nativeType === s.type)
       ? omitKeys(s.native, MANAGED_DNS_SERVER_KEYS)
       : {};
   const o = { ...extras, type: s.type, tag: s.tag };
+  const resolvedDr = formatSingboxDomainResolver(s.resolver, dnsRef);
   if (s.type === "fakeip") {
     if (s.inet4) o.inet4_range = s.inet4;
     if (s.inet6) o.inet6_range = s.inet6;
@@ -189,19 +124,21 @@ function buildSingboxDnsServer(s, { outboundRef, dnsRef }) {
   if (s.type === "dhcp" || s.type === "mdns") {
     if (s.interfaceName) o.interface = s.interfaceName;
     if (s.detour) o.detour = outboundRef(s.detour);
-    if (s.resolver) o.domain_resolver = dnsRef(s.resolver);
+    if (resolvedDr !== undefined) o.domain_resolver = resolvedDr;
     return o;
   }
   if (SINGBOX_SERVERLESS_DNS_TYPES.has(s.type)) {
-    if (s.detour) o.detour = outboundRef(s.detour);
-    if (s.resolver) o.domain_resolver = dnsRef(s.resolver);
+    if (SINGBOX_SERVERLESS_DIALER_DNS_TYPES.has(s.type)) {
+      if (s.detour) o.detour = outboundRef(s.detour);
+      if (resolvedDr !== undefined) o.domain_resolver = resolvedDr;
+    }
     return o;
   }
   o.server = s.server;
   if (s.port) o.server_port = +s.port;
   if (["https", "h3"].includes(s.type)) o.path = s.path || "/dns-query";
   if (s.detour) o.detour = outboundRef(s.detour);
-  if (s.resolver) o.domain_resolver = dnsRef(s.resolver);
+  if (resolvedDr !== undefined) o.domain_resolver = resolvedDr;
   return o;
 }
 
@@ -322,8 +259,9 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef, locale 
   }
 
   if (g.type === "select" || g.type === "url-test") {
+    const baseType = baseObj?.type || g.nativeType;
     const extras =
-      baseObj?.type === "selector" || baseObj?.type === "urltest"
+      !baseType || baseType === "selector" || baseType === "urltest"
         ? omitKeys(baseObj, MANAGED_OUTBOUND_KEYS)
         : {};
     const obj = {
@@ -347,8 +285,9 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef, locale 
   }
 
   if (g.type === "direct") {
+    const baseType = baseObj?.type || g.nativeType;
     const extras =
-      baseObj?.type === "direct" ? omitKeys(baseObj, MANAGED_OUTBOUND_KEYS) : {};
+      !baseType || baseType === "direct" ? omitKeys(baseObj, MANAGED_OUTBOUND_KEYS) : {};
     const obj = { ...extras, type: "direct", tag: g.name };
     applySingboxDialerFields(obj, g, { outboundRef, dnsRef });
     return obj;
@@ -360,8 +299,9 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef, locale 
       : g.type === "hysteria2"
         ? [...MANAGED_OUTBOUND_KEYS, ...SINGBOX_HYSTERIA2_OUTBOUND_KEYS]
         : MANAGED_OUTBOUND_KEYS;
+  const protoBaseType = baseObj?.type || g.nativeType;
   const extras =
-    baseObj?.type === g.type && g.values === undefined
+    (!protoBaseType || protoBaseType === g.type) && g.values === undefined
       ? omitKeys(baseObj, managedProtoKeys)
       : {};
   let obj = { ...extras, type: g.type, tag: g.name };
@@ -371,14 +311,22 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef, locale 
     const sp = optInt(g.serverPort ?? g.server_port ?? g.port);
     if (sp !== undefined) obj.server_port = sp;
   }
-  if (g.username) {
+  if (g.username && SINGBOX_OUTBOUND_USER_TYPES.has(g.type)) {
     if (g.type === "ssh") obj.user = String(g.username);
     else obj.username = String(g.username);
   }
-  if (g.password) obj.password = String(g.password);
-  if (g.uuid) obj.uuid = String(g.uuid).trim();
-  if (g.method) obj.method = String(g.method).trim();
-  if (g.network) obj.network = String(g.network).trim();
+  if (g.password && SINGBOX_OUTBOUND_PASSWORD_TYPES.has(g.type)) {
+    obj.password = String(g.password);
+  }
+  if (g.uuid && SINGBOX_OUTBOUND_UUID_TYPES.has(g.type)) {
+    obj.uuid = String(g.uuid).trim();
+  }
+  if (g.method && SINGBOX_OUTBOUND_METHOD_TYPES.has(g.type)) {
+    obj.method = String(g.method).trim();
+  }
+  if (g.network && SINGBOX_OUTBOUND_NETWORK_TYPES.has(g.type)) {
+    obj.network = String(g.network).trim();
+  }
   if (g.type === "hysteria2") {
     const rawPorts = String(g.serverPorts || "")
       .split(/[\r\n,;]+/)
@@ -419,7 +367,9 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef, locale 
       };
     }
   }
-  applySingboxDialerFields(obj, g, { outboundRef, dnsRef, basicOnly: true });
+  if (g.type !== "bridge") {
+    applySingboxDialerFields(obj, g, { outboundRef, dnsRef, basicOnly: true });
+  }
   if (String(g.values || "").trim()) {
     const extra = parseJsonc(String(g.values).trim(), locale);
     if (!extra || typeof extra !== "object" || Array.isArray(extra)) {
@@ -445,8 +395,9 @@ function buildSingboxInbound(item, locale = getLocale()) {
   if (item.type === "custom") {
     return parseJsonc(String(item.values || "").trim(), locale);
   }
+  const nativeInbType = item.native?.type || item.nativeType;
   const extras =
-    item.native && (!item.native.type || item.native.type === item.type)
+    item.native && (!nativeInbType || nativeInbType === item.type)
       ? omitKeys(item.native, MANAGED_INBOUND_KEYS)
       : {};
   if (item.type === "tun") {
@@ -526,10 +477,23 @@ export function singboxConfig(
   const managedNativeTags = new Set(
     allRawGroups.map((g) => g.nativeTag || g.name).filter(Boolean),
   );
-  const firstDirectGroup = c.groups.find((g) => g.type === "direct");
-  const firstNativeDirect = nativeOutbounds.find(
-    (o) => o.type === "direct" && !managedNativeTags.has(o.tag),
-  );
+  const isDefaultDirectTag = (tag) => tag === "DIRECT" || tag === "🟢 DIRECT";
+  const firstDirectGroup =
+    c.groups.find(
+      (g) =>
+        g.type === "direct" &&
+        (isDefaultDirectTag(g.name) || isDefaultDirectTag(g.nativeTag)),
+    ) || c.groups.find((g) => g.type === "direct");
+  const firstNativeDirect =
+    nativeOutbounds.find(
+      (o) =>
+        o.type === "direct" &&
+        !managedNativeTags.has(o.tag) &&
+        isDefaultDirectTag(o.tag),
+    ) ||
+    nativeOutbounds.find(
+      (o) => o.type === "direct" && !managedNativeTags.has(o.tag),
+    );
   const direct = firstDirectGroup?.name || firstNativeDirect?.tag || "DIRECT";
 
   const activeGroups = new Map(c.groups.map((group) => [group.id || group.name, group]));
@@ -537,7 +501,9 @@ export function singboxConfig(
       c.groups.map((g) => [g.nativeTag || g.name, g.name]),
     ),
     dnsMap = new Map(
-      d.servers.filter((s) => s.native?.tag).map((s) => [s.native.tag, s.tag]),
+      d.servers
+        .filter((s) => s.nativeTag || s.native?.tag)
+        .map((s) => [s.nativeTag || s.native.tag, s.tag]),
     );
   const outboundRef = (tag) =>
     tag === "DIRECT" ? direct : groupMap.get(tag) || tag;
@@ -589,7 +555,7 @@ export function singboxConfig(
     }
   }
 
-  const enabledRouteRules = c.rules.filter((r) => r.enabled);
+  const enabledRouteRules = (c.rules || []).filter((r) => r.enabled !== false);
   const nativeRouteAnchors = c.nativeRouteAnchors || [];
   const anchorsByPosition = new Map();
   for (const anchor of nativeRouteAnchors) {
@@ -661,18 +627,27 @@ export function singboxConfig(
         .map((x) => structuredClone(x)),
       ...configuredSources.map((f) => {
         const old = baseRuleSetByTag.get(f.tag) || {};
+        const oldHttpClient = old.http_client;
+        const oldHttpClientObj =
+          oldHttpClient && typeof oldHttpClient === "object" && !Array.isArray(oldHttpClient)
+            ? structuredClone(oldHttpClient)
+            : null;
+        const httpClient =
+          typeof oldHttpClient === "string" && oldHttpClient.trim() && !c.ruleDownload
+            ? oldHttpClient.trim()
+            : {
+                ...(oldHttpClientObj || {}),
+                detour: outboundRef(
+                  c.ruleDownload || oldHttpClientObj?.detour || "PROXY",
+                ),
+              };
         return {
           ...structuredClone(old),
           type: "remote",
           tag: f.tag,
-          format: f.ext === "srs" ? "binary" : "source",
+          format: String(f.ext || "").toLowerCase() === "srs" ? "binary" : "source",
           url: f.url,
-          http_client: {
-            ...(old.http_client || {}),
-            detour: outboundRef(
-              c.ruleDownload || old.http_client?.detour || "PROXY",
-            ),
-          },
+          http_client: httpClient,
           update_interval: old.update_interval || "1d",
         };
       }),
@@ -690,7 +665,7 @@ export function singboxConfig(
     dns: {
       servers,
       rules: dnsRules,
-      final: d.final,
+      final: dnsRef(d.final),
       ...(d.strategy ? { strategy: d.strategy } : {}),
       ...(d.timeout ? { timeout: d.timeout } : {}),
       reverse_mapping: d.reverse,
@@ -713,8 +688,8 @@ export function singboxConfig(
       interval: gen.ntpInterval || "30m",
       ...(gen.ntpWriteToSystem ? { write_to_system: true } : {}),
       ...(gen.ntpDetour ? { detour: outboundRef(gen.ntpDetour) } : {}),
-      ...(gen.ntpDomainResolver
-        ? { domain_resolver: dnsRef(gen.ntpDomainResolver) }
+      ...(formatSingboxDomainResolver(gen.ntpDomainResolver, dnsRef) !== undefined
+        ? { domain_resolver: formatSingboxDomainResolver(gen.ntpDomainResolver, dnsRef) }
         : {}),
     };
   }
@@ -772,27 +747,59 @@ export function singboxConfig(
       continue;
     builtGroups.push(original);
   }
-  const knownTags = new Set(builtGroups.map((o) => o.tag));
+  const builtEndpoints = Array.isArray(base.endpoints)
+    ? structuredClone(base.endpoints)
+    : [];
+  const knownTags = new Set([
+    ...builtGroups.map((o) => o.tag),
+    ...builtEndpoints.map((ep) => ep?.tag).filter(Boolean),
+  ]);
   for (const n of c.nodes) {
-    const { _native, _subId, _subIds, ...item } = structuredClone(n);
+    const endpoint = isSingboxEndpointNode(n);
+    const { _native, _subId, _subIds, _singboxEndpoint, ...item } = structuredClone(n);
     item.tag = item.tag || item.name;
-    if (item.tag && !knownTags.has(item.tag)) {
+    if (!item.tag || knownTags.has(item.tag)) continue;
+    if (endpoint || SINGBOX_ENDPOINT_TYPES.has(item.type)) {
+      builtEndpoints.push(item);
+    } else {
       builtGroups.push(item);
-      knownTags.add(item.tag);
     }
+    knownTags.add(item.tag);
   }
   if (!builtGroups.some((o) => o.type === "direct")) {
     builtGroups.unshift({ type: "direct", tag: "DIRECT" });
     shiftArrayComments(comments, "outbounds", 1);
   }
   out.outbounds = builtGroups;
+  if (builtEndpoints.length) {
+    out.endpoints = builtEndpoints;
+  }
   if (Array.isArray(out.http_clients)) {
-    const validTags = new Set(builtGroups.map((o) => o?.tag).filter(Boolean));
+    const validTags = new Set([
+      ...builtGroups.map((o) => o?.tag).filter(Boolean),
+      ...builtEndpoints.map((ep) => ep?.tag).filter(Boolean),
+    ]);
+    const defaultHttpTag = base.route?.default_http_client;
+    const ruleDownloadDetour = c.ruleDownload ? outboundRef(c.ruleDownload) : "";
     const fallbackDetour = outboundRef(c.ruleDownload || c.final || direct);
     out.http_clients = out.http_clients.map((clientItem) => {
-      if (!clientItem || typeof clientItem !== "object" || !clientItem.detour)
+      if (!clientItem || typeof clientItem !== "object") return clientItem;
+      const isDefaultClient = Boolean(defaultHttpTag && clientItem.tag === defaultHttpTag);
+      if (!clientItem.detour) {
+        if (isDefaultClient && ruleDownloadDetour && validTags.has(ruleDownloadDetour)) {
+          return { ...clientItem, detour: ruleDownloadDetour };
+        }
         return clientItem;
+      }
       const mapped = outboundRef(clientItem.detour);
+      if (
+        isDefaultClient &&
+        ruleDownloadDetour &&
+        validTags.has(ruleDownloadDetour) &&
+        mapped === clientItem.detour
+      ) {
+        return { ...clientItem, detour: ruleDownloadDetour };
+      }
       return {
         ...clientItem,
         detour: validTags.has(mapped) ? mapped : fallbackDetour,
@@ -801,7 +808,7 @@ export function singboxConfig(
   }
 
   const defaultDomainResolver =
-    (rt.defaultDomainResolver ? dnsRef(rt.defaultDomainResolver) : null) ||
+    formatSingboxDomainResolver(rt.defaultDomainResolver, dnsRef) ||
     d.servers.find((s) => s.type !== "fakeip")?.tag ||
     undefined;
   out.route = {

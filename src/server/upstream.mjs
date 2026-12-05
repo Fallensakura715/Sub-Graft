@@ -1,90 +1,112 @@
 import dns from 'node:dns/promises';
 import { request as http } from 'node:http';
 import { request as https } from 'node:https';
-import ipaddr from 'ipaddr.js';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
+import { ipFamily, isFakeIp, isIpLiteral } from '../shared/ip-policy.js';
+import { isPublic, resolvePublicDns, resolvePublicDnsAddresses, upstreamUrl } from './upstream-policy.mjs';
 
-const fakeIpRange = ipaddr.parseCIDR('198.18.0.0/15');
-const restrictedIpv6Ranges = [
-  ipaddr.parseCIDR('64:ff9b:1::/48'),
-  ipaddr.parseCIDR('::/96'),
-];
-const isPublic = (address) => {
-  if (!ipaddr.isValid(address)) return false;
-  const parsed = ipaddr.parse(address);
-  if (parsed.kind() === 'ipv6' && restrictedIpv6Ranges.some((range) => parsed.match(range))) {
-    return false;
-  }
-  return ipaddr.process(address).range() === 'unicast';
-};
+export { isPublic, resolvePublicDns, resolvePublicDnsAddresses, upstreamUrl };
 
-export function upstreamUrl(value, { publicMode = true, allowHosts = [], ignoreFragment = false } = {}) {
-  let url;
-  try { url = new URL(value); } catch { throw Error('上游地址无效'); }
-  if (url.protocol !== 'https:' && (publicMode || url.protocol !== 'http:')) {
-    throw Error(publicMode ? '公共后端的上游地址须使用 HTTPS' : '上游地址须使用 HTTP 或 HTTPS');
-  }
-  if (publicMode && url.port) throw Error('公共后端的上游地址须使用默认 HTTPS 端口 443');
-  if (url.username || url.password) throw Error('上游地址不能在域名前包含用户名或密码');
-  if (ignoreFragment) url.hash = '';
-  else if (url.hash) throw Error('上游地址不能包含 # 片段');
-  const hostname = url.hostname.replace(/^\[|\]$/g, '');
-  const normalizedHost = hostname.toLowerCase().replace(/\.+$/, '');
-  const trusted = !publicMode && (allowHosts.includes(hostname) || allowHosts.includes(normalizedHost));
-  if (!trusted && (normalizedHost === 'localhost' || normalizedHost.endsWith('.localhost') || (ipaddr.isValid(hostname) && !isPublic(hostname)))) {
-    throw Error('上游地址指向受限网络');
-  }
-  return { url, hostname, trusted };
-}
-
-export async function publicAddress(hostname, trusted = false, signal) {
+export async function publicAddresses(hostname, trusted = false, signal) {
   signal?.throwIfAborted();
-  const literal = ipaddr.isValid(hostname);
+  const literal = isIpLiteral(hostname);
   const addresses = literal
-    ? [{ address: hostname, family: ipaddr.parse(hostname).kind() === 'ipv4' ? 4 : 6 }]
+    ? [{ address: hostname, family: ipFamily(hostname) }]
     : await dns.lookup(hostname, { all: true, verbatim: true });
   signal?.throwIfAborted();
-  if (!trusted && !literal && addresses.length && addresses.every(({ address }) => {
-    const ip = ipaddr.process(address);
-    return ip.kind() === 'ipv4' && ip.match(fakeIpRange);
-  })) {
-    return resolvePublicDns(hostname, signal);
+  if (!trusted && !literal && addresses.length && addresses.every(({ address }) => isFakeIp(address))) {
+    return resolvePublicDnsAddresses(hostname, signal);
   }
   if (!addresses.length || (!trusted && addresses.some(({ address }) => !isPublic(address)))) {
     throw Error('上游地址指向受限网络');
   }
-  return addresses[0];
+  return addresses.map(({ address, family }) => ({
+    address,
+    family: family || ipFamily(address),
+  }));
 }
 
-export async function resolvePublicDns(hostname, signal) {
-  let addresses = [hostname];
-  if (!ipaddr.isValid(hostname)) {
-    const responses = await Promise.all([1, 28].map(async (type) => {
-      const url = new URL('https://1.1.1.1/dns-query');
-      url.search = new URLSearchParams({ name: hostname, type });
-      const response = await fetch(url, { headers: { Accept: 'application/dns-json' }, redirect: 'manual', signal });
-      if (!response.ok) throw Error('上游域名解析失败');
-      const result = await response.json();
-      if (result.Status !== 0 || result.TC) throw Error('上游域名解析失败');
-      return (result.Answer || []).filter((entry) => entry.type === type).map((entry) => entry.data);
-    }));
-    addresses = responses.flat();
+export async function publicAddress(hostname, trusted = false, signal) {
+  const normalized = await publicAddresses(hostname, trusted, signal);
+  return { address: normalized[0].address, family: normalized[0].family };
+}
+
+function createDecompressor(encoding) {
+  if (encoding === 'gzip' || encoding === 'x-gzip') return createGunzip();
+  if (encoding === 'deflate') return createInflate();
+  if (encoding === 'br') return createBrotliDecompress();
+  return null;
+}
+
+async function readResponseBuffer(response, encoding, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  if (!encoding || encoding === 'identity') {
+    for await (const chunk of response) {
+      size += chunk.length;
+      if (size > maxBytes) {
+        response.destroy();
+        throw Error('上游响应超过大小限制');
+      }
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
   }
-  if (!addresses.length || addresses.some((address) => !isPublic(address))) throw Error('上游地址指向受限网络');
-  return { address: addresses[0], family: ipaddr.parse(addresses[0]).kind() === 'ipv4' ? 4 : 6 };
+  const decompressor = createDecompressor(encoding);
+  if (!decompressor) {
+    response.destroy();
+    throw Error('上游响应编码不受支持');
+  }
+  let compressedBytes = 0;
+  const onSourceData = (chunk) => {
+    compressedBytes += chunk.length;
+    if (compressedBytes > maxBytes) {
+      response.destroy(Error('上游响应超过大小限制'));
+    }
+  };
+  const onSourceError = (err) => {
+    if (!decompressor.destroyed) decompressor.destroy(err);
+  };
+  response.on('data', onSourceData);
+  response.on('error', onSourceError);
+  response.pipe(decompressor);
+  try {
+    for await (const chunk of decompressor) {
+      size += chunk.length;
+      if (size > maxBytes) {
+        response.destroy();
+        decompressor.destroy();
+        throw Error('上游响应超过大小限制');
+      }
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  } catch (error) {
+    response.destroy();
+    decompressor.destroy();
+    if (error?.message === '上游响应超过大小限制') throw error;
+    throw Error('上游响应解压失败');
+  } finally {
+    response.off('data', onSourceData);
+    response.off('error', onSourceError);
+  }
 }
 
 export async function upstreamRequest(value, options = {}) {
   const { policy, method = 'GET', headers = {}, body, redirectLimit = 2, maxBytes = 1024 * 1024 } = options;
   const signal = options.signal || AbortSignal.timeout(15000);
   const { url, hostname, trusted } = upstreamUrl(value, policy);
-  const address = await publicAddress(hostname, trusted, signal);
+  const resolved = await publicAddress(hostname, trusted, signal);
+  const addressList = Array.isArray(resolved.addresses) && resolved.addresses.length
+    ? resolved.addresses
+    : [{ address: resolved.address, family: resolved.family }];
   const protocolRequest = url.protocol === 'https:' ? https : http;
   const response = await new Promise((resolve, reject) => {
     const req = protocolRequest(url, {
       method, headers, signal, agent: false,
       lookup(_hostname, settings, done) {
-        if (settings.all) done(null, [address]);
-        else done(null, address.address, address.family);
+        if (settings.all) done(null, addressList);
+        else done(null, resolved.address, resolved.family);
       },
     }, resolve);
     req.on('error', reject);
@@ -101,21 +123,16 @@ export async function upstreamRequest(value, options = {}) {
     } catch {
       throw Error('上游重定向地址无效');
     }
+    nextUrl.hash = '';
     return upstreamRequest(nextUrl, { ...options, signal, redirectLimit: redirectLimit - 1 });
   }
-  const chunks = [];
-  let size = 0;
   if (method !== 'HEAD' && Number(responseHeaders['content-length']) > maxBytes) {
     response.destroy();
     throw Error('上游响应超过大小限制');
   }
-  for await (const chunk of response) {
-    size += chunk.length;
-    if (size > maxBytes) {
-      response.destroy();
-      throw Error('上游响应超过大小限制');
-    }
-    chunks.push(chunk);
-  }
-  return { status, headers: responseHeaders, text: Buffer.concat(chunks).toString('utf8') };
+  const encoding = method === 'HEAD' || status === 204 || status === 304
+    ? ''
+    : String(responseHeaders['content-encoding'] || '').trim().toLowerCase();
+  const buffer = await readResponseBuffer(response, encoding, maxBytes);
+  return { status, headers: responseHeaders, text: buffer.toString('utf8') };
 }

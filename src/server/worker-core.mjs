@@ -3,7 +3,7 @@ import { parseAcceptLanguage, translateServerText } from './i18n.mjs';
 import { publicationOptions } from './publications.mjs';
 import { createOptimisticSqlDb, isNeonPostgresUrl, openLibsqlDatabase, openNeonHttpDatabase } from './storage/http-sql.mjs';
 import { createObjectStorage } from './storage/objects.mjs';
-import { resolvePublicDns, upstreamUrl } from './upstream.mjs';
+import { resolvePublicDns, upstreamUrl } from './upstream-policy.mjs';
 
 const initializedD1 = new WeakMap();
 const handlerCache = new WeakMap();
@@ -74,6 +74,7 @@ async function requestUpstream(value, options = {}) {
   const effectivePolicy = {
     publicMode: policy?.publicMode ?? true,
     allowHosts: policy?.allowHosts || [],
+    ignoreFragment: Boolean(policy?.ignoreFragment),
   };
   const { url, hostname, trusted } = upstreamUrl(value, effectivePolicy);
   if (!trusted) await resolvePublicDns(hostname, signal);
@@ -89,6 +90,7 @@ async function requestUpstream(value, options = {}) {
     } catch {
       throw Error('上游重定向地址无效');
     }
+    nextUrl.hash = '';
     return requestUpstream(nextUrl, { ...options, signal, redirectLimit: redirectLimit - 1 });
   }
   if (method !== 'HEAD' && Number(response.headers.get('content-length')) > maxBytes) {
@@ -200,7 +202,7 @@ function resolveWorkerDatabase(env, runtimeOptions) {
   if (!databaseUrl || !/^(?:postgres|postgresql):\/\//i.test(databaseUrl)) {
     throw Error('MISSING_POSTGRES_URL');
   }
-  if (isNeonPostgresUrl(databaseUrl) && !hyperdriveUrl) {
+  if (isNeonPostgresUrl(databaseUrl) && databaseUrl !== hyperdriveUrl) {
     return {
       driver: 'postgres',
       cacheKey: EXTERNAL_DB_CACHE_KEY,
@@ -232,6 +234,7 @@ function workerConfigFingerprint(env, runtimeOptions, driver) {
     driver,
     envEntries,
     Boolean(env?.DB),
+    Boolean(env?.ASSETS),
     typeof env?.HYPERDRIVE?.connectionString === 'string' ? env.HYPERDRIVE.connectionString : '',
     Boolean(runtimeOptions.allowPostgresStorage),
     Boolean(runtimeOptions.openPostgresDatabase),
@@ -275,7 +278,12 @@ function createWorkerApiHandler(
     if (typeof initializeUtilities !== 'function') return initializeUtilities;
     let promise = utilitiesByLoader.get(initializeUtilities);
     if (!promise) {
-      promise = Promise.resolve().then(() => initializeUtilities());
+      promise = Promise.resolve()
+        .then(() => initializeUtilities())
+        .catch((error) => {
+          utilitiesByLoader.delete(initializeUtilities);
+          throw error;
+        });
       utilitiesByLoader.set(initializeUtilities, promise);
     }
     return promise;
@@ -283,8 +291,9 @@ function createWorkerApiHandler(
   options.request = requestUpstream;
   options.resolvePublicAddress = resolvePublicDns;
   options.leasePollInterval = 1000;
+  options.runtimeMode = env?.ASSETS ? 'full' : 'backend';
   if (allowPostgresStorage && typeof createPostgresObjectRequest === 'function') {
-    options.postgresRequest = createPostgresObjectRequest(options);
+    options.postgresRequest = createPostgresObjectRequest({ ...options, stateless: true });
   }
   const remoteObjects = createObjectStorage(options);
   if (resolvedDb.driver === 'd1') {
@@ -331,6 +340,39 @@ function workerConfigErrorMessage(error) {
   return 'Workers 后端配置无效，请检查环境变量和数据库绑定';
 }
 
+function parseAllowedOriginsSafe(raw) {
+  const list = [];
+  for (const item of String(raw || '').split(',')) {
+    const value = item.trim();
+    if (!value) continue;
+    if (value === '*') {
+      list.push('*');
+      continue;
+    }
+    try {
+      const parsed = new URL(value);
+      if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+        list.push(parsed.origin);
+      }
+    } catch {}
+  }
+  return list;
+}
+
+function errorCorsHeaders(request, env) {
+  const origin = request.headers.get('origin');
+  if (!origin) return {};
+  const allowed = parseAllowedOriginsSafe(env?.SUBGRAFT_ALLOWED_ORIGINS);
+  const allowAny = allowed.includes('*');
+  if (!allowAny && !allowed.includes(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': allowAny ? '*' : origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept-Language, X-SubGraft-Management, X-SubGraft-Browser',
+    ...(!allowAny && { Vary: 'Origin' }),
+  };
+}
+
 export async function handleWorkerApiRequest(request, env, runtimeOptions) {
   const url = new URL(request.url);
   const locale = parseAcceptLanguage(request.headers.get('accept-language'));
@@ -338,9 +380,16 @@ export async function handleWorkerApiRequest(request, env, runtimeOptions) {
   try {
     handler = createWorkerApiHandler(env, runtimeOptions);
   } catch (error) {
+    const corsHeaders = errorCorsHeaders(request, env);
+    if (request.method === 'OPTIONS' && corsHeaders['Access-Control-Allow-Origin']) {
+      return new Response(null, {
+        status: 204,
+        headers: { 'Cache-Control': 'no-store', ...corsHeaders },
+      });
+    }
     return Response.json({ error: translateServerText(workerConfigErrorMessage(error), locale) }, {
       status: 503,
-      headers: { 'Cache-Control': 'no-store' },
+      headers: { 'Cache-Control': 'no-store', ...corsHeaders },
     });
   }
   const req = {

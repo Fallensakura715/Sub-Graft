@@ -59,11 +59,9 @@ const supportsReality = computed(
     effectiveTransport.value !== "httpupgrade",
 );
 
-const effectiveSecurity = computed(() => {
-  const raw = props.item.security || (isHysteria.value ? "tls" : "none");
-  if (raw === "reality" && !supportsReality.value) return "tls";
-  return raw;
-});
+const effectiveSecurity = computed(
+  () => props.item.security || (isHysteria.value ? "tls" : "none"),
+);
 
 const flowOptions = computed(() => [
   ["none", t("无", "None")],
@@ -96,8 +94,11 @@ const tlsMinVersionOptions = computed(() => [
   ["1.3", "1.3"],
 ]);
 
-const securityOptions = computed(() =>
-  supportsReality.value
+const securityOptions = computed(() => {
+  if (isHysteria.value) {
+    return [["tls", "TLS"]];
+  }
+  return supportsReality.value
     ? [
         ["none", t("无 · none", "None")],
         ["tls", "TLS"],
@@ -106,8 +107,8 @@ const securityOptions = computed(() =>
     : [
         ["none", t("无 · none", "None")],
         ["tls", "TLS"],
-      ],
-);
+      ];
+});
 
 function generateUuid() {
   if (typeof globalThis.crypto?.randomUUID === "function") {

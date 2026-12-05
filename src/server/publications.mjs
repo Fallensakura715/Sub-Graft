@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
-import { CLIENTS, embedsSubscriptionNodes } from '../shared/model.js';
-import { validatePublishedArtifact } from '../shared/compiler.js';
+import { CLIENTS, embedsSubscriptionNodes } from '../shared/model/clients.js';
+import { validatePublishedArtifact } from '../shared/compiler/validate.js';
 import { protectionRequested } from './protection-options.mjs';
 import { createObjectStorage, normalizeBinding, openVault, storageMode } from './storage/objects.mjs';
 import { compilePublished, mapSources, normalizeSources, parseUpstream, parseUpstreamAll, parseUserinfo, userinfoHeader } from './subscriptions.mjs';
@@ -238,6 +238,32 @@ export function createPublications(options, compileRequest) {
       extension: validated.extension,
       info,
       sourceStats,
+    };
+  }
+
+  function buildValidatedArtifact(client, result) {
+    if (result.errors?.length || !result.text) {
+      throw serviceError(400, result.errors?.length ? result.errors.join('；') : '配置生成失败');
+    }
+    const rawText = result.extension === 'json' ? JSON.stringify(result.config, null, 2) + '\n' : result.text;
+    if (Buffer.byteLength(rawText) > options.maxArtifactBytes) {
+      throw serviceError(413, '配置产物超过大小限制');
+    }
+    let validated;
+    try {
+      validated = validatePublishedArtifact(client, rawText, options.policy);
+    } catch (error) {
+      throw serviceError(400, error.message);
+    }
+    if (Buffer.byteLength(validated.text) > options.maxArtifactBytes) {
+      throw serviceError(413, '配置产物超过大小限制');
+    }
+    return {
+      text: validated.text,
+      extension: validated.extension,
+      info: result.info ?? null,
+      ...(result.updateInterval !== undefined && { updateInterval: result.updateInterval }),
+      sourceStats: result.sourceStats || [],
     };
   }
 
@@ -524,7 +550,16 @@ export function createPublications(options, compileRequest) {
     const checked = await compileRequest({ ...input, mode: "template", structuralOnly: true });
     if (checked.errors?.length) throw Error(checked.errors.join("；"));
     const isStatic = !embedsSubscriptionNodes(input.client, input.config) || input.sources.length === 0;
-    const submittedArtifact = normalizePublishedArtifact(input.client, data.artifact, input.sources);
+    let submittedArtifact;
+    if (isStatic) {
+      if (data.artifact !== undefined && data.artifact !== null) {
+        normalizePublishedArtifact(input.client, data.artifact, input.sources);
+      }
+      const compiled = await compilePublished(input, options, compileRequest);
+      submittedArtifact = buildValidatedArtifact(input.client, compiled);
+    } else {
+      submittedArtifact = normalizePublishedArtifact(input.client, data.artifact, input.sources);
+    }
     const binding = data.storage || !current ? normalizeBinding(data.storage, options) : previousBinding;
     const changeStorage = current && JSON.stringify(binding) !== JSON.stringify(previousBinding);
     const readToken = current ? undefined : token();
@@ -560,7 +595,9 @@ export function createPublications(options, compileRequest) {
       const artifactChanged = Boolean(changeStorage && latest && (
         current.artifact !== undefined
           ? latest.artifact !== current.artifact
-          : Boolean(latest.artifact) !== hasArtifact(current)
+          : current.artifact_key
+            ? latest.artifact !== current.artifact_key
+            : Number(latest.built) !== Number(current.built) || Boolean(latest.artifact) !== hasArtifact(current)
       ));
       if (current && (!latest || latest.version !== current.version || latest.manage_digest !== current.manage_digest || latest.read_digest !== current.read_digest || latest.binding !== current.binding || artifactChanged)) {
         throw serviceError(409, '发布已变化，请重试');
@@ -720,38 +757,21 @@ export function createPublications(options, compileRequest) {
     }
     for (const item of pending) {
       const { row, draft, artifact, sources, version, matches, storage, savedReadToken } = item;
-      const sourceStats = new Map((artifact?.sourceStats || []).map((entry) => [entry.id, entry]));
-      const sourceNodes = new Map();
-      for (const source of sources) {
-        const converted = convertedByUrl.get(source.url);
-        if (!converted) continue;
-        const entry = converted.byClient[draft.client];
-        const nodes = Array.isArray(entry?.nodes) ? entry.nodes : null;
-        const existingStat = sourceStats.get(source.id);
-        const snapTs = Date.parse(converted.snapshot.updatedAt);
-        const existTs = Date.parse(existingStat?.updatedAt);
-        const srcTs = Date.parse(source.updatedAt);
-        const existingNewer = Number.isFinite(existTs) && Number.isFinite(snapTs) && existTs > snapTs;
-        if (!existingNewer) {
-          const fallbackInfo =
-            (snapTs === existTs ? existingStat?.info : null) ??
-            (snapTs === srcTs ? source.info : null) ??
-            null;
-          sourceStats.set(source.id, {
+      const { sourceStats, sourceNodes } = mergeSnapshotStats(
+        artifact?.sourceStats,
+        sources.map((source) => {
+          const converted = convertedByUrl.get(source.url);
+          if (!converted) return null;
+          const entry = converted.byClient[draft.client];
+          return {
             id: source.id,
-            info: converted.snapshot.info ?? fallbackInfo,
+            source,
+            info: converted.snapshot.info,
             updatedAt: converted.snapshot.updatedAt,
-            ...(nodes !== null
-              ? { nodeCount: nodes.length }
-              : existingStat?.nodeCount !== undefined
-                ? { nodeCount: existingStat.nodeCount }
-                : {}),
-          });
-        } else if (existingStat.info == null && converted.snapshot.info) {
-          sourceStats.set(source.id, { ...existingStat, info: converted.snapshot.info });
-        }
-        if (nodes !== null) sourceNodes.set(source.id, { id: source.id, nodes });
-      }
+            nodes: Array.isArray(entry?.nodes) ? entry.nodes : null,
+          };
+        }),
+      );
       drafts[row.client] = {
         ...draft,
         version,
@@ -760,11 +780,48 @@ export function createPublications(options, compileRequest) {
         storage,
         readToken: savedReadToken,
         workspaceClients: clients,
-        sourceStats: [...sourceStats.values()],
-        sourceNodes: [...sourceNodes.values()],
+        sourceStats,
+        sourceNodes,
       };
     }
     return drafts;
+  }
+
+  function mergeSnapshotStats(artifactSourceStats, entries) {
+    const sourceStats = new Map((artifactSourceStats || []).map((entry) => [entry.id, entry]));
+    const sourceNodes = new Map();
+    for (const entry of entries) {
+      if (!entry) continue;
+      const { id, source, info, updatedAt, nodes } = entry;
+      const existingStat = sourceStats.get(id);
+      const snapTs = Date.parse(updatedAt);
+      const existTs = Date.parse(existingStat?.updatedAt);
+      const srcTs = Date.parse(source.updatedAt);
+      const existingNewer = Number.isFinite(existTs) && Number.isFinite(snapTs) && existTs > snapTs;
+      if (!existingNewer) {
+        const fallbackInfo =
+          (snapTs === existTs ? existingStat?.info : null) ??
+          (snapTs === srcTs ? source.info : null) ??
+          null;
+        sourceStats.set(id, {
+          id,
+          info: info ?? fallbackInfo,
+          updatedAt,
+          ...(Array.isArray(nodes)
+            ? { nodeCount: nodes.length }
+            : existingStat?.nodeCount !== undefined
+              ? { nodeCount: existingStat.nodeCount }
+              : {}),
+        });
+      } else if (existingStat.info == null && info) {
+        sourceStats.set(id, { ...existingStat, info });
+      }
+      if (Array.isArray(nodes)) sourceNodes.set(id, { id, nodes });
+    }
+    return {
+      sourceStats: [...sourceStats.values()],
+      sourceNodes: [...sourceNodes.values()],
+    };
   }
 
   async function manageWorkspace(db, vault, management, data = {}) {
@@ -775,10 +832,15 @@ export function createPublications(options, compileRequest) {
     const result = await db.transaction(async (tx) => {
       const now = Date.now();
       const { workspace, rows } = await getAccess(tx, management, now);
-      const activeRows = rows.filter((row) => !expired(row, options, now));
+      const activeRows = [];
+      const expiredByClient = new Map();
+      for (const row of rows) {
+        if (expired(row, options, now)) expiredByClient.set(row.client, row);
+        else activeRows.push(row);
+      }
       if (workspace && !legacyTokens.length) return { activeRows, clients: activeRows.map(({ client }) => client) };
       const workspaceId = workspace?.id || token();
-      const occupied = new Set(rows.map(({ client }) => client));
+      const occupied = new Set(activeRows.map(({ client }) => client));
       if (!workspace) {
         const [first] = activeRows;
         await tx.all('INSERT INTO subgraft_workspace (id, manage_digest, owner, touched) VALUES (?, ?, ?, ?)', workspaceId, digest(management), first.owner, now);
@@ -788,6 +850,11 @@ export function createPublications(options, compileRequest) {
       for (const [index, candidate] of legacyTokens.entries()) {
         const row = await legacyPublication(tx, digest(candidate));
         if (!row || occupied.has(row.client) || expired(row, options, now)) continue;
+        const expiredRow = expiredByClient.get(row.client);
+        if (expiredRow) {
+          await removeRow(tx, expiredRow);
+          expiredByClient.delete(row.client);
+        }
         await attachPublication(tx, workspaceId, row.id);
         occupied.add(row.client);
         activeRows.push(row);
@@ -868,38 +935,9 @@ export function createPublications(options, compileRequest) {
           return null;
         }
       });
-      const sourceStats = new Map((artifact?.sourceStats || []).map((entry) => [entry.id, entry]));
-      const sourceNodes = new Map();
-      for (const entry of current.filter(Boolean)) {
-        const { id, source, info, updatedAt, nodes } = entry;
-        const existingStat = sourceStats.get(id);
-        const snapTs = Date.parse(updatedAt);
-        const existTs = Date.parse(existingStat?.updatedAt);
-        const srcTs = Date.parse(source.updatedAt);
-        const existingNewer = Number.isFinite(existTs) && Number.isFinite(snapTs) && existTs > snapTs;
-        if (!existingNewer) {
-          const fallbackInfo =
-            (snapTs === existTs ? existingStat?.info : null) ??
-            (snapTs === srcTs ? source.info : null) ??
-            null;
-          sourceStats.set(id, {
-            id,
-            info: info ?? fallbackInfo,
-            updatedAt,
-            ...(Array.isArray(nodes)
-              ? { nodeCount: nodes.length }
-              : existingStat?.nodeCount !== undefined
-                ? { nodeCount: existingStat.nodeCount }
-                : {}),
-          });
-        } else if (existingStat.info == null && info) {
-          sourceStats.set(id, { ...existingStat, info });
-        }
-        if (Array.isArray(nodes)) sourceNodes.set(id, { id, nodes });
-      }
+      const { sourceStats, sourceNodes } = mergeSnapshotStats(artifact?.sourceStats, current);
       return { ...draft, version, sources, matches, storage, readToken: savedReadToken,
-        workspaceClients,
-        sourceStats: [...sourceStats.values()], sourceNodes: [...sourceNodes.values()] };
+        workspaceClients, sourceStats, sourceNodes };
     }
     return db.transaction(async (tx) => {
       const now = Date.now();
@@ -938,13 +976,7 @@ export function createPublications(options, compileRequest) {
   async function finish(row, lease, db, vault) {
     const input = await payload(row, 'config', vault, db);
     const result = await compilePublished(input, options, compileRequest, snapshotReader(db, vault));
-    if (result.errors.length || !result.text) throw Error('配置生成失败');
-    const rawText = result.extension === 'json' ? JSON.stringify(result.config, null, 2) + '\n' : result.text;
-    if (Buffer.byteLength(rawText) > options.maxArtifactBytes) throw Error('配置产物超过大小限制');
-    const validated = validatePublishedArtifact(input.client, rawText, options.policy);
-    const text = validated.text;
-    if (Buffer.byteLength(text) > options.maxArtifactBytes) throw Error('配置产物超过大小限制');
-    const value = { text, extension: result.extension, info: result.info, sourceStats: result.sourceStats };
+    const value = buildValidatedArtifact(input.client, result);
     const { storage: binding } = publicationBinding(row, vault);
     const artifact = await stage(binding, row.binding, row.id, 'artifact', value, db, vault);
     return db.transaction(async (tx) => {
@@ -1044,10 +1076,19 @@ export function createPublications(options, compileRequest) {
     const { row, lease } = slot;
     let result;
     if (lease) {
-      const job = finish(row, lease, db, vault).catch(() => null).finally(async () => {
-        active.delete(lease);
-        await db.transaction((tx) => tx.all('UPDATE subgraft_publication SET lease = ?, lease_until = 0 WHERE id = ? AND lease = ?', '', row.id, lease)).catch(() => {});
-      });
+      let leaseCleared = false;
+      const job = finish(row, lease, db, vault)
+        .then((value) => {
+          leaseCleared = true;
+          return value;
+        })
+        .catch(() => null)
+        .finally(async () => {
+          active.delete(lease);
+          if (!leaseCleared) {
+            await db.transaction((tx) => tx.all('UPDATE subgraft_publication SET lease = ?, lease_until = 0 WHERE id = ? AND lease = ?', '', row.id, lease)).catch(() => {});
+          }
+        });
       active.set(lease, job);
       result = await job;
     } else if (slot.waiting) {

@@ -29,8 +29,7 @@ function optimizeStaticDist() {
       outDir = path.resolve(config.root, config.build.outDir || "dist");
     },
     closeBundle() {
-      // Remove build-time template sources and non-runtime icon docs from static dist output.
-      rmSync(path.join(outDir, "defaults"), { recursive: true, force: true });
+      // Remove non-runtime icon docs from static dist output.
       for (const doc of ["LUCIDE-LICENSE.txt", "SOURCES.md"]) {
         rmSync(path.join(outDir, "client-icons", doc), { force: true });
       }

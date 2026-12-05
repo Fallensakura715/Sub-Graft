@@ -5,6 +5,7 @@ import { useI18n } from "@/composables/use-i18n.js";
 import { isEntryEnabled, singboxDnsActions } from "@/shared/model.js";
 import { ruleDisplayName, withAddRow } from "@/utils/format-label.js";
 import { readUpload } from "@/utils/backup.js";
+import { rejectMethodOptions as getRejectMethodOptions } from "@/utils/singbox-options.js";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
@@ -44,11 +45,15 @@ const baseDnsRuleTypes = computed(() => [
 
 const dnsActionOptions = computed(() => singboxDnsActions(locale.value));
 
-const rejectMethodOptions = computed(() => [
-  ["default", t("default", "Default")],
-  ["drop", t("drop", "Drop")],
-  ["reply", t("reply", "Reply")],
-]);
+function dnsActionOptionsFor(r) {
+  const act = String(r?.action || "").trim();
+  if (!act || dnsActionOptions.value.some(([v]) => v === act)) {
+    return dnsActionOptions.value;
+  }
+  return [...dnsActionOptions.value, [act, act]];
+}
+
+const rejectMethodOptions = computed(() => getRejectMethodOptions(t));
 
 const ruleAddPos = computed(() =>
   store.addPosition("dns.rules", d.value.rules.length, 0),
@@ -67,16 +72,13 @@ function dnsRuleTypeOptions(r) {
 
 function dnsRuleTargetBadge(r) {
   const act = r.action || "route";
-  return act === "route" ? r.server || "" : act;
+  if (act === "route") return r.server || "";
+  if (act === "evaluate") return r.server ? `evaluate -> ${r.server}` : "evaluate";
+  return act;
 }
 
 function supportsDnsRuleOptions(r) {
   return DNS_RULE_OPTION_ACTIONS.has(String(r?.action || "").trim());
-}
-
-function toggleRule(item, idx, checked) {
-  if (checked && item && "enabled" in item) delete item.enabled;
-  store.toggleEntryEnabled("dns.rules", item, idx, checked);
 }
 
 async function importDnsRuleFragment() {
@@ -115,7 +117,7 @@ async function importDnsRuleFragment() {
           typing-prefix="sbdr"
           :switch-label="t('启用条目', 'Enable entry')"
           :delete-label="t('删除 DNS 规则', 'Delete DNS rule')"
-          @toggle="toggleRule(entry.item, entry.idx, $event)"
+          @toggle="store.toggleEntryEnabled('dns.rules', entry.item, entry.idx, $event)"
           @delete="store.deleteDnsRule(entry.idx)"
         />
 
@@ -135,7 +137,7 @@ async function importDnsRuleFragment() {
             <UiSwitch
               :model-value="isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
               :label="t('启用条目', 'Enable entry')"
-              @update:model-value="toggleRule(entry.item, entry.idx, $event)"
+              @update:model-value="store.toggleEntryEnabled('dns.rules', entry.item, entry.idx, $event)"
             />
             <UiButton
               variant="danger"
@@ -161,7 +163,7 @@ async function importDnsRuleFragment() {
             <UiField
               :label="t('动作 · action', 'Action')"
               :model-value="entry.item.action || ''"
-              :options="dnsActionOptions"
+              :options="dnsActionOptionsFor(entry.item)"
               dropdown
               clearable
               :placeholder="t('不填（默认转发）', 'Default (Forward)')"
@@ -169,14 +171,13 @@ async function importDnsRuleFragment() {
               @commit="store.save({ markCustom: true })"
             />
             <UiField
-              v-if="(entry.item.action || 'route') === 'route'"
+              v-if="['route', 'evaluate'].includes(entry.item.action || 'route')"
               :label="t('目标 DNS 服务器 · server', 'Target DNS Server')"
               :model-value="entry.item.server || ''"
               :options="serverTags"
               dropdown
               inline
               wide
-              clearable
               :placeholder="t('选择 DNS 服务器', 'Select DNS server')"
               @update:model-value="entry.item.server = $event"
               @commit="store.save({ markCustom: true })"

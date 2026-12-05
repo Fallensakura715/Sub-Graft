@@ -1,3 +1,4 @@
+import { buildCsp } from './src/server/csp.mjs';
 import { handleWorkerApiRequest, handleWorkerScheduled } from './src/server/worker-core.mjs';
 import { openPostgresDatabase } from './src/server/storage/postgres-db.mjs';
 import { createPostgresObjectRequest } from './src/server/storage/postgres-objects.mjs';
@@ -5,9 +6,7 @@ import { initializeUtilities } from './.runtime/worker/proxy-utils.mjs';
 import { createProtection, challengeOrigin } from './.runtime/worker/protection.mjs';
 import { D1_SCHEMA_STATEMENTS, MAIN_SCHEMA_STATEMENTS } from './.runtime/worker/d1-schema.mjs';
 
-const challengeSources = challengeOrigin ? ' ' + challengeOrigin : '';
-const frameSources = challengeOrigin || "'none'";
-const workerCsp = `default-src 'self'; script-src 'self'${challengeSources}; frame-src ${frameSources}; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`;
+const workerCsp = buildCsp(challengeOrigin);
 
 const runtime = {
   initializeUtilities,

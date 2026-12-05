@@ -30,6 +30,7 @@ export function createTemplateController({
   const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   const presetCache = new Map();
   const pendingHydrations = new Map();
+  const installSeqByClient = new Map();
 
   function markClientHydrated(client) {
     if (!client) return;
@@ -63,6 +64,8 @@ export function createTemplateController({
 
   async function installTemplate(id) {
     const client = state.project.client;
+    const seq = (installSeqByClient.get(client) || 0) + 1;
+    installSeqByClient.set(client, seq);
     markClientHydrated(client);
     const custom = state.project.customTemplates.some(
       (tpl) => tpl.id === id && tpl.client === client,
@@ -70,18 +73,21 @@ export function createTemplateController({
     if (custom) {
       return applyTemplate(state.project, id);
     }
-    const previous = cfg.value;
     const config = await fetchBuiltinPreset(client, id, { cache: presetCache });
-    config.nodes = previous.nodes;
-    config.nodeWarnings = previous.nodeWarnings;
+    if (installSeqByClient.get(client) !== seq) {
+      return null;
+    }
+    const latest = state.project.clients[client];
+    config.nodes = latest?.nodes || [];
+    config.nodeWarnings = latest?.nodeWarnings || [];
     if (supportsRemoteSubscriptions(client)) {
-      if (previous?.inlineNodes === true) config.inlineNodes = true;
-      if (previous?.remoteProviders && Object.keys(previous.remoteProviders).length) {
-        config.remoteProviders = clone(previous.remoteProviders);
+      if (latest?.inlineNodes === true) config.inlineNodes = true;
+      if (latest?.remoteProviders && Object.keys(latest.remoteProviders).length) {
+        config.remoteProviders = clone(latest.remoteProviders);
       }
     }
-    if (supportsOptionalSubscriptionNodes(client) && typeof previous?.excludeSubscriptionNodes === "boolean") {
-      config.excludeSubscriptionNodes = previous.excludeSubscriptionNodes;
+    if (supportsOptionalSubscriptionNodes(client) && typeof latest?.excludeSubscriptionNodes === "boolean") {
+      config.excludeSubscriptionNodes = latest.excludeSubscriptionNodes;
     }
     if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, id)) {
       config.templateName = BUILTIN_TEMPLATE_NAMES[id];
@@ -133,6 +139,7 @@ export function createTemplateController({
   async function chooseTemplate(id) {
     const client = state.project.client;
     const installed = await installTemplate(id);
+    if (!installed) return;
     clearPreviewState(client);
     save({ immediatePersist: true });
     if (state.appView === "config" && installed?.templateName) {
@@ -143,7 +150,8 @@ export function createTemplateController({
 
   async function resetTemplate(id) {
     const client = state.project.client;
-    await installTemplate(id);
+    const installed = await installTemplate(id);
+    if (!installed) return;
     clearPreviewState(client);
     save({ immediatePersist: true });
   }
@@ -165,8 +173,11 @@ export function createTemplateController({
   }
 
   function newBlankTemplate() {
-    markClientHydrated(state.project.client);
+    const client = state.project.client;
+    installSeqByClient.set(client, (installSeqByClient.get(client) || 0) + 1);
+    markClientHydrated(client);
     applyTemplate(state.project, "custom");
+    clearPreviewState(client);
     save({ immediatePersist: true });
     navigate("config", "general");
   }
@@ -174,6 +185,7 @@ export function createTemplateController({
   async function createFromTemplate(id) {
     const client = state.project.client;
     const installed = await installTemplate(id);
+    if (!installed) return;
     const displayName = templateDisplayName(installed.templateId, installed.templateName, currentLocale());
     installed.templateName = displayName + tr(" · 副本", " · Copy");
     installed.templateId = "custom";

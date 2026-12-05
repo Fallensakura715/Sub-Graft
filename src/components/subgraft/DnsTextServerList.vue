@@ -1,9 +1,8 @@
 <script setup>
-import { computed, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
-import { entryStateKey, isEntryEnabled } from "@/shared/model.js";
-import { withAddRow } from "@/utils/format-label.js";
+import { useTextEntryList } from "@/composables/use-text-entry-list.js";
+import { isEntryEnabled } from "@/shared/model.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
@@ -18,205 +17,41 @@ const props = defineProps({
 
 const store = useSubGraft();
 const { t } = useI18n();
-const draftValues = ref({});
-const savedRowIds = ref([]);
-const pendingRowId = ref(null);
-let nextLocalId = 0;
-let prevValues = [];
 
-function allocRowId() {
-  return `dns-row-${++nextLocalId}`;
-}
-
-function sameArray(a, b) {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
-}
-
-const kind = computed(() => "dns.textServers:" + props.path);
-
-const savedValues = computed(() => store.dnsTextServerValues(props.path));
-
-const pendingIndex = computed(() =>
-  store.state.pendingDnsServer?.client === store.state.project.client &&
-  store.state.pendingDnsServer.path === props.path
-    ? Math.max(
-        0,
-        Math.min(
-          savedValues.value.length,
-          store.state.pendingDnsServer.index ?? savedValues.value.length,
-        ),
-      )
-    : null,
-);
-
-watch(
-  () => [store.state.project.client, props.path],
-  () => {
-    draftValues.value = {};
-    pendingRowId.value = null;
-    const current = savedValues.value;
-    savedRowIds.value = current.map(() => allocRowId());
-    prevValues = [...current];
-  },
-  { immediate: true, flush: "sync" },
-);
-
-watch(
-  savedValues,
-  (next) => {
-    if (sameArray(next, prevValues) && savedRowIds.value.length === next.length) {
-      return;
-    }
-    const oldIds = savedRowIds.value;
-    const buckets = new Map();
-    for (let i = 0; i < prevValues.length; i++) {
-      const val = prevValues[i];
-      const id = oldIds[i];
-      if (!id) continue;
-      let q = buckets.get(val);
-      if (!q) {
-        q = [];
-        buckets.set(val, q);
-      }
-      q.push(id);
-    }
-
-    if (next.length === prevValues.length) {
-      const clonedBuckets = new Map(
-        [...buckets.entries()].map(([k, q]) => [k, [...q]]),
-      );
-      const reordered = [];
-      let isPermutation = true;
-      for (const val of next) {
-        const q = clonedBuckets.get(val);
-        if (q && q.length) {
-          reordered.push(q.shift());
-        } else {
-          isPermutation = false;
-          break;
-        }
-      }
-      savedRowIds.value = isPermutation
-        ? reordered
-        : next.map((_, i) => oldIds[i] || allocRowId());
-    } else {
-      savedRowIds.value = next.map((val) => {
-        const q = buckets.get(val);
-        return q && q.length ? q.shift() : allocRowId();
-      });
-    }
-    prevValues = [...next];
-  },
-  { flush: "sync" },
-);
-
-watch(
+const {
+  kind,
+  draftValues,
   pendingIndex,
-  (idx) => {
-    if (idx === null) {
-      pendingRowId.value = null;
-    } else if (!pendingRowId.value) {
-      pendingRowId.value = allocRowId();
-    }
-  },
-  { immediate: true, flush: "sync" },
-);
-
-const rows = computed(() => {
-  const list = savedValues.value.map((val, rawIdx) => {
-    const rowId = savedRowIds.value[rawIdx] || `saved-fallback:${rawIdx}`;
-    return {
-      value: val,
-      rawIdx,
-      isPending: false,
-      rowId,
-      key: rowId,
+  addPos,
+  entries,
+  addPending,
+  commitRow,
+  deleteRow,
+} = useTextEntryList({
+  store,
+  kind: () => "dns.textServers:" + props.path,
+  idPrefix: "dns-row",
+  getValues: () => store.dnsTextServerValues(props.path),
+  setValues: (values) => store.setDnsTextServerValues(props.path, values),
+  getPendingIndex: () =>
+    store.state.pendingDnsServer?.client === store.state.project.client &&
+    store.state.pendingDnsServer.path === props.path
+      ? (store.state.pendingDnsServer.index ??
+        store.dnsTextServerValues(props.path).length)
+      : null,
+  setPending: (pos) => {
+    store.state.pendingDnsServer = {
+      client: store.state.project.client,
+      path: props.path,
+      index: pos,
     };
-  });
-  if (pendingIndex.value !== null) {
-    const rowId = pendingRowId.value || `pending-fallback:${pendingIndex.value}`;
-    list.splice(pendingIndex.value, 0, {
-      value: "",
-      rawIdx: pendingIndex.value,
-      isPending: true,
-      rowId,
-      key: rowId,
-    });
-  }
-  return list;
-});
-
-const addPos = computed(() =>
-  store.addPosition(kind.value, savedValues.value.length, 0),
-);
-const entries = computed(() =>
-  withAddRow(rows.value, addPos.value, (row) => row.key),
-);
-
-function addPending() {
-  const pos = addPos.value;
-  const rowId = allocRowId();
-  pendingRowId.value = rowId;
-  store.state.pendingDnsServer = {
-    client: store.state.project.client,
-    path: props.path,
-    index: pos,
-  };
-  store.setExpanded(store.entryKey(kind.value, rowId), true);
-  store.checkpoint();
-}
-
-function commitRow(row, rawText) {
-  const value = String(rawText || "").trim();
-  const values = [...savedValues.value];
-  if (value) {
-    const oldVal = row.isPending ? "" : values[row.rawIdx];
-    if (row.isPending) {
-      values.splice(row.rawIdx, 0, value);
-      const nextIds = [...savedRowIds.value];
-      nextIds.splice(row.rawIdx, 0, row.rowId);
-      savedRowIds.value = nextIds;
-      prevValues = [...values];
-      pendingRowId.value = null;
-      store.state.pendingDnsServer = null;
-    } else {
-      values[row.rawIdx] = value;
-      prevValues = [...values];
-    }
-    if (oldVal && oldVal !== value) {
-      const oldStateKey = entryStateKey(kind.value, oldVal, row.rawIdx);
-      const nextStateKey = entryStateKey(kind.value, value, row.rawIdx);
-      const map = store.cfg.value.entryEnabled;
-      if (map && Object.hasOwn(map, oldStateKey)) {
-        map[nextStateKey] = map[oldStateKey];
-        delete map[oldStateKey];
-      }
-    }
-    delete draftValues.value[row.rowId];
-    store.setDnsTextServerValues(props.path, values);
-    store.save({ markCustom: true });
-  } else if (!row.isPending) {
-    delete draftValues.value[row.rowId];
-  }
-}
-
-function deleteRow(row) {
-  delete draftValues.value[row.rowId];
-  store.setExpanded(store.entryKey(kind.value, row.rowId), false);
-  if (row.isPending) {
-    pendingRowId.value = null;
+  },
+  clearPending: () => {
     store.state.pendingDnsServer = null;
-  } else {
-    const values = [...savedValues.value];
-    values.splice(row.rawIdx, 1);
-    const nextIds = [...savedRowIds.value];
-    nextIds.splice(row.rawIdx, 1);
-    savedRowIds.value = nextIds;
-    prevValues = [...values];
-    store.setDnsTextServerValues(props.path, values);
-  }
-  store.save({ markCustom: true });
-}
+  },
+  resetSource: () => [store.state.project.client, props.path],
+  getInputId: (rowId) => `dns-srv-${props.path}-${rowId}`,
+});
 </script>
 
 <template>

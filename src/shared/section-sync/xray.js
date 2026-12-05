@@ -9,12 +9,18 @@ import {
   newXrayInboundUser,
   newXrayWireguardPeer,
 } from "../model.js";
-import { XRAY_NON_PROXY_PROTOCOLS } from "../xray.js";
+import { isXrayNoMuxNode } from "../xray.js";
 import { boolVal, hostsStr, intVal, listStr } from "./helpers.js";
 
 const XRAY_EXTRA_INBOUND_TYPE_SET = new Set(
   XRAY_EXTRA_INBOUND_TYPES.map(([t]) => t),
 );
+
+const SYNTHETIC_ALIAS_RE = /^[\u{f0000}-\u{ffffd}]?SubGraft-\d+:$/u;
+const stripSyntheticAliases = (list) =>
+  Array.isArray(list)
+    ? list.filter((entry) => !SYNTHETIC_ALIAS_RE.test(String(entry ?? "")))
+    : list;
 
 function syncBalancers(parsed, previous, compiled) {
   return (Array.isArray(parsed) ? parsed : []).map((b, idx) => {
@@ -121,8 +127,11 @@ function syncServerStream(item, stream) {
     item.realityTarget = targetVal !== undefined ? String(targetVal) : "";
     item.realityServerNames = listStr(r.serverNames);
     item.realityPrivateKey = r.privateKey ? String(r.privateKey) : "";
-    const shortIds = Array.isArray(r.shortIds) ? r.shortIds.filter((x) => x !== "") : [];
-    item.realityShortIds = listStr(shortIds);
+    const rawShortIds = Array.isArray(r.shortIds) ? r.shortIds.map((x) => String(x ?? "")) : [];
+    const hasNonEmptyShortId = rawShortIds.some((x) => x !== "");
+    item.realityShortIds = hasNonEmptyShortId
+      ? rawShortIds.map((x) => (x === "" ? '""' : x)).join("\n")
+      : "";
     item.realityXver = intVal(r.xver, 0);
     item.realityMinClientVer = r.minClientVer ? String(r.minClientVer) : "";
     item.realityMaxClientVer = r.maxClientVer ? String(r.maxClientVer) : "";
@@ -192,7 +201,7 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
     if (parsed.burstObservatory && typeof parsed.burstObservatory === "object") {
       g.observatoryEnabled = true;
       g.observatoryMode = "burstObservatory";
-      g.observatorySubjectSelector = listStr(parsed.burstObservatory.subjectSelector);
+      g.observatorySubjectSelector = listStr(stripSyntheticAliases(parsed.burstObservatory.subjectSelector));
       const pc = parsed.burstObservatory.pingConfig || {};
       if (pc.destination) g.observatoryProbeUrl = String(pc.destination);
       g.burstConnectivity = pc.connectivity ? String(pc.connectivity) : "";
@@ -203,11 +212,12 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
         g.burstSamplingCount = intVal(pc.samplingCount, 3);
       }
       if (pc.timeout) g.burstTimeout = String(pc.timeout);
+      else g.burstTimeout = "";
       g.burstHttpMethod = pc.httpMethod ? String(pc.httpMethod) : "";
     } else if (parsed.observatory && typeof parsed.observatory === "object") {
       g.observatoryEnabled = true;
       g.observatoryMode = "observatory";
-      g.observatorySubjectSelector = listStr(parsed.observatory.subjectSelector);
+      g.observatorySubjectSelector = listStr(stripSyntheticAliases(parsed.observatory.subjectSelector));
       const probeUrl =
         parsed.observatory.probeURL ?? parsed.observatory.probeUrl;
       if (probeUrl) g.observatoryProbeUrl = String(probeUrl);
@@ -383,7 +393,17 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
       i.dnsNetwork = dnsIn.settings?.network || "tcp,udp";
     }
     const extras = parsed.inbounds.filter((x) => !used.has(x));
-    const sniffSrc = socks || http || tun || extras.find((x) => x.sniffing);
+    const builtinSniffSrc = socks || http || tun;
+    const nonServerSniffSrc = extras.find(
+      (x) => !XRAY_SERVER_INBOUND_PROTOCOLS.has(x.protocol) && x.sniffing,
+    );
+    const serverSniffSrc = extras.find(
+      (x) => XRAY_SERVER_INBOUND_PROTOCOLS.has(x.protocol) && x.sniffing,
+    );
+    const sniffSrc =
+      builtinSniffSrc ||
+      nonServerSniffSrc ||
+      (i.sniffEnabled === false ? null : serverSniffSrc);
     if (sniffSrc?.sniffing) {
       i.sniffEnabled = sniffSrc.sniffing.enabled !== false;
       if (Array.isArray(sniffSrc.sniffing.destOverride))
@@ -391,7 +411,7 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
       i.sniffDomainsExcluded = listStr(sniffSrc.sniffing.domainsExcluded);
       i.sniffRouteOnly = boolVal(sniffSrc.sniffing.routeOnly, false);
       i.sniffMetadataOnly = boolVal(sniffSrc.sniffing.metadataOnly, false);
-    } else if (socks || http || tun) {
+    } else if (builtinSniffSrc) {
       i.sniffEnabled = false;
     }
 
@@ -535,6 +555,7 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
       const direct = parsed.outbounds.find((x) => x.tag === "DIRECT" || x.protocol === "freedom");
       if (direct) {
         o.directDomainStrategy =
+          direct.targetStrategy ||
           direct.streamSettings?.sockopt?.domainStrategy ||
           direct.settings?.domainStrategy ||
           "AsIs";
@@ -567,17 +588,17 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
       if (reject) {
         o.rejectResponse = reject.settings?.response?.type || "none";
       }
-      const proxyNodes = parsed.outbounds.filter(
-        (x) => !XRAY_NON_PROXY_PROTOCOLS.has(x.protocol),
-      );
-      if (proxyNodes.length) {
-        const muxNode = proxyNodes.find((n) => n.mux?.enabled);
+      const muxEligible = parsed.outbounds.filter((x) => !isXrayNoMuxNode(x));
+      if (muxEligible.length) {
+        const muxNode = muxEligible.find((n) => n.mux?.enabled);
         o.muxEnabled = Boolean(muxNode);
         if (muxNode?.mux) {
           if (muxNode.mux.concurrency !== undefined) o.muxConcurrency = intVal(muxNode.mux.concurrency, 8);
           if (muxNode.mux.xudpConcurrency !== undefined)
             o.xudpConcurrency = intVal(muxNode.mux.xudpConcurrency, 16);
+          else o.xudpConcurrency = "";
           if (muxNode.mux.xudpProxyUDP443) o.xudpProxyUDP443 = String(muxNode.mux.xudpProxyUDP443);
+          else o.xudpProxyUDP443 = "";
         }
       }
     }

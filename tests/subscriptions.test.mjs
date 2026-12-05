@@ -6,7 +6,8 @@ import { newBuiltinBackend, newProject, stripSecrets, validateProject } from '..
 test('a published link can be imported by supported clients', () => {
   const link = 'https://subgraft.example/s/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
   assert.ok(buildImportUrl(link, 'loon').startsWith('loon://'));
-  assert.ok(buildImportUrl(link, 'shadowrocket').startsWith('sub://'));
+  assert.equal(buildImportUrl(link, 'shadowrocket'), `shadowrocket://config/add/${link}`);
+  assert.equal(buildImportUrl(link, 'quantumultx'), '');
   assert.equal(buildImportUrl(link, 'xray'), '');
 });
 
@@ -74,9 +75,9 @@ test('subscription dates preserve distinct updated and expiry timestamps', () =>
 test('buildImportUrl encodes UTF-8 and non-ASCII URLs safely without unescape()', () => {
   const link = 'https://subgraft.example/s/令牌?name=中文配置&emoji=🚀';
   const sr = buildImportUrl(link, 'shadowrocket');
-  assert.ok(sr.startsWith('sub://'));
-  const decoded = new TextDecoder().decode(Uint8Array.from(atob(sr.slice(6)), (c) => c.charCodeAt(0)));
-  assert.equal(decoded, link);
+  assert.equal(sr, `shadowrocket://config/add/${encodeURI(link)}`);
+  assert.equal(decodeURI(sr.slice('shadowrocket://config/add/'.length)), link);
+  assert.equal(buildImportUrl(link, 'quantumultx'), '');
 
   const clash = buildImportUrl(link, 'clash', '中文模板');
   assert.ok(clash.includes(encodeURIComponent(link)));

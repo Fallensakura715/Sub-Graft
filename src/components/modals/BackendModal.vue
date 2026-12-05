@@ -4,6 +4,7 @@ import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { backendDisplayName, uid } from "@/shared/model.js";
 import { builtinBackendAddress, parseBackendAddress } from "@/utils/api.js";
+import { storageOptions as getStorageOptions } from "@/utils/storage.js";
 import StorageFields from "@/components/subgraft/StorageFields.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -17,11 +18,7 @@ const props = defineProps({
 
 const store = useSubGraft();
 const { t, locale } = useI18n();
-const storageOptions = computed(() => [
-  ["default", t("默认", "Default")],
-  ["s3", t("S3 兼容 API", "S3-Compatible API")],
-  ["postgres", t("PostgreSQL 数据库 URL", "PostgreSQL Database URL")],
-]);
+const storageOptions = computed(() => getStorageOptions(locale.value));
 const existing = props.index >= 0 ? store.prefs.value.backends[props.index] ?? null : null;
 const builtin = Boolean(existing && existing.url === "");
 const name = ref(existing?.name || "");
@@ -47,6 +44,10 @@ watch(() => url.value.trim().replace(/\/$/, ""), () => {
 
 function customBackend() {
   const parsed = parseBackendAddress(url.value, locale.value);
+  const hasBuiltin = store.prefs.value.backends.some((b) => b.url === "");
+  if (hasBuiltin && builtinBackendAddress && parsed.origin === builtinBackendAddress) {
+    throw Error(t("内置后端已存在，请直接配置内置后端", "The built-in backend already exists. Configure it directly instead."));
+  }
   const backend = {
     id: existing?.id || uid(),
     name: name.value.trim() || parsed.hostname,
