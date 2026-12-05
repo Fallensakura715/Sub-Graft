@@ -2,7 +2,9 @@ node_modules/
 dist/
 .runtime/
 .wrangler/
+.dev.vars
 .dev.vars*
+!.dev.vars.example
 .vite/
 coverage/
 *.log

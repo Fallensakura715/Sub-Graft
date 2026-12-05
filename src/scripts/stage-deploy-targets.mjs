@@ -74,8 +74,30 @@ const FRONTEND_CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+const CLOUDFLARE_COMMON_BINDINGS = Object.freeze({
+  SUBGRAFT_STORAGE_KEY: {
+    description:
+      "加密存储订阅源与发布配置的密钥（支持 32 字节 Base64、64 位 Hex，或任意不少于 32 位的随机字符串；可用 `openssl rand -base64 32` 生成）。",
+  },
+  SUBGRAFT_PUBLIC: {
+    description: "是否启用公开实例限流模式（自用填 `0`，公开部署填 `1`）。",
+  },
+});
+
+const CLOUDFLARE_BACKEND_BINDINGS = Object.freeze({
+  ...CLOUDFLARE_COMMON_BINDINGS,
+  SUBGRAFT_ALLOWED_ORIGINS: {
+    description: "允许跨域访问的前端域名列表，多个用英文逗号分隔；默认 `*`，生产环境建议改为你的前端完整域名。",
+  },
+});
+
 function isForbiddenEntryName(name) {
-  return ALWAYS_SKIP_NAMES.has(name) || name === ".env" || name.startsWith(".env.");
+  return (
+    ALWAYS_SKIP_NAMES.has(name) ||
+    name === ".env" ||
+    name.startsWith(".env.") ||
+    ((name === ".dev.vars" || name.startsWith(".dev.vars.")) && name !== ".dev.vars.example")
+  );
 }
 
 async function exists(targetPath) {
@@ -163,6 +185,7 @@ function createPackageMetadata(rootPkg, overrides) {
   if (rootPkg.engines) pkg.engines = rootPkg.engines;
   if (rootPkg.packageManager) pkg.packageManager = rootPkg.packageManager;
   if (overrides.scripts) pkg.scripts = overrides.scripts;
+  if (overrides.cloudflare) pkg.cloudflare = overrides.cloudflare;
   if (overrides.dependencies) pkg.dependencies = overrides.dependencies;
   if (overrides.devDependencies) pkg.devDependencies = overrides.devDependencies;
   return pkg;
@@ -181,6 +204,10 @@ async function stageWorkersBackend(rootDir, targetDir, rootPkg) {
     path.join(rootDir, "deploy", "d1-objects.sql"),
     path.join(targetDir, "deploy", "d1-objects.sql"),
   );
+  await copyFileEnsure(
+    path.join(rootDir, ".dev.vars.example"),
+    path.join(targetDir, ".dev.vars.example"),
+  );
 
   const srcServer = path.join(rootDir, "src", "server");
   const destServer = path.join(targetDir, "src", "server");
@@ -197,8 +224,8 @@ async function stageWorkersBackend(rootDir, targetDir, rootPkg) {
     path.join(targetDir, "package.json"),
     createPackageMetadata(rootPkg, {
       name: "subgraft-workers-backend",
-      scripts: {
-        deploy: "wrangler deploy",
+      cloudflare: {
+        bindings: CLOUDFLARE_BACKEND_BINDINGS,
       },
       dependencies: pickDeps(rootPkg, ["aws4", "ipaddr.js", "yaml"]),
     }),
@@ -234,7 +261,7 @@ async function stageWorkersBackend(rootDir, targetDir, rootPkg) {
 
   await writeText(
     path.join(targetDir, ".gitignore"),
-    [".runtime/", ".wrangler/", "node_modules/", ".dev.vars", ".dev.vars*", ""].join("\n"),
+    [".runtime/", ".wrangler/", "node_modules/", ".dev.vars", ".dev.vars*", "!.dev.vars.example", ""].join("\n"),
   );
 
   await writeText(
@@ -277,6 +304,10 @@ async function stageWorkersFull(rootDir, targetDir) {
     path.join(rootDir, "deploy", "d1-objects.sql"),
     path.join(targetDir, "deploy", "d1-objects.sql"),
   );
+  await copyFileEnsure(
+    path.join(rootDir, ".dev.vars.example"),
+    path.join(targetDir, ".dev.vars.example"),
+  );
   await copyDirFiltered(path.join(rootDir, "public"), path.join(targetDir, "public"));
   await copyDirFiltered(path.join(rootDir, "src"), path.join(targetDir, "src"));
 
@@ -314,7 +345,7 @@ async function stageWorkersFull(rootDir, targetDir) {
 
   await writeText(
     path.join(targetDir, ".gitignore"),
-    ["node_modules/", "dist/", ".runtime/", ".wrangler/", ".vite/", ".dev.vars", ".dev.vars*", ""].join("\n"),
+    ["node_modules/", "dist/", ".runtime/", ".wrangler/", ".vite/", ".dev.vars", ".dev.vars*", "!.dev.vars.example", ""].join("\n"),
   );
 
   await writeText(

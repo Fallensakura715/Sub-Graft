@@ -25,6 +25,7 @@ vercel.mjs
 vercel.json
 workers*.js
 wrangler*.toml
+.dev.vars*
 .env
 .env.*
 !.env.example
