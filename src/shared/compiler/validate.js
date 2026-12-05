@@ -2,6 +2,7 @@ import YAML from "yaml";
 import { getLocale, tx } from "../i18n.js";
 import {
   CLIENTS,
+  XRAY_SERVER_INBOUND_PROTOCOLS,
   SINGBOX_DNS_ACTIONS,
   SINGBOX_GROUP_TYPES,
   SINGBOX_ROUTE_ACTIONS,
@@ -90,7 +91,21 @@ function collectGroupTags(c, client, addError, locale = getLocale()) {
   return groupTags;
 }
 
-function validateXray(c, balancerTags, addError, locale = getLocale()) {
+function isValidXrayPortSpec(value) {
+  if (isValidPort(value)) return true;
+  const s = String(value ?? "").trim();
+  if (!s) return false;
+  return s.split(",").every((part) => {
+    const seg = part.trim();
+    const m = /^(\d+)(?:-(\d+))?$/.exec(seg);
+    if (!m) return false;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    return a >= 1 && a <= 65535 && b >= a && b <= 65535;
+  });
+}
+
+function validateXray(c, balancerTags, addError, addWarning, locale = getLocale()) {
   if (
     balancerTags.some((x) => !x) ||
     new Set(balancerTags).size !== balancerTags.length
@@ -100,7 +115,7 @@ function validateXray(c, balancerTags, addError, locale = getLocale()) {
       tx("负载均衡器标签不能为空或重复", "Balancer tags cannot be empty or duplicated", locale),
     );
   for (const b of c.balancers || []) {
-    const label = tx("负载均衡器 " + (b.tag || "未命名"), "Balancer \"" + (b.tag || "Unnamed") + "\"", locale);
+    const label = tx("负载均衡器 " + (b.tag || "未命名"), 'Balancer "' + (b.tag || "Unnamed") + '"', locale);
     if (!lines(b.selector).length && !groupIncludedSubscriptions(b).length)
       addError(
         "groups",
@@ -147,15 +162,75 @@ function validateXray(c, balancerTags, addError, locale = getLocale()) {
     const tag = String(item.tag || "").trim();
     if (!tag) addError("inbounds", tx("Xray 入站标签不能为空", "Xray inbound tag cannot be empty", locale));
     else xrayInTags.push(tag);
-    if (!isValidPort(item.port))
+    const portOk = XRAY_SERVER_INBOUND_PROTOCOLS.has(item.type)
+      ? isValidXrayPortSpec(item.port)
+      : isValidPort(item.port);
+    if (!portOk)
       addError(
         "inbounds",
         tx(
           "入站 " + (tag || item.type) + " 端口必须是 1–65535",
-          "Inbound \"" + (tag || item.type) + "\" port must be between 1 and 65535",
+          'Inbound "' + (tag || item.type) + '" port must be between 1 and 65535',
           locale,
         ),
       );
+    if (XRAY_SERVER_INBOUND_PROTOCOLS.has(item.type)) {
+      const label = tag || item.type;
+      const transport = item.type === "hysteria" ? "hysteria" : item.transport || "raw";
+      const security = item.security || (item.type === "hysteria" ? "tls" : "none");
+      if (security === "reality" && !["raw", "xhttp", "grpc"].includes(transport)) {
+        addError(
+          "inbounds",
+          tx(
+            "入站 " + label + " 的 REALITY 仅支持 raw / xhttp / grpc 传输方式",
+            'Inbound "' + label + '" REALITY security only supports raw, xhttp, or grpc transport',
+            locale,
+          ),
+        );
+      }
+      if (security === "reality") {
+        if (!String(item.realityTarget || "").trim()) {
+          addError("inbounds", tx("入站 " + label + " 缺少 REALITY 目标地址 target", 'Inbound "' + label + '" is missing REALITY target', locale));
+        }
+        if (!lines(item.realityServerNames).length) {
+          addError("inbounds", tx("入站 " + label + " 缺少 REALITY serverNames", 'Inbound "' + label + '" is missing REALITY serverNames', locale));
+        }
+        if (!String(item.realityPrivateKey || "").trim()) {
+          addWarning("inbounds", tx("入站 " + label + " 尚未填写 REALITY 私钥 privateKey（运行 xray x25519 生成）", 'Inbound "' + label + '" has no REALITY privateKey set (generate with xray x25519)', locale));
+        }
+      }
+      if (security === "tls" && (!String(item.tlsCertFile || "").trim() || !String(item.tlsKeyFile || "").trim())) {
+        addWarning("inbounds", tx("入站 " + label + " 启用了 TLS，请填写证书与私钥文件路径", 'Inbound "' + label + '" uses TLS; set certificate and key file paths', locale));
+      }
+      if (item.type === "vless" && item.decryption && String(item.decryption).trim() !== "none" && (item.fallbacks || []).some((f) => String(f?.dest ?? "").trim())) {
+        addError("inbounds", tx("入站 " + label + " 不能同时启用 VLESS Encryption（decryption）和 fallbacks", 'Inbound "' + label + '" cannot combine VLESS decryption with fallbacks', locale));
+      }
+      if (item.type === "vless" || item.type === "vmess") {
+        const users = item.users || [];
+        if (!users.length || users.every((u) => !String(u?.uuid || "").trim())) {
+          addWarning("inbounds", tx("入站 " + label + " 尚未填写用户 UUID（运行 xray uuid 生成）", 'Inbound "' + label + '" has no user UUID set (generate with xray uuid)', locale));
+        }
+      } else if (item.type === "trojan") {
+        const users = item.users || [];
+        if (!users.length || users.every((u) => !String(u?.password || "").trim())) {
+          addWarning("inbounds", tx("入站 " + label + " 尚未填写用户密码", 'Inbound "' + label + '" has no Trojan password set', locale));
+        }
+      } else if (item.type === "hysteria") {
+        const users = item.users || [];
+        if (!users.length || users.every((u) => !String(u?.auth || "").trim())) {
+          addWarning("inbounds", tx("入站 " + label + " 尚未填写 Hysteria2 认证密码", 'Inbound "' + label + '" has no Hysteria2 auth password set', locale));
+        }
+      } else if (item.type === "shadowsocks") {
+        const hasUsers = (item.users || []).some((u) => String(u?.password || "").trim());
+        if (!String(item.password || "").trim() && !hasUsers) {
+          addWarning("inbounds", tx("入站 " + label + " 尚未填写 Shadowsocks 密码 / PSK", 'Inbound "' + label + '" has no Shadowsocks password/PSK set', locale));
+        }
+      } else if (item.type === "wireguard") {
+        if (!String(item.secretKey || "").trim()) {
+          addWarning("inbounds", tx("入站 " + label + " 尚未填写 WireGuard 服务端私钥（运行 xray wg 生成）", 'Inbound "' + label + '" has no WireGuard secretKey set (generate with xray wg)', locale));
+        }
+      }
+    }
   }
   if (
     xrayInTags.some((t) => !t) ||
@@ -863,7 +938,7 @@ export function validate(c, client, mode = "template", { remoteSubscriptions = [
       tx("节点名称重复或与策略组冲突", "Duplicate node names or conflict with policy group names", locale),
     );
 
-  if (client === "xray") validateXray(c, balancerTags, addError, locale);
+  if (client === "xray") validateXray(c, balancerTags, addError, addWarning, locale);
 
   if (client === "singbox" && c.final === "REJECT")
     addError(
