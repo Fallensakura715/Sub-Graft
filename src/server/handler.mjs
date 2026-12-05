@@ -139,7 +139,8 @@ export function createHandler(options) {
         const type = Object.hasOwn(artifactTypes, artifact.extension) ? artifactTypes[artifact.extension] : 'text/plain';
         const info = userinfoHeader(artifact.info);
         const raw = Buffer.from(artifact.text, 'utf8');
-        const encoding = raw.length > 1024 ? selectEncoding(req.headers['accept-encoding']) : '';
+        // const encoding = raw.length > 1024 ? selectEncoding(req.headers['accept-encoding']) : '';
+        const encoding = '';
         const payload = encoding ? await compressBuffer(raw, encoding) : raw;
         res.writeHead(200, {
           'Content-Type': type + '; charset=utf-8',
