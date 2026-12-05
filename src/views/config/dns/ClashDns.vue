@@ -367,7 +367,7 @@ const resolverCounts = computed(() =>
                     <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
                       <UiField
                         :label="t('GeoIP 国家代码 · geoip-code', 'GeoIP Country Code')"
-                        :model-value="d.fallbackGeoipCode || 'CN'"
+                        :model-value="d.fallbackGeoipCode ?? ''"
                         inline
                         wide
                         narrow

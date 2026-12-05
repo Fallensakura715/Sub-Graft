@@ -5,6 +5,7 @@ import { useI18n } from "@/composables/use-i18n.js";
 import {
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
+  groupIncludedSubscriptions,
 } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
@@ -27,13 +28,7 @@ const groupKey = computed(() => String(props.group.id ?? props.groupIndex));
 const sortZone = computed(() => `group-subscriptions:${groupKey.value}`);
 const subscriptions = computed(() => store.state.project.subscriptions || []);
 
-const selectedSubs = computed(() =>
-  Array.isArray(props.group.includeSubscriptions)
-    ? props.group.includeSubscriptions
-    : props.group.includeNodes
-      ? [SUBSCRIPTION_ALL_ID]
-      : [],
-);
+const selectedSubs = computed(() => groupIncludedSubscriptions(props.group));
 
 const selectedSet = computed(() => new Set(selectedSubs.value));
 const isAllSelected = computed(() => selectedSet.value.has(SUBSCRIPTION_ALL_ID));

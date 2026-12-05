@@ -3,6 +3,7 @@ import { computed, ref, useId } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS } from "@/shared/model.js";
+import { detourOptions as getDetourOptions } from "@/utils/singbox-options.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
@@ -31,9 +32,7 @@ function handleGenerateToken() {
   store.generatePanelToken();
 }
 
-const detourOptions = computed(() =>
-  store.policies({ excludeReject: true }).filter((x) => x !== "DIRECT"),
-);
+const detourOptions = computed(() => getDetourOptions(store));
 
 const defaultModeOptions = computed(() => [
   ["rule", t("rule", "Rule")],
@@ -67,7 +66,7 @@ const defaultModeOptions = computed(() => [
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField
             :label="t('API 标签 · tag', 'API Tag')"
-            :model-value="p.apiTag || 'api'"
+            :model-value="p.apiTag ?? ''"
             placeholder="api"
             @update:model-value="setPanel('apiTag', $event)"
             @typing="store.saveTyping('panel.apiTag', { markCustom: true })"
@@ -139,7 +138,7 @@ const defaultModeOptions = computed(() => [
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField
             :label="t('指标标签 · tag', 'Metrics Tag')"
-            :model-value="p.metricsTag || 'metrics'"
+            :model-value="p.metricsTag ?? ''"
             placeholder="metrics"
             @update:model-value="setPanel('metricsTag', $event)"
             @typing="store.saveTyping('panel.metricsTag', { markCustom: true })"
@@ -348,7 +347,7 @@ const defaultModeOptions = computed(() => [
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField
             :label="t('监听地址 · listen', 'Listen Address')"
-            :model-value="p.v2rayListen || '127.0.0.1:10085'"
+            :model-value="p.v2rayListen ?? ''"
             inline
             wide
             placeholder="127.0.0.1:10085"
@@ -378,7 +377,6 @@ const defaultModeOptions = computed(() => [
     </UiPanel>
 
     <NativeExtensionsPanel
-      v-if="p.enabled || client === 'xray'"
       section-key="panel"
       :title="t('面板', 'Panel')"
     />

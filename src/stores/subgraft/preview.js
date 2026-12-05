@@ -140,10 +140,12 @@ export function createPreviewController({
   function resetCompileTimer() {
     compileSeq++;
     clearTimeout(compileTimer);
+    compileTimer = null;
   }
 
   function scheduleCompile(explicitMode) {
     clearTimeout(compileTimer);
+    compileTimer = null;
     const key = state.project.client;
     const nextMode =
       explicitMode ??
@@ -167,6 +169,8 @@ export function createPreviewController({
   }
 
   async function generatePreview(mode, notify = true) {
+    clearTimeout(compileTimer);
+    compileTimer = null;
     const key = state.project.client;
     const resolvedMode = mode ?? defaultPreviewMode(key);
     const seq = ++compileSeq;
@@ -331,18 +335,26 @@ export function createPreviewController({
     const normalizedText = text.trimEnd() + "\n";
     if (result.config && typeof result.config === "object") {
       const preservedNodes = cfg.value.nodes;
-      Object.assign(cfg.value, result.config, { nodes: preservedNodes });
+      state.project.clients[key] = { ...result.config, nodes: preservedNodes };
     }
     state.compileBusy = false;
     state.previewEdited = false;
     state.committedPreview = undefined;
     save({ markCustom: true, immediatePersist: true });
     resetCompileTimer();
+    const {
+      config: _staleConfig,
+      warnings: _staleWarnings,
+      warningDetails: _staleWarningDetails,
+      ...previewMeta
+    } = preview;
     const savedPreview = markRaw({
-      ...preview,
+      ...previewMeta,
       text: normalizedText,
       errors: [],
       errorDetails: [],
+      warnings: Array.isArray(result.warnings) ? result.warnings : [],
+      warningDetails: [],
       mode,
       client: key,
     });
@@ -410,19 +422,29 @@ export function createPreviewController({
     const client = state.project.client;
     const section = state.previewSection;
     const nextText = state.sectionDraft;
+    const startedInModal = state.modal.open && state.modal.kind === "section-preview";
+    const startedInEditMode = state.sectionEditMode;
     const { syncSectionToConfig } = await loadSectionSync();
-    if (client !== state.project.client || state.previewSection !== section) return null;
+    if (
+      client !== state.project.client ||
+      state.previewSection !== section ||
+      (startedInModal && (!state.modal.open || state.modal.kind !== "section-preview")) ||
+      (state.modal.open && state.modal.kind !== "section-preview") ||
+      (startedInEditMode && !state.sectionEditMode)
+    ) {
+      return null;
+    }
     const mode = hasPreviewSources(client) ? "full" : "template";
     const { config: prepared, remoteSubscriptions } = prepareCompileInput(client, cfg.value, mode);
     const sectionRemote = ["groups", "preview"].includes(section) ? remoteSubscriptions : [];
     const result = syncSectionToConfig(client, section, nextText, prepared, sectionRemote, { locale: currentLocale() });
     if (result.errors?.length) return result;
     state.sectionBaseline = nextText;
-    const current = cfg.value;
     if (result.config && typeof result.config === "object") {
-      const preservedNodes = current.nodes;
-      Object.assign(current, result.config, { nodes: preservedNodes });
+      const preservedNodes = cfg.value.nodes;
+      state.project.clients[client] = { ...result.config, nodes: preservedNodes };
     }
+    const current = state.project.clients[client];
     if (result.exactMatch) {
       if (current.sectionOverrides) {
         delete current.sectionOverrides[section];
@@ -484,6 +506,7 @@ export function createPreviewController({
 
   function dispose() {
     clearTimeout(compileTimer);
+    compileTimer = null;
     compileSeq++;
     sectionPreviewSeq++;
   }

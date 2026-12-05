@@ -1862,7 +1862,7 @@ test("remote mode omits sources[].nodes, backendInfo caches health with TTL, /ap
   let healthCalls = 0;
   const sourceBatches = [];
   let publishedPayload = null;
-  let resolveSub1;
+  const sub1Resolvers = [];
   let markSub1Started;
   const sub1Started = new Promise((resolve) => { markSub1Started = resolve; });
 
@@ -1877,7 +1877,7 @@ test("remote mode omits sources[].nodes, backendInfo caches health with TTL, /ap
       if (body.sources.some((s) => s.id === "sub1")) {
         markSub1Started();
         await new Promise((resolve) => {
-          resolveSub1 = resolve;
+          sub1Resolvers.push(resolve);
         });
       }
       return Response.json({
@@ -1914,12 +1914,15 @@ test("remote mode omits sources[].nodes, backendInfo caches health with TTL, /ap
   store.state.project.subscriptions.push({ id: "sub2", name: "Sub2", url: "https://nodes.example/sub2" });
   const p2 = store.refreshSources();
   await sub1Started;
-  resolveSub1();
+  await new Promise((r) => setTimeout(r, 0));
+  while (sub1Resolvers.length) sub1Resolvers.shift()();
   await Promise.all([p1, p2]);
   assert.equal(sourceBatches.length, 2);
   assert.equal(sourceBatches[0].compact, true);
+  assert.equal(sourceBatches[0].force, false);
   assert.deepEqual(sourceBatches[0].sources.map((s) => s.id), ["sub1"]);
-  assert.deepEqual(sourceBatches[1].sources.map((s) => s.id), ["sub2"]);
+  assert.equal(sourceBatches[1].force, true);
+  assert.deepEqual(sourceBatches[1].sources.map((s) => s.id), ["sub1", "sub2"]);
   assert.ok(store.state.project.clients.clash.nodes.some((n) => n.name === "sub1-HK"));
   assert.ok(store.state.project.clients.clash.nodes.some((n) => n.name === "sub2-HK"));
 

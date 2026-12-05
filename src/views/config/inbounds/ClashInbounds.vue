@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
+import { entryStateKey } from "@/shared/model.js";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -12,6 +13,21 @@ import ClashListenersPanel from "./ClashListenersPanel.vue";
 const store = useSubGraft();
 const { t } = useI18n();
 const i = computed(() => store.cfg.value.inbound);
+
+function setInboundToggle(field, entryName, checked) {
+  const next = Boolean(checked);
+  i.value[field] = next;
+  if (next) {
+    const key = entryStateKey("inbound.entries", entryName);
+    if (
+      store.cfg.value.entryEnabled &&
+      Object.hasOwn(store.cfg.value.entryEnabled, key)
+    ) {
+      delete store.cfg.value.entryEnabled[key];
+    }
+  }
+  store.save({ markCustom: true });
+}
 
 const stackOptions = computed(() => [
   ["mixed", t("mixed", "Mixed")],
@@ -28,7 +44,7 @@ const stackOptions = computed(() => [
         <UiSwitch
           :model-value="Boolean(i.mixed)"
           :label="t('启用 Mixed 端口', 'Enable Mixed Port')"
-          @update:model-value="i.mixed = $event; store.save({ markCustom: true })"
+          @update:model-value="setInboundToggle('mixed', 'mixed', $event)"
         />
       </template>
 
@@ -92,7 +108,7 @@ const stackOptions = computed(() => [
         <UiSwitch
           :model-value="Boolean(i.tun)"
           :label="t('启用 TUN', 'Enable TUN')"
-          @update:model-value="i.tun = $event; store.save({ markCustom: true })"
+          @update:model-value="setInboundToggle('tun', 'tun', $event)"
         />
       </template>
 

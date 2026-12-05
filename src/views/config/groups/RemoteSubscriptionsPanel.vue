@@ -42,11 +42,13 @@ const clashProxyOptions = computed(() => [
 ]);
 
 const providerTagMap = computed(() => {
-  const subs = subscriptions.value.map((s) => ({
-    id: s.id,
-    name: s.name,
-    url: s.url || "https://example.invalid",
-  }));
+  const subs = subscriptions.value
+    .filter((s) => Boolean(String(s?.url || "").trim()))
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      url: String(s.url).replaceAll(",", "%2C"),
+    }));
   if (client.value === "clash") {
     const built = clashSubscriptions(subs, c.value.groups || [], c.value.remoteProviders);
     return new Map(built.map((item) => [item.id, item.tag]));
@@ -140,8 +142,9 @@ const providerCards = computed(() =>
   subscriptions.value.map((sub) => {
     const opt = optOf(sub.id);
     const groups = referencingGroups(sub.id);
-    const tag = providerTagMap.value.get(sub.id) || sub.name || sub.id;
-    const typeBadge = !sub.url
+    const hasUrl = Boolean(String(sub?.url || "").trim());
+    const tag = hasUrl ? providerTagMap.value.get(sub.id) || "" : "";
+    const typeBadge = !hasUrl
       ? t("待填链接", "URL Needed")
       : client.value === "clash"
         ? "proxy-provider"
@@ -151,6 +154,7 @@ const providerCards = computed(() =>
     return {
       sub,
       opt,
+      hasUrl,
       tag,
       groups,
       enabled: opt.enabled !== false,
@@ -224,7 +228,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
         :name="entry.displayName"
         :type-badge="entry.typeBadge"
         :preview="entry.preview"
-        :disabled="!entry.enabled"
+        :disabled="!entry.hasUrl || !entry.enabled"
       >
         <template #controls>
           <UiSwitch
@@ -249,7 +253,14 @@ function setOpt(subId, field, value, { typing = false } = {}) {
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted">
             <span class="inline-flex items-center gap-1.5">
               <span>{{ t('导出标识', 'Export Tag') }}</span>
-              <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-ink-strong">{{ entry.tag }}</code>
+              <code
+                v-if="entry.tag"
+                class="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-ink-strong"
+              >{{ entry.tag }}</code>
+              <span
+                v-else
+                class="rounded bg-surface px-1.5 py-0.5 text-2xs text-muted"
+              >{{ t('未导出（未填链接）', 'Not exported (no URL)') }}</span>
             </span>
             <span class="inline-flex min-w-0 items-center gap-1">
               <span>{{ t('引用策略组：', 'Referenced by:') }}</span>

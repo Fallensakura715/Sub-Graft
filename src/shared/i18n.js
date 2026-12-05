@@ -38,13 +38,15 @@ export function detectBrowserLocale() {
       ? [nav.language]
       : [];
   if (!list.length) return DEFAULT_LOCALE;
+  let hasNonEmpty = false;
   for (const entry of list) {
     const raw = String(entry || "").trim().toLowerCase();
     if (!raw) continue;
-    if (raw === "zh" || raw.startsWith("zh-") || raw.startsWith("zh_")) return "zh-CN";
-    return "en";
+    hasNonEmpty = true;
+    const normalized = normalizeLocale(raw, { strict: true });
+    if (normalized) return normalized;
   }
-  return DEFAULT_LOCALE;
+  return hasNonEmpty ? "en" : DEFAULT_LOCALE;
 }
 
 export function loadSavedLocale() {

@@ -1,5 +1,36 @@
 import { getLocale, tx } from "../shared/i18n.js";
-import { CLIENTS, hydratePresetConfig, isBuiltinTemplateFor } from "../shared/model.js";
+import { CLIENTS, hydratePresetConfig, isBuiltinTemplateFor, templatesFor } from "../shared/model.js";
+
+export function groupedTemplates(client, locale = getLocale()) {
+  const list = templatesFor(client, locale);
+  const defaultLabel = tx("内置模板", "Built-in Templates", locale);
+  if (!list.some((tpl) => tpl.group)) {
+    return [
+      {
+        key: "builtin",
+        label: defaultLabel,
+        items: list,
+      },
+    ];
+  }
+  const groups = [];
+  const byKey = new Map();
+  for (const tpl of list) {
+    const key = tpl.group || "builtin";
+    let grp = byKey.get(key);
+    if (!grp) {
+      grp = {
+        key,
+        label: tpl.groupLabel || defaultLabel,
+        items: [],
+      };
+      byKey.set(key, grp);
+      groups.push(grp);
+    }
+    grp.items.push(tpl);
+  }
+  return groups;
+}
 
 export function presetUrl(client, mode = "simple", locale = getLocale()) {
   if (!Object.hasOwn(CLIENTS, client)) {

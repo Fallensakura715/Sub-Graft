@@ -69,7 +69,7 @@ async function exportSourceNodes(index) {
     aria-labelledby="source-heading"
     class="flex min-h-0 flex-1 flex-col max-md:min-h-auto"
   >
-    <div class="relative mb-2 flex min-h-8 items-center justify-between gap-2.5">
+    <div class="mb-2 flex min-h-8 flex-wrap items-center justify-between gap-2">
       <h2
         id="source-heading"
         class="flex items-center gap-2 text-md font-semibold text-ink-strong"
@@ -81,7 +81,7 @@ async function exportSourceNodes(index) {
       </h2>
 
       <Transition name="subgraft-fade">
-        <div v-if="sources.length" class="absolute right-0 flex items-center gap-2">
+        <div v-if="sources.length" class="flex flex-wrap items-center gap-2">
           <UiButton
             variant="ghost"
             size="sm"

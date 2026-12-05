@@ -45,7 +45,7 @@ export async function openDatabase({ driver, databaseUrl, databaseAuthToken, sql
         sqlite.exec('COMMIT');
         return result;
       } catch (error) {
-        sqlite.exec('ROLLBACK');
+        try { sqlite.exec('ROLLBACK'); } catch {}
         throw error;
       }
     }),

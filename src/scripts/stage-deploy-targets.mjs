@@ -1,6 +1,7 @@
 import { access, copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildCsp } from "../server/csp.mjs";
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -18,6 +19,7 @@ const SERVER_SHARED_FILES = Object.freeze([
   "section-meta.js",
   "editor-themes.js",
   "i18n.js",
+  "ip-policy.js",
   "xray.js",
 ]);
 
@@ -29,11 +31,13 @@ const SERVER_SHARED_DIRS = Object.freeze([
 const WORKERS_BACKEND_SERVER_FILES = Object.freeze([
   "handler.mjs",
   "i18n.mjs",
+  "proxy-utils-meta.mjs",
   "publications.mjs",
   "protection-options.mjs",
   "repositories.mjs",
+  "s3-sign.mjs",
   "subscriptions.mjs",
-  "upstream.mjs",
+  "upstream-policy.mjs",
   "worker-core.mjs",
   "storage/http-sql.mjs",
   "storage/objects.mjs",
@@ -61,18 +65,7 @@ const ALWAYS_SKIP_NAMES = new Set([
   "Thumbs.db",
 ]);
 
-const FRONTEND_CSP = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "frame-src 'none'",
-  "style-src 'self'",
-  "style-src-attr 'unsafe-inline'",
-  "img-src 'self' data:",
-  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
-  "object-src 'none'",
-  "base-uri 'none'",
-  "frame-ancestors 'none'",
-].join("; ");
+const FRONTEND_CSP = buildCsp();
 
 const CLOUDFLARE_COMMON_BINDINGS = Object.freeze({
   SUBGRAFT_STORAGE_KEY: {
@@ -227,7 +220,7 @@ async function stageWorkersBackend(rootDir, targetDir, rootPkg) {
       cloudflare: {
         bindings: CLOUDFLARE_BACKEND_BINDINGS,
       },
-      dependencies: pickDeps(rootPkg, ["aws4", "ipaddr.js", "yaml"]),
+      dependencies: pickDeps(rootPkg, ["yaml"]),
     }),
   );
 
@@ -383,6 +376,8 @@ async function stageVercelBackend(rootDir, targetDir, rootPkg) {
         "worker-core.mjs",
         "server.mjs",
         "api-server.mjs",
+        "node-server.mjs",
+        "csp.mjs",
       ]),
     },
   );
@@ -435,7 +430,7 @@ async function stageVercelBackend(rootDir, targetDir, rootPkg) {
     path.join(targetDir, "package.json"),
     createPackageMetadata(rootPkg, {
       name: "subgraft-vercel-backend",
-      dependencies: pickDeps(rootPkg, ["aws4", "ipaddr.js", "postgres", "yaml"]),
+      dependencies: pickDeps(rootPkg, ["postgres", "yaml"]),
     }),
   );
 
@@ -474,6 +469,16 @@ async function stageFrontend(rootDir, targetDir, rootPkg) {
     path.join(targetDir, "pnpm-workspace.yaml"),
   );
   await copyDirFiltered(path.join(rootDir, "public"), path.join(targetDir, "public"));
+  await writeText(
+    path.join(targetDir, "public", "_headers"),
+    [
+      "/*",
+      "  Referrer-Policy: no-referrer",
+      "  X-Content-Type-Options: nosniff",
+      `  Content-Security-Policy: ${FRONTEND_CSP}`,
+      "",
+    ].join("\n"),
+  );
   await copyDirFiltered(
     path.join(rootDir, "src"),
     path.join(targetDir, "src"),
@@ -485,7 +490,8 @@ async function stageFrontend(rootDir, targetDir, rootPkg) {
   await writeText(
     path.join(targetDir, "vite.config.js"),
     [
-      'import { readFileSync } from "node:fs";',
+      'import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";',
+      'import path from "node:path";',
       'import { fileURLToPath, URL } from "node:url";',
       'import { defineConfig, loadEnv } from "vite";',
       'import vue from "@vitejs/plugin-vue";',
@@ -498,11 +504,37 @@ async function stageFrontend(rootDir, targetDir, rootPkg) {
       "  return trimmed ? `/${trimmed}/` : '/';",
       "}",
       "",
+      "function optimizeStaticDist() {",
+      '  let outDir = "dist";',
+      "  return {",
+      '    name: "subgraft-optimize-static-dist",',
+      '    apply: "build",',
+      "    configResolved(config) {",
+      '      outDir = path.resolve(config.root, config.build.outDir || "dist");',
+      "    },",
+      "    closeBundle() {",
+      '      rmSync(path.join(outDir, "defaults"), { recursive: true, force: true });',
+      '      for (const doc of ["LUCIDE-LICENSE.txt", "SOURCES.md"]) {',
+      '        rmSync(path.join(outDir, "client-icons", doc), { force: true });',
+      "      }",
+      '      const presetsDir = path.join(outDir, "presets");',
+      "      if (existsSync(presetsDir)) {",
+      "        for (const file of readdirSync(presetsDir)) {",
+      '          if (!file.endsWith(".json")) continue;',
+      "          const target = path.join(presetsDir, file);",
+      '          const minified = JSON.stringify(JSON.parse(readFileSync(target, "utf8")));',
+      '          writeFileSync(target, minified, "utf8");',
+      "        }",
+      "      }",
+      "    },",
+      "  };",
+      "}",
+      "",
       "export default defineConfig(({ mode }) => {",
       '  const env = loadEnv(mode, process.cwd(), ["VITE_"]);',
       "  return {",
       "    base: normalizeBasePath(env.VITE_BASE_PATH || process.env.VITE_BASE_PATH),",
-      "    plugins: [vue(), tailwindcss()],",
+      "    plugins: [vue(), tailwindcss(), optimizeStaticDist()],",
       "    define: {",
       "      __SUBGRAFT_TURNSTILE__: JSON.stringify(false),",
       '      __SUBGRAFT_VERSION__: JSON.stringify(pkg.version || "0.2.0"),',
@@ -518,9 +550,9 @@ async function stageFrontend(rootDir, targetDir, rootPkg) {
       "        output: {",
       "          manualChunks(id) {",
       '            if (id.includes("/node_modules/yaml/")) return "yaml";',
+      '            if (id.includes("/src/shared/section-sync")) return "section-sync";',
       "            if (",
       '              id.includes("/src/shared/compiler") ||',
-      '              id.includes("/src/shared/section-sync") ||',
       '              id.includes("/src/shared/xray.js")',
       "            ) {",
       '              return "compiler";',
@@ -627,6 +659,7 @@ async function stageDockerBackend(rootDir, targetDir, rootPkg) {
         "presets.mjs",
         "worker-core.mjs",
         "server.mjs",
+        "csp.mjs",
       ]),
     },
   );
@@ -639,7 +672,7 @@ async function stageDockerBackend(rootDir, targetDir, rootPkg) {
       scripts: {
         start: "node --env-file-if-exists=.env src/server/api-server.mjs",
       },
-      dependencies: pickDeps(rootPkg, ["aws4", "ipaddr.js", "postgres", "yaml"]),
+      dependencies: pickDeps(rootPkg, ["postgres", "yaml"]),
     }),
   );
 

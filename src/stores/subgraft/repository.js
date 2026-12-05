@@ -35,6 +35,22 @@ export function createRepositoryController({
     state.selectionFiles.clear();
   }
 
+  function resetRepo() {
+    repoSeq++;
+    state.repoBusy = false;
+    state.repoFiles = markRaw([]);
+    state.repoFolders = markRaw([]);
+    state.repoFolder = "";
+    state.repoLoaded = "";
+    state.repoError = "";
+  }
+
+  function dispose() {
+    repoSeq++;
+    repoCache.clear();
+    repoInFlight.clear();
+  }
+
   function applyRepoData(id, data, { notify = true } = {}) {
     state.repoFiles = markRaw(Array.isArray(data.files) ? data.files : []);
     state.repoFolders = markRaw(Array.isArray(data.folders) ? data.folders : []);
@@ -167,8 +183,10 @@ export function createRepositoryController({
 
   return {
     clearRulePicker,
+    resetRepo,
     loadRepo,
     openRulePicker,
     confirmRuleSources,
+    dispose,
   };
 }

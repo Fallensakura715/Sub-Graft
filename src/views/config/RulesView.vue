@@ -11,6 +11,7 @@ import {
 import { ruleDisplayName, withAddRow } from "@/utils/format-label.js";
 import { isRemoteFragment } from "@/utils/remote.js";
 import { readUpload } from "@/utils/backup.js";
+import { resolverOptions as getResolverOptions } from "@/utils/singbox-options.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -46,23 +47,22 @@ const singboxOutboundOptions = computed(() =>
   store.policies({ excludeReject: true }),
 );
 
-const singboxDnsServerOptions = computed(() =>
-  (c.value.dns?.servers || []).map((s) => s.tag),
-);
+const singboxDnsServerOptions = computed(() => getResolverOptions(c.value));
 
 const ruleAddPos = computed(() =>
   store.addPosition("rules", c.value.rules.length, 0),
 );
 
 function ruleAction(rule) {
-  if (rule?.action === "") return "route";
   return singboxRuleAction(rule);
 }
 
 function ruleActionValue(rule) {
-  if (rule?.action !== undefined) return rule.action || "";
+  if (rule?.action) return String(rule.action);
   if (rule?.policy === "REJECT") return "reject";
-  if (rule?.nativeRule?.action) return String(rule.nativeRule.action);
+  if (rule?.action !== "" && rule?.nativeRule?.action) {
+    return String(rule.nativeRule.action);
+  }
   return "";
 }
 

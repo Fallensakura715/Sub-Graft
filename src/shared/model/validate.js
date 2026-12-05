@@ -5,6 +5,7 @@ import {
   supportsRemoteSubscriptions,
 } from "./clients.js";
 import {
+  FORBIDDEN_KEYS,
   defaultClient,
   hasBuiltinBackendDefault,
   newBuiltinBackend,
@@ -129,13 +130,20 @@ export function validateProject(p) {
       ? savedBackend
       : clean.preferences.defaultBackend;
   }
+  const cleanPlainRecord = (raw, allowValue = () => true) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (FORBIDDEN_KEYS.has(k) || !allowValue(v)) continue;
+      out[k] = v;
+    }
+    return out;
+  };
   const ensureIds = (list) =>
     Array.isArray(list)
-      ? list.map((item) =>
-          item && typeof item === "object"
-            ? { ...item, id: String(item.id || uid()) }
-            : item,
-        )
+      ? list
+          .filter((item) => item && typeof item === "object" && !Array.isArray(item))
+          .map((item) => ({ ...item, id: String(item.id || uid()) }))
       : [];
   const usedSubscriptions = new Set();
   clean.subscriptions = ensureIds(p.subscriptions)
@@ -191,9 +199,7 @@ export function validateProject(p) {
       for (const [subId, rawOpt] of Object.entries(saved.remoteProviders)) {
         if (
           !subId ||
-          subId === "__proto__" ||
-          subId === "prototype" ||
-          subId === "constructor" ||
+          FORBIDDEN_KEYS.has(subId) ||
           !rawOpt ||
           typeof rawOpt !== "object" ||
           Array.isArray(rawOpt)
@@ -202,7 +208,7 @@ export function validateProject(p) {
         }
         const entry = {};
         for (const [k, v] of Object.entries(rawOpt)) {
-          if (k === "__proto__" || k === "prototype" || k === "constructor") continue;
+          if (FORBIDDEN_KEYS.has(k)) continue;
           if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
             entry[k] = v;
           }
@@ -231,13 +237,12 @@ export function validateProject(p) {
     clean.clients[id] = {
       ...defaults,
       ...saved,
-      entryEnabled:
-        saved.entryEnabled &&
-        typeof saved.entryEnabled === "object" &&
-        !Array.isArray(saved.entryEnabled)
-          ? { ...saved.entryEnabled }
-          : {},
-      rules: ensureIds(saved.rules),
+      entryEnabled: cleanPlainRecord(saved.entryEnabled, (v) => typeof v === "boolean"),
+      sectionOverrides: cleanPlainRecord(saved.sectionOverrides, (v) => typeof v === "string"),
+      rules: ensureIds(saved.rules).map((item) => ({
+        ...item,
+        enabled: item.enabled !== false,
+      })),
       groups: ensureIds(saved.groups),
       ...(defaults.general
         ? { general: { ...defaults.general, ...(saved.general || {}) } }
@@ -370,6 +375,7 @@ export function validateProject(p) {
         ]),
       ),
       nodes: [],
+      nodeWarnings: [],
     };
   }
   return clean;

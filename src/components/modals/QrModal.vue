@@ -36,10 +36,12 @@ onMounted(async () => {
 });
 
 async function copy() {
+  if (!props.url) return;
   try {
-    await store.copyPullLink();
+    await navigator.clipboard.writeText(props.url);
+    store.toast(t("订阅链接已复制", "Subscription link copied"));
   } catch (err) {
-    store.toast(err.message);
+    store.toast(err.message || t("复制失败", "Copy failed"));
   }
 }
 </script>

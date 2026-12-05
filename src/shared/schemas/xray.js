@@ -45,6 +45,7 @@ const reality = object({
   limitFallbackDownload: limitFallback,
 });
 const ws = object({ ...fields(["host path", string], ["acceptProxyProtocol", boolean], ["heartbeatPeriod", integer]), headers: map(string) });
+const httpupgrade = object({ ...fields(["host path", string], ["acceptProxyProtocol", boolean]), headers: map(string) });
 const finalmaskEntry = variant("type", {}, {
   fragment: { settings: object(fields(["packets length interval maxSplit", string])) },
   noise: { settings: object({ reset: integer, noise: array(object(fields(["rand type packet delay", string]))) }) },
@@ -68,10 +69,9 @@ const hysteriaMasquerade = object({
   headers: map(string),
 });
 const transportNames = choice("raw", "tcp", "ws", "xhttp", "grpc", "httpupgrade", "kcp", "hysteria", "masque", "xdrive");
-const stream = variant("network", {
+const stream = variant(["network", "method"], {
   address: string,
   port,
-  method: transportNames,
   security: choice("none", "tls", "reality"),
   tlsSettings: tls,
   realitySettings: reality,
@@ -102,7 +102,7 @@ const stream = variant("network", {
     downloadSettings: object({ address: string, port, network: transportNames, method: transportNames, security: choice("none", "tls", "reality"), tlsSettings: tls, realitySettings: reality, xhttpSettings: object({ host: string, path: string, mode: string, headers }) }),
   }) },
   grpc: { grpcSettings: object({ serviceName: string, authority: string, multiMode: boolean, idle_timeout: integer, health_check_timeout: integer, permit_without_stream: boolean, initial_windows_size: integer, user_agent: string }) },
-  httpupgrade: { httpupgradeSettings: ws },
+  httpupgrade: { httpupgradeSettings: httpupgrade },
   kcp: { kcpSettings: object(fields(["mtu tti uplinkCapacity downlinkCapacity cwndMultiplier maxSendingWindow", integer], ["seed", string])) },
   hysteria: { hysteriaSettings: object({ version: { const: 2 }, auth: string, udpIdleTimeout: integer, masquerade: hysteriaMasquerade }) },
   masque: { masqueSettings: object({ host: string, path: string, user: string, pass: string, headers: map(string),
@@ -176,7 +176,6 @@ const multiplex = object({ enabled: boolean, concurrency: integer, xudpConcurren
 const vmess = { id: string, level: integer, email: string, security: choice("auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero"), multiplex };
 const vless = { id: string, level: integer, email: string, encryption: string, flow: choice("", "xtls-rprx-vision", "xtls-rprx-vision-udp443"), reverse: object({ tag: string, sniffing }), multiplex };
 const remote = extra => object({ ...address, ...extra });
-const remoteList = (key, extra) => object({ [key]: array(remote(extra)) });
 const finalRule = object({
   action: choice("allow", "block"),
   network: either(choice("tcp", "udp", "tcp,udp"), list),

@@ -9,8 +9,11 @@ import {
   newRule,
 } from "../shared/model.js";
 import {
+  SINGBOX_MANAGED_ROUTE_RULE_ACTION_KEYS,
+  SINGBOX_MANAGED_ROUTE_RULE_MATCH_KEYS,
   SINGBOX_ROUTE_RULE_MATCH_KEYS,
   classifySingboxRuleType,
+  omitKeys,
   parseIni,
   tagAlias,
 } from "../shared/compiler/shared.js";
@@ -23,7 +26,7 @@ import { buildXrayServerPresets } from "./xray-server-presets.mjs";
 
 const sections = ["general", "dns", "inbounds", "panel", "groups", "rules"];
 const iniSections = ["general", "dns", "groups", "rules", "mitm"];
-const defaultsDir = new URL("../../public/defaults/", import.meta.url);
+const defaultsDir = new URL("../../src/defaults/", import.meta.url);
 const presetsDir = new URL("../../public/presets/", import.meta.url);
 const read = (file) => readFileSync(new URL(file, defaultsDir), "utf8");
 const sourceFile = (tag, url, fields = {}) => {
@@ -76,7 +79,7 @@ function singboxPreset(native, clashGroups, mode) {
     group.includeSubscriptions = [SUBSCRIPTION_ALL_ID];
     group.filter = clashGroup?.filter || "";
     group.excludeFilter = clashGroup?.excludeFilter || "";
-    if (group.filter) group.omitWhenEmpty = true;
+    if (group.filter || group.excludeFilter) group.omitWhenEmpty = true;
     else group.requireMembers = true;
   }
   config.nativeBase = {
@@ -84,6 +87,7 @@ function singboxPreset(native, clashGroups, mode) {
     route: { rule_set: native.route.rule_set, default_http_client: native.route.default_http_client },
   };
   const sources = new Map(native.route.rule_set.map((s) => [s.tag, sourceFile(s.tag, s.url)]));
+  config.rules = [];
   config.nativeRouteAnchors = [];
   for (const rule of native.route.rules) {
     if (!rule.outbound && (rule.action !== "reject" || rule.type === "logical")) {
@@ -100,15 +104,26 @@ function singboxPreset(native, clashGroups, mode) {
       if (!sources.has(tag)) throw Error("缺少 sing-box 规则集：" + tag);
       return sources.get(tag);
     });
+    const ruleType = ruleSources.length ? "ruleset" : type;
+    const remainder =
+      ruleType === "native"
+        ? rule
+        : omitKeys(rule, [
+            ...SINGBOX_MANAGED_ROUTE_RULE_MATCH_KEYS,
+            ...SINGBOX_MANAGED_ROUTE_RULE_ACTION_KEYS,
+          ]);
+    if (ruleType === "ruleset" && typeof rule.clash_mode === "string" && rule.clash_mode.trim()) {
+      remainder.clash_mode = rule.clash_mode.trim();
+    }
     config.rules.push({
       ...newRule(),
       name: tags.join(" / ") || [rule[type]].flat().filter(Boolean).join(" / ") || rule.action,
-      type: ruleSources.length ? "ruleset" : type,
+      type: ruleType,
       values: type === "native" ? "" : [rule[type]].flat().filter(Boolean).join("\n"),
       sources: ruleSources,
       action: rule.action || "",
       policy: rule.action === "reject" ? "REJECT" : tagAlias(rule.outbound),
-      nativeRule: rule,
+      ...(Object.keys(remainder).length ? { nativeRule: remainder } : {}),
       ...(rule.method ? { rejectMethod: rule.method } : {}),
     });
   }

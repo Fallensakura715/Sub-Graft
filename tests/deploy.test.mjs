@@ -324,7 +324,7 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     // 1. deploy-workers-backend: zero frontend, zero postgres, zero schemas/section-sync, D1 auto-provision
     const wb = path.join(tmp, 'deploy-workers-backend');
     const wbPkg = JSON.parse(await readFile(path.join(wb, 'package.json'), 'utf8'));
-    assert.deepEqual(Object.keys(wbPkg.dependencies).sort(), ['aws4', 'ipaddr.js', 'yaml']);
+    assert.deepEqual(Object.keys(wbPkg.dependencies).sort(), ['yaml']);
     assert.equal(wbPkg.devDependencies, undefined);
     assert.equal(wbPkg.scripts?.deploy, undefined);
     assert.ok(wbPkg.cloudflare?.bindings?.SUBGRAFT_STORAGE_KEY?.description);
@@ -367,7 +367,7 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     // 3. deploy-vercel-backend: pure API Function, zero Vite/dist/frontend/schemas
     const vb = path.join(tmp, 'deploy-vercel-backend');
     const vbPkg = JSON.parse(await readFile(path.join(vb, 'package.json'), 'utf8'));
-    assert.deepEqual(Object.keys(vbPkg.dependencies).sort(), ['aws4', 'ipaddr.js', 'postgres', 'yaml']);
+    assert.deepEqual(Object.keys(vbPkg.dependencies).sort(), ['postgres', 'yaml']);
     assert.equal(vbPkg.devDependencies, undefined);
     const vbVercel = JSON.parse(await readFile(path.join(vb, 'vercel.json'), 'utf8'));
     assert.equal(vbVercel.framework, undefined);
@@ -398,7 +398,7 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     // 5. deploy-docker-backend: slim Dockerfile + railway.json + backend only
     const db = path.join(tmp, 'deploy-docker-backend');
     const dbPkg = JSON.parse(await readFile(path.join(db, 'package.json'), 'utf8'));
-    assert.deepEqual(Object.keys(dbPkg.dependencies).sort(), ['aws4', 'ipaddr.js', 'postgres', 'yaml']);
+    assert.deepEqual(Object.keys(dbPkg.dependencies).sort(), ['postgres', 'yaml']);
     const dbRailway = JSON.parse(await readFile(path.join(db, 'railway.json'), 'utf8'));
     assert.equal(dbRailway.deploy.healthcheckPath, '/api/health');
     assert.equal(await exists(path.join(db, 'src/shared/schemas')), false);
@@ -418,7 +418,7 @@ test('Dockerfile, package.json, railway.json, compose files, workflows, and fron
   assert.equal(pkg.scripts?.deploy, undefined);
   assert.ok(pkg.cloudflare?.bindings?.SUBGRAFT_STORAGE_KEY?.description);
   assert.ok(pkg.cloudflare?.bindings?.SUBGRAFT_PUBLIC?.description);
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['aws4', 'ipaddr.js', 'postgres', 'yaml']);
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['postgres', 'yaml']);
   assert.ok(pkg.devDependencies.vue && pkg.devDependencies['qrcode-generator']);
   const rootDevVars = await readFile(new URL('../.dev.vars.example', import.meta.url), 'utf8');
   assert.match(rootDevVars, /^SUBGRAFT_STORAGE_KEY=$/m);
@@ -579,7 +579,7 @@ test('Workers supports optional SQL databases: Turso libSQL, Neon HTTP PostgreSQ
   neonDb.exec('PRAGMA foreign_keys = ON;');
   let neonRequests = 0;
   const runPgOnSqlite = (sql, params = []) => {
-    if (/ENABLE ROW LEVEL SECURITY/i.test(sql)) return [];
+    if (/ENABLE ROW LEVEL SECURITY|pg_advisory_xact_lock/i.test(sql)) return [];
     const sqliteSql = sql.replace(/\$\d+/g, '?');
     const stmt = neonDb.prepare(sqliteSql);
     return /^\s*SELECT\b/i.test(sqliteSql) ? stmt.all(...params) : (stmt.run(...params), []);
@@ -837,4 +837,15 @@ test('openPostgresDatabase stateless mode initializes schema + RLS once and clos
   assert.equal(ended, 3);
   assert.ok(executed.some((e) => e.sql === 'SELECT id FROM subgraft_lock WHERE id = 1 FOR UPDATE'));
   assert.ok(executed.some((e) => e.sql === 'UPDATE subgraft_lock SET flag = $1 WHERE id = $2'));
+});
+
+test('Dockerfile.backend copies i18n.js and ip-policy.js matching Dockerfile', async () => {
+  const [fullDocker, backendDocker] = await Promise.all([
+    readFile(new URL('../Dockerfile', import.meta.url), 'utf8'),
+    readFile(new URL('../deploy/docker/Dockerfile.backend', import.meta.url), 'utf8'),
+  ]);
+  for (const file of ['src/shared/i18n.js', 'src/shared/ip-policy.js']) {
+    assert.ok(fullDocker.includes(file), 'Dockerfile missing ' + file);
+    assert.ok(backendDocker.includes(file), 'Dockerfile.backend missing ' + file);
+  }
 });

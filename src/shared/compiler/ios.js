@@ -19,25 +19,28 @@ import {
   parseDurationSeconds,
   ruleMap,
   sectionError,
+  triBool,
 } from "./shared.js";
+
+const QX_POLICY_OUTPUT_MAP = {
+  select: "static",
+  fallback: "available",
+  "load-balance": "round-robin",
+  "url-test": "url-latency-benchmark",
+};
+const QX_BENCHMARK_POLICY_TYPES = new Set(["fallback", "load-balance", "url-test"]);
 
 export function remoteNodeFilter(g) {
   const nativeFilter = (g?.sourceMeta || [])
     .find((value) => /^(?:server-tag-regex|policy-regex-filter)\s*=/i.test(value))
     ?.replace(/^(?:server-tag-regex|policy-regex-filter)\s*=/i, "")
     .replaceAll("\\x2C", ",");
-  const include = String(g?.filter || nativeFilter || "").trim();
+  const include = String(g?.filter !== undefined ? g.filter : nativeFilter || "").trim();
   const exclude = String(g?.excludeFilter || "").trim();
   if (!exclude) return include;
   const scoped = (pattern) => pattern.replace(/^\(\?([ims]+)\)(.*)$/s, "(?$1:$2)");
   return "^" + (include ? "(?=.*(?:" + scoped(include) + "))" : "") +
     "(?!.*(?:" + scoped(exclude) + ")).*$";
-}
-
-function triBool(val) {
-  if (val === true || val === "true") return true;
-  if (val === false || val === "false") return false;
-  return undefined;
 }
 
 function safeIniLines(text, label, locale = getLocale()) {
@@ -220,10 +223,16 @@ function buildIniGroupLine(
     } else if (mode === "template" && hasSubs && filter && !localMatched.length) {
       setMetaOption(metaList, "server-tag-regex", line(filter, "节点过滤表达式", "Node filter expression").replaceAll(",", "\\x2C"));
     }
-    if (g.type !== "select") {
+    const qxType = Object.hasOwn(QX_POLICY_OUTPUT_MAP, g.type)
+      ? QX_POLICY_OUTPUT_MAP[g.type]
+      : atom(String(g.type || "static").trim(), "策略组类型", "Policy group type");
+    if (QX_BENCHMARK_POLICY_TYPES.has(g.type)) {
       if (intervalSec !== undefined) setMetaOption(metaList, "check-interval", intervalSec);
-      if (g.type === "url-test" && optInt(g.tolerance) !== undefined)
-        setMetaOption(metaList, "tolerance", optInt(g.tolerance));
+      if (g.type === "url-test") {
+        setMetaOption(metaList, "tolerance", "");
+        if (optInt(g.tolerance) !== undefined)
+          setMetaOption(metaList, "tolerance", optInt(g.tolerance));
+      }
     }
     const hasRegex = metaList.some((x) => /^(?:resource|server)-tag-regex\s*=/i.test(x));
     if (!mem.length && hasSubs && !hasRegex && !hasRemoteMembers && (mode !== "full" || !filter))
@@ -232,13 +241,7 @@ function buildIniGroupLine(
       throw sectionError("groups", tx("策略组 " + g.name + " 没有成员", "Policy group \"" + g.name + "\" has no members", locale));
     const meta = metaList.join(", ");
     return (
-      (g.type === "select"
-        ? "static"
-        : g.type === "fallback"
-          ? "available"
-          : g.type === "load-balance"
-            ? "round-robin"
-            : "url-latency-benchmark") +
+      qxType +
       "=" +
       atom(g.name, "组名", "Group name") +
       (mem.length ? ", " + mem.join(", ") : "") +
@@ -344,7 +347,8 @@ function buildIniRuleLines(r, client, q, policy, { disabled = false, locale = ge
   }
   if (q && r.type === "native" && r.nativeRule?.raw) {
     const parts = r.nativeRule.raw.split(",");
-    parts[parts.length - 1] = target;
+    if (parts.length >= 3) parts[2] = target;
+    else parts[parts.length - 1] = target;
     inline.push(parts.join(","));
     return { inline, remote };
   }
@@ -385,7 +389,9 @@ function buildIniRuleLines(r, client, q, policy, { disabled = false, locale = ge
       kind =
         r.type === "ip_cidr" && !q && value.includes(":")
           ? "IP-CIDR6"
-          : types[r.type];
+          : r.type === "port" && !q
+            ? "DEST-PORT"
+            : types[r.type];
     if (!kind) {
       if (disabled) {
         inline.push(r.type + "," + value + "," + target);
@@ -396,13 +402,17 @@ function buildIniRuleLines(r, client, q, policy, { disabled = false, locale = ge
         tx("当前客户端不支持规则类型：" + r.type, "Unsupported rule type for this client: " + r.type, locale),
       );
     }
+    const emitNoResolve =
+      !q &&
+      ((r.type === "ip_cidr" && r.noResolve !== false) ||
+        (r.type === "geoip" && r.noResolve === true));
     inline.push(
       kind +
         "," +
         atom(value, "规则值", "Rule value") +
         "," +
         atom(target, "策略", "Policy") +
-        (!q && r.type === "ip_cidr" ? ",no-resolve" : ""),
+        (emitNoResolve ? ",no-resolve" : ""),
     );
   }
   return { inline, remote };
@@ -456,13 +466,13 @@ export function iniConfig(
   );
   const remoteFilters = [];
   const groups = [];
-  const activeGroupNames = new Set(c.groups.map((group) => group.name));
+  const activeGroupByName = new Map(c.groups.map((group) => [group.name, group]));
   const rawGroups = rawConfig ? rawConfig.groups || [] : c.groups;
   for (const [idx, g] of rawGroups.entries()) {
     const active = rawConfig
-      ? isEntryEnabled(rawConfig, "groups", g, idx) && activeGroupNames.has(g.name)
+      ? isEntryEnabled(rawConfig, "groups", g, idx) && activeGroupByName.has(g.name)
       : g.enabled !== false;
-    const compiledGroup = active ? c.groups.find((item) => item.name === g.name) || g : g;
+    const compiledGroup = active ? activeGroupByName.get(g.name) || g : g;
     const baseFilterTag = String(compiledGroup.filterTag || "").trim() || ("SubGraft-Filter-" + (idx + 1));
     const groupOptions = {
       mode,
@@ -580,8 +590,8 @@ export function iniConfig(
       d.noIpv6 ? "no-ipv6" : null,
       d.preferDoh3 ? "prefer-doh3" : null,
       ...qxDnsServerLines,
-      d.doh ? "doh-server = " + line(d.doh) : null,
-      d.doq ? "doq-server = " + line(d.doq) : null,
+      ...safeIniLines(d.doh, tx("DoH 服务器", "DoH server", locale), locale).map((x) => "doh-server = " + line(x)),
+      ...safeIniLines(d.doq, tx("DoQ 服务器", "DoQ server", locale), locale).map((x) => "doq-server = " + line(x)),
       csv(d.circumventIpv4)
         ? "circumvent-ipv4-answer = " + csv(d.circumventIpv4)
         : null,
@@ -613,7 +623,7 @@ export function iniConfig(
             !isEntryEnabled(rawConfig, "dns.textServers:dns.servers", x, idx),
         )
       : [];
-    const dnsServerValue = line(d.servers).trim();
+    const dnsServerValue = csv(d.servers);
     const general =
       client === "loon"
         ? [
@@ -669,7 +679,7 @@ export function iniConfig(
       if (csv(gen.realIp)) general.push("real-ip = " + csv(gen.realIp));
     }
     if (client === "shadowrocket") {
-      if (d.fallback) general.push("fallback-dns-server = " + line(d.fallback));
+      if (csv(d.fallback)) general.push("fallback-dns-server = " + csv(d.fallback));
       if (rawConfig) {
         for (const [idx, x] of lines(rawConfig.dns?.fallback).entries()) {
           if (!isEntryEnabled(rawConfig, "dns.textServers:dns.fallback", x, idx))

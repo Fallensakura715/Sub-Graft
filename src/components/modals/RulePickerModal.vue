@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, markRaw, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { REPOS, compatible, configuredRuleSources } from "@/shared/model.js";
@@ -87,8 +87,8 @@ const parentFolder = computed(() => {
 
 function onRepoChange(id) {
   store.state.repoId = id;
-  store.state.repoFiles = [];
-  store.state.repoFolders = [];
+  store.state.repoFiles = markRaw([]);
+  store.state.repoFolders = markRaw([]);
   store.state.repoFolder = "";
   store.state.repoLoaded = "";
   store.state.repoError = "";

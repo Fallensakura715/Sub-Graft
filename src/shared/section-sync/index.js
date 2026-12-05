@@ -65,7 +65,7 @@ function extractExtraNodes(client, baselineParsed, currentConfig) {
     const knownGroups = new Set(
       (currentConfig.groups || []).flatMap((g) => [g.name, g.nativeTag].filter(Boolean)),
     );
-    for (const o of baselineParsed.outbounds || []) {
+    for (const o of [...(baselineParsed.outbounds || []), ...(baselineParsed.endpoints || [])]) {
       if (!o || typeof o !== "object" || !o.tag) continue;
       if (["selector", "urltest", "direct", "block", "dns"].includes(o.type)) continue;
       if (!knownGroups.has(o.tag) && !localNodes.has(o.tag)) extra.add(String(o.tag));
@@ -128,18 +128,24 @@ function normalizeGroupsForCompare(client, slice, extraNodeNames, omittedGroupNa
   if (!slice || typeof slice !== "object") return slice;
   const ignore = new Set([...(extraNodeNames || []), ...(omittedGroupNames || [])]);
   if (!ignore.size) return slice;
-  if (client === "singbox" && Array.isArray(slice.outbounds)) {
+  if (client === "singbox" && (Array.isArray(slice.outbounds) || Array.isArray(slice.endpoints))) {
     const placeholders = new Set(["PROXY"]);
-    return {
-      ...slice,
-      outbounds: slice.outbounds
+    const nextSlice = { ...slice };
+    if (Array.isArray(slice.outbounds)) {
+      nextSlice.outbounds = slice.outbounds
         .filter((o) => o && !ignore.has(o.tag))
         .map((o) =>
           Array.isArray(o.outbounds)
             ? { ...o, outbounds: o.outbounds.filter((t) => !ignore.has(t) && !placeholders.has(t)) }
             : o,
-        ),
-    };
+        );
+    }
+    if (Array.isArray(slice.endpoints)) {
+      const eps = slice.endpoints.filter((ep) => ep && !ignore.has(ep.tag));
+      if (eps.length) nextSlice.endpoints = eps;
+      else delete nextSlice.endpoints;
+    }
+    return nextSlice;
   }
   if (client === "clash") {
     return {

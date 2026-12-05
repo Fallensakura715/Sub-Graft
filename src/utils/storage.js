@@ -1,6 +1,6 @@
 import { getLocale, isEnglish } from "../shared/i18n.js";
 
-export const STORAGE_OPTIONS = [
+const STORAGE_OPTIONS = [
   ["default", "默认"],
   ["s3", "S3 兼容 API"],
   ["postgres", "PostgreSQL 数据库 URL"],

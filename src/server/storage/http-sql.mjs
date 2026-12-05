@@ -3,13 +3,13 @@ const advanceRevision = 'UPDATE subgraft_lock SET flag = flag + 1 WHERE id = 1';
 const guardRevision = 'UPDATE subgraft_lock SET flag = CASE WHEN flag = ? THEN flag + 1 ELSE NULL END WHERE id = 1';
 const isRead = (sql) => /^\s*SELECT\b/i.test(sql);
 
-const rlsStatements = [
+export const rlsStatements = Object.freeze([
   'ALTER TABLE subgraft_lock ENABLE ROW LEVEL SECURITY',
   'ALTER TABLE subgraft_workspace ENABLE ROW LEVEL SECURITY',
   'ALTER TABLE subgraft_publication ENABLE ROW LEVEL SECURITY',
   'ALTER TABLE subgraft_source_snapshot ENABLE ROW LEVEL SECURITY',
   'ALTER TABLE subgraft_cleanup ENABLE ROW LEVEL SECURITY',
-];
+]);
 
 function busyError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -282,7 +282,11 @@ export function openNeonHttpDatabase({ databaseUrl, schemaStatements = [], fetch
   async function ensureReady() {
     if (!Array.isArray(schemaStatements) || !schemaStatements.length) return;
     if (!initPromise) {
-      const statements = [...schemaStatements, ...rlsStatements].map((sql) => [sql, []]);
+      const statements = [
+        ['SELECT pg_advisory_xact_lock(718782341)', []],
+        ...schemaStatements.map((sql) => [sql, []]),
+        ...rlsStatements.map((sql) => [sql, []]),
+      ];
       initPromise = executeBatch(statements).catch((error) => {
         initPromise = undefined;
         throw error;

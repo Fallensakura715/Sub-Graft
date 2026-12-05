@@ -21,9 +21,8 @@ function openClientConfig(clientId) {
 
 async function useSavedTemplate(tpl) {
   try {
-    store.switchClient(tpl.client);
-    await store.installTemplate(tpl.id);
-    store.save({ immediatePersist: true });
+    store.switchClient(tpl.client, { deferSave: true });
+    await store.chooseTemplate(tpl.id);
     store.navigate("convert");
   } catch (err) {
     store.toast(err.message);

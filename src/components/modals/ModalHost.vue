@@ -80,7 +80,11 @@ onBeforeUnmount(() => {
       :key="renderSeq"
       :index="renderedProps.index ?? -1"
     />
-    <BackendWelcomeModal v-else-if="renderedKind === 'backend-welcome'" :key="renderSeq" />
+    <BackendWelcomeModal
+      v-else-if="renderedKind === 'backend-welcome'"
+      :key="renderSeq"
+      :prefill-url="renderedProps.prefillUrl"
+    />
     <NodesModal
       v-else-if="renderedKind === 'nodes'"
       :key="renderSeq"

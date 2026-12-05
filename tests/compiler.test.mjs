@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import YAML from 'yaml';
 import {createPreset} from '../src/server/presets.mjs';
-import {compile,compileNodeRegex,compileSection,deepMerge,mergeNodes,sources,validateConfigText,validateConf,validateEditor,validateRuleSourceUrl,
+import {compile,compileNodeRegex,compileSection,deepMerge,mergeNodes,parseNodes,sources,validateConfigText,validateConf,validateEditor,validateRuleSourceUrl,
   validatePublishedArtifact,
   formatNodeFile,parseIni,parseJsonc,extractConfigSection} from '../src/shared/compiler.js';
 import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,defaultClient,defaultRoutingPreset,groupIncludedSubscriptions,hasSensitiveText,isManualNode,newProject,newRule,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,stripNodeMeta,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
 import {syncSectionToConfig} from '../src/shared/section-sync.js';
+import {clashToXray} from '../src/shared/xray.js';
 
 const clients=['clash','singbox','loon','quantumultx','shadowrocket'];
 
@@ -89,7 +90,7 @@ test('all client templates compile with the provided default configurations',()=
 
 test('sing-box 1.15 preserves native route and DNS rules and does not emit tun stack',async()=>{
   const config=createPreset('singbox','routing');
-  const original=JSON.parse(await readFile(new URL('../public/defaults/singbox-filter.json',import.meta.url),'utf8'));
+  const original=JSON.parse(await readFile(new URL('../src/defaults/singbox-filter.json',import.meta.url),'utf8'));
   const result=compile(config,'singbox',{mode:'template'});
   assert.deepEqual(result.errors,[]);
   const output=JSON.parse(result.text);
@@ -127,9 +128,9 @@ test('sing-box panel fields use the panel editor and only emit the current token
 test('sing-box combines rule_set and scalar clash_mode in route and DNS rules', () => {
   const config = createPreset('singbox', 'routing');
   const route = config.rules.find((rule) => rule.type === 'ruleset');
-  route.nativeRule.clash_mode = 'rule';
+  (route.nativeRule ??= {}).clash_mode = 'rule';
   const dns = config.dns.rules.find((rule) => rule.type === 'rule_set');
-  dns.nativeRule.clash_mode = 'global';
+  (dns.nativeRule ??= {}).clash_mode = 'global';
   const compiled = compile(config, 'singbox');
   assert.deepEqual(compiled.errors, []);
   assert.ok(compiled.config.route.rules.some((rule) => rule.rule_set && rule.clash_mode === 'rule'));
@@ -2144,4 +2145,117 @@ test("security & privacy hardening: secrets, validatePublishedArtifact, INI/Clas
     validatedProj.preferences.backends.filter((b) => b.url).map((b) => b.url),
     ["https://good.example:8443"],
   );
+});
+
+test('audit regressions: Loon DNS override keeps General, omitted enabled rules validate, Clash logical parens, sing-box 1.15 endpoints/carrier/resolved/bridge/DIRECT/rules sync, iOS DEST-PORT/QX dest-hash, Xray xhttp/pqv/Vision/hosts/regex & secrets', () => {
+  // C2: Loon sectionOverrides.dns preserves [General]
+  const loon = createPreset('loon', 'simple');
+  loon.sectionOverrides = { dns: '[Host]\nfoo.com = 1.2.3.4' };
+  const loonCompiled = compile(loon, 'loon', { mode: 'template' });
+  assert.deepEqual(loonCompiled.errors, []);
+  assert.match(loonCompiled.text, /\[General\]/);
+  assert.match(loonCompiled.text, /foo\.com = 1\.2\.3\.4/);
+
+  // C3: omitted enabled on rule is validated and cannot bypass ruleset allowlist
+  const cRule = createPreset('clash', 'simple');
+  cRule.rules.unshift({ id: 'u1', name: 'bad', type: 'ruleset', policy: 'NO_SUCH_POLICY', sources: [{ tag: 'bad', ext: 'yaml', url: 'https://evil.example/bad.yaml' }] });
+  assert.ok(compile(cRule, 'clash', { mode: 'template' }).errors.length > 0);
+
+  // H1: Clash logical rule single outer parens + multi-value expansion
+  const cLog = createPreset('clash', 'simple');
+  cLog.rules = [
+    { id: 'l1', enabled: true, name: 'log', type: 'native', policy: 'REJECT', nativeRule: { type: 'logical', mode: 'and', rules: [{ network: 'udp' }, { port: '443' }] } },
+    { id: 'l2', enabled: true, name: 'log2', type: 'native', policy: 'DIRECT', nativeRule: { type: 'logical', mode: 'and', rules: [{ domain: ['a.com', 'b.com'] }, { port: '80' }] } },
+  ];
+  const cLogOut = compile(cLog, 'clash', { mode: 'template' });
+  assert.ok(cLogOut.config.rules.includes('AND,((NETWORK,udp),(DST-PORT,443)),REJECT'));
+  assert.ok(cLogOut.config.rules.includes('AND,((OR,((DOMAIN,a.com),(DOMAIN,b.com))),(DST-PORT,80)),DIRECT'));
+
+  // H2, H3, H4, H5: sing-box 1.15 string http_client, resolved DNS no dialer, bridge no dialer/stale fields, DIRECT preference
+  const sb = createPreset('singbox', 'routing');
+  sb.nativeBase.route.rule_set[0].http_client = 'my-http';
+  sb.dns.servers[0].type = 'resolved';
+  sb.dns.servers[0].resolver = 'nonexistent-stale';
+  sb.dns.servers[0].detour = 'nonexistent-stale';
+  sb.groups.unshift({ id: 'd0', name: 'direct-eth0', type: 'direct' });
+  sb.groups.push({ id: 'b1', name: 'br0', type: 'bridge', detour: 'DIRECT', password: 'stale', method: 'aes-128-gcm' });
+  const sbOut = compile(sb, 'singbox', { mode: 'template' });
+  assert.deepEqual(sbOut.errors, []);
+  assert.equal(Object.hasOwn(sbOut.config.route.rule_set[0].http_client || {}, '0'), false);
+  const resDns = sbOut.config.dns.servers.find((s) => s.type === 'resolved');
+  assert.equal('detour' in resDns, false);
+  assert.equal('domain_resolver' in resDns, false);
+  const brObj = sbOut.config.outbounds.find((o) => o.tag === 'br0');
+  assert.equal('detour' in brObj, false);
+  assert.equal('password' in brObj, false);
+  assert.equal(sbOut.config.route.rules.some((r) => r.outbound === 'direct-eth0'), false);
+
+  // H6: sing-box WireGuard endpoints + shadowtls carrier exclusion
+  const nodes = parseNodes(JSON.stringify({
+    outbounds: [
+      { type: 'shadowtls', tag: 'st-carrier', server: '1.1.1.1', server_port: 443 },
+      { type: 'shadowsocks', tag: 'ss-node', method: '2022-blake3-aes-128-gcm', password: 'pw', detour: 'st-carrier' },
+    ],
+    endpoints: [
+      { type: 'wireguard', tag: 'wg-node', address: ['10.0.0.2/32'], private_key: 'priv', peers: [{ address: '2.2.2.2', port: 51820, public_key: 'pub' }] },
+    ],
+  }), 'singbox');
+  const sbWg = createPreset('singbox', 'simple');
+  sbWg.nodes = nodes;
+  const sbWgOut = compile(sbWg, 'singbox', { mode: 'full' });
+  assert.deepEqual(sbWgOut.errors, []);
+  assert.deepEqual(sbWgOut.config.endpoints.map((e) => e.tag), ['wg-node']);
+  const selOutbounds = sbWgOut.config.outbounds.find((o) => o.tag === '🔵 SELECT').outbounds;
+  assert.ok(selOutbounds.includes('wg-node') && selOutbounds.includes('ss-node'));
+  assert.equal(selOutbounds.includes('st-carrier'), false);
+
+  // H8: syncSingbox rules round-trip
+  const sbSync = createPreset('singbox', 'simple');
+  const sbComp = compile(sbSync, 'singbox', { mode: 'template' });
+  sbComp.config.route.rules.push({ domain_suffix: ['sync-test.example'], outbound: sbComp.config.route.final });
+  const sbSynced = syncSectionToConfig('singbox', 'rules', JSON.stringify({ route: sbComp.config.route }), sbSync);
+  assert.equal(sbSynced.exactMatch, true);
+  assert.ok(sbSynced.config.rules.some((r) => r.values.includes('sync-test.example')));
+
+  // H9, H10, H11: Loon DEST-PORT + comma-no-space DNS; QX dest-hash
+  const loonP = createPreset('loon', 'simple');
+  loonP.dns.servers = '223.5.5.5,1.1.1.1';
+  loonP.rules.unshift({ id: 'p1', enabled: true, name: 'p', type: 'port', values: '443', policy: 'PROXY' });
+  const loonPOut = compile(loonP, 'loon', { mode: 'template' });
+  assert.deepEqual(loonPOut.errors, []);
+  assert.match(loonPOut.text, /DEST-PORT,443,PROXY/);
+  const qx = createPreset('quantumultx', 'simple');
+  qx.groups.push({ id: 'dh1', name: 'HASH', type: 'dest-hash', members: ['PROXY', 'DIRECT'] });
+  const qxOut = compile(qx, 'quantumultx', { mode: 'template' });
+  assert.match(qxOut.text, /dest-hash=HASH/);
+
+  // H12, H13, H14: Xray xhttp-opts conversion, pqv -> mldsa65Verify, Vision skips global Mux, dns.hosts domain:, domain_regex {m,n}
+  const xr = createPreset('xray', 'simple');
+  xr.outbound.muxEnabled = true;
+  xr.dns.hosts = 'domain:example.com = 1.2.3.4\ngeosite:category-ads-all = 127.0.0.1';
+  xr.rules.unshift({ id: 'r1', enabled: true, name: 're', type: 'domain_regex', values: '^[a-z0-9]{1,3}\\.example\\.com$', policy: 'DIRECT' });
+  xr.nodes = clashToXray([
+    { name: 'vless-vision', type: 'vless', server: '1.1.1.1', port: 443, uuid: '11111111-1111-1111-1111-111111111111', flow: 'xtls-rprx-vision', tls: true, servername: 'example.com', 'client-fingerprint': 'chrome', 'reality-opts': { 'public-key': 'pk', 'short-id': 'ab', pqv: 'mldsa-key' } },
+    { name: 'vless-xhttp', type: 'vless', server: '2.2.2.2', port: 443, uuid: '22222222-2222-2222-2222-222222222222', network: 'xhttp', tls: true, 'xhttp-opts': { path: '/xh', 'no-grpc-header': true, 'x-padding-bytes': '100-200', 'reuse-settings': { 'max-concurrency': '16-32' } } },
+  ]);
+  const xrOut = compile(xr, 'xray', { mode: 'full' });
+  assert.deepEqual(xrOut.errors, []);
+  assert.equal(xrOut.config.dns.hosts['domain:example.com'], '1.2.3.4');
+  assert.equal(xrOut.config.dns.hosts['geosite:category-ads-all'], '127.0.0.1');
+  assert.ok(xrOut.config.routing.rules.some((r) => r.domain?.includes('regexp:^[a-z0-9]{1,3}\\.example\\.com$')));
+  const visNode = xrOut.config.outbounds.find((o) => o.tag === 'vless-vision');
+  assert.equal(visNode.mux, undefined);
+  assert.equal(visNode.streamSettings.realitySettings.mldsa65Verify, 'mldsa-key');
+  const xhNode = xrOut.config.outbounds.find((o) => o.tag === 'vless-xhttp');
+  assert.equal(xhNode.streamSettings.xhttpSettings.noGRPCHeader, true);
+  assert.equal(xhNode.streamSettings.xhttpSettings.xPaddingBytes, '100-200');
+  assert.equal(xhNode.streamSettings.xhttpSettings.xmux.maxConcurrency, '16-32');
+
+  // H16 & H20: secrets.js redaction + validateEditor outbound-extra allows empty
+  const proj = newProject();
+  proj.clients.xray.extraInbounds.push({ id: 'hy1', protocol: 'hysteria', masqueradeUrl: 'https://admin:secret@origin.test', masqueradeHeaders: 'Authorization: Bearer tok\nX-Ok: 1' });
+  const red = stripSecrets(proj);
+  assert.equal(red.clients.xray.extraInbounds[0].masqueradeUrl, '');
+  assert.equal(red.clients.xray.extraInbounds[0].masqueradeHeaders, 'X-Ok: 1');
+  assert.deepEqual(validateEditor({ client: 'singbox', scope: 'outbound-extra', text: '' }).errors, []);
 });

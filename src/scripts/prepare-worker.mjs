@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { PROXY_UTILS_SHA256 } from '../server/proxy-utils-meta.mjs';
 
 function parseSqlStatements(sql) {
   return sql
@@ -13,8 +14,7 @@ function parseSqlStatements(sql) {
 }
 
 const source = await readFile(new URL('../server/vendor/proxy-utils.esm.mjs', import.meta.url));
-const hash = '02bf720da79b1840fa5fcef2ad7d2ef5ebaeb9e9712f7f5ccfb6d6c0e85e1a69';
-if (createHash('sha256').update(source).digest('hex') !== hash) throw Error('节点转换模块校验失败');
+if (createHash('sha256').update(source).digest('hex') !== PROXY_UTILS_SHA256) throw Error('节点转换模块校验失败');
 const prelude = `const process = undefined;
 const Promise = class extends globalThis.Promise {};
 const console = {log(){},info(){},warn(){},error(){},debug(){}};

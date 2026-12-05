@@ -32,8 +32,14 @@ const editorPlaceholder = computed(() =>
 );
 
 function toggleInlineNodes(value) {
+  if (Boolean(store.cfg.value?.inlineNodes) === Boolean(value)) return;
+  const wasFull = previewMode.value === "full";
+  const hasSubs = store.state.project.subscriptions.some((s) => s.url);
+  if (hasSubs && !wasFull) {
+    store.state.compileResult = null;
+  }
   store.setInlineNodes(value);
-  if (store.state.project.subscriptions.some((s) => s.url) && previewMode.value !== "full") {
+  if (hasSubs && !wasFull) {
     void store.generatePreview("full", false);
   }
 }
@@ -197,7 +203,7 @@ function onDownload() {
             </strong>
             <span class="min-w-0 flex-1">{{ issue.message }}</span>
             <UiButton
-              v-if="issue.section"
+              v-if="issue.section && issue.section !== 'preview'"
               variant="ghost"
               size="xs"
               class="flex-none text-danger hover:bg-danger/10 hover:text-danger"

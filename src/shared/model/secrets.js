@@ -1,10 +1,33 @@
 import { clone } from "./defaults.js";
 
 const SENSITIVE_KEY_PATTERN =
-  "api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key(?:[_-]?passphrase)?|pre[_-]?shared[_-]?key|preshared[_-]?key|mldsa65[_-]?seed|ech[_-]?server[_-]?keys|ca[_-]?p12|ca[_-]?passphrase|obfs[_-]?password|token|secret|password|passphrase|uuid|psk|users|accounts|authentication|authorization|auth(?:[_-]?str)?|credentials?|p12|pass";
+  "api[_-]?key|access[_-]?key|secret[_-]?key|client[_-]?secret|refresh[_-]?token|x[_-]?api[_-]?key|x[_-]?auth[_-]?token|proxy[_-]?authorization|set[_-]?cookie|cookie|private[_-]?key(?:[_-]?passphrase)?|pre[_-]?shared[_-]?key|preshared[_-]?key|salamander[_-]?password|reality[_-]?mldsa65[_-]?seed|mldsa65[_-]?seed|tls[_-]?ech[_-]?server[_-]?keys|ech[_-]?server[_-]?keys|ca[_-]?p12|ca[_-]?passphrase|obfs[_-]?password|token|secret|password|passphrase|uuid|psk|users|accounts|authentication|authorization|auth(?:[_-]?str)?|credentials?|p12|pass";
+
+const UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const UUID_EXACT_RE = new RegExp(`^${UUID_PATTERN}$`, "i");
+
+const SENSITIVE_GENERAL_URL_KEYS = [
+  "geoxGeoip",
+  "geoxGeosite",
+  "geoxMmdb",
+  "geoxAsn",
+  "resourceParser",
+  "resourceParserUrl",
+  "geoipUrl",
+  "ipasnUrl",
+  "proxyTestUrl",
+  "internetTestUrl",
+  "networkCheckUrl",
+  "profileImgUrl",
+];
 
 export const SENSITIVE_TEXT_RE = new RegExp(
-  `(?:^|[\\s,{[\\-_"'(?&])["']?(?:${SENSITIVE_KEY_PATTERN})["']?\\s*[:=]|[a-z][a-z0-9+.-]*:\\/\\/[^\\s/@"']+:[^\\s/@"']+@|\\bbearer\\s+\\S+|(?:^|[\\s,{[])["']?clients["']?\\s*:`,
+  `(?:^|[\\s,{[\\-_"'(?&])["']?(?:${SENSITIVE_KEY_PATTERN})["']?\\s*[:=]` +
+    `|[a-z][a-z0-9+.-]*:\\/\\/[^\\s/@"']+:[^\\s/@"']+@` +
+    `|\\bbearer\\s+\\S+` +
+    `|(?:^|[\\s,{[])["']?clients["']?\\s*:` +
+    `|(?:^|[\\s,{[])["']?decryption["']?\\s*[:=]\\s*["']?(?!none(?:["'\\s,}]|$))[^\\s"',}]+` +
+    `|(?:^|[\\s,{[])["']?id["']?\\s*[:=]\\s*["']?${UUID_PATTERN}["']?`,
   "i",
 );
 
@@ -64,7 +87,7 @@ export function stripSensitiveObject(value) {
     for (let idx = 0; idx < value.length; idx++) {
       const item = value[idx];
       if (item && typeof item === "object") stripSensitiveObject(item);
-      else if (typeof item === "string" && SENSITIVE_PEM_RE.test(item)) {
+      else if (typeof item === "string" && hasSensitiveText(item)) {
         value[idx] = "";
       }
     }
@@ -75,9 +98,26 @@ export function stripSensitiveObject(value) {
       delete value[key];
       continue;
     }
+    if (
+      key.toLowerCase() === "decryption" &&
+      typeof item === "string" &&
+      item.trim() &&
+      item.trim().toLowerCase() !== "none"
+    ) {
+      value[key] = "none";
+      continue;
+    }
+    if (
+      key.toLowerCase() === "id" &&
+      typeof item === "string" &&
+      UUID_EXACT_RE.test(item.trim())
+    ) {
+      delete value[key];
+      continue;
+    }
     if (item && typeof item === "object") {
       stripSensitiveObject(item);
-    } else if (typeof item === "string" && SENSITIVE_PEM_RE.test(item)) {
+    } else if (typeof item === "string" && hasSensitiveText(item)) {
       value[key] = "";
     }
   }
@@ -115,13 +155,43 @@ function stripClientSecrets(rawClient) {
       if (g.nativeObject && typeof g.nativeObject === "object") {
         stripSensitiveObject(g.nativeObject);
       }
+      if (typeof g.url === "string" && hasSensitiveText(g.url)) {
+        g.url = "";
+      }
       if (hasSensitiveText(g.values)) {
         g.values = "";
       }
     }
   }
-  if (c.general && "updateUrl" in c.general) c.general.updateUrl = "";
-  if (c.panel && "secret" in c.panel) c.panel.secret = "";
+  if (Array.isArray(c.rules)) {
+    for (const rule of c.rules) {
+      if (!rule || typeof rule !== "object") continue;
+      if (rule.nativeRule && typeof rule.nativeRule === "object") {
+        stripSensitiveObject(rule.nativeRule);
+      }
+      if (
+        (rule.type === "custom" || rule.type === "user") &&
+        typeof rule.values === "string" &&
+        hasSensitiveText(rule.values)
+      ) {
+        rule.values = "";
+      }
+    }
+  }
+  if (c.general && typeof c.general === "object") {
+    if ("updateUrl" in c.general) c.general.updateUrl = "";
+    for (const key of SENSITIVE_GENERAL_URL_KEYS) {
+      if (typeof c.general[key] === "string" && hasSensitiveText(c.general[key])) {
+        c.general[key] = "";
+      }
+    }
+  }
+  if (c.panel && typeof c.panel === "object") {
+    if ("secret" in c.panel) c.panel.secret = "";
+    if (typeof c.panel.url === "string" && hasSensitiveText(c.panel.url)) {
+      c.panel.url = "";
+    }
+  }
   if (c.inbound) {
     if ("password" in c.inbound) c.inbound.password = "";
     if ("username" in c.inbound) c.inbound.username = "";
@@ -165,6 +235,15 @@ function stripClientSecrets(rawClient) {
           if (!peer || typeof peer !== "object") continue;
           if ("preSharedKey" in peer) peer.preSharedKey = "";
         }
+      }
+      if (typeof item.masqueradeUrl === "string" && hasSensitiveText(item.masqueradeUrl)) {
+        item.masqueradeUrl = "";
+      }
+      if (typeof item.masqueradeHeaders === "string" && item.masqueradeHeaders.trim()) {
+        item.masqueradeHeaders = item.masqueradeHeaders
+          .split(/\r?\n/)
+          .filter((row) => !hasSensitiveText(row) && !SENSITIVE_HEADER_LINE_RE.test(row))
+          .join("\n");
       }
       if (item.native && typeof item.native === "object") {
         stripSensitiveObject(item.native);

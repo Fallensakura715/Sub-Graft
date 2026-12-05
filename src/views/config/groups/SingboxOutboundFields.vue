@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
+import { networkStrategyOptions as getNetworkStrategyOptions } from "@/utils/singbox-options.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
@@ -17,11 +18,7 @@ const store = useSubGraft();
 const { t } = useI18n();
 const c = computed(() => store.cfg.value);
 
-const networkStrategyOptions = computed(() => [
-  ["default", t("default", "Default")],
-  ["fallback", t("fallback", "Fallback")],
-  ["hybrid", t("hybrid", "Hybrid")],
-]);
+const networkStrategyOptions = computed(() => getNetworkStrategyOptions(t));
 
 const networkOptions = computed(() => [
   ["tcp", t("tcp", "TCP")],
@@ -471,6 +468,9 @@ const detourOptions = computed(() => {
           <UiField
             :label="t('ALPN · tls.alpn（每行一个）', 'ALPN (one per line)')"
             :model-value="item.tlsAlpn || ''"
+            area
+            auto-grow
+            :rows="2"
             placeholder="h3"
             @update:model-value="item.tlsAlpn = $event"
             @typing="store.saveTyping(`group-hy-alpn:${item.id}`, { markCustom: true })"
@@ -547,7 +547,7 @@ const detourOptions = computed(() => {
         <CodeEditor
           :model-value="item.values || ''"
           format="json"
-          scope="outbound"
+          scope="outbound-extra"
           section="groups"
           :rows="4"
           @update:model-value="item.values = $event"

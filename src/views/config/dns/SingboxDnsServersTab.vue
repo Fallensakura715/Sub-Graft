@@ -3,7 +3,12 @@ import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isEntryEnabled } from "@/shared/model.js";
+import { SINGBOX_SERVERLESS_DNS_TYPES } from "@/shared/compiler/shared.js";
 import { withAddRow } from "@/utils/format-label.js";
+import {
+  detourOptions as getDetourOptions,
+  resolverOptions as getResolverOptions,
+} from "@/utils/singbox-options.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
@@ -17,6 +22,17 @@ const { t } = useI18n();
 const c = computed(() => store.cfg.value);
 const d = computed(() => c.value.dns);
 
+const NO_DIALER_DNS_TYPES = new Set([
+  "fakeip",
+  "hosts",
+  "local",
+  "resolved",
+  "tailscale",
+  "openconnect",
+  "openvpn",
+]);
+const INTERFACE_DNS_TYPES = new Set(["dhcp", "mdns"]);
+
 const serverTypeOptions = computed(() => [
   ["udp", "UDP"],
   ["tcp", "TCP"],
@@ -27,12 +43,15 @@ const serverTypeOptions = computed(() => [
   ["local", t("系统解析", "System Resolver")],
   ["hosts", t("Hosts · 静态映射", "Hosts (Static)")],
   ["dhcp", t("DHCP · 自动发现", "DHCP (Auto)")],
+  ["mdns", t("mDNS · 局域网发现", "mDNS (Local)")],
+  ["resolved", "systemd-resolved"],
+  ["tailscale", "Tailscale"],
+  ["openconnect", "OpenConnect"],
+  ["openvpn", "OpenVPN"],
   ["fakeip", "FakeIP"],
 ]);
 
-const detourOptions = computed(() =>
-  store.policies({ excludeReject: true }).filter((x) => x !== "DIRECT"),
-);
+const detourOptions = computed(() => getDetourOptions(store));
 
 const serverAddPos = computed(() =>
   store.addPosition("dns.servers", d.value.servers.length, 0),
@@ -41,27 +60,55 @@ const serverEntries = computed(() =>
   withAddRow(d.value.servers, serverAddPos.value, (s, idx) => s.id ?? idx),
 );
 
+function isServerlessDnsType(type) {
+  return SINGBOX_SERVERLESS_DNS_TYPES.has(type);
+}
+
 function serverPreview(s) {
-  return s.type === "fakeip"
-    ? s.inet4 || s.inet6 || "FakeIP"
-    : s.type === "local"
-      ? t("系统解析", "System Resolver")
-      : s.type === "hosts"
-        ? s.hostsPath || (s.predefined ? t("静态 Hosts", "Static Hosts") : "Hosts")
-        : s.type === "dhcp"
-          ? s.interfaceName || t("自动网卡", "Auto Interface")
-          : s.server || t("未填写地址", "No address");
+  if (s.type === "fakeip") return s.inet4 || s.inet6 || "FakeIP";
+  if (s.type === "local") return t("系统解析", "System Resolver");
+  if (s.type === "hosts") {
+    return s.hostsPath || (s.predefined ? t("静态 Hosts", "Static Hosts") : "Hosts");
+  }
+  if (s.type === "dhcp" || s.type === "mdns") {
+    return s.interfaceName || t("自动网卡", "Auto Interface");
+  }
+  if (s.type === "resolved") return "systemd-resolved";
+  if (s.type === "tailscale") return "Tailscale";
+  if (s.type === "openconnect") return "OpenConnect";
+  if (s.type === "openvpn") return "OpenVPN";
+  return s.server || t("未填写地址", "No address");
 }
 
 function resolverOptionsFor(s) {
-  return d.value.servers
-    .filter((x) => x.id !== s.id && x.type !== "fakeip")
-    .map((x) => x.tag);
+  return getResolverOptions(c.value, { excludeId: s.id });
 }
 
-function toggleServer(item, idx, checked) {
-  if (checked && item && "enabled" in item) delete item.enabled;
-  store.toggleEntryEnabled("dns.servers", item, idx, checked);
+function onServerTypeChange(server, nextType) {
+  server.type = nextType;
+  if (nextType !== "fakeip") {
+    delete server.inet4;
+    delete server.inet6;
+  }
+  if (nextType !== "hosts") {
+    delete server.predefined;
+    delete server.hostsPath;
+  }
+  if (!INTERFACE_DNS_TYPES.has(nextType)) {
+    delete server.interfaceName;
+  }
+  if (isServerlessDnsType(nextType)) {
+    delete server.server;
+    delete server.port;
+    delete server.path;
+  } else if (!["https", "h3"].includes(nextType)) {
+    delete server.path;
+  }
+  if (NO_DIALER_DNS_TYPES.has(nextType)) {
+    delete server.detour;
+    delete server.resolver;
+  }
+  store.save({ markCustom: true });
 }
 </script>
 
@@ -93,7 +140,7 @@ function toggleServer(item, idx, checked) {
             <UiSwitch
               :model-value="isEntryEnabled(c, 'dns.servers', entry.item, entry.idx)"
               :label="t('启用条目', 'Enable entry')"
-              @update:model-value="toggleServer(entry.item, entry.idx, $event)"
+              @update:model-value="store.toggleEntryEnabled('dns.servers', entry.item, entry.idx, $event)"
             />
             <UiButton
               variant="danger"
@@ -120,8 +167,7 @@ function toggleServer(item, idx, checked) {
               :model-value="entry.item.type"
               :options="serverTypeOptions"
               dropdown
-              @update:model-value="entry.item.type = $event"
-              @commit="store.save({ markCustom: true })"
+              @update:model-value="onServerTypeChange(entry.item, $event)"
             />
 
             <template v-if="entry.item.type === 'fakeip'">
@@ -132,12 +178,12 @@ function toggleServer(item, idx, checked) {
               <UiField :label="t('静态映射 · predefined（每行一条）', 'Static Mappings (one per line)')" :model-value="entry.item.predefined" area auto-grow :rows="3" wide placeholder="dns.google = 8.8.8.8, 8.8.4.4" @update:model-value="entry.item.predefined = $event" @typing="store.saveTyping(`sbs-pre:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <UiField :label="t('Hosts 文件路径 · path（可选）', 'Hosts File Path (Optional)')" :model-value="entry.item.hostsPath" wide :placeholder="t('例如 /etc/hosts', 'e.g. /etc/hosts')" @update:model-value="entry.item.hostsPath = $event" @typing="store.saveTyping(`sbs-hp:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
             </template>
-            <template v-else-if="entry.item.type === 'dhcp'">
+            <template v-else-if="entry.item.type === 'dhcp' || entry.item.type === 'mdns'">
               <UiField :label="t('监听网卡 · interface（可选）', 'Interface (Optional)')" :model-value="entry.item.interfaceName" :placeholder="t('留空自动检测', 'Auto-detect if empty')" @update:model-value="entry.item.interfaceName = $event" @typing="store.saveTyping(`sbs-if:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <UiField :label="t('出站 · detour', 'Outbound')" :model-value="entry.item.detour === 'DIRECT' ? '' : entry.item.detour || ''" :options="detourOptions" dropdown clearable placeholder="DIRECT" @update:model-value="entry.item.detour = $event" @commit="store.save({ markCustom: true })" />
               <UiField :label="t('域名解析器 · domain_resolver', 'Domain Resolver')" :model-value="entry.item.resolver || ''" :options="resolverOptionsFor(entry.item)" dropdown clearable :placeholder="t('跟随路由默认', 'Follow route default')" @update:model-value="entry.item.resolver = $event" @commit="store.save({ markCustom: true })" />
             </template>
-            <template v-else-if="entry.item.type !== 'local'">
+            <template v-else-if="!isServerlessDnsType(entry.item.type)">
               <UiField :label="t('服务器地址 · IP 或域名', 'Server Address (IP or Domain)')" :model-value="entry.item.server" @update:model-value="entry.item.server = $event" @typing="store.saveTyping(`sbs-srv:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <UiField :label="t('端口', 'Port')" :model-value="entry.item.port" type="number" @update:model-value="entry.item.port = $event" @typing="store.saveTyping(`sbs-port:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <UiField v-if="['https', 'h3'].includes(entry.item.type)" :label="t('请求路径', 'Request Path')" :model-value="entry.item.path" placeholder="/dns-query" @update:model-value="entry.item.path = $event" @typing="store.saveTyping(`sbs-path:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />

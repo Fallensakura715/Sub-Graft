@@ -4,6 +4,7 @@ import { dismissBackendPrompt, useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { backendDisplayName, uid } from "@/shared/model.js";
 import { builtinBackendAddress, parseBackendAddress } from "@/utils/api.js";
+import { storageOptions as getStorageOptions } from "@/utils/storage.js";
 import { APP_README_URL } from "@/utils/app-info.js";
 import StorageFields from "@/components/subgraft/StorageFields.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -18,11 +19,7 @@ const props = defineProps({
 
 const store = useSubGraft();
 const { t, locale } = useI18n();
-const storageOptions = computed(() => [
-  ["default", t("默认", "Default")],
-  ["s3", t("S3 兼容 API", "S3-Compatible API")],
-  ["postgres", t("PostgreSQL 数据库 URL", "PostgreSQL Database URL")],
-]);
+const storageOptions = computed(() => getStorageOptions(locale.value));
 const builtin = store.prefs.value.backends.find(({ url }) => url === "");
 const initialPrefill = props.prefillUrl || store.state.modal.props?.prefillUrl || "";
 const selection = ref(!builtin || initialPrefill ? null : store.state.project.backend);

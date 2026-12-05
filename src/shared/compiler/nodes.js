@@ -2,6 +2,7 @@ import YAML from "yaml";
 import { getLocale, tx } from "../i18n.js";
 import {
   CLIENTS,
+  SUBSCRIPTION_MANUAL_ID,
   excludesSubscriptionNodes,
   onlyManualNodes,
   stripNodeMeta,
@@ -10,7 +11,12 @@ import {
 import { parseXrayNodes } from "../xray.js";
 import { clashSubscriptions } from "./clash.js";
 import { formatIniRemoteProxyLine, iniRemoteSubscriptions } from "./ios.js";
-import { SINGBOX_REMOVED_OUTBOUND_TYPES, parseIni } from "./shared.js";
+import {
+  SINGBOX_ENDPOINT_TYPES,
+  SINGBOX_REMOVED_OUTBOUND_TYPES,
+  isSingboxEndpointNode,
+  parseIni,
+} from "./shared.js";
 
 export function parseNodes(text, client, locale = getLocale()) {
   if (client === "xray") return parseXrayNodes(text, locale);
@@ -29,9 +35,25 @@ export function parseNodes(text, client, locale = getLocale()) {
   }
   if (client === "singbox") {
     const v = JSON.parse(text);
-    const list = Array.isArray(v)
-      ? v
-      : v?.outbounds ?? (v && typeof v === "object" && v.type && v.tag ? [v] : null);
+    const markEndpoint = (n, force = false) =>
+      n && typeof n === "object" && (force || SINGBOX_ENDPOINT_TYPES.has(n.type))
+        ? { ...n, _singboxEndpoint: true }
+        : n;
+    let list = null;
+    if (Array.isArray(v)) {
+      list = v.map((n) => markEndpoint(n, false));
+    } else if (v && typeof v === "object") {
+      const hasOutbounds = Array.isArray(v.outbounds);
+      const hasEndpoints = Array.isArray(v.endpoints);
+      if (hasOutbounds || hasEndpoints) {
+        list = [
+          ...(hasOutbounds ? v.outbounds.map((n) => markEndpoint(n, false)) : []),
+          ...(hasEndpoints ? v.endpoints.map((n) => markEndpoint(n, true)) : []),
+        ];
+      } else if (v.type && v.tag) {
+        list = [markEndpoint(v, false)];
+      }
+    }
     const nodes = list?.filter(
       (n) => !SINGBOX_REMOVED_OUTBOUND_TYPES.has(n?.type) && !["direct", "selector", "urltest"].includes(n?.type),
     );
@@ -165,7 +187,8 @@ export function mergeNodes(client, entries, reserved = []) {
   }
   const used = new Set(occupied);
   for (const [name, count] of counts) if (count === 1 && !occupied.has(name)) used.add(name);
-  return [...nodes.values()].map((node) => {
+  const renameBySubId = new Map();
+  const renamed = [...nodes.values()].map((node) => {
     const name = node.tag || node.name;
     if (counts.get(name) === 1 && !occupied.has(name)) return node;
     const source = sourceNames.get(node._subIds[0]) || "手工节点";
@@ -173,7 +196,26 @@ export function mergeNodes(client, entries, reserved = []) {
     let label = base;
     for (let suffix = 2; used.has(label); suffix++) label = base + " " + suffix;
     used.add(label);
+    const scopeIds = node._subIds?.length ? node._subIds : [SUBSCRIPTION_MANUAL_ID];
+    for (const subId of scopeIds) {
+      let map = renameBySubId.get(subId);
+      if (!map) {
+        map = new Map();
+        renameBySubId.set(subId, map);
+      }
+      if (!map.has(name)) map.set(name, label);
+    }
     return renameNode(node, label, client);
+  });
+  if (!renameBySubId.size || client !== "singbox") return renamed;
+  return renamed.map((node) => {
+    if (typeof node.detour !== "string" || !node.detour) return node;
+    const scopeIds = node._subIds?.length ? node._subIds : [SUBSCRIPTION_MANUAL_ID];
+    for (const subId of scopeIds) {
+      const mapped = renameBySubId.get(subId)?.get(node.detour);
+      if (mapped) return { ...node, detour: mapped };
+    }
+    return node;
   });
 }
 
@@ -276,11 +318,24 @@ export function formatNodeFile(
     };
   }
 
-  const cleanNodes = (nodes || []).map(stripNodeMeta);
+  const rawNodes = nodes || [];
+  const cleanNodes = rawNodes.map(stripNodeMeta);
   let text = "";
   if (client === "clash") {
     text = YAML.stringify({ proxies: cleanNodes });
-  } else if (client === "singbox" || client === "xray") {
+  } else if (client === "singbox") {
+    const outbounds = [];
+    const endpoints = [];
+    for (let idx = 0; idx < rawNodes.length; idx++) {
+      if (isSingboxEndpointNode(rawNodes[idx])) endpoints.push(cleanNodes[idx]);
+      else outbounds.push(cleanNodes[idx]);
+    }
+    text = JSON.stringify(
+      endpoints.length ? { outbounds, endpoints } : { outbounds },
+      null,
+      2,
+    );
+  } else if (client === "xray") {
     text = JSON.stringify({ outbounds: cleanNodes }, null, 2);
   } else {
     const linesList = iniNodeLines(cleanNodes);

@@ -24,6 +24,8 @@ export function usePopover({
   let frameId = 0;
   let repositionFrameId = 0;
   let listenersBound = false;
+  let toggleSeq = 0;
+  let disposed = false;
 
   const resolve = (v) => (typeof v === "function" ? v() : v);
 
@@ -36,19 +38,24 @@ export function usePopover({
     const dir = resolve(direction);
     const al = resolve(align);
     const minW = resolve(minWidth);
+    const maxViewportWidth = Math.max(0, window.innerWidth - pad * 2);
     const spaceBelow = window.innerHeight - rect.bottom - gap - pad;
     const spaceAbove = rect.top - gap - pad;
     const openAbove =
       dir === "up" ||
       (dir === "auto" && spaceBelow < flipThreshold && spaceAbove > spaceBelow);
     const width = Math.min(
-      window.innerWidth - pad * 2,
+      maxViewportWidth,
       Math.max(rect.width, minW),
     );
-    const rawLeft = al === "right" ? rect.right - width : rect.left;
+    const actualWidth =
+      widthKey === "minWidth" && menuRef.value
+        ? Math.min(maxViewportWidth, Math.max(width, menuRef.value.offsetWidth || 0))
+        : width;
+    const rawLeft = al === "right" ? rect.right - actualWidth : rect.left;
     const left = Math.max(
       pad,
-      Math.min(rawLeft, window.innerWidth - width - pad),
+      Math.min(rawLeft, window.innerWidth - actualWidth - pad),
     );
     placement.value = openAbove ? "top" : "bottom";
     menuStyle.value = {
@@ -74,15 +81,26 @@ export function usePopover({
     close();
   }
 
+  function focusAnchorTrigger() {
+    const target = anchorRef.value;
+    if (!target) return;
+    const focusable = target.matches?.(
+      "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])",
+    )
+      ? target
+      : target.querySelector?.(
+          "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])",
+        );
+    (focusable || target).focus?.({ preventScroll: true });
+  }
+
   function onWindowKeydown(event) {
     if (!open.value || event.key !== "Escape") return;
-    if (restoreFocusOnEscape) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
+    event.preventDefault();
+    event.stopPropagation();
     close();
     if (restoreFocusOnEscape) {
-      anchorRef.value?.focus({ preventScroll: true });
+      focusAnchorTrigger();
     }
   }
 
@@ -122,11 +140,14 @@ export function usePopover({
   }
 
   function close(immediate = false) {
+    toggleSeq++;
     if (!open.value) return;
     cancelAnimationFrame(frameId);
+    frameId = 0;
     cancelAnimationFrame(repositionFrameId);
     repositionFrameId = 0;
     clearTimeout(closeTimer);
+    closeTimer = null;
     unbindWindowListeners();
     visible.value = false;
     const finalize = () => {
@@ -144,18 +165,24 @@ export function usePopover({
   }
 
   async function toggle() {
-    if (resolve(disabled)) return;
+    if (disposed || resolve(disabled)) return;
     if (open.value && visible.value) {
       close();
       return;
     }
+    const seq = ++toggleSeq;
     clearTimeout(closeTimer);
+    closeTimer = null;
     cancelAnimationFrame(frameId);
+    frameId = 0;
     onBeforeOpen?.();
     open.value = true;
     bindWindowListeners();
     await nextTick();
+    if (disposed || seq !== toggleSeq || !open.value) return;
     position();
+    await nextTick();
+    if (disposed || seq !== toggleSeq || !open.value) return;
     try {
       if (!menuRef.value?.matches?.(":popover-open")) {
         menuRef.value?.showPopover?.();
@@ -163,12 +190,16 @@ export function usePopover({
     } catch {
       // Fallback to fixed positioning
     }
+    if (widthKey === "minWidth") position();
     frameId = requestAnimationFrame(() => {
+      frameId = 0;
+      if (disposed || seq !== toggleSeq || !open.value) return;
       visible.value = true;
     });
   }
 
   onBeforeUnmount(() => {
+    disposed = true;
     close(true);
   });
 

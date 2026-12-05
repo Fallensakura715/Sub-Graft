@@ -84,7 +84,17 @@ const isManualOnlyMode = computed(
     props.index === undefined &&
     excludesSubscriptionNodes(viewClient.value, viewConfig.value),
 );
-const isEditable = computed(() => props.mode === "import" || !isRemoteMode.value);
+const isCombinedReadonly = computed(
+  () =>
+    props.mode === "view" &&
+    props.index === undefined &&
+    !isRemoteMode.value &&
+    !isManualOnlyMode.value &&
+    store.hasEmbeddedSubscriptionNodes(viewClient.value),
+);
+const isEditable = computed(
+  () => props.mode === "import" || (!isRemoteMode.value && !isCombinedReadonly.value),
+);
 
 const editorFormat = computed(() => {
   if (props.mode === "import") {
@@ -279,8 +289,12 @@ async function save({ closeAfter = false } = {}) {
         ? { inputFormat: inputFormat.value }
         : { client: viewClient.value }),
     });
-    baseline.value = text.value;
-    if (props.mode === "import") {
+    if (props.mode === "view") {
+      const synced = nodeFile.value.text;
+      text.value = synced;
+      baseline.value = synced;
+    } else {
+      baseline.value = text.value;
       baselineFormat.value = inputFormat.value;
     }
     modalRef.value?.dismissConfirm();
@@ -395,13 +409,30 @@ watch(
   { immediate: true },
 );
 
+function handleBeforeClose() {
+  if (pendingSwitchClient.value) {
+    if (!busy.value) pendingSwitchClient.value = "";
+    return false;
+  }
+  return true;
+}
+
+function onWindowKeydown(event) {
+  if (event.key !== "Escape" || !pendingSwitchClient.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!busy.value) pendingSwitchClient.value = "";
+}
+
 onMounted(() => {
+  window.addEventListener("keydown", onWindowKeydown, true);
   if (isEditable.value) {
     focusTimer = setTimeout(() => editorRef.value?.focus(), 0);
   }
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onWindowKeydown, true);
   clearTimeout(focusTimer);
 });
 </script>
@@ -423,6 +454,7 @@ onBeforeUnmount(() => {
         : t('是否在退出前保存对节点文件的修改？', 'Save changes to the node file before closing?')
     "
     :save-and-exit-label="mode === 'import' ? t('解析并退出', 'Import & Close') : t('保存并退出', 'Save & Close')"
+    :before-close="handleBeforeClose"
     @save="save"
     @discard="store.closeModal()"
   >
@@ -477,7 +509,7 @@ onBeforeUnmount(() => {
     <!-- Import mode: source format picker + sync summary -->
     <template v-if="mode === 'import'">
       <div class="flex flex-none flex-wrap items-center gap-2.5">
-        <label class="flex items-center gap-2 text-xs font-medium text-muted">
+        <div class="flex items-center gap-2 text-xs font-medium text-muted">
           <span class="shrink-0">{{ t("来源格式", "Source Format") }}</span>
           <UiSelect
             v-model="inputFormat"
@@ -487,7 +519,7 @@ onBeforeUnmount(() => {
             class="w-48"
             :disabled="busy"
           />
-        </label>
+        </div>
         <span class="text-xs text-muted">
           {{ t("解析后自动同步到各兼容客户端，可在左侧「节点文件」切换查看各端源文件。", "Parsed nodes automatically sync across compatible clients. Switch to Node Files to inspect per-client output.") }}
         </span>
@@ -614,7 +646,20 @@ onBeforeUnmount(() => {
       </div>
 
       <div
-        v-else-if="viewManualError"
+        v-else-if="isCombinedReadonly"
+        role="status"
+        class="flex flex-none flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-muted"
+      >
+        <span class="rounded-sm bg-accent-soft px-1.5 py-0.5 font-medium text-accent">
+          {{ t("汇总视图 · 只读", "Combined · Read-only") }}
+        </span>
+        <span class="min-w-0 flex-1">
+          {{ t("汇总节点文件包含订阅来源节点，为避免混淆归属已设为只读；如需修改请编辑单个订阅或使用「导入节点」修改手动节点。", "This combined view includes subscription nodes and is read-only to preserve ownership. Edit an individual subscription or use Import Nodes to modify manual nodes.") }}
+        </span>
+      </div>
+
+      <div
+        v-if="!isRemoteMode && !hydrating && viewManualError"
         role="status"
         class="flex flex-none items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning"
       >
@@ -624,7 +669,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div
-        v-else-if="viewManualWarnings.length"
+        v-else-if="!isRemoteMode && !hydrating && viewManualWarnings.length"
         role="status"
         class="flex flex-none items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning"
       >

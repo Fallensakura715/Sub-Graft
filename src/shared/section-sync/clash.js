@@ -3,7 +3,7 @@ import {
   CLASH_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
   fileTag, uid, newClashListener, newRule, lines, ruleTypesFor, withoutRemoteNodes,
 } from "../model.js";
-import { groupIncludedSubscriptions, groupSources, parseDurationSeconds, ruleMap } from "../compiler/shared.js";
+import { FORBIDDEN_KEYS, groupIncludedSubscriptions, groupSources, parseDurationSeconds, ruleMap } from "../compiler/shared.js";
 import { clashExcludeFilter, clashSubscriptions } from "../compiler/clash.js";
 import { boolVal, csvStr, hostsStr, intVal, listStr, preserveOmittedGroups, syncGroupMembers } from "./helpers.js";
 
@@ -38,7 +38,7 @@ function parseClashRemoteProviderEntry(raw) {
   if (raw.header && typeof raw.header === "object" && !Array.isArray(raw.header)) {
     const headerLines = [];
     for (const [key, val] of Object.entries(raw.header)) {
-      if (key === "__proto__" || key === "prototype" || key === "constructor") continue;
+      if (FORBIDDEN_KEYS.has(key)) continue;
       const vals = Array.isArray(val) ? val.map(String) : val !== undefined && val !== null ? [String(val)] : [];
       if (key.toLowerCase() === "user-agent" && vals.length === 1 && !opt.userAgent) {
         opt.userAgent = vals[0].trim();
@@ -90,13 +90,18 @@ function parseClashRemoteProviderEntry(raw) {
 }
 
 function syncClashRemoteProviders(parsedProviders, remote, c) {
-  if (!remote.length || !parsedProviders || typeof parsedProviders !== "object" || Array.isArray(parsedProviders)) {
-    return;
-  }
+  if (!remote.length) return;
+  const providersObj =
+    parsedProviders && typeof parsedProviders === "object" && !Array.isArray(parsedProviders)
+      ? parsedProviders
+      : parsedProviders === undefined || parsedProviders === null
+        ? {}
+        : null;
+  if (!providersObj) return;
   const next = { ...(c.remoteProviders || {}) };
   for (const { id, tag } of remote) {
-    if (Object.hasOwn(parsedProviders, tag)) {
-      const parsedOpt = parseClashRemoteProviderEntry(parsedProviders[tag]);
+    if (Object.hasOwn(providersObj, tag)) {
+      const parsedOpt = parseClashRemoteProviderEntry(providersObj[tag]);
       if (Object.keys(parsedOpt).length) next[id] = parsedOpt;
       else delete next[id];
     } else {
@@ -124,12 +129,20 @@ function buildClashProviderSource(tag, raw, existing) {
       // Keep fallback path/ext for draft URLs.
     }
   }
+  const extLower = String(ext || "").toLowerCase();
+  const inferredFormat =
+    extLower === "mrs" ? "mrs" : ["yaml", "yml"].includes(extLower) ? "yaml" : "text";
+  const rawFormat = raw?.format ? String(raw.format).toLowerCase() : "";
+  const explicitFormat = ["mrs", "yaml", "text"].includes(rawFormat)
+    ? rawFormat
+    : existing?.format || "";
   return {
     tag,
     name: existing?.name || tag,
     path,
     ext,
     url,
+    ...(explicitFormat && explicitFormat !== inferredFormat ? { format: explicitFormat } : {}),
     ...(raw?.behavior ? { behavior: String(raw.behavior) } : existing?.behavior ? { behavior: existing.behavior } : {}),
     ...(raw?.proxy ? { proxy: String(raw.proxy) } : {}),
     ...(raw?.interval !== undefined
@@ -329,7 +342,7 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
           id: match?.id || uid(),
           enabled: true,
           name: String(item.name || item.type + "-" + (idx + 1)),
-          listen: String(item.listen || "0.0.0.0"),
+          listen: item.listen ? String(item.listen) : "",
           port: intVal(item.port, 7890),
           udp: ["mixed", "socks", "tproxy"].includes(item.type)
             ? boolVal(item.udp, false)
@@ -429,6 +442,7 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
         type: String(grp.type || "select"),
         ...synced,
         ...(existing?.omitWhenEmpty ? { omitWhenEmpty: true } : {}),
+        ...(existing?.requireMembers ? { requireMembers: true } : {}),
         url: grp.url ? String(grp.url) : existing?.url || "https://www.gstatic.com/generate_204",
         interval: parseDurationSeconds(grp.interval) ?? (existing?.interval || 300),
         tolerance: intVal(grp.tolerance, ""),
@@ -531,11 +545,11 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
       }
       if (
         (kind === "IP-CIDR" || kind === "IP-CIDR6") &&
-        parts.length === 4 &&
-        parts[3].toLowerCase() === "no-resolve"
+        (parts.length === 3 || (parts.length === 4 && parts[3].toLowerCase() === "no-resolve"))
       ) {
         const values = parts[1];
         const policy = parts[2];
+        const hasNoResolve = parts.length === 4;
         const matched = takeExisting((r) => r.type === "ip_cidr" && r.values === values);
         nextRules.push({
           ...newRule(),
@@ -544,6 +558,22 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
           name: matched?.name || "",
           values,
           policy,
+          ...(hasNoResolve ? {} : { noResolve: false }),
+        });
+        continue;
+      }
+      if (kind === "GEOIP" && parts.length === 4 && parts[3].toLowerCase() === "no-resolve") {
+        const values = parts[1];
+        const policy = parts[2];
+        const matched = takeExisting((r) => r.type === "geoip" && r.values === values);
+        nextRules.push({
+          ...newRule(),
+          id: matched?.id || uid(),
+          type: "geoip",
+          name: matched?.name || "",
+          values,
+          policy,
+          noResolve: true,
         });
         continue;
       }

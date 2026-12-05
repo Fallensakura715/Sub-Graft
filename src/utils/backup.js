@@ -16,8 +16,18 @@ export async function readUpload(accept) {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = accept;
-    input.onchange = async () =>
-      resolve(input.files?.[0] ? await input.files[0].text() : null);
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) {
+        resolve(null);
+        return;
+      }
+      try {
+        resolve(await file.text());
+      } catch {
+        resolve(null);
+      }
+    };
     input.oncancel = () => resolve(null);
     input.click();
   });

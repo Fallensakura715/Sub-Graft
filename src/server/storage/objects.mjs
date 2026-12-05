@@ -1,8 +1,18 @@
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import path from 'node:path';
-import aws4 from 'aws4';
-import { upstreamRequest, upstreamUrl } from '../upstream.mjs';
+import { signS3Request } from '../s3-sign.mjs';
+import { upstreamUrl } from '../upstream-policy.mjs';
+
+let loadNodeUpstreamRequest;
+async function defaultUpstreamRequest(target, opts) {
+  loadNodeUpstreamRequest ??= import(new URL('../upstream.mjs', import.meta.url).href)
+    .then((mod) => mod.upstreamRequest)
+    .catch((error) => {
+      loadNodeUpstreamRequest = undefined;
+      throw error;
+    });
+  const upstreamRequest = await loadNodeUpstreamRequest;
+  return upstreamRequest(target, opts);
+}
 
 export function deriveStorageKey(raw) {
   if (typeof raw !== 'string') return null;
@@ -30,6 +40,10 @@ export async function openVault({ key, sqlitePath, driver, publicMode }) {
   if (!material && !key && !publicMode && driver === 'sqlite') {
     if (sqlitePath === ':memory:') material = randomBytes(32);
     else {
+      const [{ mkdir, readFile, writeFile }, path] = await Promise.all([
+        import('node:fs/promises'),
+        import('node:path'),
+      ]);
       const filename = sqlitePath + '.key';
       await mkdir(path.dirname(filename), { recursive: true });
       try { await writeFile(filename, randomBytes(32), { flag: 'wx', mode: 0o600 }); }
@@ -134,6 +148,7 @@ export function normalizeBinding(input, options) {
 }
 
 export function createObjectStorage(options) {
+  const maxBytes = Math.max(Number(options.maxConfigBytes) || 0, Number(options.maxArtifactBytes) || 0) * 3;
   async function request(binding, method, key, body) {
     if (binding.type === 'postgres') {
       if (typeof options.postgresRequest !== 'function') {
@@ -155,12 +170,12 @@ export function createObjectStorage(options) {
     if (target.origin !== endpoint.origin) {
       throw Error('对象存储端点地址异常');
     }
-    const signed = aws4.sign({
+    const signed = signS3Request({
       host: endpoint.host, path: target.pathname, service: 's3', region: binding.region,
       method, body, headers: body === undefined ? {} : { 'Content-Type': 'application/octet-stream' },
     }, binding);
-    const result = await (options.request || upstreamRequest)(target, {
-      method, body, headers: signed.headers, maxBytes: options.maxArtifactBytes * 3,
+    const result = await (options.request || defaultUpstreamRequest)(target, {
+      method, body, headers: signed.headers, maxBytes,
       redirectLimit: 0, policy: options.policy,
     });
     if (result.status >= 200 && result.status < 300 || method === 'DELETE' && result.status === 404) return result.text;

@@ -251,7 +251,10 @@ export function createConfigMutations({
     cfg.value.balancers ??= [];
     const balancer = {
       id: uid(),
-      tag: "balancer-" + (cfg.value.balancers.length + 1),
+      tag: uniqueLabel(
+        cfg.value.balancers.map((b) => b.tag),
+        "balancer",
+      ),
       selector: "",
       includeSubscriptions: [],
       filter: "",
@@ -285,7 +288,10 @@ export function createConfigMutations({
         : {
             ...clone(defaultClient("singbox").dns.servers[0]),
             id: uid(),
-            tag: "dns-" + (cfg.value.dns.servers.length + 1),
+            tag: uniqueLabel(
+              cfg.value.dns.servers.map((s) => s.tag),
+              "dns",
+            ),
           };
     const pos = Math.max(0, Math.min(index, cfg.value.dns.servers.length));
     cfg.value.dns.servers.splice(pos, 0, server);

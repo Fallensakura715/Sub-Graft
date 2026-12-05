@@ -61,6 +61,7 @@ export function createSubGraftStore() {
     t,
     getHandlers: () => ({
       clearRulePicker: () => repository.clearRulePicker(),
+      resetRepo: () => repository.resetRepo(),
       generatePreview: (mode, notify) => preview.generatePreview(mode, notify),
       resetCompileTimer: () => preview.resetCompileTimer(),
       save: (opts) => persistence.save(opts),
@@ -78,6 +79,7 @@ export function createSubGraftStore() {
     scheduleCompile: () => preview.scheduleCompile(),
     unhydratedClients,
     onClientEdited: (client) => templates?.markClientHydrated(client),
+    onRepoReset: () => repository?.resetRepo(),
   });
 
   preview = createPreviewController({
@@ -128,7 +130,9 @@ export function createSubGraftStore() {
   subscriptions = createSubscriptionController({
     state,
     cfg,
-    api: apiRequest,
+    locale,
+    t,
+    api: localizedApi,
     save: persistence.save,
     toast,
     closeModal: navigation.closeModal,
@@ -141,7 +145,9 @@ export function createSubGraftStore() {
   repository = createRepositoryController({
     state,
     cfg,
-    api: apiRequest,
+    locale,
+    t,
+    api: localizedApi,
     backendApi: publication.backendApi,
     save: persistence.save,
     toast,
@@ -168,12 +174,16 @@ export function createSubGraftStore() {
     save: persistence.save,
     toast,
     markAllHydrated: templates.markAllHydrated,
+    applyTheme: persistence.applyTheme,
+    applyLocale: persistence.applyLocale,
   });
 
   function dispose() {
     persistence.dispose();
     preview.dispose();
     mutations.dispose();
+    publication.dispose();
+    repository.dispose();
     clearTimeout(toastTimer);
   }
 
@@ -206,6 +216,7 @@ export function createSubGraftStore() {
     ...templates,
     ensureSubscriptionNodes: subscriptions.ensureSubscriptionNodes,
     hasUncachedSubscriptionSources: subscriptions.hasUncachedSubscriptionSources,
+    hasEmbeddedSubscriptionNodes: subscriptions.hasEmbeddedSubscriptionNodes,
     manualNodes: subscriptions.manualNodes,
     getManualImportDraft: subscriptions.getManualImportDraft,
     clearClientManualText: subscriptions.clearClientManualText,

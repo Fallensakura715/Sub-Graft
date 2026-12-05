@@ -1026,3 +1026,36 @@ test("sing-box 1.15 Hysteria2 outbound compiles structured fields + extra JSON, 
   assert.ok(badRes.errors.some((e) => e.includes("server_ports")));
   assert.ok(badRes.errors.some((e) => e.includes("up_mbps")));
 });
+
+test('sing-box 1.15 nested oneOf completion resolves inbounds/outbounds/services, DNSRule.query_type, and JSON/YAML/CONF edge cases', () => {
+  // C4: sing-box inbounds & outbounds do not collapse to anytls
+  const inbText = '{\n  "inbounds": [\n    {\n      "type": ""\n    }\n  ]\n}';
+  const inbPos = inbText.indexOf('""') + 1;
+  const inbComp = editorCompletion(inbText, inbPos, { client: 'singbox', format: 'json', scope: 'full' });
+  const inbLabels = inbComp?.fields || [];
+  assert.ok(inbLabels.includes('tun') && inbLabels.includes('mixed') && inbLabels.includes('socks'), 'inbounds type choices: ' + inbLabels.join(','));
+
+  const outText = '{\n  "outbounds": [\n    {\n      "type": ""\n    }\n  ]\n}';
+  const outPos = outText.indexOf('""') + 1;
+  const outComp = editorCompletion(outText, outPos, { client: 'singbox', format: 'json', scope: 'full' });
+  const outLabels = outComp?.fields || [];
+  assert.ok(outLabels.includes('selector') && outLabels.includes('urltest') && outLabels.includes('direct'), 'outbounds type choices: ' + outLabels.join(','));
+
+  // H17: DNSRule.query_type array completion
+  const qtText = '{\n  "dns": {\n    "rules": [\n      {\n        "query_type": [""]\n      }\n    ]\n  }\n}';
+  const qtPos = qtText.indexOf('""') + 1;
+  const qtComp = editorCompletion(qtText, qtPos, { client: 'singbox', format: 'json', scope: 'full' });
+  assert.ok((qtComp?.fields || []).includes('A') && (qtComp?.fields || []).includes('AAAA'));
+
+  // H17: JSON enum with comma/plus (Xray "tcp,udp" & "fakedns+others")
+  const xrNet = '{\n  "routing": {\n    "rules": [\n      {\n        "network": "tcp,"\n      }\n    ]\n  }\n}';
+  const xrNetComp = editorCompletion(xrNet, xrNet.indexOf('tcp,') + 4, { client: 'xray', format: 'json', scope: 'full' });
+  assert.ok((xrNetComp?.fields || []).includes('tcp,udp'));
+
+  // H17: Loon emoji/spaced group name & comment line suppression
+  const loonGrp = '[Proxy Group]\n🟣 Default = ';
+  const loonComp = editorCompletion(loonGrp, loonGrp.length, { client: 'loon', format: 'conf', scope: 'full' });
+  assert.ok((loonComp?.fields || []).includes('select'));
+  const loonCmt = '[General]\n# dns-s';
+  assert.equal(editorCompletion(loonCmt, loonCmt.length, { client: 'loon', format: 'conf', scope: 'full' }), null);
+});

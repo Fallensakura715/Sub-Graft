@@ -48,7 +48,12 @@ function beginEdit() {
 }
 
 async function saveEdit({ closeAfter = false } = {}) {
-  if (saving.value || !store.state.sectionEditMode) return;
+  if (
+    saving.value ||
+    !store.state.sectionEditMode ||
+    !store.state.modal.open ||
+    store.state.modal.kind !== "section-preview"
+  ) return;
   if (!dirty.value) {
     if (closeAfter) {
       store.state.sectionEditMode = false;
@@ -94,8 +99,12 @@ async function resetOverride() {
 
 async function copy() {
   if (!store.state.sectionDraft) return;
-  await navigator.clipboard.writeText(store.state.sectionDraft);
-  store.toast(t("本部分配置已复制。", "Section config copied."));
+  try {
+    await navigator.clipboard.writeText(store.state.sectionDraft);
+    store.toast(t("本部分配置已复制。", "Section config copied."));
+  } catch (err) {
+    store.toast(err.message || t("复制失败", "Copy failed"));
+  }
 }
 
 function discardAndClose() {

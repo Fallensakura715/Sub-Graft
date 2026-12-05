@@ -28,16 +28,15 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
     return { ...vault.read(sealed, 'source:' + row.id), key: row.id, version: row.version };
   }
 
-  async function readFast(db, key, vault) {
+  async function readSnapshotByKey(db, key, vault) {
     const [row] = await db.all(
       'SELECT id, version, updated, lease, lease_until, bytes, payload FROM subgraft_source_snapshot WHERE id = ?',
       key,
     );
-    if (!row) return null;
-    if (!row.version) return { row, snapshot: null };
+    if (!row || !row.version) return null;
     const sealed = await readPayload(db, row);
-    if (!sealed) return { row, snapshot: null };
-    return { row, snapshot: { ...vault.read(sealed, 'source:' + row.id), key: row.id, version: row.version } };
+    if (!sealed) return null;
+    return { ...vault.read(sealed, 'source:' + row.id), key: row.id, version: row.version };
   }
 
   async function get(source, { db, vault, force = false, cachedOnly = false, minAge = 0 }) {
@@ -54,16 +53,28 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
       return false;
     };
 
-    const fast = await readFast(db, key, vault);
-    if (cachedOnly) return fast?.snapshot ?? null;
-    if (fast?.snapshot && Number(fast.row.lease_until) <= now && isFresh(fast.row)) {
-      return fast.snapshot;
+    if (cachedOnly) {
+      return readSnapshotByKey(db, key, vault);
+    }
+
+    // Check metadata and freshness/lease before reading blob chunks and AES-GCM decrypting.
+    const [meta] = await db.all(
+      'SELECT id, version, updated, lease, lease_until, bytes FROM subgraft_source_snapshot WHERE id = ?',
+      key,
+    );
+    if (meta && Number(meta.lease_until) <= now && isFresh(meta)) {
+      const snapshot = await readSnapshotByKey(db, key, vault);
+      if (snapshot) return snapshot;
     }
 
     const slot = await db.transaction(async (tx) => {
-      const row = await lookup(tx);
-      if (Number(row?.lease_until) > now) return { pending: row.lease, version: row.version };
-      if (isFresh(row)) {
+      const [rowMeta] = await tx.all(
+        'SELECT id, version, updated, lease, lease_until, bytes FROM subgraft_source_snapshot WHERE id = ?',
+        key,
+      );
+      if (Number(rowMeta?.lease_until) > now) return { pending: rowMeta.lease, version: rowMeta.version };
+      if (isFresh(rowMeta)) {
+        const row = await lookup(tx);
         const snapshot = await read(tx, row, vault);
         if (snapshot) return { snapshot };
       }
@@ -84,7 +95,7 @@ export function createSourceSnapshots(options, charge, checkCapacity) {
         const [row] = await db.all('SELECT version, lease FROM subgraft_source_snapshot WHERE id = ?', key);
         if (row?.lease === slot.pending) continue;
         if (row && row.version !== slot.version) {
-          const completed = (await readFast(db, key, vault))?.snapshot;
+          const completed = await readSnapshotByKey(db, key, vault);
           if (completed) return completed;
         }
         break;

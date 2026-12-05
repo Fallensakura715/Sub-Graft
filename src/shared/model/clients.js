@@ -220,6 +220,7 @@ export function singboxRouteActions(locale = getLocale()) {
 
 export const SINGBOX_DNS_ACTIONS = [
   ["route", "route（转发解析）"],
+  ["evaluate", "evaluate（评估响应）"],
   ["reject", "reject（拒绝查询）"],
   ["route-options", "route-options（解析选项）"],
   ["predefined", "predefined（预定义应答）"],
@@ -227,6 +228,7 @@ export const SINGBOX_DNS_ACTIONS = [
 
 const SINGBOX_DNS_ACTIONS_EN = [
   ["route", "Forward Query"],
+  ["evaluate", "Evaluate Response"],
   ["reject", "Reject Query"],
   ["route-options", "Query Options"],
   ["predefined", "Predefined Answer"],
@@ -379,6 +381,7 @@ export function ruleTypeField(type, client) {
   if (client === "singbox") return type === "ruleset" ? "rule_set" : type;
   if (client === "xray") return xrayFields[type] || type;
   if (client === "quantumultx") return qxFields[type] || ruleFields[type] || type;
+  if ((client === "loon" || client === "shadowrocket") && type === "port") return "DEST-PORT";
   return ruleFields[type] || type;
 }
 

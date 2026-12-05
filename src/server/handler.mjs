@@ -1,50 +1,36 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { promisify } from 'node:util';
-import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
-import {
-  compile,
-  validate,
-  sources,
-  validateRuleSourceUrl,
-} from '../shared/compiler.js';
+import { compile } from '../shared/compiler/index.js';
+import { validate } from '../shared/compiler/validate.js';
+import { sources, validateRuleSourceUrl } from '../shared/compiler/shared.js';
 import { listRepository } from './repositories.mjs';
 import { DEFAULT_LOCALE, parseAcceptLanguage } from '../shared/i18n.js';
-import { CLIENTS, activeClientConfig, usesRemoteSubscriptions } from '../shared/model.js';
+import { CLIENTS, usesRemoteSubscriptions } from '../shared/model/clients.js';
+import { activeClientConfig } from '../shared/model/entries.js';
 import { translateServerPayload } from './i18n.mjs';
 import { parseUpstream, parseUpstreamAll, userinfoHeader } from './subscriptions.mjs';
 import { createPublications, secretsEqual, serviceError, validToken } from './publications.mjs';
 
 const MAX = 12 * 1024 * 1024;
-const brotliAsync = promisify(brotliCompress);
-const gzipAsync = promisify(gzip);
 const requestLocale = new AsyncLocalStorage();
 
 export function selectEncoding(acceptEncoding) {
   if (typeof acceptEncoding !== 'string') return '';
-  let br = false;
-  let gzipOk = false;
+  let brQ = 0;
+  let gzipQ = 0;
   for (const raw of acceptEncoding.split(',')) {
     const [namePart, ...params] = raw.trim().toLowerCase().split(';');
     const name = namePart.trim();
     if (name !== 'br' && name !== 'gzip') continue;
     const qParam = params.map((p) => p.trim()).find((p) => p.startsWith('q='));
     const q = qParam ? Number(qParam.slice(2)) : 1;
-    if (!(q > 0)) continue;
-    if (name === 'br') br = true;
-    if (name === 'gzip') gzipOk = true;
+    if (!Number.isFinite(q) || q <= 0) continue;
+    const clamped = Math.min(1, q);
+    if (name === 'br' && clamped > brQ) brQ = clamped;
+    if (name === 'gzip' && clamped > gzipQ) gzipQ = clamped;
   }
-  return br ? 'br' : gzipOk ? 'gzip' : '';
-}
-
-export function compressBuffer(buffer, encoding) {
-  if (encoding === 'br') {
-    return brotliAsync(buffer, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } });
-  }
-  if (encoding === 'gzip') {
-    return gzipAsync(buffer);
-  }
-  return buffer;
+  if (brQ === 0 && gzipQ === 0) return '';
+  return brQ >= gzipQ ? 'br' : 'gzip';
 }
 
 function parseJsonBody(raw) {
@@ -119,7 +105,8 @@ export function createHandler(options) {
         return sendJson(400, { error: '请求地址无效' });
       }
       const host = req.headers.host || '127.0.0.1';
-      const scheme = req.socket?.encrypted || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+      const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+      const scheme = req.socket?.encrypted || forwardedProto === 'https' ? 'https' : 'http';
       const requestOrigin = scheme + '://' + host;
       const base = new URL(requestOrigin);
       if (base.pathname !== '/' || base.search || base.hash) {
@@ -132,15 +119,19 @@ export function createHandler(options) {
       const publicUrl = options.publicUrl || requestOrigin;
       const ip = options.clientIp?.(req) || req.socket?.remoteAddress || 'local';
       const profile = url.pathname.match(/^\/s\/([A-Za-z0-9_-]{32})$/);
-      if (url.pathname.startsWith('/s/') && req.method === 'GET') {
+      if (url.pathname.startsWith('/s/') && (req.method === 'GET' || req.method === 'HEAD')) {
         if (!profile) return sendJson(404, { error: '订阅链接不存在或已撤销' });
         const artifact = await publications.pull(profile[1], ip);
         const artifactTypes = { json: 'application/json', yaml: 'application/yaml', conf: 'text/plain' };
         const type = Object.hasOwn(artifactTypes, artifact.extension) ? artifactTypes[artifact.extension] : 'text/plain';
         const info = userinfoHeader(artifact.info);
+        const updateInterval = Number.isSafeInteger(artifact.updateInterval) && artifact.updateInterval >= 1 && artifact.updateInterval <= 8760
+          ? String(artifact.updateInterval)
+          : '';
         const raw = Buffer.from(artifact.text, 'utf8');
-        const encoding = raw.length > 1024 ? selectEncoding(req.headers['accept-encoding']) : '';
-        const payload = encoding ? await compressBuffer(raw, encoding) : raw;
+        const canCompress = typeof options.compress === 'function' && raw.length > 1024;
+        const encoding = canCompress && req.method !== 'HEAD' ? selectEncoding(req.headers['accept-encoding']) : '';
+        const payload = encoding ? await options.compress(raw, encoding) : raw;
         res.writeHead(200, {
           'Content-Type': type + '; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -148,11 +139,12 @@ export function createHandler(options) {
           'Content-Disposition': 'inline',
           'Content-Security-Policy': "default-src 'none'; sandbox",
           'Referrer-Policy': 'no-referrer',
-          ...(raw.length > 1024 && { Vary: 'Accept-Encoding' }),
+          ...(canCompress && { Vary: 'Accept-Encoding' }),
           ...(encoding && { 'Content-Encoding': encoding }),
           ...(info && { 'Subscription-Userinfo': info }),
+          ...(updateInterval && { 'profile-update-interval': updateInterval }),
         });
-        return res.end(payload);
+        return res.end(req.method === 'HEAD' ? undefined : payload);
       }
 
       if (url.pathname.startsWith('/api/')) {
@@ -181,7 +173,7 @@ export function createHandler(options) {
             ? ['s3', ...(options.allowPostgresStorage === false ? [] : ['postgres'])]
             : [];
           return sendJson(200, {
-            ok: true, name: 'SubGraft', mode: options.serveStatic ? 'full' : 'backend', version: 2, publicUrl,
+            ok: true, name: 'SubGraft', mode: options.runtimeMode || (options.serveStatic ? 'full' : 'backend'), version: 2, publicUrl,
             database: options.driver, refreshSeconds: options.refreshMs / 1000,
             unusedDays: (options.unusedMs || 0) / 86400000, neverPulledDays: (options.unbuiltMs || 0) / 86400000,
             maxSources: options.maxSources, maxPublicationsPerBrowser: options.maxPerOwner,

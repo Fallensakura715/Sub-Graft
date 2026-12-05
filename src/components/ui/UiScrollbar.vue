@@ -224,7 +224,7 @@ function onThumbPointerMove(event) {
   measure();
 }
 
-function stopDrag(event) {
+function stopDrag(event, { reveal = true } = {}) {
   if (!dragState) return;
   if (event && event.pointerId !== undefined && event.pointerId !== dragState.pointerId) {
     return;
@@ -236,7 +236,7 @@ function stopDrag(event) {
   }
   dragState = null;
   draggingAxis.value = "";
-  revealFromScroll();
+  if (reveal) revealFromScroll();
 }
 
 function syncObservedChildren() {
@@ -260,9 +260,9 @@ function detach() {
     cancelAnimationFrame(rafId);
     rafId = 0;
   }
+  stopDrag(undefined, { reveal: false });
   clearTimeout(hideTimer);
   hideTimer = null;
-  stopDrag();
   if (resizeObserver) {
     resizeObserver.disconnect();
     resizeObserver = null;

@@ -55,7 +55,7 @@
   .subgraft-shell {
     --subgraft-dock-clearance: calc(12px + env(safe-area-inset-bottom));
     display: grid;
-    gap: 0;
+    gap: 0 8px;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: 52px minmax(0, 1fr) auto;
     width: 100%;

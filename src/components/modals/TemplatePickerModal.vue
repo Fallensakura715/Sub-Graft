@@ -1,43 +1,17 @@
 <script setup>
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
-import { templatesFor } from "@/shared/model.js";
+import { groupedTemplates } from "@/utils/presets.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 
 const store = useSubGraft();
 const { t, locale } = useI18n();
-const builtIn = computed(() => templatesFor(store.state.project.client, locale.value));
-const builtInGroups = computed(() => {
-  const list = builtIn.value;
-  if (!list.some((tpl) => tpl.group)) {
-    return [
-      {
-        key: "builtin",
-        label: t("内置模板", "Built-in Templates"),
-        items: list,
-      },
-    ];
-  }
-  const groups = [];
-  const byKey = new Map();
-  for (const tpl of list) {
-    const key = tpl.group || "builtin";
-    let grp = byKey.get(key);
-    if (!grp) {
-      grp = {
-        key,
-        label: tpl.groupLabel || t("内置模板", "Built-in Templates"),
-        items: [],
-      };
-      byKey.set(key, grp);
-      groups.push(grp);
-    }
-    grp.items.push(tpl);
-  }
-  return groups;
-});
+const busy = ref(false);
+const builtInGroups = computed(() =>
+  groupedTemplates(store.state.project.client, locale.value),
+);
 const custom = computed(() =>
   store.state.project.customTemplates.filter(
     (tpl) => tpl.client === store.state.project.client,
@@ -45,10 +19,14 @@ const custom = computed(() =>
 );
 
 async function pick(id) {
+  if (busy.value) return;
+  busy.value = true;
   try {
     await store.createFromTemplate(id);
   } catch (err) {
     store.toast(err.message);
+  } finally {
+    busy.value = false;
   }
 }
 </script>
@@ -64,7 +42,8 @@ async function pick(id) {
           v-for="tpl in grp.items"
           :key="tpl.id"
           type="button"
-          class="subgraft-menu-item min-h-9"
+          :disabled="busy"
+          class="subgraft-menu-item min-h-9 disabled:opacity-45"
           @click="pick(tpl.id)"
         >
           <span>{{ tpl.name }}</span>
@@ -79,7 +58,8 @@ async function pick(id) {
           v-for="tpl in custom"
           :key="tpl.id"
           type="button"
-          class="subgraft-menu-item min-h-9"
+          :disabled="busy"
+          class="subgraft-menu-item min-h-9 disabled:opacity-45"
           @click="pick(tpl.id)"
         >
           <span>{{ tpl.name }}</span>

@@ -4,6 +4,7 @@ import example from "./clash-example.json" with { type: "json" };
 // Derived from Clash YAML configuration schema documentation (https://wiki.metacubex.one/en/config/).
 const headers = map(scalarList);
 const tls = object(fields(["certificate private-key ech-key", string], ["custom-certificates", list]));
+const echOpts = object({ enable: boolean, config: string, "query-server-name": string });
 const group = object({
   ...fields(["name url filter exclude-filter exclude-type interface-name expected-status icon dialer-proxy", string],
     ["proxies use", list], ["interval lazy-timeout timeout tolerance max-failed-times routing-mark", integer],
@@ -37,8 +38,9 @@ const dns = object({
   "fallback-filter": object(fields(["geoip", boolean], ["geoip-code", string], ["domain ipcidr geosite", list])),
 });
 const proxy = variant("type", {
-  ...fields(["name server interface-name dialer-proxy ip-version fingerprint client-fingerprint", string],
-    ["udp tfo mptcp", boolean], ["port routing-mark", integer]),
+  ...fields(["name server interface-name dialer-proxy ip-version fingerprint client-fingerprint sni servername", string],
+    ["udp tfo mptcp skip-cert-verify", boolean], ["port routing-mark", integer], ["alpn", list]),
+  "ech-opts": echOpts,
 }, example.proxyTypes);
 const listener = variant("type", {
   ...fields(["name listen proxy rule", string], ["udp", boolean]),
@@ -46,7 +48,6 @@ const listener = variant("type", {
 }, example.listenerTypes);
 
 export default object({
-  ...example.properties,
   ...fields(["allow-lan ipv6 unified-delay tcp-concurrent geo-auto-update geodata-mode etag-support disable-keep-alive inbound-tfo inbound-mptcp", boolean],
     ["port socks-port redir-port tproxy-port mixed-port geo-update-interval routing-mark keep-alive-idle keep-alive-interval external-controller-routing-mark", integer],
     ["bind-address interface-name global-ua external-controller external-controller-tls external-controller-unix external-controller-pipe external-doh-server external-ui external-ui-name external-ui-url secret ss-config vmess-config", string],
@@ -66,6 +67,15 @@ export default object({
     ...fields(["enable force-dns-mapping parse-pure-ip override-destination", boolean], ["force-domain skip-domain skip-src-address skip-dst-address", list]),
     sniff: object(Object.fromEntries(["HTTP", "TLS", "QUIC"].map(name => [name, object({ ports: array(either(integer, string)), "override-destination": boolean })]))),
   }),
+  tunnels: array(either(string, object({ network: list, address: string, target: string, proxy: string }))),
+  "tuic-server": object({
+    ...fields(["enable", boolean], ["listen certificate private-key congestion-controller", string],
+      ["token alpn", list], ["max-idle-time authentication-timeout max-udp-relay-packet-size cwnd", integer]),
+    users: map(string),
+  }),
+  iptables: object(fields(["enable dns-redirect", boolean], ["inbound-interface", string], ["bypass", list])),
+  experimental: object(fields(["quic-go-disable-gso quic-go-disable-ecn dialer-ip4p-convert", boolean])),
+  "clash-for-android": object(fields(["append-system-dns", boolean], ["ui-subtitle-pattern", string])),
   proxies: array(proxy),
   "proxy-groups": array(group),
   "proxy-providers": map(provider),

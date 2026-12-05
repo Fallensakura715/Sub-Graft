@@ -2,7 +2,8 @@
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
-import { selectedTemplate, templatesFor } from "@/shared/model.js";
+import { selectedTemplate } from "@/shared/model.js";
+import { groupedTemplates } from "@/utils/presets.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 
 const props = defineProps({
@@ -14,39 +15,9 @@ const { t, locale } = useI18n();
 
 const currentTpl = computed(() => selectedTemplate(store.state.project, locale.value));
 
-const builtInTemplates = computed(() =>
-  templatesFor(store.state.project.client, locale.value),
+const builtInGroups = computed(() =>
+  groupedTemplates(store.state.project.client, locale.value),
 );
-
-const builtInGroups = computed(() => {
-  const list = builtInTemplates.value;
-  if (!list.some((tpl) => tpl.group)) {
-    return [
-      {
-        key: "builtin",
-        label: t("内置模板", "Built-in Templates"),
-        items: list,
-      },
-    ];
-  }
-  const groups = [];
-  const byKey = new Map();
-  for (const tpl of list) {
-    const key = tpl.group || "builtin";
-    let grp = byKey.get(key);
-    if (!grp) {
-      grp = {
-        key,
-        label: tpl.groupLabel || t("内置模板", "Built-in Templates"),
-        items: [],
-      };
-      byKey.set(key, grp);
-      groups.push(grp);
-    }
-    grp.items.push(tpl);
-  }
-  return groups;
-});
 
 const customTemplates = computed(() =>
   store.state.project.customTemplates.filter(

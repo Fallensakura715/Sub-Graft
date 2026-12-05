@@ -15,7 +15,7 @@ const { t } = useI18n();
   >
     <strong class="font-semibold">{{ t("配置检查未通过", "Configuration Validation Failed") }}</strong>
     <ul class="mt-1.5 mb-0 list-disc space-y-1 pl-5">
-      <li v-for="(issue, idx) in store.validationIssues.value" :key="idx">
+      <li v-for="(issue, idx) in store.validationIssues.value" :key="`${issue.section || ''}:${issue.message}:${idx}`">
         <button
           v-if="issue.section"
           type="button"

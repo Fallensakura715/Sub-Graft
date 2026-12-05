@@ -2,6 +2,10 @@
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
+import {
+  networkStrategyOptions as getNetworkStrategyOptions,
+  resolverOptions as getResolverOptions,
+} from "@/utils/singbox-options.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
@@ -24,17 +28,9 @@ const ruleDownloadOptions = computed(() =>
   store.policies({ excludeReject: true }),
 );
 
-const defaultDomainResolverOptions = computed(() =>
-  (c.value.dns?.servers || [])
-    .filter((s) => s.type !== "fakeip")
-    .map((s) => s.tag),
-);
+const defaultDomainResolverOptions = computed(() => getResolverOptions(c.value));
 
-const networkStrategyOptions = computed(() => [
-  ["default", t("default", "Default")],
-  ["fallback", t("fallback", "Fallback")],
-  ["hybrid", t("hybrid", "Hybrid")],
-]);
+const networkStrategyOptions = computed(() => getNetworkStrategyOptions(t));
 </script>
 
 <template>

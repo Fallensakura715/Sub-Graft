@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
+import { activeDnsServerTags } from "@/utils/singbox-options.js";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -32,7 +33,7 @@ const strategyOptions = computed(() => [
   ["ipv6_only", t("ipv6_only", "IPv6 Only")],
 ]);
 
-const serverTags = computed(() => d.value.servers.map((s) => s.tag));
+const serverTags = computed(() => activeDnsServerTags(store.cfg.value));
 </script>
 
 <template>

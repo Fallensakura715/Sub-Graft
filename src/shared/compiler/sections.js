@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import { getLocale, tx } from "../i18n.js";
+import { FORBIDDEN_KEYS } from "../model.js";
 import {
   configSectionHasKey,
   isObjectConfig,
@@ -24,7 +25,7 @@ function assertSafeKeys(value, locale = getLocale()) {
     return;
   }
   for (const [k, v] of Object.entries(value)) {
-    if (k === "__proto__" || k === "prototype" || k === "constructor")
+    if (FORBIDDEN_KEYS.has(k))
       throw Error(tx("原生扩展包含无效字段", "Native extension contains an invalid field", locale));
     assertSafeKeys(v, locale);
   }
@@ -38,7 +39,7 @@ export function deepMerge(a, b, locale = getLocale()) {
   const out =
     a && typeof a === "object" && !Array.isArray(a) ? { ...a } : {};
   for (const [k, v] of Object.entries(b)) {
-    if (k === "__proto__" || k === "prototype" || k === "constructor")
+    if (FORBIDDEN_KEYS.has(k))
       throw Error(tx("原生扩展包含无效字段", "Native extension contains an invalid field", locale));
     if (v && typeof v === "object" && !Array.isArray(v)) {
       const baseVal = out[k];

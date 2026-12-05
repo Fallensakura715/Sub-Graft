@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import UiButton from "./UiButton.vue";
 import UiIcon from "./UiIcon.vue";
 import { useI18n } from "@/composables/use-i18n.js";
@@ -29,18 +29,22 @@ const effectiveOpen = computed(() => {
 
 const dialogRef = ref(null);
 const bodyRef = ref(null);
+const titleId = useId();
 
 watch(
   effectiveOpen,
   async (isOpen) => {
     await nextTick();
     const el = dialogRef.value;
-    if (!el) return;
+    if (!el || !el.isConnected || effectiveOpen.value !== isOpen) return;
     if (isOpen) {
       if (!el.open) el.showModal();
-      const firstInput = bodyRef.value?.querySelector(
-        "input:not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled])",
+      const candidates = bodyRef.value?.querySelectorAll(
+        'input:not([type="hidden"]):not([readonly]):not([disabled]):not([aria-hidden="true"]):not([tabindex="-1"]):not(.hidden), textarea:not([readonly]):not([disabled]):not([aria-hidden="true"]):not([tabindex="-1"]):not(.hidden)',
       );
+      const firstInput = candidates
+        ? Array.from(candidates).find((node) => node.offsetParent !== null)
+        : null;
       (firstInput || el).focus({ preventScroll: true });
     } else if (el.open) {
       el.close();
@@ -87,6 +91,7 @@ function onKeydown(event) {
   <dialog
     ref="dialogRef"
     tabindex="-1"
+    :aria-labelledby="title ? titleId : undefined"
     :class="[
       'subgraft-modal m-auto flex-col overflow-hidden border border-frame-border bg-modal p-0 text-ink shadow-modal focus:outline-none open:flex',
       editor
@@ -105,7 +110,7 @@ function onKeydown(event) {
         editor ? 'py-2 pr-2.5 pl-3.5' : 'px-5 py-3 max-md:px-4 max-md:py-2 md:min-h-13',
       ]"
     >
-      <h2 class="min-w-0 truncate text-md font-semibold text-ink-strong">{{ title }}</h2>
+      <h2 :id="titleId" class="min-w-0 truncate text-md font-semibold text-ink-strong">{{ title }}</h2>
       <div class="flex shrink-0 items-center gap-1">
         <slot name="header-actions" />
         <UiButton

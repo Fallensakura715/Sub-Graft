@@ -20,6 +20,7 @@ const { open, visible, placement, menuRef, menuStyle, toggle, close } =
     direction: () => props.direction,
     flipThreshold: 220,
     minHeight: 140,
+    restoreFocusOnEscape: true,
   });
 
 defineExpose({ open: visible, toggle, close });

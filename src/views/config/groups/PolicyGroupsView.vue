@@ -6,11 +6,13 @@ import {
   SINGBOX_GROUP_TYPES,
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
+  groupIncludedSubscriptions,
   isEntryEnabled,
   singboxOutboundTypes,
   supportsRemoteSubscriptions,
 } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
+import { resolverOptions as getResolverOptions } from "@/utils/singbox-options.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -53,12 +55,7 @@ const subNameMap = computed(
     ),
 );
 
-const dnsServerOptions = computed(() =>
-  (c.value.dns?.servers || [])
-    .filter((s) => s.type !== "fakeip")
-    .map((s) => s.tag)
-    .filter(Boolean),
-);
+const dnsServerOptions = computed(() => getResolverOptions(c.value));
 
 const groupTypeOptions = computed(() => {
   if (client.value === "singbox") {
@@ -90,11 +87,21 @@ const isSingboxProtocol = (g) =>
   g.type !== "direct" &&
   g.type !== "custom";
 
+const QX_GROUP_TYPE_BADGES = {
+  select: "static",
+  "url-test": "url-latency-benchmark",
+  fallback: "available",
+  "load-balance": "round-robin",
+};
+
 function groupTypeBadge(g) {
   if (client.value === "singbox") {
     if (g.type === "select") return "selector";
     if (g.type === "url-test") return "urltest";
     if (g.type === "custom") return "JSON";
+  }
+  if (client.value === "quantumultx" && Object.hasOwn(QX_GROUP_TYPE_BADGES, g.type)) {
+    return QX_GROUP_TYPE_BADGES[g.type];
   }
   return g.type;
 }
@@ -155,11 +162,7 @@ function groupPreview(g) {
         .join(" · ") || t(`${g.type} 出站`, `${g.type} Outbound`)
     );
   }
-  const selectedSubs = Array.isArray(g.includeSubscriptions)
-    ? g.includeSubscriptions
-    : g.includeNodes
-      ? [SUBSCRIPTION_ALL_ID]
-      : [];
+  const selectedSubs = groupIncludedSubscriptions(g);
   let subLabel = "";
   if (selectedSubs.includes(SUBSCRIPTION_ALL_ID)) {
     subLabel = t("全部节点", "All Nodes");
@@ -203,15 +206,76 @@ const groupEntries = computed(() =>
   ),
 );
 
+const SINGBOX_USER_PASS_TYPES = new Set(["socks", "http", "naive", "ssh"]);
+const SINGBOX_PASSWORD_TYPES = new Set([
+  "socks", "http", "naive", "ssh",
+  "shadowsocks", "trojan", "hysteria2", "anytls", "shadowtls", "tuic",
+]);
+const SINGBOX_UUID_TYPES = new Set(["vmess", "vless", "tuic"]);
+const SINGBOX_NETWORK_TYPES = new Set([
+  "socks", "shadowsocks", "vmess", "trojan", "vless", "hysteria", "hysteria2", "tuic",
+]);
+const SINGBOX_SERVERLESS_TYPES = new Set(["tor", "bridge", "tailcat"]);
+const SINGBOX_HYSTERIA2_FIELDS = [
+  "serverPorts", "hopInterval", "hopIntervalMax",
+  "upMbps", "downMbps", "obfsType", "obfsPassword", "bbrProfile",
+  "tlsEnabled", "tlsServerName", "tlsInsecure", "tlsAlpn",
+];
+const SINGBOX_DIRECT_EXTRA_DIALER_FIELDS = [
+  "bindInterface", "inet4BindAddress", "inet6BindAddress", "bindAddressNoPort",
+  "protectPath", "routingMark", "reuseAddr", "netns", "tcpMultiPath",
+  "disableTcpKeepAlive", "tcpKeepAlive", "tcpKeepAliveInterval",
+  "networkType", "fallbackNetworkType", "fallbackDelay",
+];
+const SINGBOX_BASIC_DIALER_FIELDS = [
+  "detour", "domainResolver", "networkStrategy",
+  "connectTimeout", "tcpFastOpen", "udpFragment",
+];
+
+function clearFields(obj, keys) {
+  for (const key of keys) {
+    if (key in obj) delete obj[key];
+  }
+}
+
 function onGroupTypeChange(g, nextType) {
+  const prevType = g.type;
   g.type = nextType;
-  if (
-    client.value === "singbox" &&
-    nextType === "custom" &&
-    !String(g.values || "").trim() &&
-    g.nativeObject
-  ) {
-    g.values = JSON.stringify(g.nativeObject, null, 2);
+  if (client.value === "singbox" && prevType !== nextType) {
+    const isGroup = SINGBOX_GROUP_TYPES.has(nextType);
+    const isDirect = nextType === "direct";
+    const isCustom = nextType === "custom";
+    const isProto = !isGroup && !isDirect && !isCustom;
+
+    if (!isProto || SINGBOX_SERVERLESS_TYPES.has(nextType)) {
+      clearFields(g, ["server", "serverPort", "server_port", "port"]);
+    }
+    if (!SINGBOX_USER_PASS_TYPES.has(nextType)) delete g.username;
+    if (!SINGBOX_PASSWORD_TYPES.has(nextType)) delete g.password;
+    if (!SINGBOX_UUID_TYPES.has(nextType)) delete g.uuid;
+    if (nextType !== "shadowsocks") delete g.method;
+    if (!SINGBOX_NETWORK_TYPES.has(nextType)) delete g.network;
+    if (nextType !== "hysteria2") {
+      clearFields(g, SINGBOX_HYSTERIA2_FIELDS);
+    } else if (!g.tlsEnabled) {
+      g.tlsEnabled = true;
+    }
+    if (!isDirect) {
+      clearFields(g, SINGBOX_DIRECT_EXTRA_DIALER_FIELDS);
+    }
+    if (isGroup || isCustom) {
+      clearFields(g, SINGBOX_BASIC_DIALER_FIELDS);
+    }
+    if (nextType !== "select") {
+      delete g.defaultMember;
+    }
+    if (isCustom) {
+      if (!String(g.values || "").trim() && g.nativeObject) {
+        g.values = JSON.stringify(g.nativeObject, null, 2);
+      }
+    } else {
+      delete g.values;
+    }
   }
   store.save({ markCustom: true });
 }

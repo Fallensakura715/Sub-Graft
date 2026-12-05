@@ -1,6 +1,10 @@
-import { createHandler } from '../src/server/server.mjs';
+import { createApiHandler, createProtection } from '../src/server/api-handler.mjs';
+import { publicationOptions } from '../src/server/publications.mjs';
 
-const handler = createHandler();
+const handler = createApiHandler({
+  ...publicationOptions(process.env, { createProtection }),
+  runtimeMode: 'full',
+});
 
 export default function subgraft(req, res) {
   const incoming = new URL(req.url, 'http://localhost');

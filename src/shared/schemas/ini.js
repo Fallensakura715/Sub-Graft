@@ -16,9 +16,27 @@ export const iniRuleTypes = {
 const groupTypes = "select url-test fallback load-balance relay ssid";
 const policyTypes = "static available round-robin dest-hash url-latency-benchmark ssid";
 const nodeTypes = "shadowsocks vmess vless trojan http socks5 hysteria2 tuic anytls";
+const loonRemote = fields(
+  ["tag policy force-policy img-url", string],
+  ["enabled udp fast-open vmess-aead block-quic parser-enabled", boolean],
+  ["update-interval", integer],
+);
+const qxRemote = fields(
+  ["tag force-policy via-interface resource-tag-regex server-tag-regex img-url", string],
+  ["enabled opt-parser insert udp-relay fast-open", boolean],
+  ["update-interval", integer],
+);
+const srRemote = fields(
+  ["tag policy img-url", string],
+  ["enabled", boolean],
+  ["update-interval", integer],
+);
+const loonFilterOptions = fields(["FilterKey", string]);
 const lineOptions = {
-  remote: fields(["tag policy force-policy via-interface policy-regex-filter resource-tag-regex server-tag-regex img-url", string],
-    ["enabled opt-parser insert udp fast-open vmess-aead block-quic parser-enabled udp-relay", boolean], ["update-interval", integer]),
+  remote: { ...loonRemote, ...qxRemote },
+  loonRemote,
+  qxRemote,
+  srRemote,
   node: fields(["username password method obfs obfs-host obfs-uri sni servername tag server_check_url ws-path ws-headers", string],
     ["udp-relay fast-open tls tls-verification tfo udp", boolean]),
   group: fields(["url policy-regex-filter icon img-url resource-tag-regex server-tag-regex", string],
@@ -37,7 +55,13 @@ const proxyRows = (quantumultx = false) => record(quantumultx ? "server" : "prox
   type: quantumultx ? choice(...nodeTypes.split(" ")) : string,
   address: string, ...(quantumultx ? {} : { port: integer }), arguments: list, options: settings("node"),
 }, quantumultx ? ["type", "address"] : ["name", "type", "address", "port"]);
-const resourceRows = record("resource", { url: string, arguments: list, options: settings("remote") }, ["url"]);
+const resourceRows = (optionsKind = "remote") => record("resource", { url: string, arguments: list, options: settings(optionsKind) }, ["url"]);
+const loonFilterRows = record("filter", {
+  name: string,
+  type: choice("NameRegex", "NameKeyword", "NodeType"),
+  arguments: list,
+  options: { ...object(loonFilterOptions), additionalProperties: string },
+}, ["name", "type"]);
 
 // Loon's example.conf and docs, Quantumult X's sample.conf, and public
 // Shadowrocket profiles. The latter do not have an official machine schema.
@@ -58,7 +82,8 @@ export const iniSchemas = {
     Host: hosts,
     Proxy: proxyRows(), "Proxy Group": groupRows(), Rule: ruleRows("loon"),
     ...rawSections(["Rewrite", "Script"]),
-    ...Object.fromEntries(["Remote Proxy", "Remote Filter", "Remote Rule", "Remote Rewrite", "Remote Script", "Plugin"].map(key => [key, resourceRows])),
+    "Remote Filter": loonFilterRows,
+    ...Object.fromEntries(["Remote Proxy", "Remote Rule", "Remote Rewrite", "Remote Script", "Plugin"].map(key => [key, resourceRows("loonRemote")])),
     MitM: section(fields(["hostname", endpoints], ["enable skip-server-cert-verify h2", boolean], ["ca-p12 ca-passphrase", string])),
   }),
   quantumultx: object({
@@ -73,7 +98,7 @@ export const iniSchemas = {
     dns: section(fields(["server doh-server doq-server address", repeat], ["no-system no-ipv6 prefer-doh3", flag],
       ["circumvent-ipv4-answer circumvent-ipv6-answer", endpoints])),
     policy: groupRows(true), server_local: proxyRows(true), filter_local: ruleRows("quantumultx"),
-    server_remote: resourceRows, filter_remote: resourceRows, rewrite_remote: resourceRows,
+    server_remote: resourceRows("qxRemote"), filter_remote: resourceRows("qxRemote"), rewrite_remote: resourceRows("qxRemote"),
     ...rawSections(["rewrite_local", "task_local", "http_backend"]),
     mitm: section(fields(["hostname", endpoints], ["passphrase p12", string], ["skip_validating_cert", boolean])),
   }),
@@ -94,7 +119,7 @@ export const iniSchemas = {
     "Proxy Group": groupRows(false, { ...settings("group"), properties: { ...lineOptions.group, use: boolean } }),
     Rule: ruleRows("shadowrocket"),
     ...rawSections(["Script", "URL Rewrite", "Header Rewrite", "Body Rewrite"]),
-    "Remote Rule": resourceRows, "Remote Proxy": resourceRows, Plugin: resourceRows,
+    "Remote Rule": resourceRows("srRemote"), "Remote Proxy": resourceRows("srRemote"), Plugin: resourceRows("srRemote"),
     MITM: section(fields(["hostname", endpoints], ["enable skip-server-cert-verify h2", boolean], ["ca-p12 ca-passphrase", string])),
   }),
 };
