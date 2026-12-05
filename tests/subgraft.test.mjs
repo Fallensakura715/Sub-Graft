@@ -2410,3 +2410,56 @@ test("app-info exposes package.json version, version tag formatting, and project
   assert.equal(appInfo.APP_README_URL, "https://github.com/Fallensakura715/Sub-Graft#readme");
   assert.match(viteCfg, /__SUBGRAFT_VERSION__/);
 });
+
+test("custom JSON rules and fragments summarize cleanly instead of displaying a bare brace", async () => {
+  const { customRuleMeta, fragmentDisplayName, ruleDisplayName } = await import("../src/utils/format-label.js");
+  const logicalRule = {
+    ...newRule(),
+    type: "custom",
+    name: "",
+    values: JSON.stringify(
+      {
+        type: "logical",
+        mode: "and",
+        rules: [
+          { network: "icmp" },
+          { ip_cidr: ["172.18.0.1/30", "fdfe:dcba:9876::1/126"] },
+        ],
+        action: "reject",
+        method: "drop",
+      },
+      null,
+      2,
+    ),
+  };
+  assert.equal(ruleDisplayName(logicalRule, "singbox", "rules", "zh-CN"), "logical (AND)");
+  assert.deepEqual(customRuleMeta(logicalRule, "singbox", "rules", "zh-CN"), {
+    preview: "network: icmp & ip_cidr: 172.18.0.1/30, fdfe:dcba:9876::1/126",
+    targetBadge: "reject · drop",
+  });
+
+  const xrayTunRule = {
+    ...newRule(),
+    type: "custom",
+    name: "",
+    values: JSON.stringify({ inboundTag: ["tun-in"], port: 53, outboundTag: "dns-out" }, null, 2),
+  };
+  assert.equal(ruleDisplayName(xrayTunRule, "xray", "rules", "zh-CN"), "inboundTag: tun-in, port: 53");
+  assert.equal(customRuleMeta(xrayTunRule, "xray", "rules", "zh-CN").targetBadge, "dns-out");
+
+  const clashAndRule = {
+    ...newRule(),
+    type: "custom",
+    name: "AND",
+    values: "AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
+  };
+  assert.deepEqual(customRuleMeta(clashAndRule, "clash", "rules", "zh-CN"), {
+    preview: "AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
+    targetBadge: "REJECT",
+  });
+
+  assert.equal(
+    fragmentDisplayName({ name: "", values: JSON.stringify({ type: "wireguard", tag: "wg-ep" }, null, 2) }),
+    "wg-ep",
+  );
+});

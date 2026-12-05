@@ -2259,3 +2259,224 @@ test('audit regressions: Loon DNS override keeps General, omitted enabled rules 
   assert.equal(red.clients.xray.extraInbounds[0].masqueradeHeaders, 'X-Ok: 1');
   assert.deepEqual(validateEditor({ client: 'singbox', scope: 'outbound-extra', text: '' }).errors, []);
 });
+
+test("sing-box presets expose sniff, hijack-dns, logical rules, and resolve in rules without nativeRouteAnchors, and validateProject migrates legacy anchors", () => {
+  const sbRouting = createPreset("singbox", "routing");
+  assert.equal(sbRouting.nativeRouteAnchors, undefined);
+  assert.equal(sbRouting.rules.length, 32);
+  assert.equal(sbRouting.rules[0].type, "all");
+  assert.equal(sbRouting.rules[0].action, "sniff");
+  assert.equal(sbRouting.rules[1].type, "protocol");
+  assert.equal(sbRouting.rules[1].values, "dns");
+  assert.equal(sbRouting.rules[1].action, "hijack-dns");
+  assert.equal(sbRouting.rules[2].type, "custom");
+  assert.deepEqual(JSON.parse(sbRouting.rules[2].values), {
+    type: "logical",
+    mode: "and",
+    rules: [
+      { network: "icmp" },
+      { ip_cidr: ["172.18.0.1/30", "fdfe:dcba:9876::1/126"] },
+    ],
+    action: "reject",
+    method: "drop",
+  });
+  assert.ok(sbRouting.rules.some((r) => r.type === "all" && r.action === "resolve"));
+
+  // Toggling off the logical rule omits it from compiled output
+  sbRouting.rules[2].enabled = false;
+  const toggledOut = compile(sbRouting, "singbox", { mode: "template" });
+  assert.deepEqual(toggledOut.errors, []);
+  assert.equal(toggledOut.config.route.rules.some((r) => r.type === "logical"), false);
+
+  const sbSimple = createPreset("singbox", "simple");
+  assert.equal(sbSimple.nativeRouteAnchors, undefined);
+  assert.equal(sbSimple.rules.length, 13);
+  assert.equal(sbSimple.rules[0].type, "all");
+  assert.equal(sbSimple.rules[0].action, "sniff");
+  assert.equal(sbSimple.rules[1].action, "hijack-dns");
+  assert.ok(sbSimple.rules.some((r) => r.type === "all" && r.action === "resolve"));
+
+  // Legacy project with nativeRouteAnchors migrates cleanly into rules at exact positions
+  const legacy = newProject();
+  legacy.clients.singbox = createPreset("singbox", "simple");
+  legacy.clients.singbox.rules = legacy.clients.singbox.rules.filter(
+    (r) => !["sniff", "hijack-dns", "resolve"].includes(r.action),
+  );
+  legacy.clients.singbox.nativeRouteAnchors = [
+    { after: 0, rule: { action: "sniff" } },
+    { after: 0, rule: { protocol: "dns", action: "hijack-dns" } },
+    {
+      after: 0,
+      rule: {
+        type: "logical",
+        mode: "and",
+        rules: [{ network: "icmp" }, { ip_cidr: ["172.18.0.1/30", "fdfe:dcba:9876::1/126"] }],
+        action: "reject",
+        method: "drop",
+      },
+    },
+    { after: 8, rule: { action: "resolve" } },
+  ];
+  legacy.customTemplates = [
+    {
+      id: "legacy-tpl",
+      client: "singbox",
+      name: "Legacy SB",
+      config: structuredClone(legacy.clients.singbox),
+    },
+  ];
+  const migrated = validateProject(legacy);
+  assert.equal(migrated.clients.singbox.nativeRouteAnchors, undefined);
+  assert.equal(migrated.clients.singbox.rules[0].type, "all");
+  assert.equal(migrated.clients.singbox.rules[0].action, "sniff");
+  assert.equal(migrated.clients.singbox.rules[1].type, "protocol");
+  assert.equal(migrated.clients.singbox.rules[1].action, "hijack-dns");
+  assert.equal(migrated.clients.singbox.rules[2].type, "custom");
+  assert.equal(JSON.parse(migrated.clients.singbox.rules[2].values).type, "logical");
+  assert.equal(migrated.clients.singbox.rules[11].action, "resolve");
+  assert.equal(migrated.customTemplates[0].config.nativeRouteAnchors, undefined);
+  assert.equal(migrated.customTemplates[0].config.rules.length, 14);
+});
+
+test("cross-client section-sync never hides rules, endpoints, listeners, or unmanaged fields across sing-box, Xray, Clash, and iOS clients", () => {
+  // 1. sing-box route rules: logical, inbound+sniff, invert, ip_is_private, scalar protocol
+  const sb = createPreset("singbox", "routing");
+  const sbRouteSync = syncSectionToConfig(
+    "singbox",
+    "rules",
+    JSON.stringify({
+      route: {
+        final: "🟣 Default",
+        rules: [
+          { action: "sniff" },
+          { protocol: "dns", action: "hijack-dns" },
+          {
+            type: "logical",
+            mode: "and",
+            rules: [{ network: "icmp" }, { ip_cidr: ["172.18.0.1/30", "fdfe:dcba:9876::1/126"] }],
+            action: "reject",
+            method: "drop",
+          },
+          { inbound: ["tun-in"], action: "sniff" },
+          { domain_suffix: ["inv.example"], invert: true, outbound: "🟢 DIRECT" },
+          { ip_is_private: true, outbound: "🟢 DIRECT" },
+          { action: "resolve" },
+        ],
+        rule_set: [],
+        auto_detect_interface: true,
+        default_domain_resolver: "Alibaba-DoH",
+      },
+    }),
+    sb,
+    [],
+    { mode: "template" },
+  );
+  assert.deepEqual(sbRouteSync.errors, []);
+  assert.equal(sbRouteSync.exactMatch, true);
+  assert.equal(sbRouteSync.config.nativeRouteAnchors, undefined);
+  assert.deepEqual(
+    sbRouteSync.config.rules.map((r) => r.type),
+    ["all", "protocol", "custom", "custom", "custom", "custom", "all"],
+  );
+
+  // 2. sing-box DNS rules: strategy is preserved via custom, invert is visible via custom, scalar query_type matches
+  const sbDnsBase = createPreset("singbox", "simple");
+  const sbDnsOut = extractConfigSection(compile(sbDnsBase, "singbox", { mode: "template" }), "singbox", "dns").config;
+  sbDnsOut.dns.rules.unshift(
+    { domain_suffix: ["v4.example"], server: "Alibaba-DoH", strategy: "ipv4_only" },
+    { domain_suffix: ["inv.example"], invert: true, server: "System-DNS" },
+    { query_type: "HTTPS", action: "reject" },
+  );
+  const sbDnsSync = syncSectionToConfig("singbox", "dns", JSON.stringify(sbDnsOut), sbDnsBase, [], { mode: "template" });
+  assert.deepEqual(sbDnsSync.errors, []);
+  assert.equal(sbDnsSync.exactMatch, true);
+  assert.equal(sbDnsSync.config.dns.rules[0].type, "custom");
+  assert.equal(JSON.parse(sbDnsSync.config.dns.rules[0].values).strategy, "ipv4_only");
+  assert.equal(sbDnsSync.config.dns.rules[1].type, "custom");
+  assert.equal(sbDnsSync.config.dns.rules[2].type, "query_type");
+  assert.equal(sbDnsSync.config.dns.rules[2].values, "HTTPS");
+
+  // 3. sing-box static endpoints sync in groups and compile to out.endpoints
+  const sbGrpBase = createPreset("singbox", "simple");
+  const sbGrpObj = extractConfigSection(compile(sbGrpBase, "singbox", { mode: "template" }), "singbox", "groups").config;
+  sbGrpObj.endpoints = [
+    { type: "wireguard", tag: "wg-ep", address: ["10.0.0.2/32"], private_key: "priv", peers: [{ address: "1.2.3.4", port: 51820, public_key: "pub" }] },
+  ];
+  const sbGrpSync = syncSectionToConfig("singbox", "groups", JSON.stringify(sbGrpObj), sbGrpBase, [], { mode: "template" });
+  assert.deepEqual(sbGrpSync.errors, []);
+  assert.equal(sbGrpSync.exactMatch, true);
+  assert.ok(sbGrpSync.config.groups.some((g) => g.type === "custom" && g.name === "wg-ep"));
+  const sbGrpRecomp = compile(sbGrpSync.config, "singbox", { mode: "template" });
+  assert.deepEqual(sbGrpRecomp.errors, []);
+  assert.deepEqual(sbGrpRecomp.config.endpoints.map((ep) => ep.tag), ["wg-ep"]);
+  assert.equal(sbGrpRecomp.config.outbounds.some((o) => o.tag === "wg-ep"), false);
+
+  // 4. activeClientConfig retains rule_set referenced by custom/logical route rules
+  const sbRetain = createPreset("singbox", "simple");
+  const cnRule = sbRetain.rules.find((r) => r.type === "ruleset" && r.sources.some((s) => s.tag === "GeoSite-CN"));
+  cnRule.enabled = false;
+  sbRetain.rules.push({
+    ...newRule(),
+    type: "custom",
+    values: JSON.stringify({ type: "logical", mode: "and", rules: [{ rule_set: "GeoSite-CN" }, { network: "tcp" }], outbound: "🟢 DIRECT" }),
+  });
+  const activeSb = activeClientConfig(sbRetain);
+  assert.ok(activeSb.nativeBase.route.rule_set.some((rs) => rs.tag === "GeoSite-CN"));
+
+  // 5. Xray routing.rules full reverse-sync (structured, custom, final, template-mode PROXY preservation)
+  const xr = createPreset("xray", "routing");
+  const xrRulesObj = extractConfigSection(compile(xr, "xray", { mode: "template" }), "xray", "rules").config;
+  xrRulesObj.routing.rules.unshift(
+    { domain: ["geosite:openai"], outboundTag: "DIRECT" },
+    { inboundTag: ["tun-in"], port: 53, outboundTag: "dns-out" },
+  );
+  xrRulesObj.routing.rules.push({ network: "tcp,udp", outboundTag: "REJECT" });
+  const xrSync = syncSectionToConfig("xray", "rules", JSON.stringify(xrRulesObj), xr, [], { mode: "template" });
+  assert.deepEqual(xrSync.errors, []);
+  assert.equal(xrSync.exactMatch, true);
+  assert.equal(xrSync.config.rules.length, xr.rules.length + 2);
+  assert.equal(xrSync.config.rules[0].type, "geosite");
+  assert.equal(xrSync.config.rules[0].values, "openai");
+  assert.equal(xrSync.config.rules[1].type, "custom");
+  assert.equal(xrSync.config.rules.at(-1).policy, "PROXY");
+  assert.equal(xrSync.config.final, "REJECT");
+
+  // 6. Clash spaced RULE-SET, custom-referenced rule-provider retention, and unmanaged listener fields
+  const cl = createPreset("clash", "simple");
+  const clRulesText = extractConfigSection(compile(cl, "clash", { mode: "template" }), "clash", "rules").text;
+  const clRulesEdited = clRulesText.replace(
+    "  - RULE-SET,GeoSite-CN,🟢 DIRECT",
+    "  - AND,((RULE-SET,GeoSite-CN),(NETWORK,tcp)),🟢 DIRECT\n  - RULE-SET, GeoIP-CN, 🟢 DIRECT, no-resolve",
+  );
+  const clRulesSync = syncSectionToConfig("clash", "rules", clRulesEdited, cl, [], { mode: "template" });
+  assert.deepEqual(clRulesSync.errors, []);
+  assert.equal(clRulesSync.exactMatch, true);
+  assert.ok(clRulesSync.config.nativeBase.ruleProviders.some((p) => p.tag === "GeoSite-CN"));
+  assert.ok(clRulesSync.config.rules.some((r) => r.type === "ruleset" && r.noResolve === true && r.sources[0].tag === "GeoIP-CN"));
+
+  const clInbSync = syncSectionToConfig(
+    "clash",
+    "inbounds",
+    YAML.stringify({
+      "allow-lan": false,
+      "bind-address": "127.0.0.1",
+      listeners: [{ name: "m1", type: "mixed", port: 7891, tfo: true }],
+    }),
+    cl,
+  );
+  assert.deepEqual(clInbSync.errors, []);
+  assert.equal(clInbSync.exactMatch, true);
+  assert.equal(clInbSync.config.listeners[0].type, "custom");
+  assert.match(clInbSync.config.listeners[0].values, /tfo: true/);
+
+  // 7. Quantumult X spaced filter_local rules preserve exactMatch & existing IDs
+  const qx = createPreset("quantumultx", "routing");
+  const prevGeoId = qx.rules.find((r) => r.type === "geoip").id;
+  const qxRulesText = extractConfigSection(compile(qx, "quantumultx", { mode: "template" }), "quantumultx", "rules").text;
+  const qxEdited = qxRulesText.replace(/^final,/m, "host-suffix, example.com, direct\nfinal,");
+  const qxSync = syncSectionToConfig("quantumultx", "rules", qxEdited, qx, [], { mode: "template" });
+  assert.deepEqual(qxSync.errors, []);
+  assert.equal(qxSync.exactMatch, true);
+  assert.equal(qxSync.config.rules.find((r) => r.type === "geoip").id, prevGeoId);
+  assert.ok(qxSync.config.rules.some((r) => r.type === "domain_suffix" && r.values === "example.com" && r.policy === "DIRECT"));
+});

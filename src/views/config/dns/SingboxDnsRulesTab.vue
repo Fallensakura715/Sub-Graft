@@ -1,9 +1,9 @@
 <script setup>
-import { computed } from "vue";
+import { computed, reactive } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isEntryEnabled, singboxDnsActions } from "@/shared/model.js";
-import { ruleDisplayName, withAddRow } from "@/utils/format-label.js";
+import { customRuleMeta, ruleDisplayName, withAddRow } from "@/utils/format-label.js";
 import { readUpload } from "@/utils/backup.js";
 import { rejectMethodOptions as getRejectMethodOptions } from "@/utils/singbox-options.js";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -16,6 +16,7 @@ import UiAddRow from "@/components/ui/UiAddRow.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import CustomFragmentCard from "@/components/subgraft/CustomFragmentCard.vue";
+import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
 const DNS_RULE_OPTION_ACTIONS = new Set(["", "route", "evaluate", "route-options"]);
 
@@ -81,6 +82,36 @@ function supportsDnsRuleOptions(r) {
   return DNS_RULE_OPTION_ACTIONS.has(String(r?.action || "").trim());
 }
 
+const nativeRuleDrafts = reactive({});
+
+function nativeRuleJsonFor(r) {
+  if (Object.hasOwn(nativeRuleDrafts, r.id)) return nativeRuleDrafts[r.id];
+  return JSON.stringify(r.nativeRule && typeof r.nativeRule === "object" ? r.nativeRule : {}, null, 2);
+}
+
+function updateNativeDnsRule(r, text) {
+  nativeRuleDrafts[r.id] = text;
+  try {
+    const parsed = JSON.parse(String(text || ""));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      r.nativeRule = parsed;
+      store.saveTyping(`sbdr-nat:${r.id}`, { markCustom: true });
+    }
+  } catch {
+    // Keep user draft while editing JSON.
+  }
+}
+
+function customDnsMeta(r) {
+  const displayName = ruleDisplayName(r, "singbox", "dns.rules", locale.value);
+  const meta = customRuleMeta(r, "singbox", "dns.rules", locale.value);
+  return {
+    name: displayName,
+    preview: meta.preview && meta.preview !== displayName ? meta.preview : "",
+    targetBadge: meta.targetBadge,
+  };
+}
+
 async function importDnsRuleFragment() {
   const text = await readUpload(".json,.txt");
   if (text !== null) store.addDnsRule(ruleAddPos.value, text);
@@ -107,8 +138,10 @@ async function importDnsRuleFragment() {
           kind="dns.rules"
           :item="entry.item"
           :index="entry.idx"
-          :name="ruleDisplayName(entry.item, 'singbox', 'dns.rules', locale)"
+          :name="customDnsMeta(entry.item).name"
           type-badge="JSON"
+          :preview="customDnsMeta(entry.item).preview"
+          :target-badge="customDnsMeta(entry.item).targetBadge"
           :enabled="isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
           sort-zone="dns.rules"
           format="json"
@@ -225,8 +258,19 @@ async function importDnsRuleFragment() {
               @update:model-value="(entry.item.nativeRule ??= {}).clash_mode = $event; store.saveTyping(`sbdr-mode:${entry.item.id}`, { markCustom: true })"
               @commit="store.endEditGroup()"
             />
+            <div v-if="entry.item.type === 'native'" class="space-y-1.5 sm:col-span-2">
+              <span class="block text-sm font-medium text-ink">{{ t('原生规则条件（JSON）', 'Native Rule Criteria (JSON)') }}</span>
+              <CodeEditor
+                :model-value="nativeRuleJsonFor(entry.item)"
+                format="json"
+                scope="dns-rule"
+                section="dns"
+                :rows="4"
+                @update:model-value="updateNativeDnsRule(entry.item, $event)"
+              />
+            </div>
             <UiField
-              v-if="entry.item.type !== 'native'"
+              v-else
               :label="entry.item.type === 'clash_mode' ? t('客户端模式 · clash_mode', 'Client Mode') : t('匹配内容 · 每行一个', 'Match Values (one per line)')"
               :model-value="entry.item.values"
               :area="entry.item.type !== 'clash_mode'"
