@@ -1,6 +1,6 @@
 {
   "name": "subgraft-docker-backend",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-or-later",
@@ -12,8 +12,6 @@
     "start": "node --env-file-if-exists=.env src/server/api-server.mjs"
   },
   "dependencies": {
-    "aws4": "1.13.2",
-    "ipaddr.js": "2.2.0",
     "postgres": "3.4.8",
     "yaml": "2.8.1"
   }

@@ -7,6 +7,7 @@ import {
   isEntryEnabled,
 } from "../model.js";
 import {
+  FORBIDDEN_KEYS,
   addArrayComment,
   addExtensionComment,
   addMapComment,
@@ -21,18 +22,12 @@ import {
   ruleMap,
   sectionError,
   sources,
+  triBool,
 } from "./shared.js";
 
 const DEFAULT_PROVIDER_INTERVAL = 3600;
 const DEFAULT_HEALTH_CHECK_URL = "https://www.gstatic.com/generate_204";
 const DEFAULT_HEALTH_CHECK_INTERVAL = 300;
-const DANGEROUS_HEADER_KEYS = new Set(["__proto__", "prototype", "constructor"]);
-
-function triBool(val) {
-  if (val === true || val === "true") return true;
-  if (val === false || val === "false") return false;
-  return undefined;
-}
 
 function parseClashProviderHeaders(opt) {
   const header = Object.create(null);
@@ -44,7 +39,7 @@ function parseClashProviderHeaders(opt) {
     if (!match) continue;
     const key = match[1].trim();
     const val = match[2].trim();
-    if (!key || DANGEROUS_HEADER_KEYS.has(key)) continue;
+    if (!key || FORBIDDEN_KEYS.has(key)) continue;
     if (key.toLowerCase() === "user-agent") hasUserAgent = true;
     (header[key] ??= []).push(val);
   }
@@ -264,26 +259,97 @@ function buildClashRuleItems(r, locale = getLocale()) {
       return out;
     }
     if (n.type === "logical" && Array.isArray(n.rules)) {
-      const terms = n.rules.map((x) => {
-        const key = Object.keys(x).find((k) => ruleMap[k]);
-        if (!key)
-          throw sectionError(
-            "rules",
-            tx(
-              "逻辑规则含有无法转换的条件：" + JSON.stringify(x),
-              "Logical rule contains an unsupported condition: " + JSON.stringify(x),
-              locale,
-            ),
-          );
-        return "(" + ruleMap[key] + "," + lines(x[key]).join(",") + ")";
-      });
-      out.push(
-        (String(n.mode || "and").toUpperCase() === "OR" ? "OR" : "AND") +
-          ",((" +
-          terms.join(",") +
-          "))," +
-          r.policy,
-      );
+      const buildTerms = (subRules, parentMode) => {
+        const result = [];
+        for (const x of subRules || []) {
+          if (!x || typeof x !== "object") {
+            throw sectionError(
+              "rules",
+              tx(
+                "逻辑规则含有无法转换的条件：" + JSON.stringify(x),
+                "Logical rule contains an unsupported condition: " + JSON.stringify(x),
+                locale,
+              ),
+            );
+          }
+          if (x.type === "logical" && Array.isArray(x.rules)) {
+            const subMode = String(x.mode || "and").toUpperCase() === "OR" ? "OR" : "AND";
+            const nested = buildTerms(x.rules, subMode);
+            if (!nested.length) {
+              throw sectionError(
+                "rules",
+                tx(
+                  "逻辑规则含有无法转换的条件：" + JSON.stringify(x),
+                  "Logical rule contains an unsupported condition: " + JSON.stringify(x),
+                  locale,
+                ),
+              );
+            }
+            if (subMode === parentMode) result.push(...nested);
+            else result.push("(" + subMode + ",(" + nested.join(",") + "))");
+            continue;
+          }
+          const matchedKeys = Object.keys(x).filter((k) => ruleMap[k]);
+          if (!matchedKeys.length) {
+            throw sectionError(
+              "rules",
+              tx(
+                "逻辑规则含有无法转换的条件：" + JSON.stringify(x),
+                "Logical rule contains an unsupported condition: " + JSON.stringify(x),
+                locale,
+              ),
+            );
+          }
+          const keyClauses = [];
+          const leafTargetMode = matchedKeys.length > 1 ? "AND" : parentMode;
+          for (const key of matchedKeys) {
+            const rawVal = x[key];
+            const vals = Array.isArray(rawVal)
+              ? rawVal.flatMap((v) => lines(v))
+              : lines(rawVal);
+            if (!vals.length) {
+              throw sectionError(
+                "rules",
+                tx(
+                  "逻辑规则含有无法转换的条件：" + JSON.stringify(x),
+                  "Logical rule contains an unsupported condition: " + JSON.stringify(x),
+                  locale,
+                ),
+              );
+            }
+            const clauses = vals.map((v) => {
+              const kind = key === "ip_cidr" && v.includes(":") ? "IP-CIDR6" : ruleMap[key];
+              return "(" + kind + "," + v + ")";
+            });
+            if (clauses.length === 1) {
+              keyClauses.push(clauses[0]);
+            } else if (leafTargetMode === "OR") {
+              keyClauses.push(...clauses);
+            } else {
+              keyClauses.push("(OR,(" + clauses.join(",") + "))");
+            }
+          }
+          if (matchedKeys.length > 1 && parentMode === "OR") {
+            result.push("(AND,(" + keyClauses.join(",") + "))");
+          } else {
+            result.push(...keyClauses);
+          }
+        }
+        return result;
+      };
+      const logicalMode = String(n.mode || "and").toUpperCase() === "OR" ? "OR" : "AND";
+      const terms = buildTerms(n.rules, logicalMode);
+      if (!terms.length) {
+        throw sectionError(
+          "rules",
+          tx(
+            "逻辑规则缺少有效条件",
+            "Logical rule has no valid conditions",
+            locale,
+          ),
+        );
+      }
+      out.push(logicalMode + ",(" + terms.join(",") + ")," + r.policy);
       return out;
     }
     throw sectionError(
@@ -299,6 +365,9 @@ function buildClashRuleItems(r, locale = getLocale()) {
       ),
     );
   }
+  const emitNoResolve =
+    (r.type === "ip_cidr" && r.noResolve !== false) ||
+    (r.type === "geoip" && r.noResolve === true);
   for (const value of lines(r.values)) {
     const kind =
       r.type === "ip_cidr" && value.includes(":")
@@ -315,7 +384,7 @@ function buildClashRuleItems(r, locale = getLocale()) {
         value +
         "," +
         r.policy +
-        (r.type === "ip_cidr" ? ",no-resolve" : ""),
+        (emitNoResolve ? ",no-resolve" : ""),
     );
   }
   return out;
@@ -346,11 +415,12 @@ function buildClashBase(c, remoteSubscriptions, mode = "template", locale = getL
         url: f.url,
         path: "./rules/" + f.tag + "." + f.ext,
         format:
-          f.ext === "mrs"
+          f.format ||
+          (String(f.ext || "").toLowerCase() === "mrs"
             ? "mrs"
-            : ["yaml", "yml"].includes(f.ext)
+            : ["yaml", "yml"].includes(String(f.ext || "").toLowerCase())
               ? "yaml"
-              : "text",
+              : "text"),
         interval: f.interval ?? 86400,
         ...(f.proxy ? { proxy: f.proxy } : {}),
       },
@@ -626,10 +696,11 @@ function collectClashDisabledComments(
   if (!raw || !comments) return;
 
   // Disabled proxy-groups
+  const activeGroupNames = new Set((c.groups || []).map((g) => g.name));
   let activeGroupIdx = 0;
   for (const [idx, grp] of (raw.groups || []).entries()) {
     if (isEntryEnabled(raw, "groups", grp, idx)) {
-      activeGroupIdx++;
+      if (activeGroupNames.has(grp.name)) activeGroupIdx++;
     } else {
       try {
         const block = YAML.stringify([buildClashGroup(grp, c, remoteSubscriptions, mode, locale)], {
@@ -800,7 +871,7 @@ export function clashConfig(
       locale,
     );
   } else {
-    for (const r of c.rules.filter((r) => r.enabled)) {
+    for (const r of (c.rules || []).filter((r) => r.enabled !== false)) {
       rules.push(...buildClashRuleItems(r, locale));
     }
   }
