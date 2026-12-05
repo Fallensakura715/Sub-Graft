@@ -177,7 +177,7 @@ function pickDeps(rootPkg, names) {
 function createPackageMetadata(rootPkg, overrides) {
   const pkg = {
     name: overrides.name,
-    version: rootPkg.version || "0.1.0",
+    version: rootPkg.version || "0.2.0",
     private: true,
     type: "module",
   };
@@ -505,7 +505,7 @@ async function stageFrontend(rootDir, targetDir, rootPkg) {
       "    plugins: [vue(), tailwindcss()],",
       "    define: {",
       "      __SUBGRAFT_TURNSTILE__: JSON.stringify(false),",
-      '      __SUBGRAFT_VERSION__: JSON.stringify(pkg.version || "0.1.0"),',
+      '      __SUBGRAFT_VERSION__: JSON.stringify(pkg.version || "0.2.0"),',
       "    },",
       "    resolve: {",
       "      alias: {",
