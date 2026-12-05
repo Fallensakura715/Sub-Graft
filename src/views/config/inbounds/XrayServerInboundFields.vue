@@ -83,6 +83,13 @@ const masqueradeOptions = computed(() => [
   ["string", t("文本 · string", "String")],
 ]);
 
+const quicCongestionOptions = computed(() => [
+  ["default", t("默认", "Default")],
+  ["bbr", "BBR"],
+  ["reno", "Reno"],
+  ["brutal", "Brutal"],
+]);
+
 const tlsMinVersionOptions = computed(() => [
   ["default", t("默认", "Default")],
   ["1.2", "1.2"],
@@ -529,6 +536,59 @@ function onTransportChange(val) {
           placeholder="503"
           @update:model-value="item.masqueradeStatusCode = $event"
           @typing="store.saveTyping(`xsrv-hy-code:${itemKey}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+      </div>
+
+      <UiField
+        v-if="item.masqueradeType"
+        :label="t('自定义伪装响应头 · masquerade.headers（每行 Key: Value）', 'Custom Masquerade Headers (Key: Value per line)')"
+        :model-value="item.masqueradeHeaders"
+        area
+        :rows="2"
+        placeholder="Server: nginx"
+        @update:model-value="item.masqueradeHeaders = $event"
+        @typing="store.saveTyping(`xsrv-hy-hdr:${itemKey}`, { markCustom: true })"
+        @commit="store.endEditGroup()"
+      />
+
+      <div class="grid grid-cols-1 gap-3 border-t border-line-subtle pt-2.5 sm:grid-cols-2">
+        <UiField
+          :label="t('Salamander 混淆密码 · finalmask.udp', 'Salamander Obfs Password')"
+          :model-value="item.salamanderPassword"
+          type="password"
+          sensitive
+          :placeholder="t('留空不启用 Salamander 混淆', 'Leave empty to disable Salamander obfs')"
+          @update:model-value="item.salamanderPassword = $event"
+          @typing="store.saveTyping(`xsrv-hy-sal:${itemKey}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          :label="t('QUIC 拥塞控制 · finalmask.quicParams.congestion', 'QUIC Congestion Control')"
+          :model-value="item.quicCongestion || ''"
+          :options="quicCongestionOptions"
+          omit-value="default"
+          inline
+          compact
+          @update:model-value="item.quicCongestion = $event"
+          @commit="store.save({ markCustom: true })"
+        />
+        <UiField
+          v-if="item.quicCongestion === 'brutal' || item.quicBrutalUp"
+          :label="t('Brutal 上行带宽 · brutalUp', 'Brutal Uplink')"
+          :model-value="item.quicBrutalUp"
+          placeholder="100 mbps"
+          @update:model-value="item.quicBrutalUp = $event"
+          @typing="store.saveTyping(`xsrv-hy-up:${itemKey}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          v-if="item.quicCongestion === 'brutal' || item.quicBrutalDown"
+          :label="t('Brutal 下行带宽 · brutalDown', 'Brutal Downlink')"
+          :model-value="item.quicBrutalDown"
+          placeholder="100 mbps"
+          @update:model-value="item.quicBrutalDown = $event"
+          @typing="store.saveTyping(`xsrv-hy-dn:${itemKey}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
       </div>

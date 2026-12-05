@@ -29,7 +29,8 @@ const tls = object({
   ], [
     "enableSessionResumption disableSystemRoot rejectUnknownSni useSystemCA",
     boolean,
-  ], ["alpn curvePreferences", scalarList]),
+  ], ["alpn curvePreferences verifyPeerCertInNames pinnedPeerCertChainSha256", scalarList]),
+  echForceQuery: choice("none", "half", "full"),
   echSockopt: sockopt,
   certificates: array(object(fields(["certificateFile keyFile", string], ["certificate key", list],
     ["ocspStapling", integer], ["oneTimeLoading buildChain", boolean], ["usage", choice("encipherment", "verify", "issue")]))),

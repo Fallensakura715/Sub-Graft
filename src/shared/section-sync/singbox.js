@@ -7,6 +7,7 @@ import {
 } from "../model.js";
 import {
   SINGBOX_DNS_RULE_MATCH_KEYS,
+  SINGBOX_HYSTERIA2_OUTBOUND_KEYS,
   SINGBOX_PROTOCOL_OUTBOUND_KEYS,
   SINGBOX_REMOVED_OUTBOUND_TYPES,
   SINGBOX_SERVERLESS_OUTBOUND_TYPES,
@@ -325,10 +326,60 @@ export function syncSingbox(section, parsed, c, options = {}) {
           const excludeKeys =
             o.type === "ssh"
               ? new Set([...SINGBOX_PROTOCOL_KEY_SET, "user"])
-              : SINGBOX_PROTOCOL_KEY_SET;
+              : o.type === "hysteria2"
+                ? new Set([...SINGBOX_PROTOCOL_KEY_SET, ...SINGBOX_HYSTERIA2_OUTBOUND_KEYS])
+                : SINGBOX_PROTOCOL_KEY_SET;
           const rest = Object.fromEntries(
             Object.entries(o).filter(([k]) => !excludeKeys.has(k)),
           );
+          let hyFields = {};
+          if (o.type === "hysteria2") {
+            const obfsObj = o.obfs && typeof o.obfs === "object" && !Array.isArray(o.obfs) ? o.obfs : null;
+            const obfsRest = obfsObj
+              ? Object.fromEntries(
+                  Object.entries(obfsObj).filter(([k]) => k !== "type" && k !== "password"),
+                )
+              : null;
+            if (obfsRest && Object.keys(obfsRest).length) rest.obfs = obfsRest;
+
+            const tlsObj = o.tls && typeof o.tls === "object" && !Array.isArray(o.tls) ? o.tls : null;
+            let tlsEnabled = false;
+            let tlsServerName = "";
+            let tlsInsecure = false;
+            let tlsAlpn = "";
+            if (tlsObj) {
+              const tlsRest = {};
+              for (const [k, v] of Object.entries(tlsObj)) {
+                if (k === "enabled") {
+                  if (v === true) tlsEnabled = true;
+                  else tlsRest.enabled = v;
+                } else if (k === "server_name" && typeof v === "string" && v.trim()) {
+                  tlsServerName = v.trim();
+                } else if (k === "insecure" && v === true) {
+                  tlsInsecure = true;
+                } else if (k === "alpn" && Array.isArray(v) && v.length) {
+                  tlsAlpn = listStr(v);
+                } else {
+                  tlsRest[k] = v;
+                }
+              }
+              if (Object.keys(tlsRest).length) rest.tls = tlsRest;
+            }
+            hyFields = {
+              serverPorts: Array.isArray(o.server_ports) ? o.server_ports.join("\n") : "",
+              hopInterval: o.hop_interval ? String(o.hop_interval) : "",
+              hopIntervalMax: o.hop_interval_max ? String(o.hop_interval_max) : "",
+              upMbps: intVal(o.up_mbps, ""),
+              downMbps: intVal(o.down_mbps, ""),
+              bbrProfile: o.bbr_profile ? String(o.bbr_profile) : "",
+              obfsType: obfsObj?.type ? String(obfsObj.type) : "",
+              obfsPassword: obfsObj?.password ? String(obfsObj.password) : "",
+              tlsEnabled,
+              tlsServerName,
+              tlsInsecure,
+              tlsAlpn,
+            };
+          }
           const serverless = SINGBOX_SERVERLESS_OUTBOUND_TYPES.has(o.type);
           return {
             id: existing?.id || uid(),
@@ -352,6 +403,7 @@ export function syncSingbox(section, parsed, c, options = {}) {
             uuid: o.uuid ? String(o.uuid) : "",
             method: o.method ? String(o.method) : "",
             network: o.network ? String(o.network) : "",
+            ...hyFields,
             ...extractSingboxDialerFields(o, tagAlias, { basicOnly: true }),
             values: Object.keys(rest).length ? JSON.stringify(rest, null, 2) : "",
             nativeObject: o,

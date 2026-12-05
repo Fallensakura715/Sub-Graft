@@ -23,6 +23,8 @@ import {
   groupIncludedSubscriptions,
   groupSources,
   members,
+  normalizeSingboxPortRange,
+  optInt,
   parseJsonc,
   ruleMap,
   sectionError,
@@ -216,9 +218,65 @@ function validateXray(c, balancerTags, addError, addWarning, locale = getLocale(
           addWarning("inbounds", tx("入站 " + label + " 尚未填写用户密码", 'Inbound "' + label + '" has no Trojan password set', locale));
         }
       } else if (item.type === "hysteria") {
+        if (security !== "tls") {
+          addError(
+            "inbounds",
+            tx(
+              "入站 " + label + " 的 Hysteria2 必须启用 TLS 安全层",
+              'Inbound "' + label + '" Hysteria2 requires TLS security',
+              locale,
+            ),
+          );
+        }
         const users = item.users || [];
         if (!users.length || users.every((u) => !String(u?.auth || "").trim())) {
           addWarning("inbounds", tx("入站 " + label + " 尚未填写 Hysteria2 认证密码", 'Inbound "' + label + '" has no Hysteria2 auth password set', locale));
+        }
+        const masqType = String(item.masqueradeType || "").trim();
+        if (masqType === "proxy" && !String(item.masqueradeUrl || "").trim()) {
+          addError(
+            "inbounds",
+            tx(
+              "入站 " + label + " 的 Hysteria2 反代伪装缺少目标地址 url",
+              'Inbound "' + label + '" Hysteria2 proxy masquerade is missing target url',
+              locale,
+            ),
+          );
+        } else if (masqType === "file" && !String(item.masqueradeDir || "").trim()) {
+          addError(
+            "inbounds",
+            tx(
+              "入站 " + label + " 的 Hysteria2 文件伪装缺少目录路径 dir",
+              'Inbound "' + label + '" Hysteria2 file masquerade is missing directory path',
+              locale,
+            ),
+          );
+        } else if (masqType === "string" && String(item.masqueradeStatusCode ?? "").trim()) {
+          const code = optInt(item.masqueradeStatusCode);
+          if (code === undefined || code < 100 || code > 599) {
+            addError(
+              "inbounds",
+              tx(
+                "入站 " + label + " 的 Hysteria2 文本伪装状态码须在 100–599 之间",
+                'Inbound "' + label + '" Hysteria2 string masquerade statusCode must be between 100 and 599',
+                locale,
+              ),
+            );
+          }
+        }
+        if (
+          String(item.quicCongestion || "").trim() === "brutal" &&
+          !String(item.quicBrutalUp || "").trim() &&
+          !String(item.quicBrutalDown || "").trim()
+        ) {
+          addWarning(
+            "inbounds",
+            tx(
+              "入站 " + label + " 启用了 Brutal 拥塞控制，建议填写 brutalUp 或 brutalDown 带宽",
+              'Inbound "' + label + '" uses Brutal congestion control; set brutalUp or brutalDown bandwidth',
+              locale,
+            ),
+          );
         }
       } else if (item.type === "shadowsocks") {
         const hasUsers = (item.users || []).some((u) => String(u?.password || "").trim());
@@ -314,12 +372,13 @@ function validateNodeFilters(group, label, addError, locale = getLocale()) {
   return valid;
 }
 
-function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, locale = getLocale()) {
+function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, addWarning = () => {}, locale = getLocale()) {
   const isGroupEntry = (g) =>
     client !== "singbox" || SINGBOX_GROUP_TYPES.has(g.type);
 
   for (const g of c.groups) {
     if (!isGroupEntry(g)) {
+      let extraObj = null;
       if (
         client === "singbox" &&
         g.type !== "custom" &&
@@ -337,6 +396,8 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
                 locale,
               ),
             );
+          } else {
+            extraObj = parsed;
           }
         } catch (err) {
           addError(
@@ -344,6 +405,89 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
             tx(
               "出站 " + g.name + " 的额外 JSON 无效：" + err.message,
               "Invalid extra JSON for outbound \"" + g.name + "\": " + err.message,
+              locale,
+            ),
+          );
+        }
+      }
+      if (client === "singbox" && g.type === "hysteria2") {
+        const label = g.name || "hysteria2";
+        const rawPort = g.serverPort ?? g.server_port ?? g.port;
+        if (String(rawPort ?? "").trim() && !isValidPort(rawPort)) {
+          addError(
+            "groups",
+            tx(
+              "出站 " + label + " 的端口必须是 1–65535",
+              "Outbound \"" + label + "\" server_port must be between 1 and 65535",
+              locale,
+            ),
+          );
+        }
+        const formPorts = String(g.serverPorts || "")
+          .split(/[\r\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const entry of formPorts) {
+          if (!normalizeSingboxPortRange(entry)) {
+            addError(
+              "groups",
+              tx(
+                "出站 " + label + " 的跳跃端口格式无效：" + entry + "（应为 50000:51000 或单端口）",
+                "Outbound \"" + label + "\" has invalid server_ports entry: " + entry + " (use start:end or a valid port)",
+                locale,
+              ),
+            );
+          }
+        }
+        if (extraObj && extraObj.server_ports !== undefined) {
+          if (!Array.isArray(extraObj.server_ports)) {
+            addError(
+              "groups",
+              tx(
+                "出站 " + label + " 的 server_ports 须为字符串数组",
+                "Outbound \"" + label + "\" server_ports must be an array of strings",
+                locale,
+              ),
+            );
+          } else {
+            for (const entry of extraObj.server_ports) {
+              const s = String(entry ?? "").trim();
+              if (!/^\d+:\d+$/.test(s) || !normalizeSingboxPortRange(s)) {
+                addError(
+                  "groups",
+                  tx(
+                    "出站 " + label + " 的 server_ports 项格式无效：" + s + "（sing-box 要求冒号格式如 50000:51000）",
+                    "Outbound \"" + label + "\" has invalid server_ports item: " + s + " (sing-box requires colon format like 50000:51000)",
+                    locale,
+                  ),
+                );
+              }
+            }
+          }
+        }
+        for (const [field, name] of [[g.upMbps, "up_mbps"], [g.downMbps, "down_mbps"]]) {
+          if (String(field ?? "").trim()) {
+            const val = optInt(field);
+            if (val === undefined || val <= 0) {
+              addError(
+                "groups",
+                tx(
+                  "出站 " + label + " 的 " + name + " 须为正整数",
+                  "Outbound \"" + label + "\" " + name + " must be a positive integer",
+                  locale,
+                ),
+              );
+            }
+          }
+        }
+        const obfsType = String(extraObj?.obfs?.type ?? g.obfsType ?? "").trim();
+        const obfsPass = String(extraObj?.obfs?.password ?? g.obfsPassword ?? "");
+        if (obfsType === "salamander" && !obfsPass) {
+          addWarning(
+            "groups",
+            tx(
+              "出站 " + label + " 启用了 Salamander 混淆，但尚未填写混淆密码",
+              "Outbound \"" + label + "\" uses Salamander obfs without an obfs password",
               locale,
             ),
           );
@@ -952,7 +1096,7 @@ export function validate(c, client, mode = "template", { remoteSubscriptions = [
   else if (!outboundNameSet.has(c.final))
     addError("rules", tx("兜底策略不存在：" + c.final, "Final policy does not exist: " + c.final, locale));
 
-  validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, locale);
+  validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteSubscriptions }, addError, addWarning, locale);
   validateRemoteProviders(c, client, addError, locale);
   for (const file of sources(c)) {
     try {

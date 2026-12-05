@@ -254,6 +254,37 @@ function decodeStrictBase64(text) {
   }
 }
 
+function formatSingboxServerPorts(serverPorts) {
+  if (!Array.isArray(serverPorts) || !serverPorts.length) return { ports: "", firstPort: null };
+  const out = [];
+  let firstPort = null;
+  for (const raw of serverPorts) {
+    const s = String(raw ?? "").trim();
+    const m = /^(\d+)(?:\s*[:\-]\s*(\d+))?$/.exec(s);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || a > 65535 || b < a || b > 65535) continue;
+    if (firstPort === null) firstPort = a;
+    out.push(a === b ? String(a) : `${a}-${b}`);
+  }
+  return { ports: out.join(","), firstPort };
+}
+
+function parseHopIntervalValue(value) {
+  if (value === undefined || value === null) return undefined;
+  const raw = String(value).trim();
+  if (!raw) return undefined;
+  const m = /^(\d+)\s*(s|m|h)?$/i.exec(raw);
+  if (m) {
+    const n = Number(m[1]);
+    if (!Number.isInteger(n) || n <= 0) return undefined;
+    const u = (m[2] || "s").toLowerCase();
+    return u === "h" ? n * 3600 : u === "m" ? n * 60 : n;
+  }
+  return raw;
+}
+
 function applySingboxTls(proxy, tls, { useSni = false } = {}) {
   if (!tls || typeof tls !== 'object') return;
   if (!useSni && tls.enabled) proxy.tls = true;
@@ -264,6 +295,17 @@ function applySingboxTls(proxy, tls, { useSni = false } = {}) {
   if (tls.insecure) proxy['skip-cert-verify'] = true;
   if (tls.alpn) proxy.alpn = Array.isArray(tls.alpn) ? tls.alpn : [tls.alpn];
   if (tls.utls?.fingerprint) proxy['client-fingerprint'] = tls.utls.fingerprint;
+  if (tls.certificate) {
+    const pem = Array.isArray(tls.certificate) ? tls.certificate.join("\n") : String(tls.certificate);
+    if (pem.trim()) proxy['ca-str'] = pem.replace(/\r\n/g, "\n");
+  }
+  if (tls.certificate_path) proxy.ca = String(tls.certificate_path);
+  const certSha = Array.isArray(tls.certificate_sha256) ? tls.certificate_sha256[0] : tls.certificate_sha256;
+  if (certSha) proxy['tls-fingerprint'] = String(certSha);
+  const pubSha = Array.isArray(tls.certificate_public_key_sha256)
+    ? tls.certificate_public_key_sha256[0]
+    : tls.certificate_public_key_sha256;
+  if (pubSha) proxy['tls-pubkey-sha256'] = String(pubSha);
   if (tls.reality?.enabled && tls.reality.public_key) {
     proxy['reality-opts'] = {
       'public-key': tls.reality.public_key,
@@ -324,7 +366,11 @@ function singboxJsonToClash(decoded) {
   const nodes = parseNodes(decoded, 'singbox');
   const proxies = [];
   for (const n of nodes) {
-    const port = Number(n.server_port);
+    const hyPorts = n.type === 'hysteria2' ? formatSingboxServerPorts(n.server_ports) : { ports: "", firstPort: null };
+    let port = Number(n.server_port);
+    if ((!Number.isInteger(port) || port < 1 || port > 65535) && hyPorts.firstPort) {
+      port = hyPorts.firstPort;
+    }
     if (!n.tag || !n.server || !Number.isInteger(port) || port < 1 || port > 65535) continue;
     let proxy = null;
     if (n.type === 'shadowsocks') {
@@ -372,12 +418,15 @@ function singboxJsonToClash(decoded) {
       if (!applySingboxTransport(proxy, n.transport)) continue;
     } else if (n.type === 'hysteria2') {
       if (!n.password) continue;
+      const hopInterval = parseHopIntervalValue(n.hop_interval);
       proxy = {
         name: n.tag,
         type: 'hysteria2',
         server: n.server,
         port,
         password: n.password,
+        ...(hyPorts.ports ? { ports: hyPorts.ports } : {}),
+        ...(hopInterval !== undefined ? { 'hop-interval': hopInterval } : {}),
         ...(n.up_mbps ? { up: n.up_mbps + ' Mbps' } : {}),
         ...(n.down_mbps ? { down: n.down_mbps + ' Mbps' } : {}),
         ...(n.obfs?.type ? { obfs: n.obfs.type, ...(n.obfs.password ? { 'obfs-password': n.obfs.password } : {}) } : {}),
@@ -438,6 +487,7 @@ function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false 
     if (tls.allowInsecure) proxy['skip-cert-verify'] = true;
     if (tls.alpn) proxy.alpn = Array.isArray(tls.alpn) ? tls.alpn : [tls.alpn];
     if (tls.fingerprint) proxy['client-fingerprint'] = tls.fingerprint;
+    if (tls.pinnedPeerCertSha256) proxy['tls-fingerprint'] = String(tls.pinnedPeerCertSha256);
     if (tls.echConfigList) {
       const raw = String(tls.echConfigList).trim();
       if (raw) {
@@ -585,16 +635,65 @@ function xrayJsonToClash(decoded) {
         ...(u?.user ? { username: u.user, password: u.pass || '' } : {}),
       };
       if (!applyXrayStream(proxy, n.streamSettings)) continue;
-    } else if (proto === 'hysteria' && n.settings?.version === 2) {
-      const port = Number(n.settings?.port);
-      const auth = n.streamSettings?.hysteriaSettings?.auth;
-      if (!n.settings?.address || !Number.isInteger(port) || !auth) continue;
+    } else if (
+      proto === 'hysteria' &&
+      (n.settings?.version === 2 || n.streamSettings?.hysteriaSettings?.version === 2)
+    ) {
+      const hySettings = n.streamSettings?.hysteriaSettings || {};
+      const finalmask = n.streamSettings?.finalmask || {};
+      const udpHop = finalmask.quicParams?.udpHop;
+      const hopPortsRaw = udpHop?.port ? String(udpHop.port).trim() : "";
+      let port = Number(n.settings?.port);
+      if ((!Number.isInteger(port) || port < 1 || port > 65535) && hopPortsRaw) {
+        const firstMatch = /^(\d+)/.exec(hopPortsRaw);
+        if (firstMatch) port = Number(firstMatch[1]);
+      }
+      const auth = hySettings.auth;
+      if (!n.settings?.address || !Number.isInteger(port) || port < 1 || port > 65535 || !auth) continue;
       proxy = { name: n.tag, type: 'hysteria2', server: n.settings.address, port, password: auth };
+      if (hySettings.udpIdleTimeout) proxy['udp-idle-timeout'] = Number(hySettings.udpIdleTimeout);
+      const udpMasks = Array.isArray(finalmask.udp) ? finalmask.udp : [];
+      const salamander = udpMasks.find((m) => m?.type === 'salamander' && m?.settings?.password);
+      if (salamander) {
+        proxy.obfs = 'salamander';
+        proxy['obfs-password'] = String(salamander.settings.password);
+      }
+      const qp = finalmask.quicParams;
+      if (qp && typeof qp === 'object') {
+        if (qp.brutalUp) proxy.up = String(qp.brutalUp);
+        if (qp.brutalDown) proxy.down = String(qp.brutalDown);
+        if (hopPortsRaw) proxy.ports = hopPortsRaw;
+        const hopInt = parseHopIntervalValue(udpHop?.interval);
+        if (hopInt !== undefined) proxy['hop-interval'] = hopInt;
+      }
       if (!applyXrayStream(proxy, n.streamSettings, { useSni: true, allowHysteria: true })) continue;
     }
     if (proxy) proxies.push(proxy);
   }
   return { proxies, sourceCount: nodes.length };
+}
+
+function normalizeHysteriaUriLines(text) {
+  if (!/^(?:hysteria2|hy2):\/\//im.test(text)) return text;
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      if (!/^\s*(?:hysteria2|hy2):\/\//i.test(line)) return line;
+      const hashIdx = line.indexOf("#");
+      const head = hashIdx >= 0 ? line.slice(0, hashIdx) : line;
+      const tail = hashIdx >= 0 ? line.slice(hashIdx) : "";
+      const fixedHead = head.replace(
+        /([?&](?:hop-interval|hop_interval)=)(\d+)([smh])(?=&|$)/gi,
+        (_, prefix, num, unit) => {
+          const n = Number(num);
+          const u = unit.toLowerCase();
+          const sec = u === "h" ? n * 3600 : u === "m" ? n * 60 : n;
+          return prefix + sec;
+        },
+      );
+      return fixedHead + tail;
+    })
+    .join("\n");
 }
 
 function parseSubStoreInput(decoded, parse) {
@@ -616,7 +715,7 @@ function parseSubStoreInput(decoded, parse) {
     } catch {}
   }
   try {
-    const parsed = parse(decoded);
+    const parsed = parse(normalizeHysteriaUriLines(decoded));
     if (parsed?.length) return { parsed, sourceCount: parsed.length };
   } catch {}
   if (!hasUri) {
@@ -706,7 +805,9 @@ function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniF
         return { nodes: parseNodes(decoded, client), warnings: [] };
       } catch {}
     }
-    const types = error?.message?.match(/未适配的 Xray 参数 ([\w.-]+)/)?.[1];
+    const types =
+      error?.message?.match(/未适配的 Xray 参数 ([\w.-]+)/)?.[1] ||
+      error?.message?.match(/(?:Xray 暂不支持该节点配置|Unsupported Xray node configuration)[:：].*\(([^)]+)\)/)?.[1];
     throw Error(types ? 'Xray 暂不支持参数或协议 ' + types : '无法解析订阅节点，或来源含目标客户端不支持的协议');
   }
 }
@@ -743,7 +844,7 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
     }
     let parsed = null;
     try {
-      parsed = parse(trimmed);
+      parsed = parse(normalizeHysteriaUriLines(trimmed));
     } catch {}
     if (!parsed?.length) throw Error("无法解析节点链接，请检查链接格式或协议是否受支持");
     return { decoded: trimmed, parsed, sourceCount: parsed.length, nativeByClient: null };

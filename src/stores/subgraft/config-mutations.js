@@ -227,6 +227,7 @@ export function createConfigMutations({
             filter: "",
             excludeFilter: "",
             members: [],
+            ...(resolvedType === "hysteria2" ? { tlsEnabled: true } : {}),
             values: resolvedType === "custom" ? customText : "",
           }),
     };

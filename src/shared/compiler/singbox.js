@@ -6,6 +6,7 @@ import {
 } from "../model.js";
 import {
   SINGBOX_DNS_RULE_MATCH_KEYS,
+  SINGBOX_HYSTERIA2_OUTBOUND_KEYS,
   SINGBOX_PROTOCOL_OUTBOUND_KEYS,
   SINGBOX_REMOVED_OUTBOUND_TYPES,
   SINGBOX_ROUTE_RULE_MATCH_KEYS,
@@ -17,6 +18,7 @@ import {
   deepMerge,
   formatDuration,
   members,
+  normalizeSingboxPortRange,
   optInt,
   parseHostsMap,
   parseJsonc,
@@ -353,7 +355,11 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef, locale 
   }
 
   const managedProtoKeys =
-    g.type === "ssh" ? [...MANAGED_OUTBOUND_KEYS, "user"] : MANAGED_OUTBOUND_KEYS;
+    g.type === "ssh"
+      ? [...MANAGED_OUTBOUND_KEYS, "user"]
+      : g.type === "hysteria2"
+        ? [...MANAGED_OUTBOUND_KEYS, ...SINGBOX_HYSTERIA2_OUTBOUND_KEYS]
+        : MANAGED_OUTBOUND_KEYS;
   const extras =
     baseObj?.type === g.type && g.values === undefined
       ? omitKeys(baseObj, managedProtoKeys)
@@ -373,6 +379,46 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef, locale 
   if (g.uuid) obj.uuid = String(g.uuid).trim();
   if (g.method) obj.method = String(g.method).trim();
   if (g.network) obj.network = String(g.network).trim();
+  if (g.type === "hysteria2") {
+    const rawPorts = String(g.serverPorts || "")
+      .split(/[\r\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (rawPorts.length) {
+      obj.server_ports = rawPorts.map((item) => normalizeSingboxPortRange(item) || item);
+    }
+    if (String(g.hopInterval || "").trim()) {
+      obj.hop_interval = String(g.hopInterval).trim();
+    }
+    if (String(g.hopIntervalMax || "").trim()) {
+      obj.hop_interval_max = String(g.hopIntervalMax).trim();
+    }
+    const up = optInt(g.upMbps);
+    if (up !== undefined && up > 0) obj.up_mbps = up;
+    const down = optInt(g.downMbps);
+    if (down !== undefined && down > 0) obj.down_mbps = down;
+    const obfsType = String(g.obfsType || "").trim();
+    if (obfsType) {
+      obj.obfs = {
+        type: obfsType,
+        ...(String(g.obfsPassword || "") ? { password: String(g.obfsPassword) } : {}),
+      };
+    }
+    const bbr = String(g.bbrProfile || "").trim();
+    if (bbr) obj.bbr_profile = bbr;
+    const tlsSni = String(g.tlsServerName || "").trim();
+    const tlsAlpn = lines(g.tlsAlpn);
+    const hasTlsFields =
+      g.tlsEnabled === true || Boolean(tlsSni) || Boolean(g.tlsInsecure) || tlsAlpn.length > 0;
+    if (hasTlsFields) {
+      obj.tls = {
+        enabled: g.tlsEnabled !== false,
+        ...(tlsSni ? { server_name: tlsSni } : {}),
+        ...(g.tlsInsecure ? { insecure: true } : {}),
+        ...(tlsAlpn.length ? { alpn: tlsAlpn } : {}),
+      };
+    }
+  }
   applySingboxDialerFields(obj, g, { outboundRef, dnsRef, basicOnly: true });
   if (String(g.values || "").trim()) {
     const extra = parseJsonc(String(g.values).trim(), locale);
