@@ -95,7 +95,7 @@ export function createConfigMutations({
           ...(c.nodes || []).map((n) => n.tag).filter(Boolean),
           "DIRECT",
           "REJECT",
-          ...(c.inbound?.dnsInbound ? ["dns-out"] : []),
+          ...(c.inbound?.dnsInbound || c.inbound?.tun ? ["dns-out"] : []),
         ]),
       ];
     } else {

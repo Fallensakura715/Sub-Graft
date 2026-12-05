@@ -3,7 +3,7 @@ import GroupSubscriptionsEditor from "@/components/subgraft/GroupSubscriptionsEd
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
-import { SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID, isEntryEnabled } from "@/shared/model.js";
+import { SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID, isEntryEnabled, newXrayFinalRule } from "@/shared/model.js";
 import { withAddRow } from "@/utils/format-label.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
@@ -88,19 +88,67 @@ const balancerEntries = computed(() =>
   withAddRow(c.value.balancers || [], balancerAddPos.value, (b, idx) => b.id ?? idx),
 );
 
+function formatHostPort(address, port) {
+  const host = String(address || "").trim();
+  if (!host) return "";
+  if (!port) return host;
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
+function nodeEndpoint(node) {
+  const s = node?.settings;
+  if (!s || typeof s !== "object") return "";
+  if (node.protocol === "wireguard" || s.peers?.[0]?.endpoint) {
+    return String(s.peers?.[0]?.endpoint || "").trim();
+  }
+  if (typeof s.address === "string" && s.address.trim()) {
+    return formatHostPort(s.address, s.port);
+  }
+  const target = s.vnext?.[0] || s.servers?.[0];
+  if (target?.address) {
+    return formatHostPort(target.address, target.port);
+  }
+  return "";
+}
+
 function nodeSummary(node) {
-  const target =
-    node.settings?.vnext?.[0] ||
-    node.settings?.servers?.[0] ||
-    node.settings;
-  const addr = target?.address
-    ? `${target.address}${target.port ? `:${target.port}` : ""}`
-    : "";
+  const addr = nodeEndpoint(node);
   const net = node.streamSettings?.network;
   const sec = node.streamSettings?.security;
   return [node.protocol, addr, net, sec && sec !== "none" ? sec : ""]
     .filter(Boolean)
     .join(" · ");
+}
+
+const finalRules = computed(() => o.value.finalRules || []);
+
+const proxyProtocolOptions = computed(() => [
+  ["0", t("禁用", "Off")],
+  ["1", "v1"],
+  ["2", "v2"],
+]);
+
+const finalRuleActionOptions = computed(() => [
+  ["block", t("拦截 · block", "Block")],
+  ["allow", t("放行 · allow", "Allow")],
+]);
+
+const finalRuleNetworkOptions = computed(() => [
+  ["any", t("全部", "Any")],
+  ["tcp", "tcp"],
+  ["udp", "udp"],
+  ["tcp,udp", "tcp,udp"],
+]);
+
+function addFinalRule() {
+  const list = ((c.value.outbound ??= {}).finalRules ??= []);
+  list.push(newXrayFinalRule());
+  store.save({ markCustom: true });
+}
+
+function deleteFinalRule(idx) {
+  c.value.outbound?.finalRules?.splice(idx, 1);
+  store.save({ markCustom: true });
 }
 
 function deleteXrayNode(index) {
@@ -294,8 +342,19 @@ function deleteXrayNode(index) {
             @update:model-value="updateOutbound('directDomainStrategy', $event)"
             @commit="store.save({ markCustom: true })"
           />
+          <UiField
+            :label="t('PROXY Protocol · proxyProtocol', 'PROXY Protocol')"
+            :model-value="String(o.directProxyProtocol ?? 0)"
+            :options="proxyProtocolOptions"
+            inline
+            @update:model-value="updateOutbound('directProxyProtocol', Number($event))"
+            @commit="store.save({ markCustom: true })"
+          />
 
-          <UiDisclosure disclosure-key="xray-direct-fragment" :title="t('TCP / TLS 分片抗干扰 · fragment', 'TCP / TLS Fragmentation')">
+          <UiDisclosure disclosure-key="xray-direct-fragment" :title="t('TCP / TLS 分片抗干扰 · finalmask.tcp', 'TCP / TLS Fragmentation · finalmask.tcp')">
+            <p class="text-xs text-muted">
+              {{ t('通过 streamSettings.finalmask.tcp 对直连 TCP / TLS 握手包进行分片。', 'Fragments direct TCP/TLS handshake packets via streamSettings.finalmask.tcp.') }}
+            </p>
             <UiToggleRow
               :label="t('启用直连分片', 'Enable Direct Fragmentation')"
               :model-value="Boolean(o.fragmentEnabled)"
@@ -324,6 +383,96 @@ function deleteXrayNode(index) {
                     :model-value="o.fragmentInterval || '10-20'"
                     @update:model-value="updateOutbound('fragmentInterval', $event)"
                     @typing="store.saveTyping('out.fragInt', { markCustom: true })"
+                    @commit="store.endEditGroup()"
+                  />
+                </div>
+              </div>
+            </div>
+          </UiDisclosure>
+
+          <UiDisclosure disclosure-key="xray-direct-final-rules" :title="t('出站防火墙规则 · finalRules', 'Outbound Firewall Rules · finalRules')">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-xs text-muted">
+                {{ t('在直连拨号前按协议、目标端口与 IP 进行放行或拦截（例如服务端封禁 SMTP 端口）。', 'Allow or block direct connections by network, port, and IP before dialing (e.g. blocking SMTP ports on servers).') }}
+              </p>
+              <UiButton variant="soft-primary" size="xs" @click="addFinalRule">
+                <UiIcon name="plus" :size="13" />
+                <span>{{ t('添加规则', 'Add Rule') }}</span>
+              </UiButton>
+            </div>
+
+            <div v-if="!finalRules.length" class="subgraft-subcard rounded-lg border-dashed py-4 text-center text-xs text-muted">
+              {{ t('暂无出站防火墙规则。', 'No outbound firewall rules yet.') }}
+            </div>
+
+            <div v-else class="space-y-2">
+              <div
+                v-for="(r, idx) in finalRules"
+                :key="r.id ?? idx"
+                class="subgraft-subcard space-y-2.5 rounded-lg p-3"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="truncate text-xs font-medium text-muted">
+                    {{ t(`规则 #${idx + 1}`, `Rule #${idx + 1}`) }}
+                  </span>
+                  <UiButton
+                    variant="danger"
+                    size="xs"
+                    icon-only
+                    :title="t('删除规则', 'Delete rule')"
+                    :aria-label="t('删除规则', 'Delete rule')"
+                    @click="deleteFinalRule(idx)"
+                  >
+                    <UiIcon name="trash" :size="13" />
+                  </UiButton>
+                </div>
+
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <UiField
+                    :label="t('动作 · action', 'Action')"
+                    :model-value="r.action || 'block'"
+                    :options="finalRuleActionOptions"
+                    inline
+                    compact
+                    @update:model-value="r.action = $event"
+                    @commit="store.save({ markCustom: true })"
+                  />
+                  <UiField
+                    :label="t('协议 · network', 'Network')"
+                    :model-value="r.network || ''"
+                    :options="finalRuleNetworkOptions"
+                    omit-value="any"
+                    inline
+                    compact
+                    @update:model-value="r.network = $event"
+                    @commit="store.save({ markCustom: true })"
+                  />
+                  <UiField
+                    :label="t('端口 · port', 'Port')"
+                    :model-value="r.port"
+                    placeholder="25,465,587"
+                    @update:model-value="r.port = $event"
+                    @typing="store.saveTyping(`out.frPort:${r.id ?? idx}`, { markCustom: true })"
+                    @commit="store.endEditGroup()"
+                  />
+                  <UiField
+                    v-if="r.action !== 'allow'"
+                    :label="t('拦截延迟 · blockDelay（可选）', 'Block Delay (Optional)')"
+                    :model-value="r.blockDelay"
+                    placeholder="500ms"
+                    @update:model-value="r.blockDelay = $event"
+                    @typing="store.saveTyping(`out.frDelay:${r.id ?? idx}`, { markCustom: true })"
+                    @commit="store.endEditGroup()"
+                  />
+                  <UiField
+                    :label="t('目标 IP / CIDR · ip（每行一个）', 'Target IP / CIDR (one per line)')"
+                    :model-value="r.ip"
+                    area
+                    :rows="2"
+                    wide
+                    placeholder="geoip:private"
+                    @update:model-value="r.ip = $event"
+                    @typing="store.saveTyping(`out.frIp:${r.id ?? idx}`, { markCustom: true })"
                     @commit="store.endEditGroup()"
                   />
                 </div>

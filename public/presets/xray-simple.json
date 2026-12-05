@@ -1,7 +1,40 @@
 {
   "templateId": "simple",
   "templateName": "默认分流",
-  "rules": [],
+  "rules": [
+    {
+      "name": "私有网络直连",
+      "enabled": true,
+      "type": "geosite",
+      "values": "private",
+      "sources": [],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "局域网与私有 IP 直连",
+      "enabled": true,
+      "type": "geoip",
+      "values": "private",
+      "sources": [],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "国内域名直连",
+      "enabled": true,
+      "type": "geosite",
+      "values": "cn",
+      "sources": [],
+      "policy": "DIRECT"
+    },
+    {
+      "name": "中国 IP 直连",
+      "enabled": true,
+      "type": "geoip",
+      "values": "cn",
+      "sources": [],
+      "policy": "DIRECT"
+    }
+  ],
   "entryEnabled": {},
   "sectionOverrides": {},
   "groups": [],
@@ -21,7 +54,7 @@
   "nodeWarnings": [],
   "balancers": [],
   "routing": {
-    "domainStrategy": "AsIs"
+    "domainStrategy": "IPIfNonMatch"
   },
   "general": {
     "logAccess": "",
@@ -40,7 +73,9 @@
     "observatoryProbeInterval": "1m",
     "observatoryConcurrency": false,
     "burstSamplingCount": 3,
-    "burstTimeout": "5s"
+    "burstTimeout": "5s",
+    "burstConnectivity": "",
+    "burstHttpMethod": ""
   },
   "dns": {
     "queryStrategy": "UseIP",
@@ -61,14 +96,35 @@
     "hosts": "",
     "servers": [
       {
-        "address": "1.1.1.1",
+        "address": "https://1.1.1.1/dns-query",
         "port": "",
         "queryStrategy": "",
         "domains": "",
         "expectIPs": "",
         "unexpectedIPs": "",
         "timeoutMs": "",
+        "tag": "",
+        "clientIp": "",
+        "disableCache": false,
+        "serveStale": false,
+        "serveExpiredTTL": "",
         "skipFallback": false,
+        "finalQuery": false
+      },
+      {
+        "address": "https+local://223.5.5.5/dns-query",
+        "port": "",
+        "queryStrategy": "",
+        "domains": "geosite:cn",
+        "expectIPs": "geoip:cn",
+        "unexpectedIPs": "",
+        "timeoutMs": "",
+        "tag": "",
+        "clientIp": "",
+        "disableCache": false,
+        "serveStale": false,
+        "serveExpiredTTL": "",
+        "skipFallback": true,
         "finalQuery": false
       },
       {
@@ -79,6 +135,11 @@
         "expectIPs": "",
         "unexpectedIPs": "",
         "timeoutMs": "",
+        "tag": "",
+        "clientIp": "",
+        "disableCache": false,
+        "serveStale": false,
+        "serveExpiredTTL": "",
         "skipFallback": false,
         "finalQuery": false
       }
@@ -106,8 +167,11 @@
     "tunMtu": 1500,
     "tunGateway": "",
     "tunDns": "",
+    "tunDesc": "",
+    "tunAutoSystemRoutingTable": "",
     "tunAutoOutboundsInterface": "",
     "tunAutoSystemDns": false,
+    "tunAutoSystemWfpBlockLeak": "",
     "dnsInbound": false,
     "dnsTag": "dns-in",
     "dnsListen": "127.0.0.1",
@@ -124,6 +188,8 @@
   "extraInbounds": [],
   "outbound": {
     "directDomainStrategy": "AsIs",
+    "directProxyProtocol": 0,
+    "finalRules": [],
     "fragmentEnabled": false,
     "fragmentPackets": "tlshello",
     "fragmentLength": "100-200",

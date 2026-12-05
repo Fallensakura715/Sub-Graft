@@ -103,12 +103,27 @@ const serverEntries = computed(() =>
             @commit="store.save({ markCustom: true })"
           />
           <UiField :label="t('优先匹配域名 · domains（每行一个）', 'Matched Domains (one per line)')" :model-value="entry.item.domains" area :rows="2" placeholder="geosite:cn" @update:model-value="entry.item.domains = $event" @typing="store.saveTyping(`xds-d:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('期望返回 IP · expectIPs（每行一个）', 'Expected IPs (one per line)')" :model-value="entry.item.expectIPs" area :rows="2" placeholder="geoip:cn" @update:model-value="entry.item.expectIPs = $event" @typing="store.saveTyping(`xds-e:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField :label="t('期望 IP · expectedIPs（每行一个）', 'Expected IPs (one per line)')" :model-value="entry.item.expectIPs" area :rows="2" placeholder="geoip:cn" @update:model-value="entry.item.expectIPs = $event" @typing="store.saveTyping(`xds-e:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField :label="t('排除返回 IP · unexpectedIPs（每行一个）', 'Unexpected IPs (one per line)')" :model-value="entry.item.unexpectedIPs" area :rows="2" placeholder="geoip:private" @update:model-value="entry.item.unexpectedIPs = $event" @typing="store.saveTyping(`xds-u:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField :label="t('查询超时（毫秒）· timeoutMs', 'Query Timeout (ms)')" :model-value="entry.item.timeoutMs" type="number" placeholder="4000" @update:model-value="entry.item.timeoutMs = $event" @typing="store.saveTyping(`xds-t:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         </div>
         <UiToggleRow :label="t('跳过回退 · skipFallback', 'Skip Fallback')" :model-value="Boolean(entry.item.skipFallback)" @update:model-value="entry.item.skipFallback = $event; store.save({ markCustom: true })" />
         <UiToggleRow :label="t('最终查询 · finalQuery', 'Final Query')" :model-value="Boolean(entry.item.finalQuery)" @update:model-value="entry.item.finalQuery = $event; store.save({ markCustom: true })" />
+        <UiDisclosure :disclosure-key="`xray-dns-srv-more-${entry.item.id ?? entry.idx}`" :title="t('高级选项 · tag / cache', 'Advanced Server Options')">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UiField :label="t('流量标签 · tag', 'Traffic Tag')" :model-value="entry.item.tag" :placeholder="t('可选独立出站标签', 'Optional per-server tag')" @update:model-value="entry.item.tag = $event" @typing="store.saveTyping(`xds-tag:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+            <UiField :label="t('客户端子网 · clientIp', 'Client Subnet IP')" :model-value="entry.item.clientIp" :placeholder="t('EDNS IP（可选）', 'EDNS IP (optional)')" @update:model-value="entry.item.clientIp = $event" @typing="store.saveTyping(`xds-cip:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+          </div>
+          <UiToggleRow :label="t('禁用缓存 · disableCache', 'Disable Cache')" :model-value="Boolean(entry.item.disableCache)" @update:model-value="entry.item.disableCache = $event; store.save({ markCustom: true })" />
+          <UiToggleRow :label="t('允许过期缓存兜底 · serveStale', 'Serve Stale Cache')" :model-value="Boolean(entry.item.serveStale)" @update:model-value="entry.item.serveStale = $event; store.save({ markCustom: true })" />
+          <div class="subgraft-collapse" :data-open="entry.item.serveStale ? 'true' : 'false'">
+            <div class="subgraft-collapse-inner" :inert="!entry.item.serveStale">
+              <div class="px-0.5 pt-1 pb-1">
+                <UiField :label="t('过期保留时长（秒）· serveExpiredTTL', 'Expired Cache TTL (s)')" :model-value="entry.item.serveExpiredTTL" type="number" inline wide narrow placeholder="86400" @update:model-value="entry.item.serveExpiredTTL = $event" @typing="store.saveTyping(`xds-sttl:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+              </div>
+            </div>
+          </div>
+        </UiDisclosure>
           </UiEntryCard>
         </template>
       </UiEntryList>

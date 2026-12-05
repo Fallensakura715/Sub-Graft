@@ -102,9 +102,11 @@ test('mixed Base64 VLESS subscriptions retain compatible nodes through import, r
     const full = await parseUpstream(text, 'clash');
     assert.deepEqual(full.nodes.map((node) => node.name), ['Unsupported', 'Compatible']);
     assert.deepEqual(full.warnings, []);
-    const hysteriaWithObfs = 'hysteria2://test@proxy.example:443?obfs=salamander&obfs-password=demo#Unsupported';
-    const xray = await parseUpstream([hysteriaWithObfs, sample('Compatible')].join('\n'), 'xray');
-    assert.deepEqual(xray.nodes.map(({ tag }) => tag), ['Compatible']);
+    const hysteriaWithObfs = 'hysteria2://test@proxy.example:443?obfs=salamander&obfs-password=demo#Hy2Salamander';
+    const hysteriaWithPorts = 'hysteria2://test@proxy.example:443?mport=20000-30000#Unsupported';
+    const xray = await parseUpstream([hysteriaWithObfs, hysteriaWithPorts, sample('Compatible')].join('\n'), 'xray');
+    assert.deepEqual(xray.nodes.map(({ tag }) => tag), ['Hy2Salamander', 'Compatible']);
+    assert.equal(xray.nodes[0].streamSettings.finalmask.udp[0].type, 'salamander');
     assert.match(xray.warnings[0], /已跳过 1 个/);
   } finally { await close(app); }
 });

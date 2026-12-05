@@ -12,6 +12,10 @@ import {
   newProject,
   newSingboxInbound,
   newXrayExtraInbound,
+  newXrayFallback,
+  newXrayFinalRule,
+  newXrayInboundUser,
+  newXrayWireguardPeer,
   uid,
 } from "./defaults.js";
 import { EDITOR_THEMES } from "../editor-themes.js";
@@ -291,12 +295,62 @@ export function validateProject(p) {
             extraInbounds: Array.isArray(saved.extraInbounds)
               ? saved.extraInbounds
                   .filter((item) => item && typeof item === "object")
-                  .map((item, idx) => ({
-                    ...newXrayExtraInbound(item.type || "socks", idx + 1),
-                    ...item,
-                    id: String(item.id || uid()),
-                  }))
+                  .map((item, idx) => {
+                    const type = item.type || "socks";
+                    const base = newXrayExtraInbound(type, idx + 1);
+                    if (type === "custom") {
+                      return { ...base, ...item, id: String(item.id || uid()) };
+                    }
+                    const users = Array.isArray(item.users)
+                      ? item.users
+                          .filter((u) => u && typeof u === "object")
+                          .map((u) => ({
+                            ...newXrayInboundUser(type),
+                            ...u,
+                            id: String(u.id || uid()),
+                          }))
+                      : base.users;
+                    const peers = Array.isArray(item.peers)
+                      ? item.peers
+                          .filter((p) => p && typeof p === "object")
+                          .map((p) => ({
+                            ...newXrayWireguardPeer(),
+                            ...p,
+                            id: String(p.id || uid()),
+                          }))
+                      : base.peers;
+                    const fallbacks = Array.isArray(item.fallbacks)
+                      ? item.fallbacks
+                          .filter((f) => f && typeof f === "object")
+                          .map((f) => ({
+                            ...newXrayFallback(),
+                            ...f,
+                            id: String(f.id || uid()),
+                          }))
+                      : [];
+                    return {
+                      ...base,
+                      ...item,
+                      users,
+                      peers,
+                      fallbacks,
+                      id: String(item.id || uid()),
+                    };
+                  })
               : [],
+            outbound: {
+              ...defaults.outbound,
+              ...(saved.outbound || {}),
+              finalRules: Array.isArray(saved.outbound?.finalRules)
+                ? saved.outbound.finalRules
+                    .filter((r) => r && typeof r === "object")
+                    .map((r) => ({
+                      ...newXrayFinalRule(),
+                      ...r,
+                      id: String(r.id || uid()),
+                    }))
+                : [],
+            },
           }
         : {}),
       nativeExtensionEntries: Object.fromEntries(

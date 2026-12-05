@@ -4,7 +4,8 @@ import { compile, parseNodes, parseIni, extractConfigSection } from "../src/shar
 import { createPreset } from "../src/server/presets.mjs";
 import { clashToXray } from "../src/shared/xray.js";
 import { editorRootSchema, schemaAt, schemaNode } from "../src/shared/config-schema.js";
-import { newProject, validateProject, defaultClient, stripSecrets, ruleTypesFor } from "../src/shared/model.js";
+import { newProject, validateProject, defaultClient, stripSecrets, ruleTypesFor, templatesFor, isBuiltinTemplateFor, newXrayExtraInbound, newXrayInboundUser, newXrayWireguardPeer, newXrayFallback, newXrayFinalRule } from "../src/shared/model.js";
+import { syncSectionToConfig } from "../src/shared/section-sync.js";
 import { editorCompletion } from "../src/utils/editor-completion.js";
 
 const completion = (client, format, text, scope = "preview", section) =>
@@ -581,4 +582,213 @@ test("clashToXray httpupgradeSettings strips only Host/host and keeps remaining 
     host: "lower.example.com",
     headers: { "X-Mode": "fast" },
   });
+});
+
+test("Xray v26.x client & server presets compile cleanly, omit proxy warnings on servers, and enforce per-client preset validation", () => {
+  const xrayTemplates = templatesFor("xray", "zh-CN");
+  const clientPresets = xrayTemplates.filter((t) => t.group === "client").map((t) => t.id);
+  const serverPresets = xrayTemplates.filter((t) => t.group === "server").map((t) => t.id);
+  assert.deepEqual(clientPresets, ["simple", "routing", "client-tun"]);
+  assert.deepEqual(serverPresets, ["server-reality", "server-xhttp", "server-hysteria2", "server-ss2022"]);
+  assert.equal(isBuiltinTemplateFor("xray", "server-reality"), true);
+  assert.equal(isBuiltinTemplateFor("clash", "server-reality"), false);
+  assert.throws(() => createPreset("clash", "server-reality"), /模板类型无效/);
+
+  // Client TUN preset
+  const tunPreset = createPreset("xray", "client-tun");
+  const tunCompiled = compile(tunPreset, "xray", { mode: "template" });
+  assert.deepEqual(tunCompiled.errors, []);
+  const tunIn = tunCompiled.config.inbounds.find((i) => i.protocol === "tun");
+  assert.ok(tunIn);
+  assert.deepEqual(tunIn.settings.autoSystemRoutingTable, ["0.0.0.0/0", "::/0"]);
+  assert.equal(tunIn.settings.autoOutboundsInterface, "auto");
+  assert.deepEqual(tunIn.settings.autoSystemWfpBlockLeak, ["dns"]);
+  assert.ok(tunCompiled.config.outbounds.some((o) => o.tag === "dns-out" && o.protocol === "dns"));
+  assert.equal(tunCompiled.config.dns.servers[0], "fakedns");
+  assert.ok(!tunCompiled.config.dns.servers.includes("localhost"));
+
+  // Client Routing preset uses expectedIPs & adblock
+  const routingPreset = createPreset("xray", "routing");
+  const routingCompiled = compile(routingPreset, "xray", { mode: "template" });
+  assert.deepEqual(routingCompiled.errors, []);
+  const cnDns = routingCompiled.config.dns.servers.find((srv) => typeof srv === "object" && srv.domains?.includes("geosite:cn"));
+  assert.ok(cnDns?.expectedIPs?.includes("geoip:cn"));
+  assert.equal(cnDns.expectIPs, undefined);
+  assert.ok(routingCompiled.config.routing.rules.some((r) => r.domain?.includes("geosite:category-ads-all") && r.outboundTag === "REJECT"));
+
+  // All 4 server presets
+  for (const mode of serverPresets) {
+    const preset = createPreset("xray", mode);
+    const full = compile(preset, "xray", { mode: "full" });
+    assert.deepEqual(full.errors, [], mode);
+    assert.ok(!full.warnings.some((w) => w.includes("尚未导入 Xray 节点")), mode + " should not warn about missing proxy nodes");
+    assert.equal(full.config.outbounds[0].tag, "DIRECT", mode);
+    assert.ok(Array.isArray(full.config.outbounds[0].settings?.finalRules), mode + " should have freedom finalRules");
+    const inbSec = extractConfigSection(full, "xray", "inbounds");
+    const syncedInb = syncSectionToConfig("xray", "inbounds", inbSec.text, preset);
+    assert.deepEqual(syncedInb.errors, [], mode + " inbounds sync");
+    assert.equal(syncedInb.exactMatch, true, mode + " inbounds exactMatch");
+    const grpSec = extractConfigSection(full, "xray", "groups");
+    const syncedGrp = syncSectionToConfig("xray", "groups", grpSec.text, preset);
+    assert.deepEqual(syncedGrp.errors, [], mode + " groups sync");
+    assert.equal(syncedGrp.exactMatch, true, mode + " groups exactMatch");
+  }
+});
+
+test("Xray structured server inbounds compile, round-trip, validate, and strip secrets cleanly", () => {
+  const cfg = defaultClient("xray");
+  cfg.inbound.socks = false;
+  cfg.inbound.http = false;
+  cfg.final = "DIRECT";
+
+  const vless = newXrayExtraInbound("vless", 1);
+  vless.tag = "vless-reality";
+  vless.users = [{ ...newXrayInboundUser("vless"), uuid: "11111111-1111-4111-8111-111111111111", flow: "xtls-rprx-vision", email: "a@example.com" }];
+  vless.realityPrivateKey = "test-reality-privkey";
+  vless.realityMldsa65Seed = "test-mldsa65-seed";
+  vless.allowedSourceIPs = "10.0.0.0/8";
+
+  const trojan = newXrayExtraInbound("trojan", 2);
+  trojan.tag = "trojan-tls";
+  trojan.port = 8443;
+  trojan.users = [{ ...newXrayInboundUser("trojan"), password: "trojan-secret-password", email: "t@example.com" }];
+  trojan.fallbacks = [{ ...newXrayFallback(), dest: "80", xver: 1 }];
+  trojan.tlsCertFile = "/etc/xray/cert.pem";
+  trojan.tlsKeyFile = "/etc/xray/key.pem";
+  trojan.tlsEchServerKeys = "ech-server-secret";
+
+  const hy2 = newXrayExtraInbound("hysteria", 3);
+  hy2.tag = "hy2-in";
+  hy2.port = 9443;
+  hy2.users = [{ ...newXrayInboundUser("hysteria"), auth: "hy2-secret-pass", email: "h@example.com" }];
+  hy2.tlsCertFile = "/etc/xray/cert.pem";
+  hy2.tlsKeyFile = "/etc/xray/key.pem";
+  hy2.masqueradeType = "proxy";
+  hy2.masqueradeUrl = "https://example.com";
+  hy2.masqueradeRewriteHost = true;
+
+  const wg = newXrayExtraInbound("wireguard", 4);
+  wg.tag = "wg-in";
+  wg.secretKey = "wg-server-privkey";
+  wg.peers = [{ ...newXrayWireguardPeer(), publicKey: "client-pubkey", preSharedKey: "wg-psk", allowedIPs: "10.0.0.2/32", keepAlive: 25 }];
+
+  cfg.extraInbounds = [vless, trojan, hy2, wg];
+  cfg.general.observatoryEnabled = true;
+  cfg.general.observatoryMode = "burstObservatory";
+  cfg.general.observatorySubjectSelector = "proxy";
+  cfg.general.burstSamplingCount = 5;
+  cfg.general.burstConnectivity = "https://cp.cloudflare.com/generate_204";
+  cfg.general.burstHttpMethod = "GET";
+  cfg.outbound.fragmentEnabled = true;
+  cfg.outbound.directDomainStrategy = "UseIPv4";
+  cfg.outbound.directProxyProtocol = 2;
+  cfg.outbound.finalRules = [{ ...newXrayFinalRule(), action: "block", network: "tcp", port: "25", blockDelay: "30-60" }];
+
+  const res = compile(cfg, "xray", { mode: "full" });
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.config.burstObservatory.pingConfig.sampling, 5);
+  assert.equal(res.config.burstObservatory.pingConfig.samplingCount, undefined);
+  assert.equal(res.config.burstObservatory.pingConfig.httpMethod, "GET");
+  assert.equal(res.config.burstObservatory.pingConfig.connectivity, "https://cp.cloudflare.com/generate_204");
+
+  const direct = res.config.outbounds.find((o) => o.tag === "DIRECT");
+  assert.equal(direct.streamSettings.sockopt.domainStrategy, "UseIPv4");
+  assert.equal(direct.streamSettings.finalmask.tcp[0].type, "fragment");
+  assert.equal(direct.settings.proxyProtocol, 2);
+  assert.equal(direct.settings.finalRules[0].port, "25");
+
+  const compiledVless = res.config.inbounds.find((i) => i.tag === "vless-reality");
+  assert.equal(compiledVless.streamSettings.realitySettings.mldsa65Seed, "test-mldsa65-seed");
+  assert.deepEqual(compiledVless.streamSettings.finalmask.tcp[0].settings.allowedSourceIPs, ["10.0.0.0/8"]);
+
+  // Round-trip inbounds, general, and groups
+  for (const sec of ["inbounds", "general", "groups"]) {
+    const ext = extractConfigSection(res, "xray", sec);
+    const synced = syncSectionToConfig("xray", sec, ext.text, cfg);
+    assert.deepEqual(synced.errors, [], sec);
+    assert.equal(synced.exactMatch, true, sec + " exactMatch");
+  }
+
+  // Secret stripping preserves structure while redacting credentials
+  const stripped = stripSecrets({ clients: { xray: cfg }, subscriptions: [] }).clients.xray;
+  assert.equal(stripped.extraInbounds.length, 4);
+  assert.equal(stripped.extraInbounds[0].users[0].uuid, "");
+  assert.equal(stripped.extraInbounds[0].realityPrivateKey, "");
+  assert.equal(stripped.extraInbounds[0].realityMldsa65Seed, "");
+  assert.equal(stripped.extraInbounds[0].realityTarget, "www.microsoft.com:443");
+  assert.equal(stripped.extraInbounds[1].users[0].password, "");
+  assert.equal(stripped.extraInbounds[1].tlsEchServerKeys, "");
+  assert.equal(stripped.extraInbounds[1].tlsCertFile, "/etc/xray/cert.pem");
+  assert.equal(stripped.extraInbounds[2].users[0].auth, "");
+  assert.equal(stripped.extraInbounds[3].secretKey, "");
+  assert.equal(stripped.extraInbounds[3].peers[0].preSharedKey, "");
+  assert.equal(stripped.extraInbounds[3].peers[0].publicKey, "client-pubkey");
+
+  // Validation catches invalid REALITY over WS and decryption + fallbacks conflict
+  const bad = structuredClone(cfg);
+  bad.extraInbounds[0].transport = "ws";
+  bad.extraInbounds[0].decryption = "mlkem768x25519plus.native.600s.key";
+  bad.extraInbounds[0].fallbacks = [{ ...newXrayFallback(), dest: "80" }];
+  const badRes = compile(bad, "xray", { mode: "template" });
+  assert.ok(badRes.errors.some((e) => e.includes("REALITY")));
+  assert.ok(badRes.errors.some((e) => e.includes("fallbacks")));
+});
+
+test("clashToXray emits flattened v26.x outbounds without allowInsecure and supports WireGuard + Hysteria2 salamander", () => {
+  const [vless, hy2, wg] = clashToXray([
+    {
+      name: "Vless-Flat",
+      type: "vless",
+      server: "198.51.100.1",
+      port: 443,
+      uuid: "11111111-1111-4111-8111-111111111111",
+      flow: "xtls-rprx-vision",
+      tls: true,
+      "skip-cert-verify": true,
+      servername: "example.com",
+    },
+    {
+      name: "Hy2-Obfs",
+      type: "hysteria2",
+      server: "198.51.100.2",
+      port: 443,
+      password: "secret",
+      sni: "hy2.example.com",
+      obfs: "salamander",
+      "obfs-password": "obfs-secret",
+    },
+    {
+      name: "WG-Out",
+      type: "wireguard",
+      server: "198.51.100.3",
+      port: 51820,
+      ip: "10.0.0.2/32",
+      "private-key": "wg-priv",
+      "public-key": "wg-pub",
+    },
+  ]);
+  assert.equal(vless.settings.address, "198.51.100.1");
+  assert.equal(vless.settings.id, "11111111-1111-4111-8111-111111111111");
+  assert.equal(vless.settings.vnext, undefined);
+  assert.equal(vless.streamSettings.tlsSettings.allowInsecure, undefined);
+  assert.equal(hy2.streamSettings.finalmask.udp[0].type, "salamander");
+  assert.equal(hy2.streamSettings.finalmask.udp[0].settings.password, "obfs-secret");
+  assert.equal(wg.protocol, "wireguard");
+  assert.equal(wg.settings.peers[0].endpoint, "198.51.100.3:51820");
+});
+
+test("Xray v26.x editor completions cover server inbounds, REALITY/TLS server fields, finalmask filter, and burstObservatory sampling", () => {
+  const vlessIn = completion("xray", "json", '{"inbounds":[{"protocol":"vless","settings":{"dec');
+  assert.ok(vlessIn.fields.includes("decryption"));
+  const realitySrv = completion("xray", "json", '{"inbounds":[{"protocol":"vless","streamSettings":{"security":"reality","realitySettings":{"mld');
+  assert.ok(realitySrv.fields.includes("mldsa65Seed"));
+  const realityTarget = completion("xray", "json", '{"inbounds":[{"protocol":"vless","streamSettings":{"security":"reality","realitySettings":{"ser');
+  assert.ok(realityTarget.fields.includes("serverNames"));
+  const filterMask = completion("xray", "json", '{"inbounds":[{"protocol":"vless","streamSettings":{"finalmask":{"tcp":[{"type":"filter","settings":{"all');
+  assert.ok(filterMask.fields.includes("allowedSourceIPs"));
+  const freedomFinal = completion("xray", "json", '{"outbounds":[{"protocol":"freedom","settings":{"fin');
+  assert.ok(freedomFinal.fields.includes("finalRules"));
+  const burstSampling = completion("xray", "json", '{"burstObservatory":{"pingConfig":{"sam');
+  assert.ok(burstSampling.fields.includes("sampling"));
+  assert.ok(!burstSampling.fields.includes("samplingCount"));
 });

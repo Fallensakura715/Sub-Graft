@@ -34,7 +34,7 @@ const generalSections = {
     "$schema", "log", "ntp", "certificate", "certificate_providers",
     "http_clients", "network_namespaces", "services", "experimental",
   ],
-  xray: ["log", "policy", "observatory", "burstObservatory", "reverse", "geodata", "version", "env"],
+  xray: ["log", "policy", "observatory", "burstObservatory", "geodata", "version", "env"],
   loon: ["General"],
   quantumultx: ["general"],
   shadowrocket: ["General"],
@@ -54,7 +54,7 @@ export const sharedSectionSubkeys = {
     },
     routing: {
       groups: ["balancers"],
-      rules: ["domainStrategy", "domainMatcher", "rules"],
+      rules: ["domainStrategy", "script", "rules"],
     },
   },
 };

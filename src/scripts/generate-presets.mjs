@@ -6,7 +6,6 @@ import {
   BUILTIN_TEMPLATE_NAMES,
   SUBSCRIPTION_ALL_ID,
   defaultClient,
-  defaultRoutingPreset,
   newRule,
 } from "../shared/model.js";
 import {
@@ -18,6 +17,9 @@ import {
 import { syncClash } from "../shared/section-sync/clash.js";
 import { syncSingbox } from "../shared/section-sync/singbox.js";
 import { syncIni } from "../shared/section-sync/ini.js";
+import { buildXraySimplePreset, buildXrayTunPreset } from "./xray-client-simple-presets.mjs";
+import { buildXrayRoutingPreset } from "./xray-client-routing-preset.mjs";
+import { buildXrayServerPresets } from "./xray-server-presets.mjs";
 
 const sections = ["general", "dns", "inbounds", "panel", "groups", "rules"];
 const iniSections = ["general", "dns", "groups", "rules", "mitm"];
@@ -130,11 +132,16 @@ function iniPreset(client, text, mode) {
   return config;
 }
 
-function xrayPreset(mode) {
-  const config = mode === "routing" ? defaultRoutingPreset("xray") : defaultClient("xray");
-  config.templateId = mode;
-  config.templateName = BUILTIN_TEMPLATE_NAMES[mode];
-  return config;
+function xrayPresets() {
+  const map = new Map([
+    ["simple", buildXraySimplePreset()],
+    ["routing", buildXrayRoutingPreset()],
+    ["client-tun", buildXrayTunPreset()],
+  ]);
+  for (const [mode, config] of buildXrayServerPresets()) {
+    map.set(mode, config);
+  }
+  return map;
 }
 
 export function buildAllPresets() {
@@ -147,7 +154,9 @@ export function buildAllPresets() {
     for (const client of ["loon", "quantumultx", "shadowrocket"]) {
       outputs.set(`${client}-${mode}.json`, iniPreset(client, read(client + suffix + ".conf"), mode));
     }
-    outputs.set(`xray-${mode}.json`, xrayPreset(mode));
+  }
+  for (const [mode, config] of xrayPresets()) {
+    outputs.set(`xray-${mode}.json`, config);
   }
   return outputs;
 }

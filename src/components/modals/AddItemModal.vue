@@ -70,10 +70,10 @@ const meta = computed(() => {
     };
   }
   return {
-    title: t("添加 Xray 扩展入站", "Add Xray Extra Inbound"),
+    title: t("添加 Xray 入站", "Add Xray Inbound"),
     fieldLabel: t("入站类型", "Inbound Type"),
     submitLabel: t("添加入站", "Add Inbound"),
-    defaultVal: "socks",
+    defaultVal: "vless",
     options: [
       ...xrayExtraInboundTypes(loc),
       ["custom", t("自定义 JSON 入站", "Custom JSON Inbound")],

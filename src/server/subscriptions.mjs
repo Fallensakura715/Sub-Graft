@@ -474,7 +474,7 @@ function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false 
       };
     }
   }
-  const network = stream.network || 'tcp';
+  const network = stream.method || stream.network || 'tcp';
   if (network === 'tcp' || network === 'raw') return true;
   if (allowHysteria && network === 'hysteria') return true;
   if (network === 'ws') {
@@ -517,13 +517,13 @@ function xrayJsonToClash(decoded) {
     const proto = n.protocol;
     let proxy = null;
     if (proto === 'shadowsocks') {
-      const s = n.settings?.servers?.[0];
+      const s = n.settings?.address ? n.settings : n.settings?.servers?.[0];
       const port = Number(s?.port);
       if (!s?.address || !Number.isInteger(port) || !s.method || !s.password) continue;
       proxy = { name: n.tag, type: 'ss', server: s.address, port, cipher: s.method, password: s.password };
     } else if (proto === 'vmess') {
-      const v = n.settings?.vnext?.[0];
-      const u = v?.users?.[0];
+      const v = n.settings?.address ? n.settings : n.settings?.vnext?.[0];
+      const u = n.settings?.address ? n.settings : v?.users?.[0];
       const port = Number(v?.port);
       if (!v?.address || !Number.isInteger(port) || !u?.id) continue;
       proxy = {
@@ -538,8 +538,8 @@ function xrayJsonToClash(decoded) {
       };
       if (!applyXrayStream(proxy, n.streamSettings)) continue;
     } else if (proto === 'vless') {
-      const v = n.settings?.vnext?.[0];
-      const u = v?.users?.[0];
+      const v = n.settings?.address ? n.settings : n.settings?.vnext?.[0];
+      const u = n.settings?.address ? n.settings : v?.users?.[0];
       const port = Number(v?.port);
       if (!v?.address || !Number.isInteger(port) || !u?.id) continue;
       proxy = {
@@ -554,14 +554,14 @@ function xrayJsonToClash(decoded) {
       };
       if (!applyXrayStream(proxy, n.streamSettings)) continue;
     } else if (proto === 'trojan') {
-      const s = n.settings?.servers?.[0];
+      const s = n.settings?.address ? n.settings : n.settings?.servers?.[0];
       const port = Number(s?.port);
       if (!s?.address || !Number.isInteger(port) || !s.password) continue;
       proxy = { name: n.tag, type: 'trojan', server: s.address, port, password: s.password, udp: true };
       if (!applyXrayStream(proxy, n.streamSettings, { useSni: true })) continue;
     } else if (proto === 'socks') {
-      const s = n.settings?.servers?.[0];
-      const u = s?.users?.[0];
+      const s = n.settings?.address ? n.settings : n.settings?.servers?.[0];
+      const u = n.settings?.address ? n.settings : s?.users?.[0];
       const port = Number(s?.port);
       if (!s?.address || !Number.isInteger(port)) continue;
       proxy = {
@@ -573,8 +573,8 @@ function xrayJsonToClash(decoded) {
         udp: true,
       };
     } else if (proto === 'http') {
-      const s = n.settings?.servers?.[0];
-      const u = s?.users?.[0];
+      const s = n.settings?.address ? n.settings : n.settings?.servers?.[0];
+      const u = n.settings?.address ? n.settings : s?.users?.[0];
       const port = Number(s?.port);
       if (!s?.address || !Number.isInteger(port)) continue;
       proxy = {

@@ -1,5 +1,14 @@
 import { tx } from "../i18n.js";
-import { XRAY_EXTRA_INBOUND_TYPES, uid, newXrayExtraInbound } from "../model.js";
+import {
+  XRAY_EXTRA_INBOUND_TYPES,
+  XRAY_SERVER_INBOUND_PROTOCOLS,
+  uid,
+  newXrayExtraInbound,
+  newXrayFallback,
+  newXrayFinalRule,
+  newXrayInboundUser,
+  newXrayWireguardPeer,
+} from "../model.js";
 import { XRAY_NON_PROXY_PROTOCOLS } from "../xray.js";
 import { boolVal, hostsStr, intVal, listStr } from "./helpers.js";
 
@@ -27,6 +36,106 @@ function syncBalancers(parsed, previous, compiled) {
       }),
     };
   });
+}
+
+function syncFallbacks(rawList, prevList = []) {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((fb) => fb && typeof fb === "object" && fb.dest !== undefined)
+    .map((fb, idx) => ({
+      ...newXrayFallback(),
+      id: prevList[idx]?.id || uid(),
+      name: fb.name ? String(fb.name) : "",
+      alpn: fb.alpn ? String(fb.alpn) : "",
+      path: fb.path ? String(fb.path) : "",
+      dest: String(fb.dest),
+      xver: intVal(fb.xver, 0),
+    }));
+}
+
+function syncServerStream(item, stream) {
+  if (!stream || typeof stream !== "object") {
+    item.transport = item.type === "hysteria" ? "hysteria" : "raw";
+    item.security = "none";
+    return;
+  }
+  const rawNet = String(stream.method || stream.network || (item.type === "hysteria" ? "hysteria" : "raw")).toLowerCase();
+  const net = rawNet === "tcp" ? "raw" : rawNet === "splithttp" ? "xhttp" : rawNet === "websocket" ? "ws" : rawNet;
+  item.transport = net;
+  item.security = String(stream.security || "none").toLowerCase();
+
+  if (net === "xhttp") {
+    const xh = stream.xhttpSettings || stream.splithttpSettings || {};
+    item.xhttpPath = xh.path ? String(xh.path) : "/";
+    item.xhttpHost = xh.host ? String(xh.host) : "";
+    item.xhttpMode = xh.mode ? String(xh.mode) : "auto";
+  } else if (net === "ws") {
+    const ws = stream.wsSettings || {};
+    item.wsPath = ws.path ? String(ws.path) : "/";
+    item.wsHost = ws.host ? String(ws.host) : "";
+    item.acceptProxyProtocol = boolVal(ws.acceptProxyProtocol, false);
+  } else if (net === "httpupgrade") {
+    const hu = stream.httpupgradeSettings || {};
+    item.wsPath = hu.path ? String(hu.path) : "/";
+    item.wsHost = hu.host ? String(hu.host) : "";
+    item.acceptProxyProtocol = boolVal(hu.acceptProxyProtocol, false);
+  } else if (net === "grpc") {
+    const grpc = stream.grpcSettings || {};
+    item.grpcServiceName = grpc.serviceName ? String(grpc.serviceName) : "";
+    item.grpcAuthority = grpc.authority ? String(grpc.authority) : "";
+  } else if (net === "raw") {
+    const raw = stream.rawSettings || stream.tcpSettings || {};
+    item.acceptProxyProtocol = boolVal(raw.acceptProxyProtocol, false);
+  } else if (net === "hysteria") {
+    const hy = stream.hysteriaSettings || {};
+    item.udpIdleTimeout = intVal(hy.udpIdleTimeout, 60);
+    const masq = hy.masquerade || {};
+    item.masqueradeType = masq.type ? String(masq.type) : "";
+    item.masqueradeUrl = masq.url ? String(masq.url) : "";
+    item.masqueradeDir = masq.dir ? String(masq.dir) : "";
+    item.masqueradeContent = masq.content ? String(masq.content) : "";
+    item.masqueradeStatusCode = intVal(masq.statusCode, "");
+    item.masqueradeRewriteHost = boolVal(masq.rewriteHost, false);
+    item.masqueradeInsecure = boolVal(masq.insecure, false);
+  }
+
+  if (item.security === "tls") {
+    const tls = stream.tlsSettings || {};
+    const cert = Array.isArray(tls.certificates) ? tls.certificates[0] : null;
+    item.tlsCertFile = cert?.certificateFile ? String(cert.certificateFile) : "";
+    item.tlsKeyFile = cert?.keyFile ? String(cert.keyFile) : "";
+    item.tlsAlpn = listStr(tls.alpn);
+    item.tlsMinVersion = tls.minVersion ? String(tls.minVersion) : "";
+    item.tlsRejectUnknownSni = boolVal(tls.rejectUnknownSni, false);
+    item.tlsEchServerKeys = tls.echServerKeys ? String(tls.echServerKeys) : "";
+  } else if (item.security === "reality") {
+    const r = stream.realitySettings || {};
+    const targetVal = r.target ?? r.dest;
+    item.realityTarget = targetVal !== undefined ? String(targetVal) : "";
+    item.realityServerNames = listStr(r.serverNames);
+    item.realityPrivateKey = r.privateKey ? String(r.privateKey) : "";
+    const shortIds = Array.isArray(r.shortIds) ? r.shortIds.filter((x) => x !== "") : [];
+    item.realityShortIds = listStr(shortIds);
+    item.realityXver = intVal(r.xver, 0);
+    item.realityMinClientVer = r.minClientVer ? String(r.minClientVer) : "";
+    item.realityMaxClientVer = r.maxClientVer ? String(r.maxClientVer) : "";
+    item.realityMaxTimeDiff = intVal(r.maxTimeDiff, "");
+    item.realityMldsa65Seed = r.mldsa65Seed ? String(r.mldsa65Seed) : "";
+    item.realityShow = boolVal(r.show, false);
+  }
+
+  const masks = [
+    ...(Array.isArray(stream.finalmask?.tcp) ? stream.finalmask.tcp : []),
+    ...(Array.isArray(stream.finalmask?.udp) ? stream.finalmask.udp : []),
+  ];
+  const filterMask = masks.find((m) => m && m.type === "filter" && m.settings);
+  if (filterMask) {
+    item.allowedSourceIPs = listStr(filterMask.settings.allowedSourceIPs);
+    item.blockedSourceIPs = listStr(filterMask.settings.blockedSourceIPs);
+  } else {
+    item.allowedSourceIPs = "";
+    item.blockedSourceIPs = "";
+  }
 }
 
 export function syncXray(section, parsed, c, compiledBalancers = []) {
@@ -64,13 +173,15 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
       g.observatorySubjectSelector = listStr(parsed.burstObservatory.subjectSelector);
       const pc = parsed.burstObservatory.pingConfig || {};
       if (pc.destination) g.observatoryProbeUrl = String(pc.destination);
+      g.burstConnectivity = pc.connectivity ? String(pc.connectivity) : "";
       if (pc.interval) g.observatoryProbeInterval = String(pc.interval);
-      if (pc.samplingCount !== undefined) {
-        g.burstSamplingCount = intVal(pc.samplingCount, 3);
-      } else if (pc.sampling !== undefined) {
+      if (pc.sampling !== undefined) {
         g.burstSamplingCount = intVal(pc.sampling, 3);
+      } else if (pc.samplingCount !== undefined) {
+        g.burstSamplingCount = intVal(pc.samplingCount, 3);
       }
       if (pc.timeout) g.burstTimeout = String(pc.timeout);
+      g.burstHttpMethod = pc.httpMethod ? String(pc.httpMethod) : "";
     } else if (parsed.observatory && typeof parsed.observatory === "object") {
       g.observatoryEnabled = true;
       g.observatoryMode = "observatory";
@@ -120,7 +231,12 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
                 expectIPs: "",
                 unexpectedIPs: "",
                 timeoutMs: "",
+                tag: "",
+                clientIp: "",
                 queryStrategy: "",
+                disableCache: false,
+                serveStale: false,
+                serveExpiredTTL: "",
                 skipFallback: false,
                 finalQuery: false,
               };
@@ -130,10 +246,15 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
               address: String(s.address || ""),
               port: intVal(s.port, ""),
               domains: listStr(s.domains),
-              expectIPs: listStr(s.expectIPs),
+              expectIPs: listStr(s.expectedIPs ?? s.expectIPs),
               unexpectedIPs: listStr(s.unexpectedIPs),
               timeoutMs: intVal(s.timeoutMs, ""),
+              tag: s.tag ? String(s.tag) : "",
+              clientIp: s.clientIp ? String(s.clientIp) : "",
               queryStrategy: s.queryStrategy ? String(s.queryStrategy) : "",
+              disableCache: boolVal(s.disableCache, false),
+              serveStale: boolVal(s.serveStale, false),
+              serveExpiredTTL: intVal(s.serveExpiredTTL, ""),
               skipFallback: boolVal(s.skipFallback, false),
               finalQuery: boolVal(s.finalQuery, false),
             };
@@ -220,11 +341,14 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
       used.add(tun);
       i.tunTag = tun.tag || "tun-in";
       i.tunName = tun.settings?.name || "xray0";
-      i.tunMtu = intVal(tun.settings?.mtu ?? tun.settings?.MTU, 1500);
+      i.tunDesc = tun.settings?.desc ? String(tun.settings.desc) : "";
+      i.tunMtu = intVal(tun.settings?.mtu, 1500);
       i.tunGateway = listStr(tun.settings?.gateway);
       i.tunDns = listStr(tun.settings?.dns);
+      i.tunAutoSystemRoutingTable = listStr(tun.settings?.autoSystemRoutingTable);
       i.tunAutoOutboundsInterface = tun.settings?.autoOutboundsInterface || "";
       i.tunAutoSystemDns = boolVal(tun.settings?.autoSystemDnsToGateway, false);
+      i.tunAutoSystemWfpBlockLeak = listStr(tun.settings?.autoSystemWfpBlockLeak);
     }
     i.dnsInbound = Boolean(dnsIn);
     if (dnsIn) {
@@ -236,7 +360,8 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
       i.dnsTargetPort = intVal(dnsIn.settings?.port, 53);
       i.dnsNetwork = dnsIn.settings?.network || "tcp,udp";
     }
-    const sniffSrc = socks || http || tun;
+    const extras = parsed.inbounds.filter((x) => !used.has(x));
+    const sniffSrc = socks || http || tun || extras.find((x) => x.sniffing);
     if (sniffSrc?.sniffing) {
       i.sniffEnabled = sniffSrc.sniffing.enabled !== false;
       if (Array.isArray(sniffSrc.sniffing.destOverride))
@@ -244,11 +369,10 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
       i.sniffDomainsExcluded = listStr(sniffSrc.sniffing.domainsExcluded);
       i.sniffRouteOnly = boolVal(sniffSrc.sniffing.routeOnly, false);
       i.sniffMetadataOnly = boolVal(sniffSrc.sniffing.metadataOnly, false);
-    } else if (sniffSrc) {
+    } else if (socks || http || tun) {
       i.sniffEnabled = false;
     }
 
-    const extras = parsed.inbounds.filter((x) => !used.has(x));
     const prevExtras = c.extraInbounds || [];
     c.extraInbounds = extras.map((inb, idx) => {
       const existing = prevExtras.find((x) => x.tag === inb.tag);
@@ -261,13 +385,94 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
           values: JSON.stringify(inb, null, 2),
         };
       }
-      const acc = inb.settings?.accounts?.[0];
-      return {
-        ...newXrayExtraInbound(proto, idx + 1),
+      const base = newXrayExtraInbound(proto, idx + 1);
+      const next = {
+        ...base,
         id: existing?.id || uid(),
         tag: inb.tag || `${proto}-${idx + 1}`,
-        listen: inb.listen || "127.0.0.1",
-        port: intVal(inb.port, 10810),
+        listen: inb.listen || (XRAY_SERVER_INBOUND_PROTOCOLS.has(proto) ? "0.0.0.0" : "127.0.0.1"),
+        port: inb.port !== undefined ? (typeof inb.port === "string" && !/^\d+$/.test(inb.port) ? inb.port : intVal(inb.port, base.port)) : base.port,
+      };
+
+      if (XRAY_SERVER_INBOUND_PROTOCOLS.has(proto)) {
+        const st = inb.settings || {};
+        next.sniffing = Boolean(inb.sniffing && inb.sniffing.enabled !== false);
+        if (proto === "vless") {
+          const rawUsers = Array.isArray(st.users) ? st.users : Array.isArray(st.clients) ? st.clients : [];
+          next.users = rawUsers.map((u, uIdx) => ({
+            ...newXrayInboundUser("vless"),
+            id: existing?.users?.[uIdx]?.id || uid(),
+            uuid: u?.id ? String(u.id) : "",
+            flow: u?.flow ? String(u.flow) : "",
+            email: u?.email ? String(u.email) : "",
+            level: intVal(u?.level, 0),
+          }));
+          next.flow = st.flow ? String(st.flow) : "";
+          next.decryption = st.decryption ? String(st.decryption) : "none";
+          next.fallbacks = syncFallbacks(st.fallbacks, existing?.fallbacks);
+        } else if (proto === "vmess") {
+          const rawUsers = Array.isArray(st.users) ? st.users : Array.isArray(st.clients) ? st.clients : [];
+          next.users = rawUsers.map((u, uIdx) => ({
+            ...newXrayInboundUser("vmess"),
+            id: existing?.users?.[uIdx]?.id || uid(),
+            uuid: u?.id ? String(u.id) : "",
+            email: u?.email ? String(u.email) : "",
+            level: intVal(u?.level, 0),
+          }));
+        } else if (proto === "trojan") {
+          const rawUsers = Array.isArray(st.users) ? st.users : Array.isArray(st.clients) ? st.clients : [];
+          next.users = rawUsers.map((u, uIdx) => ({
+            ...newXrayInboundUser("trojan"),
+            id: existing?.users?.[uIdx]?.id || uid(),
+            password: u?.password ? String(u.password) : "",
+            email: u?.email ? String(u.email) : "",
+            level: intVal(u?.level, 0),
+          }));
+          next.fallbacks = syncFallbacks(st.fallbacks, existing?.fallbacks);
+        } else if (proto === "shadowsocks") {
+          next.network = st.network ? String(st.network) : "tcp,udp";
+          next.method = st.method ? String(st.method) : "2022-blake3-aes-128-gcm";
+          next.password = st.password ? String(st.password) : "";
+          next.email = st.email ? String(st.email) : "";
+          const rawUsers = Array.isArray(st.users) ? st.users : Array.isArray(st.clients) ? st.clients : [];
+          next.users = rawUsers.map((u, uIdx) => ({
+            ...newXrayInboundUser("shadowsocks"),
+            id: existing?.users?.[uIdx]?.id || uid(),
+            password: u?.password ? String(u.password) : "",
+            method: u?.method ? String(u.method) : "",
+            email: u?.email ? String(u.email) : "",
+            level: intVal(u?.level, 0),
+          }));
+        } else if (proto === "hysteria") {
+          const rawUsers = Array.isArray(st.users) ? st.users : [];
+          next.users = rawUsers.map((u, uIdx) => ({
+            ...newXrayInboundUser("hysteria"),
+            id: existing?.users?.[uIdx]?.id || uid(),
+            auth: u?.auth ? String(u.auth) : "",
+            email: u?.email ? String(u.email) : "",
+            level: intVal(u?.level, 0),
+          }));
+        } else if (proto === "wireguard") {
+          next.secretKey = st.secretKey ? String(st.secretKey) : "";
+          next.mtu = intVal(st.mtu, 1420);
+          next.peers = (Array.isArray(st.peers) ? st.peers : []).map((peer, pIdx) => ({
+            ...newXrayWireguardPeer(),
+            id: existing?.peers?.[pIdx]?.id || uid(),
+            publicKey: peer?.publicKey ? String(peer.publicKey) : "",
+            preSharedKey: peer?.preSharedKey ? String(peer.preSharedKey) : "",
+            allowedIPs: listStr(peer?.allowedIPs),
+            keepAlive: intVal(peer?.keepAlive, 0),
+            email: peer?.email ? String(peer.email) : "",
+            level: intVal(peer?.level, 0),
+          }));
+        }
+        syncServerStream(next, inb.streamSettings);
+        return next;
+      }
+
+      const acc = inb.settings?.accounts?.[0];
+      return {
+        ...next,
         auth: inb.settings?.auth || "noauth",
         username: acc?.user || "",
         password: acc?.pass || "",
@@ -307,8 +512,28 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
     if (Array.isArray(parsed.outbounds)) {
       const direct = parsed.outbounds.find((x) => x.tag === "DIRECT" || x.protocol === "freedom");
       if (direct) {
-        o.directDomainStrategy = direct.settings?.domainStrategy || "AsIs";
-        const frag = direct.settings?.fragment;
+        o.directDomainStrategy =
+          direct.streamSettings?.sockopt?.domainStrategy ||
+          direct.settings?.domainStrategy ||
+          "AsIs";
+        o.directProxyProtocol = intVal(direct.settings?.proxyProtocol, 0);
+        const rawFinal = Array.isArray(direct.settings?.finalRules) ? direct.settings.finalRules : [];
+        const prevFinal = o.finalRules || [];
+        o.finalRules = rawFinal
+          .filter((r) => r && typeof r === "object")
+          .map((r, idx) => ({
+            ...newXrayFinalRule(),
+            id: prevFinal[idx]?.id || uid(),
+            action: r.action === "allow" ? "allow" : "block",
+            network: Array.isArray(r.network) ? r.network.join(",") : r.network ? String(r.network) : "",
+            port: r.port !== undefined ? String(r.port) : "",
+            ip: listStr(r.ip),
+            blockDelay: r.blockDelay ? String(r.blockDelay) : "",
+          }));
+        const maskFrag = Array.isArray(direct.streamSettings?.finalmask?.tcp)
+          ? direct.streamSettings.finalmask.tcp.find((m) => m?.type === "fragment")?.settings
+          : null;
+        const frag = maskFrag || direct.settings?.fragment;
         o.fragmentEnabled = Boolean(frag);
         if (frag) {
           o.fragmentPackets = frag.packets || "tlshello";
@@ -347,4 +572,3 @@ export function syncXray(section, parsed, c, compiledBalancers = []) {
     if (parsed.routing.domainStrategy) c.routing.domainStrategy = String(parsed.routing.domainStrategy);
   }
 }
-

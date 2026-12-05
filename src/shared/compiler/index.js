@@ -15,7 +15,7 @@ import {
   configSectionHasKey,
   sharedSectionSubkeys,
 } from "../section-meta.js";
-import { isXrayNode, xrayConfig } from "../xray.js";
+import { isXrayNode, isXrayServerConfig, xrayConfig } from "../xray.js";
 import {
   addExtensionComment,
   compileNodeRegex,
@@ -312,7 +312,7 @@ export function compile(
           .filter(Boolean);
         if (new Set(tags).size !== tags.length)
           throw sectionError("groups", tx("Xray 出站标签重复", "Duplicate Xray outbound tags", locale));
-        if (mode === "full" && !(config.outbounds || []).some(isXrayNode)) {
+        if (mode === "full" && !isXrayServerConfig(c) && !(config.outbounds || []).some(isXrayNode)) {
           const msg = tx(
             "当前尚未导入 Xray 节点，已生成不含代理节点的完整配置。",
             "No Xray nodes have been imported yet; generated a full config without proxy nodes.",
