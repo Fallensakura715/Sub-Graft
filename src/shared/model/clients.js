@@ -79,6 +79,9 @@ const RULE_TYPES = {
   geosite: "GeoSite 分类",
   ip_cidr: "IP CIDR",
   port: "端口",
+  source_ip: "源 IP",
+  source_port: "源端口",
+  user: "用户邮箱",
   process_name: "进程名称",
   network: "网络类型",
   protocol: "协议",
@@ -100,6 +103,9 @@ const RULE_TYPES_EN = {
   geosite: "GeoSite Category",
   ip_cidr: "IP CIDR",
   port: "Port",
+  source_ip: "Source IP",
+  source_port: "Source Port",
+  user: "User Email",
   process_name: "Process Name",
   network: "Network",
   protocol: "Protocol",
@@ -284,15 +290,36 @@ export function clashListenerTypes(locale = getLocale()) {
   return isEnglish(locale) ? CLASH_LISTENER_TYPES_EN : CLASH_LISTENER_TYPES;
 }
 
+export const XRAY_SERVER_INBOUND_PROTOCOLS = new Set([
+  "vless",
+  "vmess",
+  "trojan",
+  "shadowsocks",
+  "hysteria",
+  "wireguard",
+]);
+
 export const XRAY_EXTRA_INBOUND_TYPES = [
-  ["socks", "SOCKS5"],
-  ["http", "HTTP"],
+  ["vless", "VLESS 服务端入站"],
+  ["trojan", "Trojan 服务端入站"],
+  ["shadowsocks", "Shadowsocks / SS-2022 入站"],
+  ["hysteria", "Hysteria2 服务端入站"],
+  ["vmess", "VMess 服务端入站"],
+  ["wireguard", "WireGuard 服务端入站"],
+  ["socks", "SOCKS5 本地入站"],
+  ["http", "HTTP 本地入站"],
   ["tunnel", "Tunnel / 端口转发"],
 ];
 
 const XRAY_EXTRA_INBOUND_TYPES_EN = [
-  ["socks", "SOCKS5"],
-  ["http", "HTTP"],
+  ["vless", "VLESS Server Inbound"],
+  ["trojan", "Trojan Server Inbound"],
+  ["shadowsocks", "Shadowsocks / SS-2022 Inbound"],
+  ["hysteria", "Hysteria2 Server Inbound"],
+  ["vmess", "VMess Server Inbound"],
+  ["wireguard", "WireGuard Server Inbound"],
+  ["socks", "SOCKS5 Local Inbound"],
+  ["http", "HTTP Local Inbound"],
   ["tunnel", "Tunnel / Port Forward"],
 ];
 
@@ -341,9 +368,13 @@ export function ruleTypeField(type, client) {
     geoip: "geoip:",
     ip_cidr: "ip",
     port: "port",
+    source_ip: "sourceIP",
+    source_port: "sourcePort",
     network: "network",
     protocol: "protocol",
     inbound_tag: "inboundTag",
+    user: "user",
+    process_name: "process",
   };
   if (client === "singbox") return type === "ruleset" ? "rule_set" : type;
   if (client === "xray") return xrayFields[type] || type;
@@ -387,9 +418,13 @@ export function ruleTypesFor(client, locale = getLocale()) {
       "geoip",
       "ip_cidr",
       "port",
+      "source_ip",
+      "source_port",
       "network",
       "protocol",
       "inbound_tag",
+      "user",
+      "process_name",
     ].map((type) => [type, ruleTypeLabel(type, client, locale)]);
   }
   const supported = [
@@ -414,17 +449,28 @@ export function ruleTypesFor(client, locale = getLocale()) {
 export const BUILTIN_TEMPLATE_NAMES = Object.freeze({
   routing: "完整分流+去广告",
   simple: "默认分流",
+  "client-tun": "TUN 透明代理",
+  "server-reality": "VLESS + Vision + REALITY",
+  "server-xhttp": "VLESS + XHTTP + REALITY",
+  "server-hysteria2": "Hysteria2 服务端",
+  "server-ss2022": "Shadowsocks-2022 服务端",
 });
 
 export const BUILTIN_TEMPLATE_NAMES_EN = Object.freeze({
   routing: "Full Routing + AdBlock",
   simple: "Default Routing",
+  "client-tun": "TUN Transparent Proxy",
+  "server-reality": "VLESS + Vision + REALITY",
+  "server-xhttp": "VLESS + XHTTP + REALITY",
+  "server-hysteria2": "Hysteria2 Server",
+  "server-ss2022": "Shadowsocks-2022 Server",
 });
 
 export function templateDisplayName(templateId, fallbackName = "", locale = getLocale()) {
   const en = isEnglish(locale);
-  if (templateId === "routing") return en ? BUILTIN_TEMPLATE_NAMES_EN.routing : BUILTIN_TEMPLATE_NAMES.routing;
-  if (templateId === "simple") return en ? BUILTIN_TEMPLATE_NAMES_EN.simple : BUILTIN_TEMPLATE_NAMES.simple;
+  if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, templateId)) {
+    return en ? BUILTIN_TEMPLATE_NAMES_EN[templateId] : BUILTIN_TEMPLATE_NAMES[templateId];
+  }
   if (!fallbackName || (templateId === "custom" && fallbackName === "自定义配置")) {
     return tx("自定义配置", "Custom Config", locale);
   }
@@ -442,38 +488,117 @@ export function backendDisplayName(backend, locale = getLocale()) {
 }
 
 export function templatesFor(client, locale = getLocale()) {
-  const hasNativePreset = client !== "xray";
   const en = isEnglish(locale);
-  const routingDescription = en
-    ? hasNativePreset
-      ? "Routes traffic by local network, domain, and GeoIP rules with ad blocking."
-      : "Routes traffic by local network, domain, and GeoIP rules."
-    : hasNativePreset
-      ? "按本地网络、域名和地理规则选择出口，并拦截广告。"
-      : "按本地网络、域名和地理规则选择出口。";
-  const simpleDescription = en
-    ? hasNativePreset
-      ? "Streamlined local, domain, and GeoIP routing ready out of the box."
-      : "Keeps essential connectivity with a single proxy outbound."
-    : hasNativePreset
-      ? "按本地网络、域名和地理规则精简分流，开箱即用。"
-      : "保留基础连接和一个代理入口。";
+  if (client === "xray") {
+    const clientGroupLabel = en ? "Client Presets" : "客户端预设";
+    const serverGroupLabel = en ? "Server Presets" : "服务端预设";
+    return [
+      {
+        id: "simple",
+        group: "client",
+        groupLabel: clientGroupLabel,
+        name: en ? BUILTIN_TEMPLATE_NAMES_EN.simple : BUILTIN_TEMPLATE_NAMES.simple,
+        description: en
+          ? "Clean SOCKS5/HTTP local proxy with Real-IP routing and direct LAN/CN bypass."
+          : "精简本地 SOCKS5 / HTTP 代理，Real-IP 路由与局域网/国内直连，开箱即用。",
+        icon: "globe",
+        tags: en ? ["Client", "Starter"] : ["客户端", "基础"],
+      },
+      {
+        id: "routing",
+        group: "client",
+        groupLabel: clientGroupLabel,
+        name: en ? BUILTIN_TEMPLATE_NAMES_EN.routing : BUILTIN_TEMPLATE_NAMES.routing,
+        description: en
+          ? "FakeDNS + split DoH DNS with ad blocking, private bypass, and CN GeoSite/GeoIP routing."
+          : "内置 FakeDNS 与分流 DoH，含广告拦截、私网直连和国内外 GeoSite/GeoIP 完整分流。",
+        icon: "route",
+        tags: en ? ["Client", "FakeDNS", "AdBlock"] : ["客户端", "FakeDNS", "去广告"],
+      },
+      {
+        id: "client-tun",
+        group: "client",
+        groupLabel: clientGroupLabel,
+        name: en ? BUILTIN_TEMPLATE_NAMES_EN["client-tun"] : BUILTIN_TEMPLATE_NAMES["client-tun"],
+        description: en
+          ? "Native Xray TUN transparent proxy with automatic routing table, outbound binding, and DNS hijack."
+          : "原生 Xray TUN 透明代理，自动接管路由表、物理网卡防环回与 DNS 劫持分流。",
+        icon: "shield",
+        tags: en ? ["Client", "TUN"] : ["客户端", "TUN"],
+      },
+      {
+        id: "server-reality",
+        group: "server",
+        groupLabel: serverGroupLabel,
+        name: en ? BUILTIN_TEMPLATE_NAMES_EN["server-reality"] : BUILTIN_TEMPLATE_NAMES["server-reality"],
+        description: en
+          ? "Zero-certificate VLESS + XTLS Vision + REALITY server with private IP and BitTorrent blocking."
+          : "免证书 VLESS + XTLS Vision + REALITY 服务端，默认直连出站并拦截私网与 BT 流量。",
+        icon: "server",
+        tags: en ? ["Server", "REALITY"] : ["服务端", "REALITY"],
+      },
+      {
+        id: "server-xhttp",
+        group: "server",
+        groupLabel: serverGroupLabel,
+        name: en ? BUILTIN_TEMPLATE_NAMES_EN["server-xhttp"] : BUILTIN_TEMPLATE_NAMES["server-xhttp"],
+        description: en
+          ? "Next-gen VLESS + XHTTP + REALITY server supporting H2/H3 multiplexing and CDN-friendly split transport."
+          : "新一代 VLESS + XHTTP + REALITY 服务端，支持 H2/H3 传输与抗干扰分流。",
+        icon: "server",
+        tags: en ? ["Server", "XHTTP"] : ["服务端", "XHTTP"],
+      },
+      {
+        id: "server-hysteria2",
+        group: "server",
+        groupLabel: serverGroupLabel,
+        name: en ? BUILTIN_TEMPLATE_NAMES_EN["server-hysteria2"] : BUILTIN_TEMPLATE_NAMES["server-hysteria2"],
+        description: en
+          ? "High-throughput Hysteria2 QUIC/UDP server with TLS and HTTP/3 masquerade."
+          : "高速 Hysteria2 QUIC/UDP 服务端，配置 TLS 证书与 HTTP/3 伪装回落。",
+        icon: "server",
+        tags: en ? ["Server", "QUIC"] : ["服务端", "QUIC"],
+      },
+      {
+        id: "server-ss2022",
+        group: "server",
+        groupLabel: serverGroupLabel,
+        name: en ? BUILTIN_TEMPLATE_NAMES_EN["server-ss2022"] : BUILTIN_TEMPLATE_NAMES["server-ss2022"],
+        description: en
+          ? "Lightweight Shadowsocks-2022 (2022-blake3-aes-128-gcm) TCP/UDP server ideal for relay or landing nodes."
+          : "轻量 Shadowsocks-2022（2022-blake3-aes-128-gcm）服务端，适合中转与落地节点。",
+        icon: "server",
+        tags: en ? ["Server", "SS-2022"] : ["服务端", "SS-2022"],
+      },
+    ];
+  }
   return [
     {
       id: "routing",
       name: en ? BUILTIN_TEMPLATE_NAMES_EN.routing : BUILTIN_TEMPLATE_NAMES.routing,
-      description: routingDescription,
+      description: en
+        ? "Routes traffic by local network, domain, and GeoIP rules with ad blocking."
+        : "按本地网络、域名和地理规则选择出口，并拦截广告。",
       icon: "route",
       tags: en ? ["Policy Groups", "Routing Rules"] : ["策略组", "分流规则"],
     },
     {
       id: "simple",
       name: en ? BUILTIN_TEMPLATE_NAMES_EN.simple : BUILTIN_TEMPLATE_NAMES.simple,
-      description: simpleDescription,
+      description: en
+        ? "Streamlined local, domain, and GeoIP routing ready out of the box."
+        : "按本地网络、域名和地理规则精简分流，开箱即用。",
       icon: "globe",
       tags: en ? ["Starter"] : ["基础配置"],
     },
   ];
+}
+
+export function isBuiltinTemplateFor(client, mode) {
+  return (
+    Object.hasOwn(CLIENTS, client) &&
+    templatesFor(client).some((template) => template.id === mode)
+  );
 }
 
 export function selectedTemplate(project, locale = getLocale()) {

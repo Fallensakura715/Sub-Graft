@@ -1,11 +1,11 @@
 import { getLocale, tx } from "../shared/i18n.js";
-import { BUILTIN_TEMPLATE_NAMES, CLIENTS, hydratePresetConfig } from "../shared/model.js";
+import { CLIENTS, hydratePresetConfig, isBuiltinTemplateFor } from "../shared/model.js";
 
 export function presetUrl(client, mode = "simple", locale = getLocale()) {
   if (!Object.hasOwn(CLIENTS, client)) {
     throw Error(tx("不支持的客户端", "Unsupported client", locale));
   }
-  if (!Object.hasOwn(BUILTIN_TEMPLATE_NAMES, mode)) {
+  if (!isBuiltinTemplateFor(client, mode)) {
     throw Error(tx("模板类型无效", "Invalid template type", locale));
   }
   const rawBase = import.meta.env?.BASE_URL || "/";
