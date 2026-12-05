@@ -172,7 +172,7 @@ function setGen(key, value) {
         >
           <div class="grid grid-cols-1 gap-3 px-0.5 pt-0.5 pb-1 sm:grid-cols-2">
             <UiField
-              :label="t('采样次数 · samplingCount', 'Sampling Count')"
+              :label="t('采样次数 · sampling', 'Sampling Count')"
               :model-value="g.burstSamplingCount ?? 3"
               type="number"
               @update:model-value="setGen('burstSamplingCount', $event)"
@@ -186,6 +186,24 @@ function setGen(key, value) {
               @update:model-value="setGen('burstTimeout', $event)"
               @typing="store.saveTyping('xg.bTo', { markCustom: true })"
               @commit="store.endEditGroup()"
+            />
+            <UiField
+              :label="t('本地连通性检测地址 · connectivity', 'Local Connectivity Check URL')"
+              :model-value="g.burstConnectivity"
+              wide
+              :placeholder="t('留空不检测（可选）', 'Leave empty to disable (optional)')"
+              @update:model-value="setGen('burstConnectivity', $event)"
+              @typing="store.saveTyping('xg.bConn', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField
+              :label="t('探测方法 · httpMethod', 'HTTP Method')"
+              :model-value="g.burstHttpMethod || ''"
+              :options="['default', 'HEAD', 'GET']"
+              omit-value="default"
+              inline
+              @update:model-value="setGen('burstHttpMethod', $event)"
+              @commit="store.save({ markCustom: true })"
             />
           </div>
         </div>

@@ -1,7 +1,7 @@
 import { clone } from "./defaults.js";
 
 const SENSITIVE_KEY_PATTERN =
-  "api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key(?:[_-]?passphrase)?|pre[_-]?shared[_-]?key|preshared[_-]?key|ca[_-]?p12|ca[_-]?passphrase|obfs[_-]?password|token|secret|password|passphrase|uuid|psk|users|accounts|authentication|authorization|auth(?:[_-]?str)?|credentials?|p12|pass";
+  "api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key(?:[_-]?passphrase)?|pre[_-]?shared[_-]?key|preshared[_-]?key|mldsa65[_-]?seed|ech[_-]?server[_-]?keys|ca[_-]?p12|ca[_-]?passphrase|obfs[_-]?password|token|secret|password|passphrase|uuid|psk|users|accounts|authentication|authorization|auth(?:[_-]?str)?|credentials?|p12|pass";
 
 export const SENSITIVE_TEXT_RE = new RegExp(
   `(?:^|[\\s,{[\\-_"'(?&])["']?(?:${SENSITIVE_KEY_PATTERN})["']?\\s*[:=]|[a-z][a-z0-9+.-]*:\\/\\/[^\\s/@"']+:[^\\s/@"']+@|\\bbearer\\s+\\S+|(?:^|[\\s,{[])["']?clients["']?\\s*:`,
@@ -133,8 +133,37 @@ function stripClientSecrets(rawClient) {
     if (!Array.isArray(c[listKey])) continue;
     for (const item of c[listKey]) {
       if (!item || typeof item !== "object") continue;
-      if ("password" in item) item.password = "";
-      if ("username" in item) item.username = "";
+      for (const secretField of [
+        "password",
+        "username",
+        "secretKey",
+        "realityPrivateKey",
+        "realityMldsa65Seed",
+        "tlsEchServerKeys",
+      ]) {
+        if (secretField in item) item[secretField] = "";
+      }
+      if (
+        typeof item.decryption === "string" &&
+        item.decryption.trim() &&
+        item.decryption.trim() !== "none"
+      ) {
+        item.decryption = "none";
+      }
+      if (Array.isArray(item.users)) {
+        for (const u of item.users) {
+          if (!u || typeof u !== "object") continue;
+          if ("uuid" in u) u.uuid = "";
+          if ("password" in u) u.password = "";
+          if ("auth" in u) u.auth = "";
+        }
+      }
+      if (Array.isArray(item.peers)) {
+        for (const peer of item.peers) {
+          if (!peer || typeof peer !== "object") continue;
+          if ("preSharedKey" in peer) peer.preSharedKey = "";
+        }
+      }
       if (item.native && typeof item.native === "object") {
         stripSensitiveObject(item.native);
       }
