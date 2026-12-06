@@ -500,11 +500,13 @@ function positionCompletionPopup(editor) {
         left: `${left}px`,
         bottom: `${Math.max(pad, window.innerHeight - caretTop + gap)}px`,
         maxHeight: `${maxHeight}px`,
+        "--subgraft-popover-max-h": `${maxHeight}px`,
       }
     : {
         left: `${left}px`,
         top: `${Math.max(pad, Math.min(caretBottom + gap, window.innerHeight - maxHeight - pad))}px`,
         maxHeight: `${maxHeight}px`,
+        "--subgraft-popover-max-h": `${maxHeight}px`,
       };
 }
 
@@ -994,14 +996,15 @@ defineExpose({
           v-if="completionOpen && completionItems.length"
           ref="completionPopupRef"
           popover="manual"
+          data-subgraft-popover
           :style="completionStyle"
-          class="animate-subgraft-completion fixed inset-auto z-[100] m-0 flex w-[min(280px,calc(100vw-16px))] flex-col overflow-hidden rounded-xl border border-line bg-popover text-ink shadow-popover"
+          class="animate-subgraft-completion fixed inset-auto z-[100] m-0 flex h-auto w-[min(280px,calc(100vw-16px))] flex-col overflow-hidden rounded-xl border border-line bg-popover p-0 text-ink shadow-popover"
           @mousedown.prevent
         >
           <div
             ref="completionListRef"
             role="listbox"
-            class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
+            class="flex min-h-0 flex-auto max-h-[calc(var(--subgraft-popover-max-h,220px)-2px)] flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
           >
             <button
               v-for="(field, idx) in completionItems"
@@ -1009,7 +1012,7 @@ defineExpose({
               type="button"
               role="option"
               :aria-selected="idx === completionIndex"
-              class="subgraft-menu-item font-mono text-xs"
+              class="subgraft-menu-item shrink-0 font-mono text-xs"
               @click="insertCompletion(field)"
               @mouseenter="completionIndex = idx"
             >
