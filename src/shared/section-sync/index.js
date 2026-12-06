@@ -1,6 +1,6 @@
 import YAML from "yaml";
 import { getLocale } from "../i18n.js";
-import { excludesSubscriptionNodes, usesRemoteSubscriptions } from "../model.js";
+import { excludesSubscriptionNodes, isEntryEnabled, usesRemoteSubscriptions } from "../model.js";
 import {
   configSectionHasKey,
   isObjectConfig,
@@ -307,6 +307,11 @@ export function syncSectionToConfig(
   const explicitMode = options.mode === "template" || options.mode === "full" ? options.mode : undefined;
 
   if (fullConfigSections.has(section)) {
+    const fullOverrideKeys = Object.keys(next.sectionOverrides || {}).filter((key) =>
+      fullConfigSections.has(key),
+    );
+    const hasFullOverride = fullOverrideKeys.length > 0;
+
     let baselineParsed = null;
     if (typeof options.baselineText === "string" && options.baselineText.trim()) {
       try {
@@ -317,18 +322,23 @@ export function syncSectionToConfig(
     }
 
     const sections = isObjectConfig(client) ? OBJECT_SECTIONS : INI_SECTIONS;
-    const changedSections = baselineParsed
-      ? sections.filter(
-          (sec) =>
-            !canonicalEqual(
-              sliceParsedSection(client, parsed, sec),
-              sliceParsedSection(client, baselineParsed, sec),
-            ),
-        )
-      : [...sections];
+    const changedSections =
+      !hasFullOverride && baselineParsed
+        ? sections.filter(
+            (sec) =>
+              !canonicalEqual(
+                sliceParsedSection(client, parsed, sec),
+                sliceParsedSection(client, baselineParsed, sec),
+              ),
+          )
+        : [...sections];
 
     if (!changedSections.length) {
       return { errors: [], config: next, exactMatch: true, changedSections: [] };
+    }
+
+    if (hasFullOverride && next.sectionOverrides) {
+      for (const key of fullOverrideKeys) delete next.sectionOverrides[key];
     }
 
     const extraNodeNames = extractExtraNodes(client, baselineParsed, currentConfig);
@@ -336,7 +346,13 @@ export function syncSectionToConfig(
     const omittedGroupNames = new Set(
       baselineGroupNames
         ? (currentConfig.groups || [])
-            .filter((g) => g?.omitWhenEmpty && g.name && !baselineGroupNames.has(g.name))
+            .filter(
+              (g, idx) =>
+                isEntryEnabled(currentConfig, "groups", g, idx) &&
+                g?.omitWhenEmpty &&
+                g.name &&
+                !baselineGroupNames.has(g.name),
+            )
             .map((g) => g.name)
         : [],
     );

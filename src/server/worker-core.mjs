@@ -65,6 +65,15 @@ function createD1Objects(database, remote, schemaStatements = []) {
       await ensureReady();
       await database.prepare('DELETE FROM subgraft_blob WHERE object_key = ?').bind(key).run();
     },
+    async removeBatch(keys) {
+      if (!keys.length) return;
+      await ensureReady();
+      for (let i = 0; i < keys.length; i += 50) {
+        const chunk = keys.slice(i, i + 50);
+        const placeholders = chunk.map(() => '?').join(', ');
+        await database.prepare(`DELETE FROM subgraft_blob WHERE object_key IN (${placeholders})`).bind(...chunk).run();
+      }
+    },
   };
 }
 
@@ -303,9 +312,17 @@ function createWorkerApiHandler(
       const match = value.match(/^subgraft\/[\w-]+\/(?:config|artifact)-[\w-]+:(\d+)$/);
       if (match) return Number(match[1]);
     };
+    options.cleanupBatchSize = 40;
+    options.cleanupMaxJobs = 120;
+    options.cleanupMaxRemoteJobs = 24;
+    options.cleanupTimeBudgetMs = 15000;
     if (options.defaultStorage.type === 'default') options.defaultStorage = { type: 'd1', defaultStorage: true };
     options.objects = createD1Objects(env.DB, remoteObjects, schemaStatements);
   } else {
+    options.cleanupBatchSize = 24;
+    options.cleanupMaxJobs = 24;
+    options.cleanupMaxRemoteJobs = 24;
+    options.cleanupTimeBudgetMs = 15000;
     options.objects = remoteObjects;
   }
   const handler = createHandler(options);

@@ -920,7 +920,12 @@ function singboxAnchorToRule(rule) {
       Array.isArray(v) ? v.map(String).join("\n") : v == null ? "" : String(v);
     const actionFields = {
       action,
-      policy: action === "reject" ? "REJECT" : "",
+      policy:
+        action === "reject"
+          ? "REJECT"
+          : rule.outbound
+            ? String(rule.outbound).trim()
+            : "",
       ...(rule.method ? { rejectMethod: String(rule.method) } : {}),
       ...(rule.no_drop ? { noDrop: true } : {}),
       ...(rule.sniffer !== undefined ? { sniffer: listJoin(rule.sniffer) } : {}),
