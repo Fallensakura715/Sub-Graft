@@ -3449,3 +3449,87 @@ test("mergeSubscriptionNodes deduplicates colliding names accurately while prese
   merged[0].opts.nested = "mutated";
   assert.equal(shared.opts.nested, "a");
 });
+
+test("refreshSources falls back to active-client single-source /api/source on transport/CORS TypeError and reports actionable CORS/Workers hint if fallback also fails", async (t) => {
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+  store.state.project.backend = "https://custom-worker.example";
+  store.state.project.client = "clash";
+  store.state.project.subscriptions = [
+    { id: "sub-kapy", name: "KapyBara", url: "https://nodes.example/kapybara" },
+  ];
+
+  // Case 1: allClients:true fails with fetch TypeError (e.g. Workers Error 1102 without CORS headers),
+  // fallback single-client call succeeds and hydrates active client.
+  const seenPayloads = [];
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const target = String(url);
+    if (target.endsWith("/api/health")) {
+      return Response.json({ ok: true, version: 2, storage: ["default"], turnstileSiteKey: "" });
+    }
+    if (target.endsWith("/api/source")) {
+      const body = JSON.parse(init.body || "{}");
+      seenPayloads.push(body);
+      if (body.allClients === true) {
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json({
+        entries: [{
+          id: "sub-kapy",
+          updatedAt: "2026-12-06T00:00:00.000Z",
+          info: null,
+          nodes: [{ name: "HK-Kapy", type: "trojan", server: "hk.example.com", port: 443, password: "pw" }],
+          warnings: [],
+        }],
+      });
+    }
+    throw Error("Unexpected URL: " + target);
+  });
+
+  await store.refreshSources();
+  assert.equal(seenPayloads.length, 2);
+  assert.equal(seenPayloads[0].allClients, true);
+  assert.equal(seenPayloads[1].allClients, undefined);
+  assert.equal(seenPayloads[1].client, "clash");
+  assert.deepEqual(seenPayloads[1].sources.map((s) => s.id), ["sub-kapy"]);
+  assert.deepEqual(store.state.project.clients.clash.nodes.map((n) => n.name), ["HK-Kapy"]);
+
+  // Case 2: Both allClients and fallback fail with TypeError (e.g. missing SUBGRAFT_ALLOWED_ORIGINS) ->
+  // stops immediately and surfaces actionable Chinese diagnostic message.
+  let failCalls = 0;
+  store.state.project.subscriptions.push({ id: "sub-2", name: "Second", url: "https://nodes.example/second" });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const target = String(url);
+    if (target.endsWith("/api/health")) {
+      return Response.json({ ok: true, version: 2, storage: ["default"], turnstileSiteKey: "" });
+    }
+    if (target.endsWith("/api/source")) {
+      failCalls++;
+      throw new TypeError("Failed to fetch");
+    }
+    throw Error("Unexpected URL: " + target);
+  });
+
+  await assert.rejects(
+    () => store.refreshSources(),
+    /SUBGRAFT_ALLOWED_ORIGINS.*10ms CPU/,
+  );
+  assert.equal(failCalls, 2, "must abort after first failed fallback source without looping remaining sources");
+
+  // Case 3: Structured HTTP error (e.g. 429) must NOT trigger fallback retry
+  let http429Calls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const target = String(url);
+    if (target.endsWith("/api/health")) {
+      return Response.json({ ok: true, version: 2, storage: ["default"], turnstileSiteKey: "" });
+    }
+    if (target.endsWith("/api/source")) {
+      http429Calls++;
+      return Response.json({ error: "今日刷新次数已达上限" }, { status: 429 });
+    }
+    throw Error("Unexpected URL: " + target);
+  });
+
+  await assert.rejects(() => store.refreshSources(), /今日刷新次数已达上限/);
+  assert.equal(http429Calls, 1);
+});

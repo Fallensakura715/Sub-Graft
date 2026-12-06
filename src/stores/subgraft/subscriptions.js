@@ -397,11 +397,54 @@ export function createSubscriptionController({
             challenge = await getChallenge(base);
           }
           const sources = toFetch.map(({ id, name, url }) => ({ id, name, url }));
-          const response = await requestApi(
-            "/api/source",
-            { client: key, allClients: true, compact: true, sources, force, challenge },
-            base,
-          );
+          let response;
+          try {
+            response = await requestApi(
+              "/api/source",
+              { client: key, allClients: true, compact: true, sources, force, challenge },
+              base,
+            );
+          } catch (error) {
+            const isTransportFailure = error instanceof TypeError && !error.status;
+            if (
+              !isTransportFailure ||
+              challenge ||
+              state.project !== project ||
+              project.backend !== base
+            ) {
+              throw error;
+            }
+            // On cross-origin Cloudflare Workers Free plan, 6-client allClients conversion
+            // for large subscriptions can exceed the 10ms CPU limit (Error 1102), causing
+            // Cloudflare to return 503 without CORS headers (surfaced as a fetch TypeError).
+            // Retry active-client-only per source before surfacing a clear CORS/CPU hint.
+            const entries = [];
+            for (const source of sources) {
+              try {
+                const single = await requestApi(
+                  "/api/source",
+                  { client: key, sources: [source], force: false },
+                  base,
+                );
+                if (state.project !== project || project.backend !== base) {
+                  return { fetched: 0, notices: [], skipped: false };
+                }
+                if (Array.isArray(single?.entries)) entries.push(...single.entries);
+              } catch (fallbackError) {
+                if (fallbackError?.status) throw fallbackError;
+                if (base && fallbackError instanceof TypeError) {
+                  throw Error(
+                    tr(
+                      "自定义后端请求被 CORS 拦截或中断：请检查后端环境变量 SUBGRAFT_ALLOWED_ORIGINS 是否包含当前站点域名（或 *）；若使用 Cloudflare Workers 免费版，大型订阅解析也可能触发 10ms CPU 限制。",
+                      "Custom backend request failed (CORS or aborted): verify SUBGRAFT_ALLOWED_ORIGINS includes this site origin (or *). On Cloudflare Workers Free plan, very large subscriptions can also hit the 10ms CPU limit.",
+                    ),
+                  );
+                }
+                throw fallbackError;
+              }
+            }
+            response = { entries };
+          }
           if (state.project !== project || project.backend !== base) {
             return { fetched: 0, notices: [], skipped: false };
           }

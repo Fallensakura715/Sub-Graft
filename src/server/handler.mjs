@@ -149,7 +149,11 @@ export function createHandler(options) {
           res.setHeader('Access-Control-Allow-Origin', allowAnyOrigin ? '*' : origin);
           res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
           res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept-Language, X-SubGraft-Management, X-SubGraft-Browser');
-          if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+          if (req.method === 'OPTIONS') {
+            res.setHeader('Access-Control-Max-Age', '600');
+            res.writeHead(204);
+            return res.end();
+          }
         }
         if (req.method === 'GET' && url.pathname === '/api/health') {
           const userStorage = options.allowUserStorage
@@ -259,13 +263,13 @@ export function createHandler(options) {
       }
       return sendJson(404, { error: '文件不存在' });
     } catch (error) {
-      const status = error.status || (error.code === 'ENOENT' ? 404 : error.code === 'ERR_INVALID_URL' ? 400 : error.code ? 503 : 400);
+      const status = error?.status || (error?.code === 'ENOENT' ? 404 : error?.code === 'ERR_INVALID_URL' ? 400 : error?.code ? 503 : 400);
       if (status === 429 || status === 503) res.setHeader('Retry-After', '60');
       sendJson(status, {
-        ...(error.publicCode && { code: error.publicCode }),
-        error: status === 404 && !error.status ? '文件不存在'
-          : status >= 500 && !error.status ? '服务暂不可用'
-          : error.code === 'ERR_INVALID_URL' ? '请求地址无效' : error.message,
+        ...(error?.publicCode && { code: error.publicCode }),
+        error: status === 404 && !error?.status ? '文件不存在'
+          : status >= 500 && !error?.status ? '服务暂不可用'
+          : error?.code === 'ERR_INVALID_URL' ? '请求地址无效' : (error?.message || '服务暂不可用'),
       });
     }
     });
