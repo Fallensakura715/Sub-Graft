@@ -386,6 +386,7 @@ function errorCorsHeaders(request, env) {
     'Access-Control-Allow-Origin': allowAny ? '*' : origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Accept-Language, X-SubGraft-Management, X-SubGraft-Browser',
+    ...(request.method === 'OPTIONS' && { 'Access-Control-Max-Age': '600' }),
     ...(!allowAny && { Vary: 'Origin' }),
   };
 }
@@ -414,19 +415,50 @@ export async function handleWorkerApiRequest(request, env, runtimeOptions) {
     method: request.method,
     headers: { ...Object.fromEntries(request.headers), host: url.host },
     socket: { encrypted: url.protocol === 'https:', remoteAddress: request.headers.get('CF-Connecting-IP') },
-    async *[Symbol.asyncIterator]() { if (request.body) yield* request.body; },
+    async *[Symbol.asyncIterator]() {
+      if (!request.body) return;
+      if (typeof request.body.getReader === 'function') {
+        const reader = request.body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            yield value;
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      } else {
+        yield* request.body;
+      }
+    },
   };
   const headers = new Headers();
   let status;
   let response;
-  await handler(req, {
-    setHeader(name, value) { headers.set(name, value); },
-    writeHead(code, values = {}) {
-      status = code;
-      for (const [name, value] of Object.entries(values)) headers.set(name, value);
-    },
-    end(body) { response = new Response(request.method === 'HEAD' ? null : body, { status, headers }); },
-  });
+  try {
+    await handler(req, {
+      setHeader(name, value) { headers.set(name, value); },
+      writeHead(code, values = {}) {
+        status = code;
+        for (const [name, value] of Object.entries(values)) headers.set(name, value);
+      },
+      end(body) { response = new Response(request.method === 'HEAD' ? null : body, { status, headers }); },
+    });
+  } catch {
+    const corsHeaders = errorCorsHeaders(request, env);
+    return Response.json({ error: translateServerText('服务暂不可用', locale) }, {
+      status: 500,
+      headers: { 'Cache-Control': 'no-store', ...corsHeaders },
+    });
+  }
+  if (!response) {
+    const corsHeaders = errorCorsHeaders(request, env);
+    return Response.json({ error: translateServerText('服务暂不可用', locale) }, {
+      status: 500,
+      headers: { 'Cache-Control': 'no-store', ...corsHeaders },
+    });
+  }
   return response;
 }
 

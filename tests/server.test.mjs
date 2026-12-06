@@ -684,3 +684,61 @@ test('GET /api/rules sends Vary: Origin for explicit allowedOrigins without Orig
     await close(explicitApp, wildcardApp);
   }
 });
+
+test('extractClashProxiesYaml and fast Clash flow parsing match full YAML semantics across rules, quoted symbols, anchors, and Reality short-id', async () => {
+  const { extractClashProxiesYaml, parseUpstream, parseUpstreamAll } = await import('../src/server/subscriptions.mjs');
+
+  const fullClash = [
+    'port: 7890',
+    'proxies:',
+    '  - { name: "🇭🇰 香港 01 *2", type: trojan, server: hk1.example.com, port: 443, password: "a&b#1", sni: hk1.example.com, network: ws, ws-opts: { path: "/ws?ed=2048", headers: { Host: hk1.example.com } }, alpn: [h2, http/1.1], udp: true, skip-cert-verify: false }',
+    '  - { name: "🇯🇵 日本 02", type: vmess, server: jp2.example.com, port: 443, uuid: 11111111-1111-1111-1111-111111111111, alterId: 0, cipher: auto, tls: true, udp: true }',
+    'proxy-groups:',
+    '  - name: Proxy',
+    '    type: select',
+    '    proxies: ["🇭🇰 香港 01 *2", "🇯🇵 日本 02"]',
+    'rules:',
+    ...Array.from({ length: 500 }, (_, i) => `  - DOMAIN-SUFFIX,site${i}.example.com,Proxy`),
+    '  - MATCH,Proxy',
+  ].join('\n');
+
+  const slice = extractClashProxiesYaml(fullClash);
+  assert.ok(slice && !slice.includes('rules:') && !slice.includes('proxy-groups:'));
+  const single = await parseUpstream(fullClash, 'clash');
+  assert.equal(single.nodes.length, 2);
+  assert.equal(single.nodes[0].name, '🇭🇰 香港 01 *2');
+  assert.equal(single.nodes[0].password, 'a&b#1');
+  assert.deepEqual(single.nodes[0].alpn, ['h2', 'http/1.1']);
+  assert.equal(single.nodes[0]['ws-opts'].headers.Host, 'hk1.example.com');
+
+  const all = await parseUpstreamAll(fullClash, 'clash');
+  assert.equal(all.conversions.clash.nodes.length, 2);
+  assert.equal(all.conversions.singbox.nodes.length, 2);
+  assert.equal(all.conversions.loon.nodes.length, 2);
+  assert.equal(all.conversions.quantumultx.nodes.length, 2);
+  assert.equal(all.conversions.shadowrocket.nodes.length, 2);
+  assert.equal(all.conversions.xray.nodes.length, 2);
+
+  // YAML anchor/alias outside quotes must bypass slice and still parse cleanly
+  const anchoredClash = [
+    'x-base: &base',
+    '  type: trojan',
+    '  port: 443',
+    '  password: secret',
+    'proxies:',
+    '  - { <<: *base, name: "Anchored HK", server: hk.example.com }',
+  ].join('\n');
+  assert.equal(extractClashProxiesYaml(anchoredClash), null);
+  const anchored = await parseUpstream(anchoredClash, 'clash');
+  assert.equal(anchored.nodes.length, 1);
+  assert.equal(anchored.nodes[0].name, 'Anchored HK');
+  assert.equal(anchored.nodes[0].password, 'secret');
+
+  // Unquoted numeric-looking Reality short-id must preserve leading zeros via Sub-Store normalizer
+  const realityClash = [
+    'proxies:',
+    '  - { name: "Reality-HK", type: vless, server: r.example.com, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, servername: www.example.com, flow: xtls-rprx-vision, reality-opts: { public-key: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, short-id: 01234567 }, client-fingerprint: chrome }',
+  ].join('\n');
+  const realityAll = await parseUpstreamAll(realityClash, 'clash');
+  assert.equal(realityAll.conversions.singbox.nodes[0].tls.reality.short_id, '01234567');
+});

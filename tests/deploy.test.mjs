@@ -1120,3 +1120,103 @@ test('handleWorkerScheduled drains more than 12 D1 cleanup jobs via batched subg
     rawDb.close();
   }
 });
+
+test('prepared Worker proxy-utils initializes safely at startup under strict global-scope rules and Worker CORS headers survive preflight/runtime errors', async () => {
+  const vm = await import('node:vm');
+  const { D1_SCHEMA_STATEMENTS } = await import('../.runtime/worker/d1-schema.mjs');
+  const proxyCode = (await readFile(new URL('../.runtime/worker/proxy-utils.mjs', import.meta.url), 'utf8'))
+    .replace('export function initializeUtilities()', 'function initializeUtilities()') + '\n({ first: initializeUtilities(), second: initializeUtilities() });';
+
+  let inGlobalScope = true;
+  const sandbox = {
+    ...globalThis,
+    Math: new Proxy(Math, {
+      get(target, prop) {
+        if (prop === 'random' && inGlobalScope) {
+          return () => { throw new Error('Disallowed Math.random in global scope'); };
+        }
+        return Reflect.get(target, prop);
+      },
+    }),
+    setTimeout: () => { if (inGlobalScope) throw new Error('Disallowed setTimeout in global scope'); },
+    setInterval: () => { if (inGlobalScope) throw new Error('Disallowed setInterval in global scope'); },
+    fetch: () => { if (inGlobalScope) throw new Error('Disallowed fetch in global scope'); },
+    crypto: new Proxy(globalThis.crypto, {
+      get(target, prop) {
+        if (inGlobalScope && (prop === 'getRandomValues' || prop === 'randomUUID')) {
+          throw new Error('Disallowed crypto.' + prop + ' in global scope');
+        }
+        const val = Reflect.get(target, prop);
+        return typeof val === 'function' ? val.bind(target) : val;
+      },
+    }),
+    URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, DataView,
+    Buffer, atob, btoa, structuredClone, Headers, Request, Response,
+    Promise, Object, Array, Map, Set, WeakMap, WeakSet, RegExp, Error, TypeError, RangeError, SyntaxError,
+    JSON, Number, String, Boolean, Symbol, BigInt, Proxy, Reflect, Intl,
+    parseInt, parseFloat, isNaN, isFinite, encodeURI, decodeURI, encodeURIComponent, decodeURIComponent,
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  const { first, second } = vm.runInNewContext(proxyCode, sandbox);
+  inGlobalScope = false;
+  assert.equal(first, second, 'initializeUtilities() must return the startup-cached instance');
+  assert.equal(typeof first.parse, 'function');
+  assert.equal(typeof first.produce, 'function');
+  const parsed = first.parse('proxies:\n  - { name: "HK 01", type: trojan, server: hk.example.com, port: 443, password: pw }');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].name, 'HK 01');
+
+  // Verify Worker OPTIONS preflight includes Access-Control-Max-Age and CORS headers survive unexpected errors
+  const d1 = createFakeD1();
+  const runtime = {
+    initializeUtilities: () => first,
+    schemaStatements: D1_SCHEMA_STATEMENTS,
+    allowPostgresStorage: false,
+  };
+  const env = {
+    DB: d1,
+    SUBGRAFT_PUBLIC: '0',
+    SUBGRAFT_ALLOWED_ORIGINS: 'https://sub.example.top',
+    SUBGRAFT_STORAGE_KEY: 'worker-cors-resilience-secret-key-at-least-32-chars',
+  };
+  try {
+    const preflight = await handleWorkerApiRequest(
+      new Request('https://api.workers.dev/api/source', {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://sub.example.top',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'content-type, accept-language, x-subgraft-browser',
+        },
+      }),
+      env,
+      runtime,
+    );
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://sub.example.top');
+    assert.equal(preflight.headers.get('access-control-max-age'), '600');
+    assert.equal(preflight.headers.get('vary'), 'Origin');
+
+    // Non-Error crash during request handling must still return JSON with CORS headers
+    const throwingBodyRequest = new Request('https://api.workers.dev/api/source', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://sub.example.top',
+        'Content-Type': 'application/json',
+      },
+      body: new ReadableStream({
+        start(controller) {
+          controller.error('non-error-string-failure');
+        },
+      }),
+      duplex: 'half',
+    });
+    const crashed = await handleWorkerApiRequest(throwingBodyRequest, env, runtime);
+    assert.ok(crashed.status >= 400);
+    assert.equal(crashed.headers.get('access-control-allow-origin'), 'https://sub.example.top');
+  } finally {
+    d1.close?.();
+  }
+});
