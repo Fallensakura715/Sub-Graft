@@ -14,7 +14,15 @@ import {
 } from "../model.js";
 import { parseJsonc } from "../compiler/shared.js";
 import { isXrayNoMuxNode } from "../xray.js";
-import { boolVal, canonicalEqual, hostsStr, intVal, listStr } from "./helpers.js";
+import {
+  boolVal,
+  canonicalEqual,
+  clearEntryDisabled,
+  createEntryMatcher,
+  hostsStr,
+  intVal,
+  listStr,
+} from "./helpers.js";
 
 const XRAY_EXTRA_INBOUND_TYPE_SET = new Set(
   XRAY_EXTRA_INBOUND_TYPES.map(([t]) => t),
@@ -26,26 +34,32 @@ const stripSyntheticAliases = (list) =>
     ? list.filter((entry) => !SYNTHETIC_ALIAS_RE.test(String(entry ?? "")))
     : list;
 
-function syncBalancers(parsed, previous, compiled) {
-  return (Array.isArray(parsed) ? parsed : []).map((b, idx) => {
-    const existing = previous.find(({ tag }) => tag === b.tag);
+function syncBalancers(parsed, previous, compiled, config) {
+  const matcher = createEntryMatcher(config, "balancers", previous);
+  const nextBalancers = (Array.isArray(parsed) ? parsed : []).map((b, idx) => {
+    const matched = matcher.take(({ tag }) => tag === b.tag);
+    const existing = matched?.item;
     const selector = listStr(b.selector);
     const generated = compiled.find(({ tag }) => tag === b.tag);
     const preserveSources = existing && generated && selector === listStr(generated.selector);
-    return {
-      id: existing?.id || uid(),
-      tag: String(b.tag || "balancer-" + (idx + 1)),
-      selector: preserveSources ? existing.selector : selector,
-      strategy: b.strategy?.type || "random",
-      fallbackTag: b.fallbackTag ? String(b.fallbackTag) : "",
-      ...(preserveSources && {
-        includeSubscriptions: existing.includeSubscriptions,
-        includeNodes: existing.includeNodes,
-        filter: existing.filter,
-        excludeFilter: existing.excludeFilter,
-      }),
-    };
+    return matcher.track(
+      {
+        id: existing?.id || uid(),
+        tag: String(b.tag || "balancer-" + (idx + 1)),
+        selector: preserveSources ? existing.selector : selector,
+        strategy: b.strategy?.type || "random",
+        fallbackTag: b.fallbackTag ? String(b.fallbackTag) : "",
+        ...(preserveSources && {
+          includeSubscriptions: existing.includeSubscriptions,
+          includeNodes: existing.includeNodes,
+          filter: existing.filter,
+          excludeFilter: existing.excludeFilter,
+        }),
+      },
+      matched,
+    );
   });
+  return matcher.preserveDisabled(nextBalancers);
 }
 
 function syncFallbacks(rawList, prevList = []) {
@@ -249,8 +263,8 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
       d.serveExpiredTTL = intVal(dns.serveExpiredTTL, "");
       d.hosts = hostsStr(dns.hosts);
       if (Array.isArray(dns.servers)) {
-        const prev = d.servers || [];
-        d.servers = dns.servers
+        const serverMatcher = createEntryMatcher(c, "dns.servers", d.servers || []);
+        const nextServers = dns.servers
           .filter(
             (s) =>
               s !== "fakedns" &&
@@ -259,42 +273,57 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
           )
           .map((s, idx) => {
             if (typeof s === "string") {
-              return {
-                id: prev[idx]?.id || uid(),
-                address: s,
-                port: "",
-                domains: "",
-                expectIPs: "",
-                unexpectedIPs: "",
-                timeoutMs: "",
-                tag: "",
-                clientIp: "",
-                queryStrategy: "",
-                disableCache: false,
-                serveStale: false,
-                serveExpiredTTL: "",
-                skipFallback: false,
-                finalQuery: false,
-              };
+              const matched =
+                serverMatcher.take((x) => String(x.address || "") === s && !x.tag) ||
+                serverMatcher.takeActiveAt(idx);
+              return serverMatcher.track(
+                {
+                  id: matched?.item?.id || uid(),
+                  address: s,
+                  port: "",
+                  domains: "",
+                  expectIPs: "",
+                  unexpectedIPs: "",
+                  timeoutMs: "",
+                  tag: "",
+                  clientIp: "",
+                  queryStrategy: "",
+                  disableCache: false,
+                  serveStale: false,
+                  serveExpiredTTL: "",
+                  skipFallback: false,
+                  finalQuery: false,
+                },
+                matched,
+              );
             }
-            return {
-              id: prev[idx]?.id || uid(),
-              address: String(s.address || ""),
-              port: intVal(s.port, ""),
-              domains: listStr(s.domains),
-              expectIPs: listStr(s.expectedIPs ?? s.expectIPs),
-              unexpectedIPs: listStr(s.unexpectedIPs),
-              timeoutMs: intVal(s.timeoutMs, ""),
-              tag: s.tag ? String(s.tag) : "",
-              clientIp: s.clientIp ? String(s.clientIp) : "",
-              queryStrategy: s.queryStrategy ? String(s.queryStrategy) : "",
-              disableCache: boolVal(s.disableCache, false),
-              serveStale: boolVal(s.serveStale, false),
-              serveExpiredTTL: intVal(s.serveExpiredTTL, ""),
-              skipFallback: boolVal(s.skipFallback, false),
-              finalQuery: boolVal(s.finalQuery, false),
-            };
+            const addr = String(s.address || "");
+            const tag = s.tag ? String(s.tag) : "";
+            const matched =
+              serverMatcher.take((x) => String(x.address || "") === addr && String(x.tag || "") === tag) ||
+              serverMatcher.takeActiveAt(idx);
+            return serverMatcher.track(
+              {
+                id: matched?.item?.id || uid(),
+                address: addr,
+                port: intVal(s.port, ""),
+                domains: listStr(s.domains),
+                expectIPs: listStr(s.expectedIPs ?? s.expectIPs),
+                unexpectedIPs: listStr(s.unexpectedIPs),
+                timeoutMs: intVal(s.timeoutMs, ""),
+                tag,
+                clientIp: s.clientIp ? String(s.clientIp) : "",
+                queryStrategy: s.queryStrategy ? String(s.queryStrategy) : "",
+                disableCache: boolVal(s.disableCache, false),
+                serveStale: boolVal(s.serveStale, false),
+                serveExpiredTTL: intVal(s.serveExpiredTTL, ""),
+                skipFallback: boolVal(s.skipFallback, false),
+                finalQuery: boolVal(s.finalQuery, false),
+              },
+              matched,
+            );
           });
+        d.servers = serverMatcher.preserveDisabled(nextServers);
       }
     }
     const fd = Array.isArray(parsed.fakedns)
@@ -351,6 +380,7 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
 
     i.socks = Boolean(socks);
     if (socks) {
+      clearEntryDisabled(c, "inbound.entries", "socks");
       used.add(socks);
       i.socksTag = socks.tag || "socks-in";
       i.socksListen = socks.listen || "127.0.0.1";
@@ -363,6 +393,7 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
     }
     i.http = Boolean(http);
     if (http) {
+      clearEntryDisabled(c, "inbound.entries", "http");
       used.add(http);
       i.httpTag = http.tag || "http-in";
       i.httpListen = http.listen || "127.0.0.1";
@@ -374,6 +405,7 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
     }
     i.tun = Boolean(tun);
     if (tun) {
+      clearEntryDisabled(c, "inbound.entries", "tun");
       used.add(tun);
       i.tunTag = tun.tag || "tun-in";
       i.tunName = tun.settings?.name || "xray0";
@@ -388,6 +420,7 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
     }
     i.dnsInbound = Boolean(dnsIn);
     if (dnsIn) {
+      clearEntryDisabled(c, "inbound.entries", "dns");
       used.add(dnsIn);
       i.dnsTag = dnsIn.tag || "dns-in";
       i.dnsListen = dnsIn.listen || "127.0.0.1";
@@ -419,17 +452,37 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
       i.sniffEnabled = false;
     }
 
-    const prevExtras = c.extraInbounds || [];
-    c.extraInbounds = extras.map((inb, idx) => {
-      const existing = prevExtras.find((x) => x.tag === inb.tag);
+    const extraMatcher = createEntryMatcher(c, "extraInbounds", c.extraInbounds || []);
+    const matchesCustomExtra = (prevItem, rawInb) => {
+      if (prevItem?.type !== "custom" || !prevItem.values) return false;
+      try {
+        return canonicalEqual(parseJsonc(prevItem.values), rawInb);
+      } catch {
+        return false;
+      }
+    };
+    const nextExtras = extras.map((inb, idx) => {
+      const matched = extraMatcher.take((x) => {
+        if (inb.tag && x.tag && x.tag === inb.tag) return true;
+        if (x.type === "custom") {
+          if (inb.tag && x.name === inb.tag) return true;
+          return matchesCustomExtra(x, inb);
+        }
+        return false;
+      });
+      const existing = matched?.item;
       const proto = inb.protocol === "dokodemo-door" ? "tunnel" : inb.protocol;
       if (!XRAY_EXTRA_INBOUND_TYPE_SET.has(proto)) {
-        return {
-          ...newXrayExtraInbound("custom", idx + 1),
-          id: existing?.id || uid(),
-          name: inb.tag || inb.protocol || tx("自定义入站", "Custom Inbound"),
-          values: JSON.stringify(inb, null, 2),
-        };
+        return extraMatcher.track(
+          {
+            ...newXrayExtraInbound("custom", idx + 1),
+            id: existing?.id || uid(),
+            enabled: true,
+            name: inb.tag || inb.protocol || tx("自定义入站", "Custom Inbound"),
+            values: JSON.stringify(inb, null, 2),
+          },
+          matched,
+        );
       }
       const base = newXrayExtraInbound(proto, idx + 1);
       const next = {
@@ -513,23 +566,27 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
           }));
         }
         syncServerStream(next, inb.streamSettings);
-        return next;
+        return extraMatcher.track(next, matched);
       }
 
       const acc = inb.settings?.accounts?.[0];
-      return {
-        ...next,
-        auth: inb.settings?.auth || "noauth",
-        username: acc?.user || "",
-        password: acc?.pass || "",
-        udp: inb.settings?.udp !== false,
-        allowTransparent: boolVal(inb.settings?.allowTransparent, false),
-        address: inb.settings?.address || "",
-        targetPort: intVal(inb.settings?.port, 53),
-        network: inb.settings?.network || "tcp,udp",
-        followRedirect: boolVal(inb.settings?.followRedirect, false),
-      };
+      return extraMatcher.track(
+        {
+          ...next,
+          auth: inb.settings?.auth || "noauth",
+          username: acc?.user || "",
+          password: acc?.pass || "",
+          udp: inb.settings?.udp !== false,
+          allowTransparent: boolVal(inb.settings?.allowTransparent, false),
+          address: inb.settings?.address || "",
+          targetPort: intVal(inb.settings?.port, 53),
+          network: inb.settings?.network || "tcp,udp",
+          followRedirect: boolVal(inb.settings?.followRedirect, false),
+        },
+        matched,
+      );
     });
+    c.extraInbounds = extraMatcher.preserveDisabled(nextExtras);
     return;
   }
 
@@ -607,9 +664,9 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
       }
     }
     if (parsed.routing && typeof parsed.routing === "object") {
-      c.balancers = syncBalancers(parsed.routing.balancers, c.balancers || [], compiledBalancers);
+      c.balancers = syncBalancers(parsed.routing.balancers, c.balancers || [], compiledBalancers, c);
     } else {
-      c.balancers = [];
+      c.balancers = syncBalancers([], c.balancers || [], compiledBalancers, c);
     }
     return;
   }
@@ -647,7 +704,7 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
         );
       };
 
-      const prevLastRule = (c.rules || []).at(-1);
+      const prevLastRule = (c.rules || []).filter((r, idx) => isEntryEnabled(c, "rules", r, idx)).at(-1);
       const prevEndedWithExplicitTcpUdp =
         prevLastRule?.type === "network" &&
         lines(prevLastRule.values).join(",") === "tcp,udp";
@@ -669,11 +726,8 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
         c.final = effectiveNodes.length ? "PROXY" : "DIRECT";
       }
 
-      const unusedExisting = [...(c.rules || [])];
-      const takeExisting = (predicate) => {
-        const idx = unusedExisting.findIndex(predicate);
-        return idx >= 0 ? unusedExisting.splice(idx, 1)[0] : null;
-      };
+      const ruleMatcher = createEntryMatcher(c, "rules", c.rules || []);
+      const takeExisting = (predicate) => ruleMatcher.take(predicate);
       const matchesCustomXray = (existing, targetObj, serialized) => {
         if (existing?.type !== "custom") return false;
         const rawText = String(existing.values || "").trim();
@@ -781,19 +835,26 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
 
         if (type === "custom") {
           const serialized = JSON.stringify(r, null, 2);
-          const matched = takeExisting((prev) => matchesCustomXray(prev, r, serialized));
-          nextRules.push({
-            ...newRule(),
-            id: matched?.id || uid(),
-            name: matched?.name || "",
-            type: "custom",
-            values: serialized,
-            policy: targetTag || matched?.policy || "DIRECT",
-          });
+          const matchedEntry = takeExisting((prev) => matchesCustomXray(prev, r, serialized));
+          const matched = matchedEntry?.item;
+          nextRules.push(
+            ruleMatcher.track(
+              {
+                ...newRule(),
+                id: matched?.id || uid(),
+                name: matched?.name || "",
+                type: "custom",
+                values: serialized,
+                policy: targetTag || matched?.policy || "DIRECT",
+              },
+              matchedEntry,
+            ),
+          );
           continue;
         }
 
-        const matched = takeExisting((prev) => prev.type === type && prev.values === values);
+        const matchedEntry = takeExisting((prev) => prev.type === type && prev.values === values);
+        const matched = matchedEntry?.item;
         const policy =
           matched?.policy === "PROXY" &&
           proxyTarget.kind === targetKind &&
@@ -801,16 +862,21 @@ export function syncXray(section, parsed, c, compiledBalancers = [], options = {
             ? "PROXY"
             : targetTag;
 
-        nextRules.push({
-          ...newRule(),
-          id: matched?.id || uid(),
-          name: matched?.name ?? "",
-          type,
-          values,
-          policy,
-        });
+        nextRules.push(
+          ruleMatcher.track(
+            {
+              ...newRule(),
+              id: matched?.id || uid(),
+              name: matched?.name ?? "",
+              type,
+              values,
+              policy,
+            },
+            matchedEntry,
+          ),
+        );
       }
-      c.rules = nextRules;
+      c.rules = ruleMatcher.preserveDisabled(nextRules);
     }
   }
 }

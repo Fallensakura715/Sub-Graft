@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive } from "vue";
+import { computed, reactive, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isEntryEnabled, singboxDnsActions } from "@/shared/model.js";
@@ -19,6 +19,21 @@ import CustomFragmentCard from "@/components/subgraft/CustomFragmentCard.vue";
 import CodeEditor from "@/components/subgraft/CodeEditor.vue";
 
 const DNS_RULE_OPTION_ACTIONS = new Set(["", "route", "evaluate", "route-options"]);
+const NATIVE_DNS_ACTION_KEYS = new Set([
+  "action",
+  "server",
+  "method",
+  "no_drop",
+  "rcode",
+  "answer",
+  "disable_cache",
+  "disable_optimistic_cache",
+  "rewrite_ttl",
+  "client_subnet",
+  "type",
+  "mode",
+  "rules",
+]);
 
 defineProps({
   serverTags: { type: Array, default: () => [] },
@@ -59,12 +74,6 @@ const rejectMethodOptions = computed(() => getRejectMethodOptions(t));
 const ruleAddPos = computed(() =>
   store.addPosition("dns.rules", d.value.rules.length, 0),
 );
-const ruleEntries = computed(() =>
-  withAddRow(d.value.rules, ruleAddPos.value, (r) =>
-    r.type === "custom" ? `custom:${r.id}` : r.id,
-  ),
-);
-
 function dnsRuleTypeOptions(r) {
   return r.type === "native"
     ? [...baseDnsRuleTypes.value, ["native", t("native（客户端原生规则）", "Native Rule")]]
@@ -82,11 +91,102 @@ function supportsDnsRuleOptions(r) {
   return DNS_RULE_OPTION_ACTIONS.has(String(r?.action || "").trim());
 }
 
+function summarizeNativeDnsRule(nr) {
+  if (!nr || typeof nr !== "object" || Array.isArray(nr)) return "";
+  if (nr.type === "logical" && Array.isArray(nr.rules)) {
+    const joiner = String(nr.mode || "and").toLowerCase() === "or" ? " | " : " & ";
+    const inner = nr.rules
+      .map((sub) => summarizeNativeDnsRule(sub))
+      .filter(Boolean)
+      .join(joiner);
+    if (inner) {
+      return `logical (${String(nr.mode || "and").toUpperCase()}): ${inner}`;
+    }
+  }
+  const parts = [];
+  for (const [k, v] of Object.entries(nr)) {
+    if (v === undefined || NATIVE_DNS_ACTION_KEYS.has(k)) continue;
+    if (typeof v === "boolean") {
+      parts.push(v ? k : `${k}: false`);
+    } else if (Array.isArray(v)) {
+      parts.push(`${k}: ${v.map((x) => String(x)).join(", ")}`);
+    } else if (v && typeof v === "object") {
+      parts.push(k);
+    } else {
+      parts.push(`${k}: ${String(v ?? "")}`);
+    }
+  }
+  if (parts.length) return parts.join(", ");
+  const raw = JSON.stringify(nr);
+  return raw || "{}";
+}
+
+function serializeNativeRule(nr) {
+  return JSON.stringify(nr && typeof nr === "object" ? nr : {}, null, 2);
+}
+
+function canonicalNativeRule(nr) {
+  return JSON.stringify(nr && typeof nr === "object" ? nr : {});
+}
+
 const nativeRuleDrafts = reactive({});
+const syncedNativeJson = new Map();
+let lastDnsRef = null;
+
+watch(
+  () => [
+    d.value,
+    (d.value?.rules || [])
+      .filter((r) => r?.type === "native")
+      .map((r) => [r.id, canonicalNativeRule(r.nativeRule)]),
+  ],
+  ([dnsRef, entries]) => {
+    const dnsReplaced = lastDnsRef !== null && lastDnsRef !== dnsRef;
+    lastDnsRef = dnsRef;
+    if (dnsReplaced) {
+      for (const id of Object.keys(nativeRuleDrafts)) {
+        delete nativeRuleDrafts[id];
+      }
+      syncedNativeJson.clear();
+    }
+    const activeIds = new Set();
+    for (const [id, canonical] of entries) {
+      activeIds.add(id);
+      const prevCanonical = syncedNativeJson.get(id);
+      const changedExternally =
+        prevCanonical !== undefined && prevCanonical !== canonical;
+      syncedNativeJson.set(id, canonical);
+      if (!Object.hasOwn(nativeRuleDrafts, id) || !changedExternally) continue;
+      let matchesDraft = false;
+      try {
+        const parsed = JSON.parse(String(nativeRuleDrafts[id] || ""));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          matchesDraft = JSON.stringify(parsed) === canonical;
+        }
+      } catch {
+        matchesDraft = false;
+      }
+      if (!matchesDraft) {
+        delete nativeRuleDrafts[id];
+      }
+    }
+    for (const id of Object.keys(nativeRuleDrafts)) {
+      if (!activeIds.has(id)) {
+        delete nativeRuleDrafts[id];
+      }
+    }
+    for (const id of [...syncedNativeJson.keys()]) {
+      if (!activeIds.has(id)) {
+        syncedNativeJson.delete(id);
+      }
+    }
+  },
+  { immediate: true },
+);
 
 function nativeRuleJsonFor(r) {
   if (Object.hasOwn(nativeRuleDrafts, r.id)) return nativeRuleDrafts[r.id];
-  return JSON.stringify(r.nativeRule && typeof r.nativeRule === "object" ? r.nativeRule : {}, null, 2);
+  return serializeNativeRule(r.nativeRule);
 }
 
 function updateNativeDnsRule(r, text) {
@@ -95,6 +195,7 @@ function updateNativeDnsRule(r, text) {
     const parsed = JSON.parse(String(text || ""));
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       r.nativeRule = parsed;
+      syncedNativeJson.set(r.id, JSON.stringify(parsed));
       store.saveTyping(`sbdr-nat:${r.id}`, { markCustom: true });
     }
   } catch {
@@ -111,6 +212,41 @@ function customDnsMeta(r) {
     targetBadge: meta.targetBadge,
   };
 }
+
+const ruleEntries = computed(() =>
+  withAddRow(d.value.rules, ruleAddPos.value, (r) =>
+    r.type === "custom" ? `custom:${r.id}` : r.id,
+  ).map((entry) => {
+    if (entry.isAdd) return entry;
+    const r = entry.item;
+    const enabled = isEntryEnabled(c.value, "dns.rules", r, entry.idx);
+    if (r.type === "custom") {
+      const meta = customDnsMeta(r);
+      return {
+        ...entry,
+        enabled,
+        name: meta.name,
+        preview: meta.preview,
+        targetBadge: meta.targetBadge,
+      };
+    }
+    const name = ruleDisplayName(r, "singbox", "dns.rules", locale.value);
+    const preview =
+      r.type === "native"
+        ? summarizeNativeDnsRule(r.nativeRule)
+        : String(r.values || "").replace(/\s+/g, " ");
+    return {
+      ...entry,
+      enabled,
+      name,
+      preview: preview === name && r.type === "native" ? "" : preview,
+      targetBadge: dnsRuleTargetBadge(r),
+      typeOptions: dnsRuleTypeOptions(r),
+      actionOptions: dnsActionOptionsFor(r),
+      supportsOptions: supportsDnsRuleOptions(r),
+    };
+  }),
+);
 
 async function importDnsRuleFragment() {
   const text = await readUpload(".json,.txt");
@@ -138,11 +274,11 @@ async function importDnsRuleFragment() {
           kind="dns.rules"
           :item="entry.item"
           :index="entry.idx"
-          :name="customDnsMeta(entry.item).name"
+          :name="entry.name"
           type-badge="JSON"
-          :preview="customDnsMeta(entry.item).preview"
-          :target-badge="customDnsMeta(entry.item).targetBadge"
-          :enabled="isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
+          :preview="entry.preview"
+          :target-badge="entry.targetBadge"
+          :enabled="entry.enabled"
           sort-zone="dns.rules"
           format="json"
           scope="dns-rule"
@@ -158,17 +294,17 @@ async function importDnsRuleFragment() {
           v-else
           kind="dns.rules"
           :item-id="entry.item.id"
-          :name="ruleDisplayName(entry.item, 'singbox', 'dns.rules', locale)"
+          :name="entry.name"
           :type-badge="entry.item.type"
-          :preview="String(entry.item.values || '').replace(/\s+/g, ' ')"
-          :target-badge="dnsRuleTargetBadge(entry.item)"
-          :disabled="!isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
+          :preview="entry.preview"
+          :target-badge="entry.targetBadge"
+          :disabled="!entry.enabled"
           sort-zone="dns.rules"
           :sort-index="entry.idx"
         >
           <template #controls>
             <UiSwitch
-              :model-value="isEntryEnabled(c, 'dns.rules', entry.item, entry.idx)"
+              :model-value="entry.enabled"
               :label="t('启用条目', 'Enable entry')"
               @update:model-value="store.toggleEntryEnabled('dns.rules', entry.item, entry.idx, $event)"
             />
@@ -188,7 +324,7 @@ async function importDnsRuleFragment() {
             <UiField
               :label="t('匹配字段', 'Match Field')"
               :model-value="entry.item.type"
-              :options="dnsRuleTypeOptions(entry.item)"
+              :options="entry.typeOptions"
               dropdown
               @update:model-value="entry.item.type = $event"
               @commit="store.save({ markCustom: true })"
@@ -196,7 +332,7 @@ async function importDnsRuleFragment() {
             <UiField
               :label="t('动作 · action', 'Action')"
               :model-value="entry.item.action || ''"
-              :options="dnsActionOptionsFor(entry.item)"
+              :options="entry.actionOptions"
               dropdown
               clearable
               :placeholder="t('不填（默认转发）', 'Default (Forward)')"
@@ -289,7 +425,7 @@ async function importDnsRuleFragment() {
             :model-value="Boolean(entry.item.noDrop)"
             @update:model-value="entry.item.noDrop = $event; store.save({ markCustom: true })"
           />
-          <template v-if="supportsDnsRuleOptions(entry.item)">
+          <template v-if="entry.supportsOptions">
             <UiToggleRow
               :label="t('此规则不缓存 · disable_cache', 'Bypass DNS Cache')"
               :model-value="Boolean(entry.item.disableCache)"

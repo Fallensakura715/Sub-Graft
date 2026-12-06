@@ -72,6 +72,8 @@ watch(
   },
 );
 
+let stopWorkspaceSync = null;
+
 const systemTheme =
   typeof matchMedia === "function"
     ? matchMedia("(prefers-color-scheme: dark)")
@@ -99,7 +101,7 @@ onMounted(() => {
   } else if (!queryBackend && shouldShowBackendPrompt(store.state.project)) {
     store.openModal("backend-welcome", welcomeTitle);
   }
-  watch(
+  stopWorkspaceSync = watch(
     () => [store.state.project.publicationScope, store.state.project.backend],
     () => {
       void store
@@ -128,6 +130,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  stopWorkspaceSync?.();
+  stopWorkspaceSync = null;
   systemTheme?.removeEventListener("change", syncTheme);
   window.removeEventListener("keydown", store.handleHistoryKeydown);
   window.removeEventListener("focusout", store.endEditGroup);

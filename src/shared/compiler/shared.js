@@ -76,16 +76,15 @@ export function triBool(val) {
 }
 
 export function normalizeSingboxInboundNetwork(val) {
-  if (Array.isArray(val)) {
-    const parts = val.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
-    if (parts.includes("tcp") && parts.includes("udp")) return "";
-    return parts[0] || "";
-  }
-  const s = String(val || "").trim();
-  if (!s) return "";
-  const parts = s.toLowerCase().split(/[\s,]+/).filter(Boolean);
-  if (parts.includes("tcp") && parts.includes("udp")) return "";
-  return s;
+  const parts = [
+    ...new Set(
+      (Array.isArray(val) ? val : String(val || "").split(/[\s,]+/))
+        .map((v) => String(v || "").trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+  if (!parts.length || (parts.includes("tcp") && parts.includes("udp"))) return "";
+  return parts.length === 1 ? parts[0] : parts.join(",");
 }
 
 const GO_DURATION_RE = /^(?:(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h))+$/i;
@@ -125,7 +124,7 @@ export function formatDuration(v, fallback = "300s") {
     const n = Number(s);
     return Number.isFinite(n) && n > 0 ? `${Math.round(n)}s` : fallback;
   }
-  if (GO_DURATION_RE.test(s)) return s;
+  if (GO_DURATION_RE.test(s)) return s.toLowerCase();
   return fallback;
 }
 
