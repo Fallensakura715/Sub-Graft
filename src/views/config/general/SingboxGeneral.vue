@@ -1,7 +1,8 @@
 <script setup>
-import { computed } from "vue";
+import { computed, defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
+import { isSingboxLx } from "@/shared/model.js";
 import { singboxDomainResolverTag } from "@/shared/compiler/shared.js";
 import {
   detourOptions as getDetourOptions,
@@ -14,8 +15,11 @@ import UiField from "@/components/ui/UiField.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
+const SingboxLxGeneral = defineAsyncComponent(() => import("./SingboxLxGeneral.vue"));
+
 const store = useSubGraft();
 const { t } = useI18n();
+const isLx = computed(() => isSingboxLx(store.state.project.client));
 const c = computed(() => store.cfg.value);
 const g = computed(() => c.value.general || {});
 
@@ -243,5 +247,7 @@ const certStoreOptions = computed(() => [
         @update:model-value="setGen('ntpWriteToSystem', $event); store.save({ markCustom: true })"
       />
     </UiPanel>
+
+    <SingboxLxGeneral v-if="isLx" />
   </div>
 </template>

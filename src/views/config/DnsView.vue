@@ -1,6 +1,7 @@
 <script setup>
 import { defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
+import { isSingboxClient } from "@/shared/model.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 
@@ -16,7 +17,7 @@ const store = useSubGraft();
   <div class="space-y-4">
     <SectionHeader title="DNS" />
 
-    <SingboxDns v-if="store.state.project.client === 'singbox'" />
+    <SingboxDns v-if="isSingboxClient(store.state.project.client)" />
     <ClashDns v-else-if="store.state.project.client === 'clash'" />
     <XrayDns v-else-if="store.state.project.client === 'xray'" />
     <IosDns v-else />

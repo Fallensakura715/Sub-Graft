@@ -1,8 +1,12 @@
 import {
   BUILTIN_TEMPLATE_NAMES,
   CLIENTS,
+  UI_CLIENTS,
+  isSingboxClient,
+  isSingboxLx,
   supportsOptionalSubscriptionNodes,
   supportsRemoteSubscriptions,
+  uiClientId,
 } from "./clients.js";
 import {
   FORBIDDEN_KEYS,
@@ -104,9 +108,11 @@ export function validateProject(p) {
         ? ""
         : normalizeBackendOrigin(p.preferences.defaultBackend) || null;
     clean.preferences = {
-      defaultClient: Object.hasOwn(CLIENTS, p.preferences.defaultClient)
+      defaultClient: Object.hasOwn(UI_CLIENTS, p.preferences.defaultClient)
         ? p.preferences.defaultClient
-        : "clash",
+        : Object.hasOwn(CLIENTS, p.preferences.defaultClient)
+          ? uiClientId(p.preferences.defaultClient)
+          : "clash",
       defaultBackend: backends.some((b) => b.url === savedDefaultBackend)
         ? savedDefaultBackend
         : backends[0]?.url || "",
@@ -162,7 +168,7 @@ export function validateProject(p) {
       return { ...source, name };
     });
   clean.customTemplates = ensureIds(p.customTemplates).map((tpl) => {
-    if (tpl.client === "singbox" && tpl.config && typeof tpl.config === "object") {
+    if (isSingboxClient(tpl.client) && tpl.config && typeof tpl.config === "object") {
       const cfg = structuredClone(tpl.config);
       migrateSingboxNativeRouteAnchors(cfg);
       return { ...tpl, config: cfg };
@@ -171,7 +177,7 @@ export function validateProject(p) {
   });
   for (const id of Object.keys(CLIENTS)) {
     const rawSaved = p.clients[id];
-    if (id === "xray" && rawSaved === undefined) continue;
+    if ((id === "xray" || id === "singbox-lx") && rawSaved === undefined) continue;
     const saved =
       rawSaved && typeof rawSaved === "object" && !Array.isArray(rawSaved)
         ? { ...rawSaved }
@@ -184,7 +190,7 @@ export function validateProject(p) {
     delete saved.dnsTab;
     delete saved.mitmTab;
     delete saved.nodeOrder;
-    if (id === "singbox") delete saved.inbound;
+    if (isSingboxClient(id)) delete saved.inbound;
     if (supportsRemoteSubscriptions(id) && saved.inlineNodes === true) {
       saved.inlineNodes = true;
     } else {
@@ -272,6 +278,9 @@ export function validateProject(p) {
       ...(defaults.route
         ? { route: { ...defaults.route, ...(saved.route || {}) } }
         : {}),
+      ...(isSingboxLx(id) && defaults.lx
+        ? { lx: { ...defaults.lx, ...(saved.lx && typeof saved.lx === "object" && !Array.isArray(saved.lx) ? saved.lx : {}) } }
+        : {}),
       ...(defaults.routing
         ? { routing: { ...defaults.routing, ...(saved.routing || {}) } }
         : {}),
@@ -281,7 +290,7 @@ export function validateProject(p) {
       ...(defaults.balancers
         ? { balancers: ensureIds(saved.balancers) }
         : {}),
-      ...(id === "singbox"
+      ...(isSingboxClient(id)
         ? {
             inbounds: Array.isArray(saved.inbounds)
               ? saved.inbounds
@@ -389,7 +398,7 @@ export function validateProject(p) {
       nodes: [],
       nodeWarnings: [],
     };
-    if (id === "singbox") {
+    if (isSingboxClient(id)) {
       migrateSingboxNativeRouteAnchors(clean.clients[id]);
     }
   }

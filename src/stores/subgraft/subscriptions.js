@@ -5,6 +5,7 @@ import {
   SUBSCRIPTION_MANUAL_ID,
   applyNodeOrder,
   excludesSubscriptionNodes,
+  isSingboxClient,
   nodeSubscriptionIds,
   uid,
   usesRemoteSubscriptions,
@@ -672,7 +673,7 @@ export function createSubscriptionController({
       const { default: YAML } = await import("yaml");
       return YAML.stringify({ proxies: cleanNodes });
     }
-    if (["singbox", "xray"].includes(client)) {
+    if (isSingboxClient(client) || client === "xray") {
       return JSON.stringify({ outbounds: cleanNodes }, null, 2);
     }
     return cleanNodes

@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
-import { backendDisplayName, CLIENTS } from "@/shared/model.js";
+import { UI_CLIENTS, backendDisplayName, uiClientId } from "@/shared/model.js";
 import { useI18n } from "@/composables/use-i18n.js";
 import { readUpload } from "@/utils/backup.js";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -13,7 +13,7 @@ import SettingsAppearanceSection from "./settings/SettingsAppearanceSection.vue"
 import SettingsTemplatesSection from "./settings/SettingsTemplatesSection.vue";
 import SettingsAboutSection from "./settings/SettingsAboutSection.vue";
 
-const clientOptions = Object.entries(CLIENTS).map(([id, c]) => [id, c.name]);
+const clientOptions = Object.entries(UI_CLIENTS).map(([id, c]) => [id, c.name]);
 
 const store = useSubGraft();
 const { t, locale } = useI18n();
@@ -31,9 +31,9 @@ function setPreference(key, val) {
   }
   if (
     key === "defaultClient" &&
-    store.state.project.client === store.prefs.value.defaultClient
+    uiClientId(store.state.project.client) === store.prefs.value.defaultClient
   ) {
-    store.switchClient(val, { deferSave: true });
+    store.switchUiClient(val, { deferSave: true });
   }
   store.prefs.value[key] = val;
   store.savePrefs();
