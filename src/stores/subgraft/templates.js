@@ -11,7 +11,7 @@ import {
   templateDisplayName,
   uid,
 } from "../../shared/model.js";
-import { fetchBuiltinPreset } from "../../utils/presets.js";
+import { fetchBuiltinPreset, prefetchBuiltinPreset } from "../../utils/presets.js";
 import { saveUnhydratedClients } from "./state.js";
 
 export function createTemplateController({
@@ -236,9 +236,28 @@ export function createTemplateController({
     );
   }
 
+  function prefetchPreset(
+    client = state.project.client,
+    mode = "simple",
+    { onlyIfUnhydrated = false } = {},
+  ) {
+    if (!Object.hasOwn(CLIENTS, client)) return Promise.resolve(false);
+    if (onlyIfUnhydrated && !unhydratedClients.has(client)) {
+      return Promise.resolve(false);
+    }
+    if (presetCache.has(client + ":" + mode)) {
+      return Promise.resolve(true);
+    }
+    return prefetchBuiltinPreset(client, mode, {
+      cache: presetCache,
+      locale: currentLocale(),
+    });
+  }
+
   return {
     installTemplate,
     hydrateInitialPreset,
+    prefetchPreset,
     markClientHydrated,
     markAllHydrated,
     chooseTemplate,

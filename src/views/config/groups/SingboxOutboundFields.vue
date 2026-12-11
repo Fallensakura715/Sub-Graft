@@ -1,18 +1,15 @@
 <script setup>
-import { computed, defineAsyncComponent } from "vue";
+import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isSingboxLx } from "@/shared/model.js";
 import { singboxDomainResolverTag } from "@/shared/compiler/shared.js";
 import { networkStrategyOptions as getNetworkStrategyOptions } from "@/utils/singbox-options.js";
+import { getSubComponent } from "@/utils/preload.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 import CodeEditor from "@/components/subgraft/CodeEditor.vue";
-
-const SingboxLxOutboundFields = defineAsyncComponent(() =>
-  import("./SingboxLxOutboundFields.vue"),
-);
 
 const props = defineProps({
   item: { type: Object, required: true },
@@ -23,6 +20,9 @@ const props = defineProps({
 const store = useSubGraft();
 const { t } = useI18n();
 const isLx = computed(() => isSingboxLx(store.state.project.client));
+const SingboxLxOutboundFields = computed(() =>
+  isLx.value ? getSubComponent("sub:groups:singbox-lx") : null,
+);
 const c = computed(() => store.cfg.value);
 
 const networkStrategyOptions = computed(() => getNetworkStrategyOptions(t));
@@ -314,7 +314,7 @@ const detourOptions = computed(() => {
   </template>
 
   <!-- sing-box-lx proxy chain -->
-  <SingboxLxOutboundFields v-else-if="isChain" :item="item" :index="index" />
+  <component :is="SingboxLxOutboundFields" v-else-if="isChain && SingboxLxOutboundFields" :item="item" :index="index" />
 
   <!-- sing-box protocol outbounds -->
   <template v-else>
@@ -523,8 +523,9 @@ const detourOptions = computed(() => {
     </div>
 
     <!-- sing-box-lx protocol & transport fields -->
-    <SingboxLxOutboundFields
-      v-if="hasLxOutboundPanel"
+    <component
+      :is="SingboxLxOutboundFields"
+      v-if="hasLxOutboundPanel && SingboxLxOutboundFields"
       :item="item"
       :index="index"
     />

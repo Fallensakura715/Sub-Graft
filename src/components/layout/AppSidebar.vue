@@ -10,6 +10,7 @@ import {
   templateDisplayName,
   uiClientId,
 } from "@/shared/model.js";
+import { preloadAppRoute, preloadModal, resolveUiClientTarget } from "@/utils/preload.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
@@ -64,6 +65,27 @@ function navCount(id) {
   return null;
 }
 
+function prefetchPage(id) {
+  void preloadAppRoute("config", id, store.state.project.client).catch(() => {});
+}
+
+function prefetchClientIntent(uiId) {
+  const target = resolveUiClientTarget(uiId, store.state.lastSingboxVariant);
+  if (!target || target === store.state.project.client) return;
+  void preloadAppRoute("config", store.state.page, target).catch(() => {});
+  void store.prefetchPreset(target, "simple", { onlyIfUnhydrated: true });
+}
+
+function prefetchAltSingbox() {
+  const alt = store.state.project.client === "singbox-lx" ? "singbox" : "singbox-lx";
+  void preloadAppRoute("config", store.state.page, alt).catch(() => {});
+  void store.prefetchPreset(alt, "simple", { onlyIfUnhydrated: true });
+}
+
+function prefetchTemplateModals() {
+  void preloadModal("save-template").catch(() => {});
+}
+
 function ensureActiveVisible() {
   const nav = navRef.value;
   const el = itemRefs.get(store.state.page);
@@ -101,6 +123,7 @@ onMounted(ensureActiveVisible);
         client-picker
         bare
         :aria-label="t('切换客户端', 'Switch client')"
+        @option-intent="prefetchClientIntent($event)"
         @update:model-value="store.switchUiClient($event)"
       />
       <UiSegmented
@@ -110,6 +133,8 @@ onMounted(ensureActiveVisible);
         :model-value="store.state.project.client"
         :options="singboxVariantOptions"
         :label="t('sing-box 内核版本', 'sing-box variant')"
+        @pointerenter="prefetchAltSingbox"
+        @focusin="prefetchAltSingbox"
         @update:model-value="store.switchClient($event)"
       />
     </div>
@@ -144,6 +169,9 @@ onMounted(ensureActiveVisible);
               ? 'font-semibold text-accent max-md:bg-accent-soft'
               : 'font-medium text-muted hover:bg-hover/70 hover:text-ink-strong max-md:text-ink',
           ]"
+          @pointerenter="prefetchPage(id)"
+          @focusin="prefetchPage(id)"
+          @pointerdown="prefetchPage(id)"
           @click="store.navigate('config', id)"
         >
           <UiIcon :name="ico" :size="15" />
@@ -176,6 +204,8 @@ onMounted(ensureActiveVisible);
                 ? 'bg-accent-soft font-semibold text-accent'
                 : 'font-medium text-muted hover:bg-hover/70 hover:text-ink-strong',
             ]"
+            @pointerenter="prefetchTemplateModals"
+            @focusin="prefetchTemplateModals"
             @click="toggle"
           >
             <span class="relative min-w-0 flex-1 overflow-hidden">

@@ -48,7 +48,7 @@ export function presetUrl(client, mode = "simple", locale = getLocale()) {
 const inFlightByCache = new WeakMap();
 const defaultInFlight = new Map();
 
-export async function fetchBuiltinPreset(
+async function fetchBuiltinPresetRaw(
   client,
   mode = "simple",
   { fetchImpl = globalThis.fetch, cache, locale = getLocale() } = {},
@@ -89,5 +89,30 @@ export async function fetchBuiltinPreset(
     }
     raw = await pending;
   }
+  return raw;
+}
+
+export async function prefetchBuiltinPreset(
+  client,
+  mode = "simple",
+  opts = {},
+) {
+  if (!Object.hasOwn(CLIENTS, client) || !isBuiltinTemplateFor(client, mode)) {
+    return false;
+  }
+  try {
+    await fetchBuiltinPresetRaw(client, mode, opts);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchBuiltinPreset(
+  client,
+  mode = "simple",
+  opts = {},
+) {
+  const raw = await fetchBuiltinPresetRaw(client, mode, opts);
   return hydratePresetConfig(raw, mode, client);
 }

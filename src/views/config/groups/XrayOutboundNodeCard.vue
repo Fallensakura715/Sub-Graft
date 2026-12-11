@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { parseJsonc } from "@/shared/compiler/shared.js";
@@ -21,6 +21,7 @@ import {
   xrayNodePreview,
   xrayNodeTypeBadge,
 } from "@/utils/xray-node.js";
+import { getCodeEditorComponent } from "@/utils/preload.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -28,9 +29,7 @@ import UiIcon from "@/components/ui/UiIcon.vue";
 import UiField from "@/components/ui/UiField.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
-const CodeEditor = defineAsyncComponent(() =>
-  import("@/components/subgraft/CodeEditor.vue"),
-);
+const CodeEditor = getCodeEditorComponent();
 
 const props = defineProps({
   node: { type: Object, required: true },

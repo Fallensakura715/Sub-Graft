@@ -7,6 +7,7 @@ import {
   supportsOptionalSubscriptionNodes,
   supportsRemoteSubscriptions,
 } from "@/shared/model.js";
+import { preloadHeavyEditorModules, preloadModal } from "@/utils/preload.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -105,6 +106,15 @@ function openEditModal() {
   );
 }
 
+function prefetchEditModal() {
+  void preloadModal("preview-edit").catch(() => {});
+  void preloadHeavyEditorModules();
+}
+
+function prefetchExportModal() {
+  void preloadModal("export").catch(() => {});
+}
+
 async function onCopy() {
   if (!canEdit.value) return;
   try {
@@ -145,6 +155,9 @@ function onDownload() {
         <UiButton
           variant="primary"
           size="sm"
+          @pointerenter="prefetchExportModal"
+          @focusin="prefetchExportModal"
+          @pointerdown="prefetchExportModal"
           @click="store.openModal('export', t('导出配置', 'Export Config'))"
         >
           {{ t('导出配置', 'Export Config') }}
@@ -207,6 +220,9 @@ function onDownload() {
             variant="ghost"
             size="xs"
             :disabled="!canEdit"
+            @pointerenter="prefetchEditModal"
+            @focusin="prefetchEditModal"
+            @pointerdown="prefetchEditModal"
             @click="openEditModal"
           >
             <UiIcon name="edit" :size="13" />

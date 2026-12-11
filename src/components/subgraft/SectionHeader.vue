@@ -4,6 +4,7 @@ import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { sectionName } from "@/utils/nav.js";
 import { CLIENTS, isSingboxClient } from "@/shared/model.js";
+import { preloadAppRoute, preloadHeavyEditorModules, preloadModal } from "@/utils/preload.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
@@ -45,6 +46,17 @@ const singboxVariantOptions = computed(() => [
   ["singbox-lx", "LX"],
 ]);
 
+function prefetchSectionPreview() {
+  void preloadModal("section-preview").catch(() => {});
+  void preloadHeavyEditorModules();
+}
+
+function prefetchAltSingbox() {
+  const alt = store.state.project.client === "singbox-lx" ? "singbox" : "singbox-lx";
+  void preloadAppRoute("config", store.state.page, alt).catch(() => {});
+  void store.prefetchPreset(alt, "simple", { onlyIfUnhydrated: true });
+}
+
 async function openSectionPreview() {
   const sec = store.state.page;
   const result = await store.generateSectionPreview(sec);
@@ -71,6 +83,8 @@ async function openSectionPreview() {
         :model-value="store.state.project.client"
         :options="singboxVariantOptions"
         :label="t('sing-box 内核版本', 'sing-box variant')"
+        @pointerenter="prefetchAltSingbox"
+        @focusin="prefetchAltSingbox"
         @update:model-value="store.switchClient($event)"
       />
       <slot name="actions" />
@@ -78,6 +92,9 @@ async function openSectionPreview() {
         v-if="showSectionPreview"
         variant="default"
         size="sm"
+        @pointerenter="prefetchSectionPreview"
+        @focusin="prefetchSectionPreview"
+        @pointerdown="prefetchSectionPreview"
         @click="openSectionPreview"
       >
         <UiIcon name="fileCode" :size="14" class="text-muted" />

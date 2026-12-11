@@ -9,6 +9,7 @@ import {
 } from "@/shared/model.js";
 import { useI18n } from "@/composables/use-i18n.js";
 import { hasBuiltinBackend } from "@/utils/api.js";
+import { preloadAppRoute, preloadModal, resolveUiClientTarget } from "@/utils/preload.js";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -68,6 +69,25 @@ function newFromTemplate(close) {
   close();
   store.openModal("template-picker", t("选择一个模板作为起点", "Choose a Starting Template"));
 }
+
+function prefetchClient(uiId) {
+  const target = resolveUiClientTarget(uiId, store.state.lastSingboxVariant);
+  if (!target) return;
+  void store.prefetchPreset(target, "simple", { onlyIfUnhydrated: true });
+  void preloadAppRoute("config", "general", target).catch(() => {});
+}
+
+function prefetchEditConfig() {
+  void preloadAppRoute("config", "general", store.state.project.client).catch(() => {});
+}
+
+function prefetchSettings() {
+  void preloadAppRoute("settings").catch(() => {});
+}
+
+function prefetchModalKind(kind) {
+  void preloadModal(kind).catch(() => {});
+}
 </script>
 
 <template>
@@ -105,6 +125,8 @@ function newFromTemplate(close) {
             ? 'border-transparent bg-transparent font-semibold text-accent-ink'
             : 'border-line/70 bg-surface font-medium text-ink shadow-card hover:border-line-control hover:bg-hover/40 dark:border-white/[0.06]',
         ]"
+        @pointerenter="prefetchClient(id)"
+        @focusin="prefetchClient(id)"
         @click="store.switchUiClient(id)"
       >
         <span class="relative z-20 flex min-w-0 items-center gap-2.5 max-[420px]:gap-2">
@@ -193,6 +215,8 @@ function newFromTemplate(close) {
               type="button"
               role="menuitem"
               class="subgraft-menu-item justify-start"
+              @pointerenter="prefetchModalKind('backend')"
+              @focusin="prefetchModalKind('backend')"
               @click="close(); store.openModal('backend', t('添加自定义后端', 'Add Custom Backend'), { index: -1 })"
             >
               {{ t("添加后端", "Add Backend") }}
@@ -201,6 +225,8 @@ function newFromTemplate(close) {
               type="button"
               role="menuitem"
               class="subgraft-menu-item justify-start"
+              @pointerenter="prefetchSettings"
+              @focusin="prefetchSettings"
               @click="close(); store.navigate('settings')"
             >
               {{ t("管理后端", "Manage Backends") }}
@@ -264,6 +290,8 @@ function newFromTemplate(close) {
                   type="button"
                   role="menuitem"
                   class="subgraft-menu-item justify-start"
+                  @pointerenter="prefetchModalKind('template-picker')"
+                  @focusin="prefetchModalKind('template-picker')"
                   @click="newFromTemplate(close)"
                 >
                   {{ t("基于模板新建", "New from Template") }}
@@ -272,6 +300,8 @@ function newFromTemplate(close) {
                   type="button"
                   role="menuitem"
                   class="subgraft-menu-item justify-start"
+                  @pointerenter="prefetchSettings"
+                  @focusin="prefetchSettings"
                   @click="close(); store.navigate('settings')"
                 >
                   {{ t("管理模板", "Manage Templates") }}
@@ -286,6 +316,9 @@ function newFromTemplate(close) {
       <UiButton
         variant="soft-primary"
         class="h-9.5 shrink-0 rounded-lg px-4 text-sm font-semibold max-md:col-span-full"
+        @pointerenter="prefetchEditConfig"
+        @focusin="prefetchEditConfig"
+        @pointerdown="prefetchEditConfig"
         @click="store.navigate('config', 'general')"
       >
         <UiIcon name="edit" :size="14" />
