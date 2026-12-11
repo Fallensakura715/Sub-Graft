@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent } from "vue";
+import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isSingboxLx } from "@/shared/model.js";
@@ -8,6 +8,7 @@ import {
   detourOptions as getDetourOptions,
   resolverOptions as getResolverOptions,
 } from "@/utils/singbox-options.js";
+import { getSubComponent } from "@/utils/preload.js";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -15,11 +16,12 @@ import UiField from "@/components/ui/UiField.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
-const SingboxLxGeneral = defineAsyncComponent(() => import("./SingboxLxGeneral.vue"));
-
 const store = useSubGraft();
 const { t } = useI18n();
 const isLx = computed(() => isSingboxLx(store.state.project.client));
+const SingboxLxGeneral = computed(() =>
+  isLx.value ? getSubComponent("sub:general:singbox-lx") : null,
+);
 const c = computed(() => store.cfg.value);
 const g = computed(() => c.value.general || {});
 
@@ -248,6 +250,6 @@ const certStoreOptions = computed(() => [
       />
     </UiPanel>
 
-    <SingboxLxGeneral v-if="isLx" />
+    <component :is="SingboxLxGeneral" v-if="SingboxLxGeneral" />
   </div>
 </template>

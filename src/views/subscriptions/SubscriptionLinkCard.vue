@@ -9,6 +9,7 @@ import {
   supportsRemoteSubscriptions,
 } from "@/shared/model.js";
 import { buildImportUrl } from "@/utils/subscriptions.js";
+import { preloadHeavyEditorModules, preloadModal } from "@/utils/preload.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
@@ -110,6 +111,20 @@ function openQr() {
   store.openModal("qr", t("订阅二维码", "Subscription QR Code"), { url });
 }
 
+function prefetchQr() {
+  void preloadModal("qr").catch(() => {});
+}
+
+function prefetchPreviewModal() {
+  void preloadModal("preview-edit").catch(() => {});
+  void preloadHeavyEditorModules();
+}
+
+function prefetchAltSingbox() {
+  const alt = client.value === "singbox-lx" ? "singbox" : "singbox-lx";
+  void store.prefetchPreset(alt, "simple", { onlyIfUnhydrated: true });
+}
+
 async function openPreview() {
   previewBusy.value = true;
   const requestedClient = client.value;
@@ -209,6 +224,8 @@ async function doImport() {
           :model-value="client"
           :options="singboxVariantOptions"
           :label="t('sing-box 内核版本', 'sing-box variant')"
+          @pointerenter="prefetchAltSingbox"
+          @focusin="prefetchAltSingbox"
           @update:model-value="store.switchClient($event)"
         />
       </div>
@@ -235,6 +252,9 @@ async function doImport() {
           :title="t('二维码', 'QR Code')"
           :aria-label="t('显示订阅二维码', 'Show subscription QR code')"
           :disabled="!linkReady"
+          @pointerenter="prefetchQr"
+          @focusin="prefetchQr"
+          @pointerdown="prefetchQr"
           @click="openQr"
         >
           <UiIcon name="qr" :size="15" />
@@ -245,6 +265,9 @@ async function doImport() {
           :title="t('预览配置', 'Preview config')"
           :aria-label="t('预览配置', 'Preview config')"
           :disabled="previewBusy"
+          @pointerenter="prefetchPreviewModal"
+          @focusin="prefetchPreviewModal"
+          @pointerdown="prefetchPreviewModal"
           @click="openPreview"
         >
           <UiIcon name="fileCode" :size="15" />

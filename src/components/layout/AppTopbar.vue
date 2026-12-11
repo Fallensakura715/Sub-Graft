@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { UI_CLIENTS, selectedTemplate, templateDisplayName, uiClientId } from "@/shared/model.js";
+import { preloadAppRoute, resolveUiClientTarget } from "@/utils/preload.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
@@ -35,6 +36,21 @@ const indicatorClass = computed(() => {
   if (store.state.appView === "settings") return "translate-x-[calc(200%+4px)]";
   return "translate-x-0";
 });
+
+function prefetchTab(id) {
+  if (id === "config") {
+    void preloadAppRoute("config", store.state.page, store.state.project.client).catch(() => {});
+  } else if (id === "settings") {
+    void preloadAppRoute("settings").catch(() => {});
+  }
+}
+
+function prefetchClientIntent(uiId) {
+  const target = resolveUiClientTarget(uiId, store.state.lastSingboxVariant);
+  if (!target || target === store.state.project.client) return;
+  void preloadAppRoute("config", store.state.page, target).catch(() => {});
+  void store.prefetchPreset(target, "simple", { onlyIfUnhydrated: true });
+}
 </script>
 
 <template>
@@ -58,6 +74,7 @@ const indicatorClass = computed(() => {
             bare
             size="sm"
             :aria-label="t('切换客户端', 'Switch client')"
+            @option-intent="prefetchClientIntent($event)"
             @update:model-value="store.switchUiClient($event)"
           />
         </div>
@@ -115,6 +132,9 @@ const indicatorClass = computed(() => {
               ? 'font-semibold text-accent-ink'
               : 'font-medium text-ink/70 hover:text-ink-strong dark:text-muted dark:hover:text-white',
           ]"
+          @pointerenter="prefetchTab(id)"
+          @focusin="prefetchTab(id)"
+          @pointerdown="prefetchTab(id)"
           @click="store.navigate(id)"
         >
           <UiIcon :name="ico" :size="15" />

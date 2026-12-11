@@ -1,28 +1,26 @@
 <script setup>
-import { computed, defineAsyncComponent } from "vue";
+import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS, isSingboxClient } from "@/shared/model.js";
+import { getConfigSubViewComponent } from "@/utils/preload.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 
-const SingboxInbounds = defineAsyncComponent(() => import("./inbounds/SingboxInbounds.vue"));
-const ClashInbounds = defineAsyncComponent(() => import("./inbounds/ClashInbounds.vue"));
-const XrayInbounds = defineAsyncComponent(() => import("./inbounds/XrayInbounds.vue"));
-
 const store = useSubGraft();
 const { t } = useI18n();
 const client = computed(() => store.state.project.client);
+const activeInbounds = computed(() =>
+  getConfigSubViewComponent("inbounds", client.value),
+);
 </script>
 
 <template>
   <div class="space-y-4">
     <SectionHeader :title="t('入站', 'Inbounds')" />
 
-    <SingboxInbounds v-if="isSingboxClient(client)" />
-    <ClashInbounds v-else-if="client === 'clash'" />
-    <XrayInbounds v-else-if="client === 'xray'" />
+    <component :is="activeInbounds" v-if="activeInbounds" />
     <UiPanel
       v-else
       :title="t(`${CLIENTS[client].name} 网络接管`, `${CLIENTS[client].name} Traffic Capture`)"

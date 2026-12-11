@@ -4,6 +4,7 @@ import { useSubGraft } from "@/stores";
 import { UI_CLIENTS, backendDisplayName, uiClientId } from "@/shared/model.js";
 import { useI18n } from "@/composables/use-i18n.js";
 import { readUpload } from "@/utils/backup.js";
+import { preloadModal } from "@/utils/preload.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
@@ -48,6 +49,10 @@ async function importBackup() {
     store.toast(err.message);
   }
 }
+
+function prefetchModalKind(kind) {
+  void preloadModal(kind).catch(() => {});
+}
 </script>
 
 <template>
@@ -88,6 +93,8 @@ async function importBackup() {
             <UiButton
               variant="soft-primary"
               size="sm"
+              @pointerenter="prefetchModalKind('backend')"
+              @focusin="prefetchModalKind('backend')"
               @click="store.openModal('backend', t('添加自定义后端', 'Add Custom Backend'), { index: -1 })"
             >
               {{ t("添加后端", "Add Backend") }}
@@ -117,6 +124,8 @@ async function importBackup() {
         </UiButton>
         <UiButton
           variant="soft-primary"
+          @pointerenter="prefetchModalKind('backup')"
+          @focusin="prefetchModalKind('backup')"
           @click="store.openModal('backup', t('Base64 完整备份', 'Full Base64 Backup'), { initialTab: 'export' })"
         >
           <UiIcon name="copy" :size="15" />

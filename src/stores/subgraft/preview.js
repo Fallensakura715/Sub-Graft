@@ -24,7 +24,7 @@ const LARGE_COMPILE_DEBOUNCE_MS = 250;
 const LARGE_NODE_THRESHOLD = 200;
 
 let sectionSyncModulePromise;
-function loadSectionSync() {
+export function loadSectionSync() {
   sectionSyncModulePromise ??= import("../../shared/section-sync.js").catch((err) => {
     sectionSyncModulePromise = undefined;
     throw err;
