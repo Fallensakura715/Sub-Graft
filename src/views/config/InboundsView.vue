@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
-import { CLIENTS } from "@/shared/model.js";
+import { CLIENTS, isSingboxClient } from "@/shared/model.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
@@ -20,7 +20,7 @@ const client = computed(() => store.state.project.client);
   <div class="space-y-4">
     <SectionHeader :title="t('入站', 'Inbounds')" />
 
-    <SingboxInbounds v-if="client === 'singbox'" />
+    <SingboxInbounds v-if="isSingboxClient(client)" />
     <ClashInbounds v-else-if="client === 'clash'" />
     <XrayInbounds v-else-if="client === 'xray'" />
     <UiPanel
@@ -39,7 +39,7 @@ const client = computed(() => store.state.project.client);
     </UiPanel>
 
     <NativeExtensionsPanel
-      v-if="['clash', 'singbox', 'xray'].includes(client)"
+      v-if="client === 'clash' || client === 'xray' || isSingboxClient(client)"
       section-key="inbounds"
       :title="t('入站', 'Inbounds')"
     />

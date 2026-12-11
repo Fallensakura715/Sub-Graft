@@ -1,5 +1,5 @@
 import { getLocale, tx } from "../shared/i18n.js";
-import { CLIENTS, hydratePresetConfig, isBuiltinTemplateFor, templatesFor } from "../shared/model.js";
+import { CLIENTS, hydratePresetConfig, isBuiltinTemplateFor, templatesFor, uiClientId } from "../shared/model.js";
 
 export function groupedTemplates(client, locale = getLocale()) {
   const list = templatesFor(client, locale);
@@ -41,7 +41,8 @@ export function presetUrl(client, mode = "simple", locale = getLocale()) {
   }
   const rawBase = import.meta.env?.BASE_URL || "/";
   const base = rawBase.endsWith("/") ? rawBase : rawBase + "/";
-  return base + "presets/" + encodeURIComponent(client) + "-" + encodeURIComponent(mode) + ".json";
+  const fileClient = uiClientId(client);
+  return base + "presets/" + encodeURIComponent(fileClient) + "-" + encodeURIComponent(mode) + ".json";
 }
 
 const inFlightByCache = new WeakMap();
@@ -88,5 +89,5 @@ export async function fetchBuiltinPreset(
     }
     raw = await pending;
   }
-  return hydratePresetConfig(raw, mode);
+  return hydratePresetConfig(raw, mode, client);
 }

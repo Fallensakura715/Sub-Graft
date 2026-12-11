@@ -3,9 +3,16 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { useSlidingIndicator } from "@/composables/use-sliding-indicator.js";
-import { CLIENTS, selectedTemplate, templateDisplayName } from "@/shared/model.js";
+import {
+  UI_CLIENTS,
+  isSingboxClient,
+  selectedTemplate,
+  templateDisplayName,
+  uiClientId,
+} from "@/shared/model.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
+import UiSegmented from "@/components/ui/UiSegmented.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
 import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 import TemplateMenu from "@/components/subgraft/TemplateMenu.vue";
@@ -28,8 +35,15 @@ const indicator = useSlidingIndicator(
 );
 
 const clientOptions = computed(() =>
-  Object.entries(CLIENTS).map(([id, c]) => [id, c.name]),
+  Object.entries(UI_CLIENTS).map(([id, c]) => [id, c.name]),
 );
+
+const activeUiClient = computed(() => uiClientId(store.state.project.client));
+const isSingbox = computed(() => isSingboxClient(store.state.project.client));
+const singboxVariantOptions = computed(() => [
+  ["singbox", t("原版", "Core")],
+  ["singbox-lx", "LX"],
+]);
 
 const groupCount = computed(() =>
   store.state.project.client === "xray"
@@ -80,13 +94,22 @@ onMounted(ensureActiveVisible);
       class="flex min-h-0 flex-1 flex-row items-center gap-1 px-2.5 py-2 md:flex-col md:items-stretch md:overflow-y-auto md:overscroll-contain md:px-3 md:pt-4 md:pb-3"
     >
     <!-- Workspace client switcher (desktop) -->
-    <div class="mb-2.5 hidden min-w-0 items-center pb-1 md:flex">
+    <div class="mb-2 hidden min-w-0 flex-col gap-1.5 pb-1 md:flex">
       <UiSelect
-        :model-value="store.state.project.client"
+        :model-value="activeUiClient"
         :options="clientOptions"
         client-picker
         bare
         :aria-label="t('切换客户端', 'Switch client')"
+        @update:model-value="store.switchUiClient($event)"
+      />
+      <UiSegmented
+        v-if="isSingbox"
+        compact
+        class="w-full [&>button]:flex-1"
+        :model-value="store.state.project.client"
+        :options="singboxVariantOptions"
+        :label="t('sing-box 内核版本', 'sing-box variant')"
         @update:model-value="store.switchClient($event)"
       />
     </div>

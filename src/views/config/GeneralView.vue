@@ -2,6 +2,7 @@
 import { defineAsyncComponent } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
+import { isSingboxClient } from "@/shared/model.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 
@@ -19,7 +20,7 @@ const { t } = useI18n();
     <SectionHeader :title="t('常规设置', 'General')" />
 
     <ClashGeneral v-if="store.state.project.client === 'clash'" />
-    <SingboxGeneral v-else-if="store.state.project.client === 'singbox'" />
+    <SingboxGeneral v-else-if="isSingboxClient(store.state.project.client)" />
     <XrayGeneral v-else-if="store.state.project.client === 'xray'" />
     <IosGeneral v-else />
 

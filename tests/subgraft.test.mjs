@@ -1295,12 +1295,13 @@ test("manual node import remembers input text, syncs to all clients without leak
     liveNodesByClient: {
       clash: [{ name: "Sub-HK", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: ["sub-alpha"] }],
       singbox: [{ tag: "Sub-HK", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw", _subIds: ["sub-alpha"] }],
+      "singbox-lx": [{ tag: "Sub-HK", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw", _subIds: ["sub-alpha"] }],
       loon: [{ name: "Sub-HK", _native: "Sub-HK=shadowsocks,198.51.100.1,443,aes-128-gcm,\"pw\"", _subIds: ["sub-alpha"] }],
       quantumultx: [{ name: "Sub-HK", _native: "shadowsocks=198.51.100.1:443,method=aes-128-gcm,password=pw,tag=Sub-HK", _subIds: ["sub-alpha"] }],
       shadowrocket: [{ name: "Sub-HK", _native: "Sub-HK=ss,198.51.100.1,443,encrypt-method=aes-128-gcm,password=\"pw\"", _subIds: ["sub-alpha"] }],
       xray: [{ tag: "Sub-HK", protocol: "shadowsocks", settings: { servers: [{ address: "198.51.100.1", port: 443, method: "aes-128-gcm", password: "pw" }] }, _subIds: ["sub-alpha"] }],
     },
-    nodeCounts: { clash: 1, singbox: 1, loon: 1, quantumultx: 1, shadowrocket: 1, xray: 1 },
+    nodeCounts: { clash: 1, singbox: 1, "singbox-lx": 1, loon: 1, quantumultx: 1, shadowrocket: 1, xray: 1 },
   });
 
   const manualUri = "ss://YWVzLTEyOC1nY206cGFzcw@198.51.100.99:443#Manual-VPS";
@@ -1317,6 +1318,7 @@ test("manual node import remembers input text, syncs to all clients without leak
           conversions: {
             clash: { error: "无法解析" },
             singbox: { nodes: [{ tag: "SB-Only", type: "shadowsocks", server: "198.51.100.88", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
+            "singbox-lx": { nodes: [{ tag: "SB-Only", type: "shadowsocks", server: "198.51.100.88", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
             loon: { error: "无法解析" },
             quantumultx: { error: "无法解析" },
             shadowrocket: { error: "无法解析" },
@@ -1331,6 +1333,7 @@ test("manual node import remembers input text, syncs to all clients without leak
         conversions: {
           clash: { nodes: [{ name: "Manual-VPS", type: "ss", server: "198.51.100.99", port: 443, cipher: "aes-128-gcm", password: "pw" }], warnings: [] },
           singbox: { nodes: [{ tag: "Manual-VPS", type: "shadowsocks", server: "198.51.100.99", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
+          "singbox-lx": { nodes: [{ tag: "Manual-VPS", type: "shadowsocks", server: "198.51.100.99", server_port: 443, method: "aes-128-gcm", password: "pw" }], warnings: [] },
           loon: { nodes: [{ name: "Manual-VPS", _native: "Manual-VPS=shadowsocks,198.51.100.99,443,aes-128-gcm,\"pw\"" }], warnings: [] },
           quantumultx: { nodes: [{ name: "Manual-VPS", _native: "shadowsocks=198.51.100.99:443,method=aes-128-gcm,password=pw,tag=Manual-VPS" }], warnings: [] },
           shadowrocket: { nodes: [{ name: "Manual-VPS", _native: "Manual-VPS=ss,198.51.100.99,443,encrypt-method=aes-128-gcm,password=\"pw\"" }], warnings: [] },
@@ -3767,4 +3770,44 @@ test("Xray nodes support add, inline edit, drag reorder, toggle, delete, subscri
   store2.importBackupText(encoded);
   assert.deepEqual(store2.state.project.clients.xray.nodeOrder, ["Sub-JP-Off", "proxy", "Sub-HK"]);
   assert.equal(store2.state.project.clients.xray.entryEnabled["nodes:Sub-JP-Off"], false);
+});
+
+test("singbox-lx variant switching remembers lastSingboxVariant, stays isolated from vanilla singbox, and copyFromSingbox copies vanilla config", async (t) => {
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+
+  // 1. Switch to singbox -> then singbox-lx -> switch away to clash -> switchUiClient("singbox") returns to singbox-lx
+  store.switchUiClient("singbox");
+  assert.equal(store.state.project.client, "singbox");
+  store.switchClient("singbox-lx");
+  assert.equal(store.state.project.client, "singbox-lx");
+  assert.equal(store.state.lastSingboxVariant, "singbox-lx");
+  store.switchUiClient("clash");
+  assert.equal(store.state.project.client, "clash");
+  store.switchUiClient("singbox");
+  assert.equal(store.state.project.client, "singbox-lx");
+
+  // 2. Vanilla singbox and singbox-lx configs are completely separate
+  store.state.project.clients.singbox = createPreset("singbox", "simple");
+  store.markClientHydrated("singbox");
+  store.state.project.clients.singbox.general.logLevel = "debug";
+  store.state.project.clients.singbox.nodes = [
+    { tag: "SB-Vanilla-Node", type: "shadowsocks", server: "198.51.100.1", server_port: 443, method: "aes-128-gcm", password: "pw" },
+  ];
+  store.state.project.clients["singbox-lx"].nodes = [
+    { tag: "LX-Own-Node", type: "shadowsocks", server: "198.51.100.2", server_port: 443, method: "aes-128-gcm", password: "pw" },
+  ];
+  store.state.project.clients["singbox-lx"].lx.detourMode = "disabled";
+
+  // 3. copyFromSingbox copies vanilla settings while keeping singbox-lx's own nodes & lx defaults/settings
+  await store.copyFromSingbox();
+  assert.equal(store.state.project.clients["singbox-lx"].general.logLevel, "debug");
+  assert.equal(store.state.project.clients["singbox-lx"].lx.detourMode, "disabled");
+  assert.deepEqual(
+    store.state.project.clients["singbox-lx"].nodes.map((n) => n.tag),
+    ["LX-Own-Node"],
+  );
+  // Mutating singbox-lx after copy does not mutate vanilla singbox
+  store.state.project.clients["singbox-lx"].general.logLevel = "warn";
+  assert.equal(store.state.project.clients.singbox.general.logLevel, "debug");
 });

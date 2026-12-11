@@ -8,6 +8,7 @@ import {
   clone,
   defaultClient,
   entryStateKey,
+  isSingboxClient,
   newClashListener,
   newRule,
   newSingboxInbound,
@@ -286,7 +287,7 @@ export function createConfigMutations({
     );
     const resolvedType = type || base.type || "select";
     const isGroupType =
-      state.project.client !== "singbox" || SINGBOX_GROUP_TYPES.has(resolvedType);
+      !isSingboxClient(state.project.client) || SINGBOX_GROUP_TYPES.has(resolvedType);
     const defaultName =
       resolvedType === "direct"
         ? "DIRECT-OUT"
@@ -317,6 +318,16 @@ export function createConfigMutations({
             excludeFilter: "",
             members: [],
             ...(resolvedType === "hysteria2" ? { tlsEnabled: true } : {}),
+            ...(resolvedType === "masque"
+              ? { profile: "cloudflare", vhttp: "auto", serverPort: 443, mtu: 1280 }
+              : {}),
+            ...(resolvedType === "trusttunnel"
+              ? { serverPort: 443, tlsEnabled: true, tlsUtlsFingerprint: "chrome" }
+              : {}),
+            ...(resolvedType === "wireguard"
+              ? { mtu: 1280, allowedIps: "0.0.0.0/0\n::/0" }
+              : {}),
+            ...(resolvedType === "impair" ? { impairStart: "process" } : {}),
             values: resolvedType === "custom" ? customText : "",
           }),
     };

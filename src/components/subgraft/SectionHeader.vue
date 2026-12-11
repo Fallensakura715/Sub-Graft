@@ -3,9 +3,10 @@ import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { sectionName } from "@/utils/nav.js";
-import { CLIENTS } from "@/shared/model.js";
+import { CLIENTS, isSingboxClient } from "@/shared/model.js";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
+import UiSegmented from "@/components/ui/UiSegmented.vue";
 
 const props = defineProps({
   title: { type: String, default: "" },
@@ -38,6 +39,12 @@ const hasOverride = computed(() =>
   Boolean(store.cfg.value.sectionOverrides?.[store.state.page]),
 );
 
+const isSingbox = computed(() => isSingboxClient(store.state.project.client));
+const singboxVariantOptions = computed(() => [
+  ["singbox", t("原版", "Core")],
+  ["singbox-lx", "LX"],
+]);
+
 async function openSectionPreview() {
   const sec = store.state.page;
   const result = await store.generateSectionPreview(sec);
@@ -57,6 +64,15 @@ async function openSectionPreview() {
       {{ headingTitle }}
     </h1>
     <div class="ml-auto flex flex-wrap items-center gap-2">
+      <UiSegmented
+        v-if="isSingbox"
+        compact
+        class="md:hidden"
+        :model-value="store.state.project.client"
+        :options="singboxVariantOptions"
+        :label="t('sing-box 内核版本', 'sing-box variant')"
+        @update:model-value="store.switchClient($event)"
+      />
       <slot name="actions" />
       <UiButton
         v-if="showSectionPreview"

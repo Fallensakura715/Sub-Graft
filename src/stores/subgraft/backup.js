@@ -4,6 +4,7 @@ import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
   clone,
+  isSingboxClient,
   stripSecrets,
   validateProject,
 } from "../../shared/model.js";
@@ -155,11 +156,12 @@ export function createBackupController({
         }
       }
     }
-    const nextRepoId = validated.client === "singbox" ? "sing" : "meta";
+    const nextRepoId = isSingboxClient(validated.client) ? "sing" : "meta";
     const changedBackend = state.project.backend !== validated.backend;
     const changedRepo = state.repoId !== nextRepoId;
     markAllHydrated?.();
     state.project = validated;
+    if (isSingboxClient(validated.client)) state.lastSingboxVariant = validated.client;
     state.editedSources.clear();
     state.expandedEntries.clear();
     state.pendingDnsServer = null;

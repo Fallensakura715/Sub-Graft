@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
-import { CLIENTS, selectedTemplate, templateDisplayName } from "@/shared/model.js";
+import { UI_CLIENTS, selectedTemplate, templateDisplayName, uiClientId } from "@/shared/model.js";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiDropdown from "@/components/ui/UiDropdown.vue";
@@ -18,8 +18,10 @@ const tabs = computed(() => [
 ]);
 
 const clientOptions = computed(() =>
-  Object.entries(CLIENTS).map(([id, c]) => [id, c.name]),
+  Object.entries(UI_CLIENTS).map(([id, c]) => [id, c.name]),
 );
+
+const activeUiClient = computed(() => uiClientId(store.state.project.client));
 
 const currentTpl = computed(() => selectedTemplate(store.state.project, locale.value));
 
@@ -50,13 +52,13 @@ const indicatorClass = computed(() => {
           class="subgraft-client-pill flex h-[42px] min-w-0 max-w-[144px] items-center rounded-full border border-glass-border bg-glass shadow-capsule backdrop-blur-xl"
         >
           <UiSelect
-            :model-value="store.state.project.client"
+            :model-value="activeUiClient"
             :options="clientOptions"
             client-picker
             bare
             size="sm"
             :aria-label="t('切换客户端', 'Switch client')"
-            @update:model-value="store.switchClient($event)"
+            @update:model-value="store.switchUiClient($event)"
           />
         </div>
 
