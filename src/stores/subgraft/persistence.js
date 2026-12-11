@@ -459,7 +459,7 @@ export function createPersistenceController({
           restoredSubs,
           clientId,
           clientCfg.nodes || [],
-          { keepUncached: true },
+          { keepUncached: true, nodeOrder: clientCfg.nodeOrder },
         );
       }
     }

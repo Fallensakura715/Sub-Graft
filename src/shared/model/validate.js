@@ -135,7 +135,7 @@ export function validateProject(p) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
     const out = {};
     for (const [k, v] of Object.entries(raw)) {
-      if (FORBIDDEN_KEYS.has(k) || !allowValue(v)) continue;
+      if (FORBIDDEN_KEYS.has(k) || !allowValue(v, k)) continue;
       out[k] = v;
     }
     return out;
@@ -183,6 +183,7 @@ export function validateProject(p) {
     delete saved.nativeIni;
     delete saved.dnsTab;
     delete saved.mitmTab;
+    delete saved.nodeOrder;
     if (id === "singbox") delete saved.inbound;
     if (supportsRemoteSubscriptions(id) && saved.inlineNodes === true) {
       saved.inlineNodes = true;
@@ -245,7 +246,10 @@ export function validateProject(p) {
     clean.clients[id] = {
       ...defaults,
       ...saved,
-      entryEnabled: cleanPlainRecord(saved.entryEnabled, (v) => typeof v === "boolean"),
+      entryEnabled: cleanPlainRecord(
+        saved.entryEnabled,
+        (v, k) => typeof v === "boolean" && !k.startsWith("nodes:"),
+      ),
       sectionOverrides: cleanPlainRecord(saved.sectionOverrides, (v) => typeof v === "string"),
       rules: ensureIds(saved.rules).map((item) => ({
         ...item,

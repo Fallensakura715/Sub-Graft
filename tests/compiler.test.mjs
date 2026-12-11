@@ -7,9 +7,19 @@ import {compile,compileNodeRegex,compileSection,deepMerge,mergeNodes,parseNodes,
   validatePublishedArtifact,
   formatDuration,formatIniRemoteProxyLine,formatNodeFile,parseIni,parseJsonc,extractConfigSection} from '../src/shared/compiler.js';
 import {addArrayComment,createDisabledComments,normalizeSingboxInboundNetwork,stringifyJsonWithComments} from '../src/shared/compiler/shared.js';
-import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,defaultClient,defaultRoutingPreset,groupIncludedSubscriptions,hasSensitiveText,isManualNode,newProject,newRule,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,stripNodeMeta,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
+import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,applyNodeOrder,defaultClient,defaultRoutingPreset,groupIncludedSubscriptions,hasSensitiveText,isManualNode,newProject,newRule,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,stripNodeMeta,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
 import {syncSectionToConfig} from '../src/shared/section-sync.js';
 import {clashToXray} from '../src/shared/xray.js';
+import {
+  changeXrayNodeProtocol,
+  newXrayProxyNode,
+  parseEditedXrayNode,
+  patchXrayNode,
+  readXrayNodeFields,
+  serializeXrayNode,
+  xrayNodePreview,
+  xrayNodeTypeBadge,
+} from '../src/utils/xray-node.js';
 
 const clients=['clash','singbox','loon','quantumultx','shadowrocket'];
 
@@ -2871,4 +2881,131 @@ test("B1 regressions (#56 & optimization): disabled sing-box endpoints comment, 
   assert.equal(xrNode.mux, undefined);
   assert.equal(xrNode._subId, "s1");
   assert.equal(xrNoMutRes.config.outbounds.find((o) => o.tag === "N-XR").mux.enabled, true);
+});
+
+test("Xray node ordering, toggling, commenting, validation, secret stripping, and structured editing helpers", () => {
+  // 1. applyNodeOrder handles reorder, unlisted new nodes, and duplicate tags safely
+  const ordered = applyNodeOrder(
+    [{ tag: "A" }, { tag: "B" }, { tag: "C" }, { tag: "D" }],
+    ["C", "A"],
+  );
+  assert.deepEqual(ordered.map((n) => n.tag), ["C", "A", "B", "D"]);
+  const dupOrdered = applyNodeOrder(
+    [{ tag: "X", v: 1 }, { tag: "Y" }, { tag: "X", v: 2 }],
+    ["X", "X", "Y"],
+  );
+  assert.deepEqual(dupOrdered, [{ tag: "X", v: 1 }, { tag: "X", v: 2 }, { tag: "Y" }]);
+
+  // 2. Xray compilation respects nodeOrder and entryEnabled["nodes:<tag>"], comments out disabled nodes in full mode only
+  const xr = createPreset("xray", "simple");
+  xr.nodes = [
+    { tag: "HK-1", protocol: "vless", settings: { address: "hk.example", port: 443, id: "u1", encryption: "none" } },
+    { tag: "JP-1", protocol: "trojan", settings: { address: "jp.example", port: 443, password: "pw" } },
+    { tag: "US-1", protocol: "shadowsocks", settings: { address: "us.example", port: 8388, method: "aes-128-gcm", password: "pw2" } },
+  ];
+  xr.nodeOrder = ["US-1", "JP-1", "HK-1"];
+  xr.entryEnabled[entryStateKey("nodes", xr.nodes[2], 2)] = false; // disable US-1
+
+  const fullRes = compile(xr, "xray", { mode: "full" });
+  assert.deepEqual(fullRes.errors, []);
+  const proxyTags = fullRes.config.outbounds
+    .filter((o) => !["DIRECT", "REJECT", "dns-out"].includes(o.tag))
+    .map((o) => o.tag);
+  assert.deepEqual(proxyTags, ["JP-1", "HK-1"]);
+  // Disabled US-1 appears commented in JSONC preview
+  assert.match(fullRes.text, /\/\/\s*\{\n\s*\/\/\s*"tag":\s*"US-1"/);
+  // Template mode emits neither active nor commented proxy nodes
+  const tplRes = compile(xr, "xray", { mode: "template" });
+  assert.deepEqual(tplRes.errors, []);
+  assert.doesNotMatch(tplRes.text, /US-1|JP-1|HK-1/);
+
+  // 3. section-sync rules respects nodeOrder and disabled first node when mapping PROXY
+  const xrRules = extractConfigSection(fullRes, "xray", "rules");
+  const syncedRules = syncSectionToConfig("xray", "rules", xrRules.text, xr, [], { mode: "full" });
+  assert.deepEqual(syncedRules.errors, []);
+  assert.equal(syncedRules.config.final, "PROXY");
+
+  // 4. validateXray rejects empty tag, reserved tag, or non-proxy protocol on section "groups"
+  const badTag = createPreset("xray", "simple");
+  badTag.nodes = [{ tag: "", protocol: "vless", settings: { address: "a.test", port: 443 } }];
+  const badTagRes = compile(badTag, "xray", { mode: "full" });
+  assert.ok(badTagRes.errorDetails.some((d) => d.section === "groups"));
+
+  const reservedTag = createPreset("xray", "simple");
+  reservedTag.nodes = [{ tag: "DIRECT", protocol: "vless", settings: { address: "a.test", port: 443 } }];
+  const reservedRes = compile(reservedTag, "xray", { mode: "full" });
+  assert.ok(reservedRes.errorDetails.some((d) => d.section === "groups"));
+
+  const nonProxy = createPreset("xray", "simple");
+  nonProxy.nodes = [{ tag: "N1", protocol: "freedom", settings: {} }];
+  const nonProxyRes = compile(nonProxy, "xray", { mode: "full" });
+  assert.ok(nonProxyRes.errorDetails.some((d) => d.section === "groups"));
+
+  // 5. stripSecrets & validateProject strip nodeOrder and nodes:* entryEnabled keys so node tags never leak
+  const proj = newProject();
+  proj.clients.xray = xr;
+  const stripped = stripSecrets(proj);
+  assert.equal(stripped.clients.xray.nodeOrder, undefined);
+  assert.equal(stripped.clients.xray.entryEnabled["nodes:US-1"], undefined);
+  const validated = validateProject(proj);
+  assert.equal(validated.clients.xray.nodeOrder, undefined);
+  assert.equal(validated.clients.xray.entryEnabled["nodes:US-1"], undefined);
+
+  // 6. xray-node.js structured patcher preserves both flat v26 and legacy vnext/servers shapes + extra native fields
+  const legacyVless = {
+    tag: "Legacy-VLESS",
+    protocol: "vless",
+    settings: {
+      vnext: [{ address: "1.2.3.4", port: 443, users: [{ id: "old-uuid", encryption: "none", flow: "xtls-rprx-vision" }] }],
+    },
+    streamSettings: {
+      network: "xhttp",
+      security: "reality",
+      xhttpSettings: { path: "/old", mode: "auto", xmux: { maxConcurrency: "16" } },
+      realitySettings: { serverName: "sni.example", publicKey: "pk-legacy", shortId: "ab", fingerprint: "chrome" },
+      sockopt: { mark: 255 },
+    },
+    _subIds: ["sub-1"],
+  };
+  assert.equal(xrayNodeTypeBadge(legacyVless), "vless");
+  assert.equal(xrayNodePreview(legacyVless), "1.2.3.4:443 · xhttp · reality");
+  const fields = readXrayNodeFields(legacyVless);
+  assert.equal(fields.uuid, "old-uuid");
+  assert.equal(fields.realityPublicKey, "pk-legacy");
+
+  let edited = patchXrayNode(legacyVless, "address", "2001:db8::1");
+  edited = patchXrayNode(edited, "uuid", "new-uuid");
+  edited = patchXrayNode(edited, "xhttpPath", "/new");
+  edited = patchXrayNode(edited, "realityPublicKey", "pk-updated");
+  edited = patchXrayNode(edited, "dialerProxy", "Relay-1");
+  assert.equal(edited.settings.vnext[0].address, "2001:db8::1");
+  assert.equal(edited.settings.vnext[0].users[0].id, "new-uuid");
+  assert.equal(edited.streamSettings.xhttpSettings.path, "/new");
+  assert.deepEqual(edited.streamSettings.xhttpSettings.xmux, { maxConcurrency: "16" });
+  assert.equal(edited.streamSettings.realitySettings.publicKey, "pk-updated");
+  assert.equal(edited.streamSettings.sockopt.mark, 255);
+  assert.equal(edited.streamSettings.sockopt.dialerProxy, "Relay-1");
+  assert.deepEqual(edited._subIds, ["sub-1"]);
+  assert.equal(xrayNodePreview(edited), "[2001:db8::1]:443 · xhttp · reality");
+
+  // Protocol switch preserves tag & address/port
+  const switched = changeXrayNodeProtocol(newXrayProxyNode("MyNode", "vless"), "wireguard");
+  assert.equal(switched.protocol, "wireguard");
+  assert.equal(switched.tag, "MyNode");
+  const switchedBack = changeXrayNodeProtocol(
+    patchXrayNode(switched, "wgEndpoint", "wg.example:51820"),
+    "trojan",
+  );
+  assert.equal(switchedBack.protocol, "trojan");
+  assert.equal(switchedBack.settings.address, "wg.example");
+  assert.equal(switchedBack.settings.port, 51820);
+
+  // JSON serialize & parse guards non-proxy protocols and prototype pollution
+  assert.doesNotMatch(serializeXrayNode(edited), /_subIds/);
+  const parsedOk = parseEditedXrayNode('{ "tag": "J1", "protocol": "vless", "__proto__": { "polluted": true }, "settings": { "address": "a.test", "port": 443 } }');
+  assert.equal(parsedOk.error, undefined);
+  assert.equal(parsedOk.node.tag, "J1");
+  assert.equal(Object.hasOwn(parsedOk.node, "__proto__"), false);
+  const parsedBad = parseEditedXrayNode('{ "tag": "D", "protocol": "freedom" }');
+  assert.ok(parsedBad.error);
 });
