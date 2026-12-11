@@ -17,6 +17,7 @@ import {
 } from "../model.js";
 import { isRestrictedHost } from "../ip-policy.js";
 import { isObjectConfig } from "../section-meta.js";
+import { XRAY_NON_PROXY_PROTOCOLS } from "../xray.js";
 import {
   SINGBOX_REMOVED_OUTBOUND_TYPES,
   SINGBOX_SERVERLESS_DNS_TYPES,
@@ -123,6 +124,28 @@ function isValidXrayPortSpec(value) {
 }
 
 function validateXray(c, balancerTags, addError, addWarning, locale = getLocale()) {
+  for (const node of c.nodes || []) {
+    const tag = String(node?.tag || "").trim();
+    const proto = String(node?.protocol || "").trim();
+    if (!tag) {
+      addError("groups", tx("Xray 代理出站标签不能为空", "Xray proxy outbound tag cannot be empty", locale));
+    } else if (["DIRECT", "REJECT", "dns-out"].includes(tag)) {
+      addError(
+        "groups",
+        tx("DIRECT / REJECT / dns-out 是保留出站标签", "DIRECT, REJECT, and dns-out are reserved outbound tags", locale),
+      );
+    }
+    if (!proto || XRAY_NON_PROXY_PROTOCOLS.has(proto)) {
+      addError(
+        "groups",
+        tx(
+          "Xray 代理出站必须指定有效的代理协议",
+          "Xray proxy outbounds must specify a valid proxy protocol",
+          locale,
+        ),
+      );
+    }
+  }
   if (
     balancerTags.some((x) => !x) ||
     new Set(balancerTags).size !== balancerTags.length

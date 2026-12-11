@@ -132,6 +132,7 @@ function stripClientSecrets(rawClient) {
   if (!rawClient || typeof rawClient !== "object") return rawClient;
   const {
     nodes: _nodes,
+    nodeOrder: _nodeOrder,
     nodeWarnings: _nodeWarnings,
     sectionOverrides: _sectionOverrides,
     advanced: _advanced,
@@ -143,6 +144,11 @@ function stripClientSecrets(rawClient) {
   c.nodes = [];
   c.nodeWarnings = [];
   c.sectionOverrides = {};
+  if (c.entryEnabled && typeof c.entryEnabled === "object" && !Array.isArray(c.entryEnabled)) {
+    for (const key of Object.keys(c.entryEnabled)) {
+      if (key.startsWith("nodes:")) delete c.entryEnabled[key];
+    }
+  }
   for (const entries of Object.values(c.nativeExtensionEntries || {})) {
     if (!Array.isArray(entries)) continue;
     for (const entry of entries) {
