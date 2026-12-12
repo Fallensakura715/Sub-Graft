@@ -36,82 +36,109 @@ const hasRemoteFragments = computed(() =>
   (c.value.nativeExtensionEntries?.rules || []).some(isRemote),
 );
 
-// --- Clash / sing-box / sing-box-lx: canonical ruleSources ---
-const objectSources = computed(() => {
-  if (!isObj.value) return [];
-  if (Array.isArray(c.value.ruleSources)) {
-    return c.value.ruleSources.map((item) => ({
-      ...item,
-      id: String(item.id || item.tag || item.url || ""),
-    }));
+const listZone = computed(() => (isObj.value ? "ruleSources" : "online-rules"));
+
+function buildPreview(urlText, enabled) {
+  const disabledText = t("已停用", "Disabled");
+  if (!enabled) {
+    return urlText ? `${urlText} · ${disabledText}` : disabledText;
   }
-  return configuredRuleSources(c.value).map((item) => ({
-    ...item,
-    id: String(item.id || item.tag || item.url || ""),
-  }));
+  return urlText || t("点击展开填写规则集 URL", "Expand to enter ruleset URL");
+}
+
+const normalizedItems = computed(() => {
+  if (isObj.value) {
+    const rawList = Array.isArray(c.value.ruleSources)
+      ? c.value.ruleSources
+      : configuredRuleSources(c.value);
+    return rawList.map((raw, idx) => {
+      const id = String(raw.id || raw.tag || raw.url || "");
+      const item = { ...raw, id };
+      const enabled = isEntryEnabled(c.value, "ruleSources", item, idx);
+      const urlText = String(item.url || "").trim();
+      const ext = String(item.ext || "").trim().toLowerCase();
+      return {
+        itemId: id,
+        data: item,
+        enabled,
+        rawUrl: urlText,
+        displayName:
+          String(item.tag || item.name || "").trim() ||
+          t("新在线规则集", "New Online Ruleset"),
+        typeBadge: item.format || ext || (client.value === "clash" ? "http" : "remote"),
+        preview: buildPreview(urlText, enabled),
+        targetBadge:
+          client.value === "clash"
+            ? item.behavior || inferBehavior(item.path || "")
+            : item.downloadDetour || "",
+      };
+    });
+  }
+
+  const list = [];
+  for (const [ruleIdx, rule] of (c.value.rules || []).entries()) {
+    if (rule.type !== "ruleset") continue;
+    const ruleEnabled = isEntryEnabled(c.value, "rules", rule, ruleIdx);
+    const srcs = rule.sources || [];
+    for (const [sourceIdx, source] of srcs.entries()) {
+      const enabled = ruleEnabled && source?.enabled !== false;
+      const cardId = `${rule.id}:${sourceIdx}`;
+      const urlText = String(source.url || "").trim();
+      const ext = String(source.ext || "").trim().toLowerCase();
+      list.push({
+        itemId: cardId,
+        data: { cardId, rule, ruleIdx, source, sourceIdx, singleSource: srcs.length <= 1 },
+        enabled,
+        rawUrl: urlText,
+        displayName:
+          String(
+            (CLIENTS[client.value]?.ruleSetNames ? source.tag : "") ||
+              source.name ||
+              rule.name ||
+              source.tag ||
+              "",
+          ).trim() || t("新在线规则", "New Online Rule"),
+        typeBadge:
+          ext ||
+          (client.value === "quantumultx"
+            ? "filter_remote"
+            : client.value === "loon"
+              ? "Remote Rule"
+              : "RULE-SET"),
+        preview: buildPreview(urlText, enabled),
+        targetBadge: rule.policy || "",
+      });
+    }
+  }
+  return list;
 });
 
-const objectAddPos = computed(() =>
-  store.addPosition("ruleSources", objectSources.value.length, 0),
+const addPos = computed(() =>
+  store.addPosition(listZone.value, normalizedItems.value.length, 0),
 );
 
-const objectEntries = computed(() =>
-  withAddRow(
-    objectSources.value,
-    objectAddPos.value,
-    (item) => item.id || item.tag || item.url,
-  ).map((entry) => {
-    if (entry.isAdd) return entry;
-    const item = entry.item;
-    const enabled = isEntryEnabled(c.value, "ruleSources", item, entry.idx);
-    const displayName =
-      String(item.tag || item.name || "").trim() ||
-      t("新在线规则集", "New Online Ruleset");
-    const ext = String(item.ext || "").trim().toLowerCase();
-    const typeBadge =
-      item.format ||
-      ext ||
-      (client.value === "clash" ? "http" : "remote");
-    const urlText = String(item.url || "").trim();
-    const disabledText = t("已停用", "Disabled");
-    const preview = !enabled
-      ? urlText
-        ? `${urlText} · ${disabledText}`
-        : disabledText
-      : urlText || t("点击展开填写规则集 URL", "Expand to enter ruleset URL");
-    const targetBadge =
-      client.value === "clash"
-        ? item.behavior || inferBehavior(item.path || "")
-        : item.downloadDetour || "";
-    return {
-      ...entry,
-      enabled,
-      displayName,
-      typeBadge,
-      preview,
-      targetBadge,
-    };
-  }),
+const entries = computed(() =>
+  withAddRow(normalizedItems.value, addPos.value, (row) => row.itemId),
 );
 
 const clashBehaviorOptions = computed(() => [
   ["", t("自动推断", "Auto")],
-  ["domain", t("domain（域名）", "domain")],
-  ["ipcidr", t("ipcidr（IP CIDR）", "ipcidr")],
-  ["classical", t("classical（通用规则）", "classical")],
+  ["domain", "domain"],
+  ["ipcidr", "ipcidr"],
+  ["classical", "classical"],
 ]);
 
 const clashFormatOptions = computed(() => [
   ["", t("自动推断", "Auto")],
-  ["mrs", t("mrs（二进制）", "mrs (binary)")],
+  ["mrs", "mrs"],
   ["yaml", "yaml"],
-  ["text", t("text（纯文本）", "text")],
+  ["text", "text"],
 ]);
 
 const singboxFormatOptions = computed(() => [
   ["", t("自动推断", "Auto")],
-  ["binary", t("binary（.srs）", "binary (.srs)")],
-  ["source", t("source（.json）", "source (.json)")],
+  ["binary", "binary"],
+  ["source", "source"],
 ]);
 
 const clashProxyOptions = computed(() => [
@@ -123,66 +150,6 @@ const singboxOutboundOptions = computed(() =>
   store.policies({ excludeReject: true }),
 );
 
-// --- Loon / Quantumult X / Shadowrocket: ruleset entries in c.rules ---
-const iosOnlineItems = computed(() => {
-  if (isObj.value) return [];
-  const list = [];
-  for (const [ruleIdx, rule] of (c.value.rules || []).entries()) {
-    if (rule.type !== "ruleset") continue;
-    const ruleEnabled = isEntryEnabled(c.value, "rules", rule, ruleIdx);
-    const srcs = rule.sources || [];
-    for (const [sourceIdx, source] of srcs.entries()) {
-      const enabled = ruleEnabled && source?.enabled !== false;
-      const cardId = `${rule.id}:${sourceIdx}`;
-      const displayName =
-        String(
-          (CLIENTS[client.value]?.ruleSetNames ? source.tag : "") ||
-            source.name ||
-            rule.name ||
-            source.tag ||
-            "",
-        ).trim() || t("新在线规则", "New Online Rule");
-      const ext = String(source.ext || "").trim().toLowerCase();
-      const typeBadge =
-        ext ||
-        (client.value === "quantumultx"
-          ? "filter_remote"
-          : client.value === "loon"
-            ? "Remote Rule"
-            : "RULE-SET");
-      const urlText = String(source.url || "").trim();
-      const disabledText = t("已停用", "Disabled");
-      const preview = !enabled
-        ? urlText
-          ? `${urlText} · ${disabledText}`
-          : disabledText
-        : urlText || t("点击展开填写规则集 URL", "Expand to enter ruleset URL");
-      list.push({
-        cardId,
-        rule,
-        ruleIdx,
-        source,
-        sourceIdx,
-        singleSource: srcs.length <= 1,
-        enabled,
-        displayName,
-        typeBadge,
-        preview,
-        targetBadge: rule.policy || "",
-      });
-    }
-  }
-  return list;
-});
-
-const iosAddPos = computed(() =>
-  store.addPosition("online-rules", iosOnlineItems.value.length, 0),
-);
-
-const iosEntries = computed(() =>
-  withAddRow(iosOnlineItems.value, iosAddPos.value, (item) => item.cardId),
-);
-
 const policyOptions = computed(() => store.policies());
 
 const triStateOptions = computed(() => [
@@ -191,25 +158,38 @@ const triStateOptions = computed(() => [
   ["false", t("关闭", "Off")],
 ]);
 
-function toggleIosOnlineItem(item, checked) {
+function addItem() {
+  if (isObj.value) store.addRuleSource(addPos.value);
+  else store.addOnlineRule(addPos.value);
+}
+
+function toggleItem(row, checked) {
+  if (isObj.value) {
+    store.toggleRuleSource(row.data.id, checked);
+    return;
+  }
+  const { rule, ruleIdx, source, singleSource } = row.data;
   const next = Boolean(checked);
-  if (item.singleSource) {
-    if (next && item.source.enabled === false) {
-      delete item.source.enabled;
-    }
-    store.toggleItemEnabled("rules", item.rule, item.ruleIdx, next);
+  if (singleSource) {
+    if (next && source.enabled === false) delete source.enabled;
+    store.toggleItemEnabled("rules", rule, ruleIdx, next);
     return;
   }
   if (next) {
-    delete item.source.enabled;
-    if (!isEntryEnabled(c.value, "rules", item.rule, item.ruleIdx)) {
-      store.toggleItemEnabled("rules", item.rule, item.ruleIdx, true);
+    delete source.enabled;
+    if (!isEntryEnabled(c.value, "rules", rule, ruleIdx)) {
+      store.toggleItemEnabled("rules", rule, ruleIdx, true);
       return;
     }
   } else {
-    item.source.enabled = false;
+    source.enabled = false;
   }
   store.save({ markCustom: true });
+}
+
+function deleteItem(row, idx) {
+  if (isObj.value) store.deleteRuleSource(row.data.id);
+  else store.deleteOnlineRuleSource(row.data.rule.id, row.data.sourceIdx, idx);
 }
 
 function updateIosSourceUrl(item, rawUrl) {
@@ -283,69 +263,93 @@ function updateIosRuleNoResolve(item, checked) {
 
 <template>
   <div class="space-y-3">
-    <!-- Clash / sing-box / sing-box-lx -->
-    <section v-if="isObj" class="flex flex-col gap-2">
+    <section class="flex flex-col gap-2">
       <UiEntryList
-        :aria-label="t('在线规则集列表', 'Online rulesets')"
+        :aria-label="isObj ? t('在线规则集列表', 'Online rulesets') : t('在线规则列表', 'Online rules')"
         class="flex flex-col gap-2"
       >
-        <template v-for="entry in objectEntries" :key="entry.key">
+        <template v-for="entry in entries" :key="entry.key">
           <UiAddRow
             v-if="entry.isAdd"
-            sort-zone="ruleSources"
-            :add-index="objectAddPos"
-            :label="t('在此添加自定义规则集', 'Add custom ruleset here')"
-            :aria-label="t('在此添加在线规则集', 'Add online ruleset here')"
-            @add="store.addRuleSource(objectAddPos)"
+            :sort-zone="listZone"
+            :add-index="addPos"
+            :aria-label="isObj ? t('在此添加在线规则集', 'Add online ruleset here') : t('在此添加在线规则', 'Add online rule here')"
+            @add="addItem"
           />
 
           <UiEntryCard
             v-else
-            kind="ruleSources"
-            :item-id="entry.item.id"
-            :name="entry.displayName"
-            :type-badge="entry.typeBadge"
-            :preview="entry.preview"
-            :target-badge="entry.targetBadge"
-            :disabled="!entry.enabled"
-            sort-zone="ruleSources"
+            :kind="listZone"
+            :item-id="entry.item.itemId"
+            :name="entry.item.displayName"
+            :type-badge="entry.item.typeBadge"
+            :preview="entry.item.preview"
+            :target-badge="entry.item.targetBadge"
+            :source-url="entry.item.rawUrl"
+            :disabled="!entry.item.enabled"
+            :sort-zone="listZone"
             :sort-index="entry.idx"
           >
             <template #controls>
               <UiSwitch
-                :model-value="entry.enabled"
-                :label="t('启用规则集', 'Enable ruleset')"
-                @update:model-value="store.toggleRuleSource(entry.item.id, $event)"
+                :model-value="entry.item.enabled"
+                :label="isObj ? t('启用规则集', 'Enable ruleset') : t('启用在线规则', 'Enable online rule')"
+                @update:model-value="toggleItem(entry.item, $event)"
               />
               <UiButton
                 variant="danger"
                 size="xs"
                 icon-only
                 :title="t('删除', 'Delete')"
-                :aria-label="t('删除规则集', 'Delete ruleset')"
-                @click="store.deleteRuleSource(entry.item.id)"
+                :aria-label="isObj ? t('删除规则集', 'Delete ruleset') : t('删除在线规则', 'Delete online rule')"
+                @click="deleteItem(entry.item, entry.idx)"
               >
                 <UiIcon name="trash" :size="14" />
               </UiButton>
             </template>
 
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <!-- Clash / sing-box / sing-box-lx -->
+            <div v-if="isObj" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <UiField
-                :label="t('规则集标识 · tag', 'Ruleset Tag')"
-                :model-value="entry.item.tag || ''"
+                :label="t('规则集名称 · tag', 'Ruleset Tag')"
+                :model-value="entry.item.data.tag || ''"
                 :placeholder="t('例如：Custom-Rules', 'e.g. Custom-Rules')"
                 @update:model-value="
                   store.updateRuleSource(
-                    entry.item.id,
+                    entry.item.data.id,
                     { tag: $event },
-                    { typingGroup: `rs-tag:${entry.item.id}` },
+                    { typingGroup: `rs-tag:${entry.item.data.id}` },
                   )
                 "
                 @commit="store.endEditGroup()"
               />
               <UiField
+                v-if="client === 'clash'"
+                :label="t('缓存路径 · path', 'Cache Path')"
+                :model-value="entry.item.data.cachePath || ''"
+                :placeholder="`./rules/${entry.item.data.tag || fileTag(entry.item.data)}.${entry.item.data.ext || 'list'}`"
+                @update:model-value="
+                  store.updateRuleSource(
+                    entry.item.data.id,
+                    { cachePath: $event },
+                    { typingGroup: `rs-path:${entry.item.data.id}` },
+                  )
+                "
+                @commit="store.endEditGroup()"
+              />
+              <UiField
+                v-else-if="isSb"
+                :label="t('文件格式 · format', 'Format')"
+                :model-value="entry.item.data.format || ''"
+                :options="singboxFormatOptions"
+                compact
+                @update:model-value="
+                  store.updateRuleSource(entry.item.data.id, { format: $event })
+                "
+              />
+              <UiField
                 :label="t('规则集地址 · url', 'Ruleset URL')"
-                :model-value="entry.item.url || ''"
+                :model-value="entry.item.data.url || ''"
                 wide
                 :placeholder="
                   client === 'clash'
@@ -354,9 +358,9 @@ function updateIosRuleNoResolve(item, checked) {
                 "
                 @update:model-value="
                   store.updateRuleSource(
-                    entry.item.id,
+                    entry.item.data.id,
                     { url: $event },
-                    { typingGroup: `rs-url:${entry.item.id}` },
+                    { typingGroup: `rs-url:${entry.item.data.id}` },
                   )
                 "
                 @commit="store.endEditGroup()"
@@ -366,186 +370,80 @@ function updateIosRuleNoResolve(item, checked) {
               <template v-if="client === 'clash'">
                 <UiField
                   :label="t('规则类型 · behavior', 'Behavior')"
-                  :model-value="entry.item.behavior || ''"
+                  :model-value="entry.item.data.behavior || ''"
                   :options="clashBehaviorOptions"
                   compact
                   @update:model-value="
-                    store.updateRuleSource(entry.item.id, { behavior: $event })
+                    store.updateRuleSource(entry.item.data.id, { behavior: $event })
                   "
                 />
                 <UiField
                   :label="t('文件格式 · format', 'Format')"
-                  :model-value="entry.item.format || ''"
+                  :model-value="entry.item.data.format || ''"
                   :options="clashFormatOptions"
                   compact
                   @update:model-value="
-                    store.updateRuleSource(entry.item.id, { format: $event })
+                    store.updateRuleSource(entry.item.data.id, { format: $event })
                   "
                 />
                 <UiField
                   :label="t('更新间隔（秒）· interval', 'Update Interval (s)')"
-                  :model-value="entry.item.interval ?? ''"
+                  :model-value="entry.item.data.interval ?? ''"
                   type="number"
                   placeholder="86400"
                   @update:model-value="
                     store.updateRuleSource(
-                      entry.item.id,
+                      entry.item.data.id,
                       { interval: $event },
-                      { typingGroup: `rs-int:${entry.item.id}` },
+                      { typingGroup: `rs-int:${entry.item.data.id}` },
                     )
                   "
                   @commit="store.endEditGroup()"
                 />
                 <UiField
                   :label="t('拉取代理 · proxy', 'Fetch Proxy')"
-                  :model-value="entry.item.proxy || ''"
+                  :model-value="entry.item.data.proxy || ''"
                   :options="clashProxyOptions"
                   dropdown
                   clearable
                   :placeholder="t('默认直连', 'Direct by default')"
                   @update:model-value="
-                    store.updateRuleSource(entry.item.id, { proxy: $event })
+                    store.updateRuleSource(entry.item.data.id, { proxy: $event })
                   "
-                />
-                <UiField
-                  :label="t('缓存路径 · path', 'Cache Path')"
-                  :model-value="entry.item.cachePath || ''"
-                  wide
-                  :placeholder="`./rules/${entry.item.tag || fileTag(entry.item)}.${entry.item.ext || 'list'}`"
-                  @update:model-value="
-                    store.updateRuleSource(
-                      entry.item.id,
-                      { cachePath: $event },
-                      { typingGroup: `rs-path:${entry.item.id}` },
-                    )
-                  "
-                  @commit="store.endEditGroup()"
                 />
               </template>
 
               <!-- sing-box / sing-box-lx route.rule_set options -->
               <template v-else-if="isSb">
                 <UiField
-                  :label="t('文件格式 · format', 'Format')"
-                  :model-value="entry.item.format || ''"
-                  :options="singboxFormatOptions"
-                  compact
-                  @update:model-value="
-                    store.updateRuleSource(entry.item.id, { format: $event })
-                  "
-                />
-                <UiField
                   :label="t('更新间隔 · update_interval', 'Update Interval')"
-                  :model-value="entry.item.updateInterval || ''"
+                  :model-value="entry.item.data.updateInterval || ''"
                   placeholder="1d"
                   @update:model-value="
                     store.updateRuleSource(
-                      entry.item.id,
+                      entry.item.data.id,
                       { updateInterval: $event },
-                      { typingGroup: `rs-upd:${entry.item.id}` },
+                      { typingGroup: `rs-upd:${entry.item.data.id}` },
                     )
                   "
                   @commit="store.endEditGroup()"
                 />
                 <UiField
                   :label="t('下载出站 · http_client.detour', 'Download Detour')"
-                  :model-value="entry.item.downloadDetour || ''"
+                  :model-value="entry.item.data.downloadDetour || ''"
                   :options="singboxOutboundOptions"
                   dropdown
                   clearable
-                  wide
                   :placeholder="t('跟随全局规则下载策略', 'Follow global download policy')"
                   @update:model-value="
-                    store.updateRuleSource(entry.item.id, { downloadDetour: $event })
+                    store.updateRuleSource(entry.item.data.id, { downloadDetour: $event })
                   "
                 />
               </template>
             </div>
 
-            <div
-              v-if="/^https?:\/\//i.test(entry.item.url || '')"
-              class="flex justify-end pt-1"
-            >
-              <a
-                :href="entry.item.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-xs text-accent hover:underline"
-              >
-                {{ t("查看原文件 ↗", "Open Raw File ↗") }}
-              </a>
-            </div>
-          </UiEntryCard>
-        </template>
-
-        <div
-          v-if="!objectSources.length && !hasRemoteFragments"
-          key="empty"
-          class="py-6 text-center text-sm text-muted"
-        >
-          {{
-            t(
-              '还没有在线规则集。点击上方「在此添加」填入任意自定义 URL，或点击右上角「从仓库添加」。',
-              'No online rulesets yet. Click "Add custom ruleset here" to enter any custom URL, or click "From Repo" above.',
-            )
-          }}
-        </div>
-      </UiEntryList>
-    </section>
-
-    <!-- Loon / Quantumult X / Shadowrocket -->
-    <section v-else class="flex flex-col gap-2">
-      <UiEntryList
-        :aria-label="t('在线规则列表', 'Online rules')"
-        class="flex flex-col gap-2"
-      >
-        <template v-for="entry in iosEntries" :key="entry.key">
-          <UiAddRow
-            v-if="entry.isAdd"
-            sort-zone="online-rules"
-            :add-index="iosAddPos"
-            :label="t('在此添加在线规则', 'Add online rule here')"
-            :aria-label="t('在此添加在线规则', 'Add online rule here')"
-            @add="store.addOnlineRule(iosAddPos)"
-          />
-
-          <UiEntryCard
-            v-else
-            kind="online-rules"
-            :item-id="entry.item.cardId"
-            :name="entry.item.displayName"
-            :type-badge="entry.item.typeBadge"
-            :preview="entry.item.preview"
-            :target-badge="entry.item.targetBadge"
-            :disabled="!entry.item.enabled"
-            sort-zone="online-rules"
-            :sort-index="entry.idx"
-          >
-            <template #controls>
-              <UiSwitch
-                :model-value="entry.item.enabled"
-                :label="t('启用在线规则', 'Enable online rule')"
-                @update:model-value="toggleIosOnlineItem(entry.item, $event)"
-              />
-              <UiButton
-                variant="danger"
-                size="xs"
-                icon-only
-                :title="t('删除', 'Delete')"
-                :aria-label="t('删除在线规则', 'Delete online rule')"
-                @click="
-                  store.deleteOnlineRuleSource(
-                    entry.item.rule.id,
-                    entry.item.sourceIdx,
-                    entry.idx,
-                  )
-                "
-              >
-                <UiIcon name="trash" :size="14" />
-              </UiButton>
-            </template>
-
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <!-- Loon / Quantumult X / Shadowrocket -->
+            <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <UiField
                 :label="
                   CLIENTS[client]?.ruleSetNames
@@ -554,11 +452,11 @@ function updateIosRuleNoResolve(item, checked) {
                 "
                 :model-value="
                   CLIENTS[client]?.ruleSetNames
-                    ? entry.item.source.tag || entry.item.source.name || ''
-                    : entry.item.rule.name || ''
+                    ? entry.item.data.source.tag || entry.item.data.source.name || ''
+                    : entry.item.data.rule.name || ''
                 "
                 :placeholder="t('例如：自定义分流', 'e.g. Custom Rule')"
-                @update:model-value="updateIosSourceTag(entry.item, $event)"
+                @update:model-value="updateIosSourceTag(entry.item.data, $event)"
                 @commit="store.endEditGroup()"
               />
               <UiField
@@ -567,17 +465,17 @@ function updateIosRuleNoResolve(item, checked) {
                     ? t('命中策略 · force-policy', 'Force Policy')
                     : t('命中策略 · policy', 'Policy')
                 "
-                :model-value="entry.item.rule.policy || ''"
+                :model-value="entry.item.data.rule.policy || ''"
                 :options="policyOptions"
                 dropdown
-                @update:model-value="updateIosRulePolicy(entry.item, $event)"
+                @update:model-value="updateIosRulePolicy(entry.item.data, $event)"
               />
               <UiField
                 :label="t('规则集地址 · url', 'Ruleset URL')"
-                :model-value="entry.item.source.url || ''"
+                :model-value="entry.item.data.source.url || ''"
                 wide
                 placeholder="https://example.com/rules.list"
-                @update:model-value="updateIosSourceUrl(entry.item, $event)"
+                @update:model-value="updateIosSourceUrl(entry.item.data, $event)"
                 @commit="store.endEditGroup()"
               />
 
@@ -585,33 +483,33 @@ function updateIosRuleNoResolve(item, checked) {
               <template v-if="client === 'loon'">
                 <UiField
                   :label="t('更新间隔（秒）· update-interval', 'Update Interval (s)')"
-                  :model-value="entry.item.source.updateInterval ?? ''"
+                  :model-value="entry.item.data.source.updateInterval ?? ''"
                   type="number"
                   placeholder="86400"
                   @update:model-value="
-                    updateIosSourceField(entry.item, 'updateInterval', $event, { typing: true })
+                    updateIosSourceField(entry.item.data, 'updateInterval', $event, { typing: true })
                   "
                   @commit="store.endEditGroup()"
                 />
                 <UiField
                   :label="t('图标地址 · img-url', 'Icon URL')"
-                  :model-value="entry.item.source.imgUrl || ''"
+                  :model-value="entry.item.data.source.imgUrl || ''"
                   :placeholder="t('https://...（可选）', 'https://... (optional)')"
                   @update:model-value="
-                    updateIosSourceField(entry.item, 'imgUrl', $event, { typing: true })
+                    updateIosSourceField(entry.item.data, 'imgUrl', $event, { typing: true })
                   "
                   @commit="store.endEditGroup()"
                 />
                 <UiField
                   :label="t('额外参数（每行 key=value）', 'Extra Parameters (key=value per line)')"
-                  :model-value="(entry.item.source.sourceMeta || []).join('\n')"
+                  :model-value="(entry.item.data.source.sourceMeta || []).join('\n')"
                   area
                   auto-grow
                   mono
                   :rows="2"
                   wide
                   :placeholder="t('可选原生参数', 'Optional native parameters')"
-                  @update:model-value="updateIosSourceMeta(entry.item, $event)"
+                  @update:model-value="updateIosSourceMeta(entry.item.data, $event)"
                   @commit="store.endEditGroup()"
                 />
               </template>
@@ -620,47 +518,47 @@ function updateIosRuleNoResolve(item, checked) {
               <template v-else-if="client === 'quantumultx'">
                 <UiField
                   :label="t('更新间隔（秒）· update-interval', 'Update Interval (s)')"
-                  :model-value="entry.item.source.updateInterval ?? ''"
+                  :model-value="entry.item.data.source.updateInterval ?? ''"
                   type="number"
                   placeholder="86400"
                   @update:model-value="
-                    updateIosSourceField(entry.item, 'updateInterval', $event, { typing: true })
+                    updateIosSourceField(entry.item.data, 'updateInterval', $event, { typing: true })
                   "
                   @commit="store.endEditGroup()"
                 />
                 <UiField
                   :label="t('资源解析器 · opt-parser', 'Resource Parser')"
                   :model-value="
-                    entry.item.source.optParser === true
+                    entry.item.data.source.optParser === true
                       ? 'true'
-                      : entry.item.source.optParser === false
+                      : entry.item.data.source.optParser === false
                         ? 'false'
                         : ''
                   "
                   :options="triStateOptions"
                   compact
-                  @update:model-value="updateIosOptParser(entry.item, $event)"
+                  @update:model-value="updateIosOptParser(entry.item.data, $event)"
                 />
                 <UiField
                   :label="t('图标地址 · img-url', 'Icon URL')"
-                  :model-value="entry.item.source.imgUrl || ''"
+                  :model-value="entry.item.data.source.imgUrl || ''"
                   wide
                   :placeholder="t('https://...（可选）', 'https://... (optional)')"
                   @update:model-value="
-                    updateIosSourceField(entry.item, 'imgUrl', $event, { typing: true })
+                    updateIosSourceField(entry.item.data, 'imgUrl', $event, { typing: true })
                   "
                   @commit="store.endEditGroup()"
                 />
                 <UiField
                   :label="t('额外参数（每行 key=value）', 'Extra Parameters (key=value per line)')"
-                  :model-value="(entry.item.source.sourceMeta || []).join('\n')"
+                  :model-value="(entry.item.data.source.sourceMeta || []).join('\n')"
                   area
                   auto-grow
                   mono
                   :rows="2"
                   wide
                   :placeholder="t('例如：update-interval=86400', 'Optional native parameters')"
-                  @update:model-value="updateIosSourceMeta(entry.item, $event)"
+                  @update:model-value="updateIosSourceMeta(entry.item.data, $event)"
                   @commit="store.endEditGroup()"
                 />
               </template>
@@ -670,39 +568,30 @@ function updateIosRuleNoResolve(item, checked) {
                 <div class="sm:col-span-2">
                   <UiToggleRow
                     :label="t('跳过 DNS 解析 · no-resolve', 'Skip DNS Resolution (no-resolve)')"
-                    :model-value="Boolean(entry.item.rule.noResolve)"
-                    @update:model-value="updateIosRuleNoResolve(entry.item, $event)"
+                    :model-value="Boolean(entry.item.data.rule.noResolve)"
+                    @update:model-value="updateIosRuleNoResolve(entry.item.data, $event)"
                   />
                 </div>
               </template>
-            </div>
-
-            <div
-              v-if="/^https?:\/\//i.test(entry.item.source.url || '')"
-              class="flex justify-end pt-1"
-            >
-              <a
-                :href="entry.item.source.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-xs text-accent hover:underline"
-              >
-                {{ t("查看原文件 ↗", "Open Raw File ↗") }}
-              </a>
             </div>
           </UiEntryCard>
         </template>
 
         <div
-          v-if="!iosOnlineItems.length && !hasRemoteFragments"
+          v-if="!normalizedItems.length && !hasRemoteFragments"
           key="empty"
           class="py-6 text-center text-sm text-muted"
         >
           {{
-            t(
-              '还没有在线规则。点击上方「在此添加」填入任意自定义 URL，或点击右上角「从仓库添加」。',
-              'No online rules yet. Click "Add online rule here" to enter any custom URL, or click "From Repo" above.',
-            )
+            isObj
+              ? t(
+                  '还没有在线规则集。点击上方「在此添加」填入任意自定义 URL，或点击右上角「从仓库添加」。',
+                  'No online rulesets yet. Click "Add here" to enter any custom URL, or click "From Repo" above.',
+                )
+              : t(
+                  '还没有在线规则。点击上方「在此添加」填入任意自定义 URL，或点击右上角「从仓库添加」。',
+                  'No online rules yet. Click "Add here" to enter any custom URL, or click "From Repo" above.',
+                )
           }}
         </div>
       </UiEntryList>

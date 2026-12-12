@@ -1,26 +1,16 @@
 const URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 const REMOTE_SECTION_MAP = {
-  loon: [
-    ["Plugin", "Plugin（插件）", "Plugin"],
-    ["Remote Rewrite", "Remote Rewrite（远程重写）", "Remote Rewrite"],
-    ["Remote Script", "Remote Script（远程脚本）", "Remote Script"],
-  ],
-  quantumultx: [
-    ["rewrite_remote", "rewrite_remote（远程重写）", "rewrite_remote"],
-  ],
-  shadowrocket: [
-    ["Module", "Module（模块）", "Module"],
-    ["Plugin", "Plugin（插件）", "Plugin"],
-  ],
+  loon: ["Plugin", "Remote Rewrite", "Remote Script"],
+  quantumultx: ["rewrite_remote"],
+  shadowrocket: ["Module", "Plugin"],
 };
 
 const REMOTE_SECTION_RE =
   /^(?:rewrite[_ -]remote|remote[_ -]rewrite|remote[_ -]script|script[_ -]remote|modules?|plugins?|remote[_ -](?:modules?|plugins?)|(?:module|plugin)[_ -]remote)$/i;
 
-export function mitmRemoteSectionOptions(client, isEn = false) {
-  const rows = REMOTE_SECTION_MAP[client] || [];
-  return rows.map(([value, zh, en]) => [value, isEn ? en : zh]);
+export function mitmRemoteSectionOptions(client) {
+  return (REMOTE_SECTION_MAP[client] || []).map((value) => [value, value]);
 }
 
 export function defaultMitmRemoteSection(client) {

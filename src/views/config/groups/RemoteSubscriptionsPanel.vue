@@ -213,7 +213,6 @@ function setOpt(subId, field, value, { typing = false } = {}) {
           v-if="row.isAdd"
           sort-zone="subscriptions"
           :add-index="providerAddPos"
-          :label="t('在此添加远程代理', 'Add remote provider here')"
           :aria-label="t('在此添加远程代理', 'Add remote provider here')"
           @add="store.openModal('source', t('添加订阅', 'Add Subscription'), { insertAt: providerAddPos })"
         />
@@ -661,7 +660,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
         {{
           t(
             '尚未添加订阅链接。点击上方「在此添加」添加订阅，或前往订阅页管理，会自动同步到此处作为远程代理集。',
-            'No subscriptions added yet. Click "Add remote provider here" or manage subscriptions on the Publish page to sync them here automatically.',
+            'No subscriptions added yet. Click "Add here" or manage subscriptions on the Publish page to sync them here automatically.',
           )
         }}
       </div>
