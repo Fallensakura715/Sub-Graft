@@ -4,7 +4,18 @@ import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { useTextEntryList } from "@/composables/use-text-entry-list.js";
 import { CLIENTS, isEntryEnabled } from "@/shared/model.js";
+import { fragmentDisplayName, withAddRow } from "@/utils/format-label.js";
 import { isRemoteFragment } from "@/utils/remote.js";
+import {
+  defaultMitmLocalSection,
+  defaultMitmRemoteSection,
+  extractIniFragmentMeta,
+  formatMitmRemoteEntry,
+  mitmRemoteSectionOptions,
+  parseMitmRemoteEntry,
+} from "@/utils/mitm-entry.js";
+import { readUpload } from "@/utils/backup.js";
+import { getCodeEditorComponent } from "@/utils/preload.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
@@ -13,13 +24,16 @@ import UiIcon from "@/components/ui/UiIcon.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
+import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
 import UiAddRow from "@/components/ui/UiAddRow.vue";
 import NativeExtensionsPanel from "@/components/subgraft/NativeExtensionsPanel.vue";
 
+const CodeEditor = getCodeEditorComponent();
+
 const store = useSubGraft();
-const { t } = useI18n();
+const { t, locale, isEn } = useI18n();
 
 const client = computed(() => store.state.project.client);
 const hasMitm = computed(() => Boolean(CLIENTS[client.value]?.mitm));
@@ -44,12 +58,129 @@ const mitmTabs = computed(() => [
 const isRemote = (item) => isRemoteFragment(item, "mitm");
 const isLocal = (item) => !isRemote(item);
 
-const hasLocalEntries = computed(() =>
-  (store.cfg.value.nativeExtensionEntries?.mitm || []).some(isLocal),
+const defaultLocalSnippet = computed(
+  () => `[${defaultMitmLocalSection(client.value)}]\n`,
 );
-const hasRemoteEntries = computed(() =>
-  (store.cfg.value.nativeExtensionEntries?.mitm || []).some(isRemote),
+const defaultRemoteSnippet = computed(
+  () => `[${defaultMitmRemoteSection(client.value)}]\n`,
 );
+const remoteSectionOptions = computed(() =>
+  mitmRemoteSectionOptions(client.value, isEn.value),
+);
+const policyOptions = computed(() => store.policies());
+const triStateOptions = computed(() => [
+  ["", t("默认", "Default")],
+  ["true", t("开启", "On")],
+  ["false", t("关闭", "Off")],
+]);
+
+const remoteItems = computed(() => {
+  const all = store.cfg.value.nativeExtensionEntries?.mitm || [];
+  const disabledText = t("已停用", "Disabled");
+  const list = [];
+  let filteredIndex = 0;
+  for (let originalIndex = 0; originalIndex < all.length; originalIndex++) {
+    const item = all[originalIndex];
+    if (!isRemote(item)) continue;
+    const enabled = isEntryEnabled(
+      store.cfg.value,
+      "extensions:mitm",
+      item,
+      originalIndex,
+    );
+    const parsed = parseMitmRemoteEntry(item.values, client.value);
+    const meta = extractIniFragmentMeta(item.values);
+    const typeBadge =
+      parsed?.section || meta.section || defaultMitmRemoteSection(client.value);
+    const displayName =
+      String(item.name || parsed?.tag || "").trim() ||
+      (parsed
+        ? t("新远程模块", "New Remote Module")
+        : fragmentDisplayName(item, locale.value));
+    const urlOrLine = parsed
+      ? parsed.url || t("点击展开填写模块 URL", "Expand to enter module URL")
+      : meta.firstLine;
+    const preview = !enabled
+      ? urlOrLine
+        ? `${urlOrLine} · ${disabledText}`
+        : disabledText
+      : urlOrLine;
+    const targetBadge = parsed
+      ? parsed.policy ||
+        (parsed.enabledParam === "false" ? "enabled=false" : "")
+      : "";
+    list.push({
+      item,
+      originalIndex,
+      filteredIndex: filteredIndex++,
+      enabled,
+      parsed,
+      displayName,
+      typeBadge,
+      preview,
+      targetBadge,
+    });
+  }
+  return list;
+});
+
+const remoteAddPos = computed(() =>
+  store.addPosition("mitm.remote", remoteItems.value.length, 0),
+);
+
+const remoteEntries = computed(() =>
+  withAddRow(remoteItems.value, remoteAddPos.value, (row) => row.item.id),
+);
+
+function addRemoteModule(index) {
+  store.addFilteredNativeExtension(
+    "mitm",
+    true,
+    index,
+    defaultRemoteSnippet.value,
+    "",
+  );
+}
+
+function addRawRemoteFragment(index) {
+  store.addFilteredNativeExtension("mitm", true, index, "", "");
+}
+
+async function importMitmRemoteFragment() {
+  const text = await readUpload(".conf,.txt,.plugin,.sgmodule,.snippet");
+  if (text !== null) {
+    store.addFilteredNativeExtension("mitm", true, remoteAddPos.value, text, "");
+  }
+}
+
+function updateRemoteField(row, patch, { typingGroup } = {}) {
+  const current =
+    row.parsed || parseMitmRemoteEntry(row.item.values, client.value);
+  if (!current) return;
+  const next = { ...current, ...patch };
+  if (patch.tag !== undefined) {
+    row.item.name = String(patch.tag || "").trim();
+  }
+  row.item.values = formatMitmRemoteEntry(next, client.value);
+  row.item.remote = true;
+  if (typingGroup) {
+    store.saveTyping(typingGroup, { markCustom: true });
+  } else {
+    store.save({ markCustom: true });
+  }
+}
+
+function updateRemoteName(row, value) {
+  const clean = String(value || "").trim();
+  row.item.name = clean;
+  if (row.parsed && client.value !== "shadowrocket") {
+    row.item.values = formatMitmRemoteEntry(
+      { ...row.parsed, tag: clean },
+      client.value,
+    );
+  }
+  store.saveTyping(`mitm-remote-tag:${row.item.id}`, { markCustom: true });
+}
 
 const {
   draftValues: draftHosts,
@@ -140,7 +271,7 @@ function onHostEnter(item, event) {
 </script>
 
 <template>
-  <div>
+  <div class="space-y-4">
     <SectionHeader :title="t('MITM 与重写', 'MITM & Rewrite')" />
 
     <UiPanel v-if="!hasMitm" :title="t('当前客户端没有原生 MITM 模块', 'Native MITM Not Supported')">
@@ -154,26 +285,7 @@ function onHostEnter(item, event) {
         v-model="activeTab"
         :aria-label="t('MITM 与重写', 'MITM & Rewrite')"
         :tabs="mitmTabs"
-      >
-        <template v-if="['rewrite', 'remote'].includes(activeTab)" #actions>
-          <UiButton
-            variant="soft-primary"
-            size="sm"
-            @click="
-              store.addNativeExtension(
-                'mitm',
-                '',
-                '',
-                undefined,
-                activeTab === 'remote',
-              )
-            "
-          >
-            <UiIcon name="plus" :size="14" />
-            <span>{{ t('添加', 'Add') }}</span>
-          </UiButton>
-        </template>
-      </UiTabs>
+      />
 
       <Transition name="subgraft-tab" mode="out-in">
         <!-- Local rewrites -->
@@ -182,32 +294,339 @@ function onHostEnter(item, event) {
             section-key="mitm"
             :title="t('本地重写', 'Local Rewrites')"
             :filter-fn="isLocal"
+            sort-zone="mitm.local"
+            add-row
+            :add-label="t('在此添加本地重写', 'Add local rewrite here')"
+            :default-template="defaultLocalSnippet"
+            :empty-text="
+              t(
+                '没有本地重写配置。点击上方「在此添加」创建重写或脚本片段。',
+                'No local rewrite rules yet. Click \x22Add local rewrite here\x22 to create a rewrite or script snippet.',
+              )
+            "
           />
-          <Transition name="subgraft-fade">
-            <div
-              v-if="!hasLocalEntries"
-              class="subgraft-empty"
-            >
-              {{ t('没有本地重写配置。', 'No local rewrite rules yet.') }}
-            </div>
-          </Transition>
         </div>
 
         <!-- Remote modules -->
-        <div v-else-if="activeTab === 'remote'" key="remote">
-          <NativeExtensionsPanel
-            section-key="mitm"
-            :title="t('远程模块', 'Remote Modules')"
-            :filter-fn="isRemote"
-          />
-          <Transition name="subgraft-fade">
+        <div v-else-if="activeTab === 'remote'" key="remote" class="flex flex-col gap-2">
+          <UiEntryList
+            :aria-label="t('远程模块列表', 'Remote modules')"
+            class="flex flex-col gap-2"
+          >
+            <template v-for="entry in remoteEntries" :key="entry.key">
+              <UiAddRow
+                v-if="entry.isAdd"
+                sort-zone="mitm.remote"
+                :add-index="remoteAddPos"
+                :label="t('在此添加远程模块', 'Add remote module here')"
+                :aria-label="t('在此添加远程模块', 'Add remote module here')"
+                show-fragment-menu
+                @add="addRemoteModule(remoteAddPos)"
+                @add-custom="addRawRemoteFragment(remoteAddPos)"
+                @import-fragment="importMitmRemoteFragment"
+              />
+
+              <UiEntryCard
+                v-else
+                kind="extensions:mitm"
+                :item-id="entry.item.item.id"
+                :name="entry.item.displayName"
+                :type-badge="entry.item.typeBadge"
+                :preview="entry.item.preview"
+                :target-badge="entry.item.targetBadge"
+                :disabled="!entry.item.enabled"
+                sort-zone="mitm.remote"
+                :sort-index="entry.item.filteredIndex"
+              >
+                <template #controls>
+                  <UiSwitch
+                    :model-value="entry.item.enabled"
+                    :label="t('启用远程模块', 'Enable remote module')"
+                    @update:model-value="
+                      store.toggleEntryEnabled(
+                        'extensions:mitm',
+                        entry.item.item,
+                        entry.item.originalIndex,
+                        $event,
+                      )
+                    "
+                  />
+                  <UiButton
+                    variant="danger"
+                    size="xs"
+                    icon-only
+                    :title="t('删除', 'Delete')"
+                    :aria-label="t('删除远程模块', 'Delete remote module')"
+                    @click="
+                      store.deleteNativeExtension('mitm', entry.item.item.id, {
+                        filteredZone: 'mitm.remote',
+                        filteredIndex: entry.item.filteredIndex,
+                      })
+                    "
+                  >
+                    <UiIcon name="trash" :size="14" />
+                  </UiButton>
+                </template>
+
+                <!-- Structured visual form for single-line remote modules -->
+                <template v-if="entry.item.parsed">
+                  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <UiField
+                      v-if="remoteSectionOptions.length > 1"
+                      :label="t('模块类型 · section', 'Module Type')"
+                      :model-value="entry.item.parsed.section"
+                      :options="remoteSectionOptions"
+                      compact
+                      @update:model-value="
+                        updateRemoteField(entry.item, { section: $event })
+                      "
+                    />
+                    <UiField
+                      :label="
+                        client === 'shadowrocket'
+                          ? t('条目名称（选填）', 'Name (optional)')
+                          : t('模块名称 / 标签 · tag', 'Module Name / Tag')
+                      "
+                      :model-value="entry.item.item.name || entry.item.parsed.tag"
+                      :placeholder="t('例如：去广告插件', 'e.g. AdBlock Module')"
+                      :wide="remoteSectionOptions.length <= 1"
+                      @update:model-value="updateRemoteName(entry.item, $event)"
+                      @commit="store.endEditGroup()"
+                    />
+                    <UiField
+                      :label="t('远程地址 · url', 'Remote URL')"
+                      :model-value="entry.item.parsed.url"
+                      wide
+                      :placeholder="
+                        client === 'loon'
+                          ? 'https://example.com/example.plugin'
+                          : client === 'quantumultx'
+                            ? 'https://example.com/rewrite.conf'
+                            : 'https://example.com/module.sgmodule'
+                      "
+                      @update:model-value="
+                        updateRemoteField(
+                          entry.item,
+                          { url: $event },
+                          { typingGroup: `mitm-remote-url:${entry.item.item.id}` },
+                        )
+                      "
+                      @commit="store.endEditGroup()"
+                    />
+
+                    <!-- Loon remote module options -->
+                    <template v-if="client === 'loon'">
+                      <UiField
+                        :label="t('指定策略 · policy', 'Policy')"
+                        :model-value="entry.item.parsed.policy"
+                        :options="policyOptions"
+                        dropdown
+                        clearable
+                        :placeholder="t('默认不指定', 'Default (unset)')"
+                        @update:model-value="
+                          updateRemoteField(entry.item, { policy: $event })
+                        "
+                      />
+                      <UiField
+                        :label="t('模块内启用状态 · enabled', 'Client Enabled Flag')"
+                        :model-value="entry.item.parsed.enabledParam"
+                        :options="triStateOptions"
+                        compact
+                        @update:model-value="
+                          updateRemoteField(entry.item, { enabledParam: $event })
+                        "
+                      />
+                      <UiField
+                        :label="t('更新间隔（秒）· update-interval', 'Update Interval (s)')"
+                        :model-value="entry.item.parsed.updateInterval"
+                        type="number"
+                        placeholder="86400"
+                        @update:model-value="
+                          updateRemoteField(
+                            entry.item,
+                            { updateInterval: $event },
+                            { typingGroup: `mitm-remote-int:${entry.item.item.id}` },
+                          )
+                        "
+                        @commit="store.endEditGroup()"
+                      />
+                      <UiField
+                        :label="t('图标地址 · img-url', 'Icon URL')"
+                        :model-value="entry.item.parsed.imgUrl"
+                        :placeholder="t('https://...（可选）', 'https://... (optional)')"
+                        @update:model-value="
+                          updateRemoteField(
+                            entry.item,
+                            { imgUrl: $event },
+                            { typingGroup: `mitm-remote-img:${entry.item.item.id}` },
+                          )
+                        "
+                        @commit="store.endEditGroup()"
+                      />
+                    </template>
+
+                    <!-- Quantumult X [rewrite_remote] options -->
+                    <template v-else-if="client === 'quantumultx'">
+                      <UiField
+                        :label="t('更新间隔（秒）· update-interval', 'Update Interval (s)')"
+                        :model-value="entry.item.parsed.updateInterval"
+                        type="number"
+                        placeholder="86400"
+                        @update:model-value="
+                          updateRemoteField(
+                            entry.item,
+                            { updateInterval: $event },
+                            { typingGroup: `mitm-remote-int:${entry.item.item.id}` },
+                          )
+                        "
+                        @commit="store.endEditGroup()"
+                      />
+                      <UiField
+                        :label="t('资源解析器 · opt-parser', 'Resource Parser')"
+                        :model-value="entry.item.parsed.optParser"
+                        :options="triStateOptions"
+                        compact
+                        @update:model-value="
+                          updateRemoteField(entry.item, { optParser: $event })
+                        "
+                      />
+                      <UiField
+                        :label="t('模块内启用状态 · enabled', 'Client Enabled Flag')"
+                        :model-value="entry.item.parsed.enabledParam"
+                        :options="triStateOptions"
+                        compact
+                        @update:model-value="
+                          updateRemoteField(entry.item, { enabledParam: $event })
+                        "
+                      />
+                      <UiField
+                        :label="t('图标地址 · img-url', 'Icon URL')"
+                        :model-value="entry.item.parsed.imgUrl"
+                        :placeholder="t('https://...（可选）', 'https://... (optional)')"
+                        @update:model-value="
+                          updateRemoteField(
+                            entry.item,
+                            { imgUrl: $event },
+                            { typingGroup: `mitm-remote-img:${entry.item.item.id}` },
+                          )
+                        "
+                        @commit="store.endEditGroup()"
+                      />
+                    </template>
+                  </div>
+
+                  <div
+                    v-if="/^https?:\/\//i.test(entry.item.parsed.url || '')"
+                    class="flex justify-end pt-1"
+                  >
+                    <a
+                      :href="entry.item.parsed.url"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-xs text-accent hover:underline"
+                    >
+                      {{ t("查看原文件 ↗", "Open Raw File ↗") }}
+                    </a>
+                  </div>
+
+                  <UiDisclosure
+                    :disclosure-key="`mitm-raw-${entry.item.item.id}`"
+                    :title="t('高级参数与原始 INI 片段', 'Extra Parameters & Raw INI Snippet')"
+                  >
+                    <div class="space-y-3">
+                      <UiField
+                        :label="t('额外参数（每行 key=value）', 'Extra Parameters (key=value per line)')"
+                        :model-value="(entry.item.parsed.extraParams || []).join('\n')"
+                        area
+                        auto-grow
+                        mono
+                        :rows="2"
+                        wide
+                        :placeholder="t('可选原生参数', 'Optional native parameters')"
+                        @update:model-value="
+                          updateRemoteField(
+                            entry.item,
+                            {
+                              extraParams: String($event || '')
+                                .split(/\r?\n/)
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            },
+                            { typingGroup: `mitm-remote-extra:${entry.item.item.id}` },
+                          )
+                        "
+                        @commit="store.endEditGroup()"
+                      />
+                      <div class="space-y-1.5">
+                        <span class="block text-sm font-medium text-ink">
+                          {{ t("原始配置片段", "Raw Config Snippet") }}
+                        </span>
+                        <CodeEditor
+                          :model-value="entry.item.item.values"
+                          format="conf"
+                          scope="fragment"
+                          section="mitm"
+                          :rows="3"
+                          @update:model-value="entry.item.item.values = $event"
+                          @typing="
+                            store.saveTyping(`ext-val:${entry.item.item.id}`, {
+                              markCustom: true,
+                            })
+                          "
+                        />
+                      </div>
+                    </div>
+                  </UiDisclosure>
+                </template>
+
+                <!-- Fallback raw CodeEditor for multi-line / non-standard remote fragments -->
+                <template v-else>
+                  <UiField
+                    :label="t('条目名称（选填）', 'Name (optional)')"
+                    :model-value="entry.item.item.name"
+                    @update:model-value="entry.item.item.name = $event"
+                    @typing="
+                      store.saveTyping(`ext-name:${entry.item.item.id}`, {
+                        markCustom: true,
+                      })
+                    "
+                    @commit="store.endEditGroup()"
+                  />
+                  <div class="space-y-1.5">
+                    <span class="block text-sm font-medium text-ink">
+                      {{ t("配置片段", "Config Snippet") }}
+                    </span>
+                    <CodeEditor
+                      :model-value="entry.item.item.values"
+                      format="conf"
+                      scope="fragment"
+                      section="mitm"
+                      :rows="4"
+                      @update:model-value="entry.item.item.values = $event"
+                      @typing="
+                        store.saveTyping(`ext-val:${entry.item.item.id}`, {
+                          markCustom: true,
+                        })
+                      "
+                    />
+                  </div>
+                </template>
+              </UiEntryCard>
+            </template>
+
             <div
-              v-if="!hasRemoteEntries"
-              class="subgraft-empty"
+              v-if="!remoteItems.length"
+              key="empty"
+              class="py-6 text-center text-sm text-muted"
             >
-              {{ t('没有远程模块。点击右上角的「添加」录入原生配置片段。', 'No remote modules yet. Click "Add" in the top-right corner to add a native config snippet.') }}
+              {{
+                t(
+                  '没有远程模块。点击上方「在此添加」填入任意自定义模块 / 远程重写 URL。',
+                  'No remote modules yet. Click "Add remote module here" to add any custom module or remote rewrite URL.',
+                )
+              }}
             </div>
-          </Transition>
+          </UiEntryList>
         </div>
 
         <!-- Hostnames -->
