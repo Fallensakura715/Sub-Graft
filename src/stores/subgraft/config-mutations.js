@@ -1,6 +1,6 @@
 import { markRaw, toRaw } from "vue";
 import { resolveLocale, tx } from "../../shared/i18n.js";
-import { isObjectConfig } from "../../shared/section-meta.js";
+import { isObjectConfig, isRemoteFragment } from "../../shared/section-meta.js";
 import {
   CLIENTS,
   SINGBOX_GROUP_TYPES,
@@ -28,7 +28,6 @@ import {
 } from "../../shared/model.js";
 import { newConfigFragment } from "../../utils/format-label.js";
 import { setPath, uniqueLabel } from "../../utils/object-path.js";
-import { isRemoteFragment } from "../../utils/remote.js";
 import { newXrayProxyNode } from "../../utils/xray-node.js";
 import { saveNavState } from "./state.js";
 import { subscriptionNodes } from "./subscriptions.js";

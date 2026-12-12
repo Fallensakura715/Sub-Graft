@@ -25,9 +25,11 @@ const props = defineProps({
   sortZone: { type: String, default: "" },
   addRow: { type: Boolean, default: false },
   remote: { type: Boolean, default: false },
-  addLabel: { type: String, default: "" },
+  addAriaLabel: { type: String, default: "" },
   emptyText: { type: String, default: "" },
   defaultTemplate: { type: String, default: "" },
+  importAccept: { type: String, default: "" },
+  cardMeta: { type: Function, default: null },
 });
 
 const store = useSubGraft();
@@ -42,7 +44,7 @@ const isFilteredSort = computed(
   () => Boolean(props.sortZone && props.sortZone !== `extensions:${props.sectionKey}`),
 );
 
-function fragmentBadges(item) {
+function defaultFragmentMeta(item) {
   const raw = String(item?.values || "").trim();
   if (!raw) return { typeBadge: "", preview: "" };
   if (!isObjectConfig(client.value)) {
@@ -76,8 +78,14 @@ const entries = computed(() => {
       item,
       originalIndex,
     );
-    const displayName = fragmentDisplayName(item, locale.value);
-    const { typeBadge, preview: rawPreview } = fragmentBadges(item);
+    const customMeta = props.cardMeta ? props.cardMeta(item) : null;
+    const baseMeta = customMeta ? null : defaultFragmentMeta(item);
+    const displayName =
+      customMeta?.name || fragmentDisplayName(item, locale.value);
+    const typeBadge = customMeta?.typeBadge ?? baseMeta?.typeBadge ?? "";
+    const targetBadge = customMeta?.targetBadge ?? "";
+    const sourceUrl = customMeta?.sourceUrl ?? "";
+    const rawPreview = customMeta?.preview ?? baseMeta?.preview ?? "";
     const content = rawPreview && rawPreview !== displayName ? rawPreview : "";
     const preview = !enabled
       ? content
@@ -91,7 +99,10 @@ const entries = computed(() => {
       enabled,
       displayName,
       typeBadge,
+      targetBadge,
+      sourceUrl,
       preview,
+      meta: customMeta,
     };
   });
 });
@@ -122,9 +133,10 @@ function addFragment(values = props.defaultTemplate) {
 
 async function importFragment() {
   const ext = format.value;
-  const text = await readUpload(
-    ext === "yaml" ? ".yaml,.yml,.txt" : `.${ext},.txt`,
-  );
+  const accept =
+    props.importAccept ||
+    (ext === "yaml" ? ".yaml,.yml,.txt" : `.${ext},.txt`);
+  const text = await readUpload(accept);
   if (text !== null) {
     addFragment(text);
   }
@@ -152,8 +164,7 @@ function removeEntry(row) {
         v-if="row.isAdd"
         :sort-zone="resolvedSortZone"
         :add-index="addPos"
-        :label="addLabel || t('在此添加片段', 'Add snippet here')"
-        :aria-label="addLabel || t('在此添加片段', 'Add snippet here')"
+        :aria-label="addAriaLabel || t('在此添加片段', 'Add snippet here')"
         show-fragment-menu
         @add="addFragment()"
         @add-custom="addFragment('')"
@@ -167,6 +178,8 @@ function removeEntry(row) {
         :name="row.item.displayName"
         :type-badge="row.item.typeBadge"
         :preview="row.item.preview"
+        :target-badge="row.item.targetBadge"
+        :source-url="row.item.sourceUrl"
         :disabled="!row.item.enabled"
         :sort-zone="resolvedSortZone"
         :sort-index="isFilteredSort ? row.item.filteredIndex : row.item.originalIndex"
@@ -196,25 +209,34 @@ function removeEntry(row) {
           </UiButton>
         </template>
 
-        <UiField
-          :label="t('条目名称（选填）', 'Name (optional)')"
-          :model-value="row.item.item.name"
-          @update:model-value="row.item.item.name = $event"
-          @typing="store.saveTyping(`ext-name:${row.item.item.id}`, { markCustom: true })"
-          @commit="store.endEditGroup()"
+        <slot
+          v-if="row.item.meta?.useCustomBody"
+          name="custom"
+          :item="row.item.item"
+          :meta="row.item.meta"
         />
-        <div class="space-y-1.5">
-          <span class="block text-sm font-medium text-ink">{{ t("配置片段", "Config Snippet") }}</span>
-          <CodeEditor
-            :model-value="row.item.item.values"
-            :format="format"
-            scope="fragment"
-            :section="sectionKey"
-            :rows="4"
-            @update:model-value="row.item.item.values = $event"
-            @typing="store.saveTyping(`ext-val:${row.item.item.id}`, { markCustom: true })"
+
+        <template v-else>
+          <UiField
+            :label="t('条目名称（选填）', 'Name (optional)')"
+            :model-value="row.item.item.name"
+            @update:model-value="row.item.item.name = $event"
+            @typing="store.saveTyping(`ext-name:${row.item.item.id}`, { markCustom: true })"
+            @commit="store.endEditGroup()"
           />
-        </div>
+          <div class="space-y-1.5">
+            <span class="block text-sm font-medium text-ink">{{ t("配置片段", "Config Snippet") }}</span>
+            <CodeEditor
+              :model-value="row.item.item.values"
+              :format="format"
+              scope="fragment"
+              :section="sectionKey"
+              :rows="4"
+              @update:model-value="row.item.item.values = $event"
+              @typing="store.saveTyping(`ext-val:${row.item.item.id}`, { markCustom: true })"
+            />
+          </div>
+        </template>
       </UiEntryCard>
     </template>
 
