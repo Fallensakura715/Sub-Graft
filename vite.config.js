@@ -45,7 +45,7 @@ export default defineConfig(({ mode }) => {
     plugins: [vue(), tailwindcss(), optimizeStaticDist()],
     define: {
       __SUBGRAFT_TURNSTILE__: JSON.stringify(false),
-      __SUBGRAFT_VERSION__: JSON.stringify(pkg.version || "0.3.0"),
+      __SUBGRAFT_VERSION__: JSON.stringify(pkg.version || "0.3.1"),
     },
     resolve: {
       alias: {
