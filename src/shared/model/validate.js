@@ -275,7 +275,7 @@ export function validateProject(p) {
       ? { ...defaults.dns, ...(saved.dns || {}) }
       : undefined;
     if (mergedDns) {
-      for (const dnsListKey of ["servers", "rules", "policies"]) {
+      for (const dnsListKey of ["servers", "rules", "policies", "proxyPolicies"]) {
         if (Array.isArray(mergedDns[dnsListKey])) {
           mergedDns[dnsListKey] = ensureIds(mergedDns[dnsListKey]);
         }

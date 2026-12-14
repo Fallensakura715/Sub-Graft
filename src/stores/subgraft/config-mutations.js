@@ -3,6 +3,7 @@ import { resolveLocale, tx } from "../../shared/i18n.js";
 import { isObjectConfig, isRemoteFragment } from "../../shared/section-meta.js";
 import {
   CLIENTS,
+  CLASH_DNS_POLICY_FIELDS,
   SINGBOX_GROUP_TYPES,
   SUBSCRIPTION_ALL_ID,
   SUBSCRIPTION_MANUAL_ID,
@@ -555,9 +556,11 @@ export function createConfigMutations({
             nextTag,
           );
         }
-        for (const pol of cfg.value.dns?.policies || []) {
-          if (typeof pol.domains === "string") {
-            pol.domains = replaceClashRuleSetTags(pol.domains, prevTag, nextTag);
+        for (const [key] of CLASH_DNS_POLICY_FIELDS) {
+          for (const pol of cfg.value.dns?.[key] || []) {
+            if (typeof pol.domains === "string") {
+              pol.domains = replaceClashRuleSetTags(pol.domains, prevTag, nextTag);
+            }
           }
         }
       } else if (isSingboxClient(state.project.client)) {
@@ -639,8 +642,9 @@ export function createConfigMutations({
         if (typeof cfg.value.dns?.fakeFilter === "string") {
           cfg.value.dns.fakeFilter = replaceClashRuleSetTags(cfg.value.dns.fakeFilter, prevTag, "");
         }
-        if (Array.isArray(cfg.value.dns?.policies)) {
-          cfg.value.dns.policies = cfg.value.dns.policies
+        for (const [key] of CLASH_DNS_POLICY_FIELDS) {
+          if (!Array.isArray(cfg.value.dns?.[key])) continue;
+          cfg.value.dns[key] = cfg.value.dns[key]
             .map((pol) => {
               if (typeof pol.domains !== "string" || !pol.domains.includes("rule-set:")) return pol;
               const nextDomains = replaceClashRuleSetTags(pol.domains, prevTag, "");
@@ -995,19 +999,19 @@ export function createConfigMutations({
     save({ markCustom: true });
   }
 
-  function addDnsPolicy(index = 0) {
+  function addDnsPolicy(index = 0, key = "policies") {
     const policy = { id: uid(), domains: "", servers: "223.5.5.5" };
-    const pos = Math.max(0, Math.min(index, cfg.value.dns.policies.length));
-    cfg.value.dns.policies.splice(pos, 0, policy);
+    const policies = (cfg.value.dns[key] ??= []);
+    const pos = Math.max(0, Math.min(index, policies.length));
+    policies.splice(pos, 0, policy);
     save({ markCustom: true });
   }
 
-  function deleteDnsPolicy(index) {
-    const removed = cfg.value.dns.policies[index];
+  function deleteDnsPolicy(index, key = "policies") {
+    const [removed] = cfg.value.dns[key].splice(index, 1);
     if (removed)
-      deferExpandedDelete(entryKey("dns.policies", removed.id));
-    cfg.value.dns.policies.splice(index, 1);
-    shiftAddPositionAfterDelete("dns.policies", index);
+      deferExpandedDelete(entryKey("dns." + key, removed.id));
+    shiftAddPositionAfterDelete("dns." + key, index);
     save({ markCustom: true });
   }
 

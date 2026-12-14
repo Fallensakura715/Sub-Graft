@@ -435,7 +435,7 @@ function setOpt(subId, field, value, { typing = false } = {}) {
                   <UiField
                     :label="t('节点名前缀 · additional-prefix', 'Node Name Prefix')"
                     :model-value="row.item.opt.overridePrefix || ''"
-                    :placeholder="t('可选前缀', 'Optional prefix')"
+                    :placeholder="t('默认使用 [订阅名称]', 'Defaults to [subscription name]')"
                     @update:model-value="setOpt(row.item.sub.id, 'overridePrefix', $event, { typing: true })"
                     @commit="store.endEditGroup()"
                   />

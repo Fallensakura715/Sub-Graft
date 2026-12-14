@@ -254,6 +254,18 @@ function normalizeSectionForCompare(client, sec, value) {
       rules: value.rules.map(normalizeCommaSpacingLine),
     };
   }
+  if (client === "clash" && sec === "dns") {
+    const key = "proxy-server-nameserver-policy";
+    const policies = value.dns?.[key];
+    if (policies && typeof policies === "object" && !Array.isArray(policies)) {
+      const normalized = Object.fromEntries(
+        Object.entries(policies).map(([domain, servers]) =>
+          [domain, typeof servers === "string" ? [servers] : servers],
+        ),
+      );
+      return { ...value, dns: { ...value.dns, [key]: normalized } };
+    }
+  }
   if (!isObjectConfig(client) && sec === "rules") {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
