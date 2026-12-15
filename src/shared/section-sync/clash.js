@@ -1,5 +1,7 @@
 import YAML from "yaml";
 import { tx } from "../i18n.js";
+import { clashNodeNameMode } from "../model/clash-node-names.js";
+import { clashProviderAliases } from "../compiler.js";
 import {
   CLASH_DNS_POLICY_FIELDS, CLASH_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
   activeClientConfig, extractUrlExtension, fileTag, uid, newClashListener, newRule, lines, ruleTypesFor, withoutRemoteNodes,
@@ -35,7 +37,39 @@ function triBoolStr(v) {
   return "";
 }
 
-function parseClashRemoteProviderEntry(raw, defaultPrefix) {
+// Only a scalar carried through unchanged from an automatic preview is automatic.
+// Literal imports and explicit edits are fixed, even when they spell "[subscription]".
+export function prepareClashProviderSync(c, subscriptions, baseline, text, raw) {
+  const remote = clashSubscriptions(subscriptions, c.groups, c.remoteProviders);
+  if (raw && c.sectionOverrides?.groups) {
+    const generated = Object.fromEntries(remote.map(({ tag, provider }) => [tag, provider]));
+    const aliases = clashProviderAliases(raw, generated);
+    for (const item of remote) item.tag = aliases.get(item.tag) ?? item.tag;
+  }
+  const auto = new Set();
+  let prefixEdited = false;
+  let previous, edited;
+  for (const { id, tag, provider } of remote) {
+    if (typeof baseline !== "string" || !baseline) break;
+    const opt = c.remoteProviders?.[id];
+    if (
+      opt?.nodeNameMode !== "all" || String(opt.overridePrefix ?? "").trim() || opt.nodeNamePrefixSource === "none"
+    ) continue;
+    previous ??= YAML.parseDocument(baseline);
+    edited ??= YAML.parseDocument(text);
+    const path = ["proxy-providers", tag, "override", "additional-prefix"];
+    const before = previous.getIn(path, true);
+    const after = edited.getIn(path, true);
+    if (!YAML.isScalar(before) || !YAML.isScalar(after) ||
+        before.value !== provider.override?.["additional-prefix"] || after.value !== before.value) continue;
+    const literal = baseline.slice(before.range[0], before.range[1]);
+    if (text.slice(after.range[0], after.range[1]) === literal) auto.add(tag);
+    else prefixEdited = true;
+  }
+  return { remote, auto, prefixEdited, managed: new Set() };
+}
+
+function parseClashRemoteProviderEntry(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const opt = {};
   const interval = parseDurationSeconds(raw.interval);
@@ -82,10 +116,14 @@ function parseClashRemoteProviderEntry(raw, defaultPrefix) {
 
   const ov = raw.override;
   if (ov && typeof ov === "object" && !Array.isArray(ov)) {
-    if (ov["additional-prefix"] && ov["additional-prefix"] !== defaultPrefix) {
-      opt.overridePrefix = String(ov["additional-prefix"]);
+    const prefix = String(ov["additional-prefix"] ?? "");
+    const suffix = String(ov["additional-suffix"] ?? "");
+    if (prefix.trim() || suffix.trim()) {
+      opt.nodeNameMode = "all";
+      if (prefix.trim()) opt.overridePrefix = prefix;
+      else opt.nodeNamePrefixSource = "none";
+      if (suffix.trim()) opt.overrideSuffix = suffix;
     }
-    if (ov["additional-suffix"]) opt.overrideSuffix = String(ov["additional-suffix"]);
     if (ov["dialer-proxy"]) opt.overrideDialerProxy = String(ov["dialer-proxy"]).trim();
     if (ov["interface-name"]) opt.overrideInterfaceName = String(ov["interface-name"]).trim();
     const mark = intVal(ov["routing-mark"], "");
@@ -104,7 +142,7 @@ function parseClashRemoteProviderEntry(raw, defaultPrefix) {
   return opt;
 }
 
-function syncClashRemoteProviders(parsedProviders, remote, c) {
+function syncClashRemoteProviders(parsedProviders, { remote, auto, managed }, c) {
   if (!remote.length) return;
   const providersObj =
     parsedProviders && typeof parsedProviders === "object" && !Array.isArray(parsedProviders)
@@ -114,10 +152,19 @@ function syncClashRemoteProviders(parsedProviders, remote, c) {
         : null;
   if (!providersObj) return;
   const next = { ...(c.remoteProviders || {}) };
-  for (const { id, tag, defaultPrefix } of remote) {
+  for (const { id, tag, provider } of remote) {
     if (Object.hasOwn(providersObj, tag)) {
-      const explicit = next[id]?.overridePrefix === defaultPrefix;
-      const parsedOpt = parseClashRemoteProviderEntry(providersObj[tag], explicit ? undefined : defaultPrefix);
+      const parsedOpt = parseClashRemoteProviderEntry(providersObj[tag]);
+      if (auto.has(tag)) delete parsedOpt.overridePrefix;
+      const ov = providersObj[tag]?.override;
+      if (ov && (Object.hasOwn(ov, "additional-prefix") || Object.hasOwn(ov, "additional-suffix"))) {
+        if (providersObj[tag].url === provider.url) managed.add(tag);
+      } else if (clashNodeNameMode(next[id]) === "duplicates") {
+        // A dormant inline-only setting has no representation in a remote provider.
+        for (const key of ["nodeNameMode", "overridePrefix", "overrideSuffix", "nodeNamePrefixSource"]) {
+          if (Object.hasOwn(next[id], key)) parsedOpt[key] = next[id][key];
+        }
+      }
       if (Object.keys(parsedOpt).length) next[id] = parsedOpt;
       else delete next[id];
     } else {
@@ -482,11 +529,13 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
     return;
   }
 
-  if (section === "groups" && Array.isArray(parsed["proxy-groups"])) {
+  if (section === "groups" && (Array.isArray(parsed["proxy-groups"]) || parsed["proxy-providers"])) {
+    const providers = options.clashProviders ?? prepareClashProviderSync(c, subscriptions);
+    const { remote } = providers;
+    syncClashRemoteProviders(parsed["proxy-providers"], providers, c);
+    if (!Array.isArray(parsed["proxy-groups"])) return;
     const prev = c.groups || [];
     const groupMatcher = createEntryMatcher(c, "groups", prev);
-    const remote = clashSubscriptions(subscriptions, prev, c.remoteProviders, c.autoSubscriptionPrefix);
-    syncClashRemoteProviders(parsed["proxy-providers"], remote, c);
     const byTag = new Map(remote.map(({ tag, id }) => [tag, id]));
     const remoteIds = new Set(byTag.values());
     const localConfig = { ...c, nodes: withoutRemoteNodes(c.nodes || [], remote) };

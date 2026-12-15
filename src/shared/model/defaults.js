@@ -1172,7 +1172,6 @@ export function applyTemplate(project, id, presetConfig = null) {
   c.nodeWarnings = old.nodeWarnings;
   if (supportsRemoteSubscriptions(key)) {
     if (old?.inlineNodes === true) c.inlineNodes = true;
-    if (key === "clash") c.autoSubscriptionPrefix = old?.autoSubscriptionPrefix !== false;
     if (old?.remoteProviders && Object.keys(old.remoteProviders).length) {
       c.remoteProviders = clone(old.remoteProviders);
     }

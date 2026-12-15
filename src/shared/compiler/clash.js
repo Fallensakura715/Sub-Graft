@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import { getLocale, tx } from "../i18n.js";
+import { clashNodeNameAffixes, clashNodeNameMode } from "../model/clash-node-names.js";
 import {
   CLASH_DNS_POLICY_FIELDS,
   lines,
@@ -52,7 +53,7 @@ function parseClashProviderHeaders(opt) {
   return Object.keys(header).length ? header : null;
 }
 
-export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProviders = {}, autoSubscriptionPrefix = true) {
+export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProviders = {}) {
   const used = new Set([
     "default", "GLOBAL", "__proto__", "prototype", "constructor",
     ...groups.map(({ name }) => name),
@@ -63,7 +64,6 @@ export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProvi
       : {};
   return remoteSubscriptions.map(({ id, name, url }) => {
     const base = String(name || "").replace(/[\r\n]/g, "").trim() || id;
-    const defaultPrefix = autoSubscriptionPrefix !== false ? `[${base}]` : "";
     let tag = base;
     for (let i = 2; used.has(tag); i++) tag = base + " " + i;
     used.add(tag);
@@ -97,13 +97,12 @@ export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProvi
               : {}),
           };
 
-    const manualPrefix = String(opt.overridePrefix || "").replace(/[\r\n]/g, "");
-    const prefix = manualPrefix.trim() ? manualPrefix : defaultPrefix;
+    const { prefix, suffix } = clashNodeNameMode(opt) === "all"
+      ? clashNodeNameAffixes(opt, name, id)
+      : {};
     const override = {
       ...(prefix ? { "additional-prefix": prefix } : {}),
-      ...(String(opt.overrideSuffix || "").trim()
-        ? { "additional-suffix": String(opt.overrideSuffix).replace(/[\r\n]/g, "") }
-        : {}),
+      ...(suffix ? { "additional-suffix": suffix } : {}),
       ...(triBool(opt.overrideUdp) !== undefined ? { udp: triBool(opt.overrideUdp) } : {}),
       ...(triBool(opt.overrideTfo) !== undefined ? { tfo: triBool(opt.overrideTfo) } : {}),
       ...(triBool(opt.overrideMptcp) !== undefined ? { mptcp: triBool(opt.overrideMptcp) } : {}),
@@ -141,7 +140,6 @@ export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProvi
     return {
       id,
       tag,
-      defaultPrefix,
       enabled,
       provider,
     };
@@ -900,7 +898,6 @@ export function clashConfig(
     remote,
     rawConfig?.groups || c.groups,
     c.remoteProviders,
-    c.autoSubscriptionPrefix,
   );
   const remoteSubscriptions = allRemoteSubscriptions.filter((item) => item.enabled);
   const disabledProviders = allRemoteSubscriptions.filter((item) => !item.enabled);
