@@ -52,7 +52,7 @@ function parseClashProviderHeaders(opt) {
   return Object.keys(header).length ? header : null;
 }
 
-export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProviders = {}) {
+export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProviders = {}, autoSubscriptionPrefix = true) {
   const used = new Set([
     "default", "GLOBAL", "__proto__", "prototype", "constructor",
     ...groups.map(({ name }) => name),
@@ -63,7 +63,7 @@ export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProvi
       : {};
   return remoteSubscriptions.map(({ id, name, url }) => {
     const base = String(name || "").replace(/[\r\n]/g, "").trim() || id;
-    const defaultPrefix = `[${base}]`;
+    const defaultPrefix = autoSubscriptionPrefix !== false ? `[${base}]` : "";
     let tag = base;
     for (let i = 2; used.has(tag); i++) tag = base + " " + i;
     used.add(tag);
@@ -97,9 +97,10 @@ export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProvi
               : {}),
           };
 
-    const prefix = String(opt.overridePrefix || "").replace(/[\r\n]/g, "");
+    const manualPrefix = String(opt.overridePrefix || "").replace(/[\r\n]/g, "");
+    const prefix = manualPrefix.trim() ? manualPrefix : defaultPrefix;
     const override = {
-      "additional-prefix": prefix.trim() ? prefix : defaultPrefix,
+      ...(prefix ? { "additional-prefix": prefix } : {}),
       ...(String(opt.overrideSuffix || "").trim()
         ? { "additional-suffix": String(opt.overrideSuffix).replace(/[\r\n]/g, "") }
         : {}),
@@ -135,7 +136,7 @@ export function clashSubscriptions(remoteSubscriptions, groups = [], remoteProvi
       ...(excludeType ? { "exclude-type": excludeType } : {}),
       ...(header ? { header } : {}),
       "health-check": healthCheck,
-      override,
+      ...(Object.keys(override).length ? { override } : {}),
     };
     return {
       id,
@@ -899,6 +900,7 @@ export function clashConfig(
     remote,
     rawConfig?.groups || c.groups,
     c.remoteProviders,
+    c.autoSubscriptionPrefix,
   );
   const remoteSubscriptions = allRemoteSubscriptions.filter((item) => item.enabled);
   const disabledProviders = allRemoteSubscriptions.filter((item) => !item.enabled);

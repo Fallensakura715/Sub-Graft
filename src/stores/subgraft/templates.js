@@ -84,6 +84,7 @@ export function createTemplateController({
     config.nodeWarnings = latest?.nodeWarnings || [];
     if (supportsRemoteSubscriptions(client)) {
       if (latest?.inlineNodes === true) config.inlineNodes = true;
+      if (client === "clash") config.autoSubscriptionPrefix = latest?.autoSubscriptionPrefix !== false;
       if (latest?.remoteProviders && Object.keys(latest.remoteProviders).length) {
         config.remoteProviders = clone(latest.remoteProviders);
       }
@@ -113,6 +114,7 @@ export function createTemplateController({
         config.nodeWarnings = previous?.nodeWarnings || [];
         if (supportsRemoteSubscriptions(client)) {
           if (previous?.inlineNodes === true) config.inlineNodes = true;
+          if (client === "clash") config.autoSubscriptionPrefix = previous?.autoSubscriptionPrefix !== false;
           if (previous?.remoteProviders && Object.keys(previous.remoteProviders).length) {
             config.remoteProviders = clone(previous.remoteProviders);
           }

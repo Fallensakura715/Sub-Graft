@@ -52,7 +52,7 @@ const providerTagMap = computed(() => {
       url: String(s.url).replaceAll(",", "%2C"),
     }));
   if (client.value === "clash") {
-    const built = clashSubscriptions(subs, c.value.groups || [], c.value.remoteProviders);
+    const built = clashSubscriptions(subs, c.value.groups || [], c.value.remoteProviders, c.value.autoSubscriptionPrefix);
     return new Map(built.map((item) => [item.id, item.tag]));
   }
   const { remoteProxies } = iniRemoteSubscriptions(
@@ -205,6 +205,13 @@ function setOpt(subId, field, value, { typing = false } = {}) {
         {{ t('切换为远程订阅链接', 'Switch to Remote Links') }}
       </UiButton>
     </div>
+
+    <UiToggleRow
+      v-if="client === 'clash'"
+      :label="t('自动添加订阅名前缀', 'Prefix Node Names with Subscription Names')"
+      :model-value="c.autoSubscriptionPrefix !== false"
+      @update:model-value="c.autoSubscriptionPrefix = $event; store.save({ markCustom: true })"
+    />
 
     <!-- Bound subscription provider cards -->
     <UiEntryList :aria-label="t('远程代理列表', 'Remote providers')" class="flex flex-col gap-2">
@@ -435,7 +442,9 @@ function setOpt(subId, field, value, { typing = false } = {}) {
                   <UiField
                     :label="t('节点名前缀 · additional-prefix', 'Node Name Prefix')"
                     :model-value="row.item.opt.overridePrefix || ''"
-                    :placeholder="t('默认使用 [订阅名称]', 'Defaults to [subscription name]')"
+                    :placeholder="c.autoSubscriptionPrefix !== false
+                      ? t('默认使用 [订阅名称]', 'Defaults to [subscription name]')
+                      : t('可选前缀', 'Optional prefix')"
                     @update:model-value="setOpt(row.item.sub.id, 'overridePrefix', $event, { typing: true })"
                     @commit="store.endEditGroup()"
                   />

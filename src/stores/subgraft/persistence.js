@@ -376,6 +376,7 @@ export function createPersistenceController({
         if (supportsRemoteSubscriptions(clientId)) {
           if (target.inlineNodes === true) nextCfg.inlineNodes = true;
           else delete nextCfg.inlineNodes;
+          if (clientId === "clash") nextCfg.autoSubscriptionPrefix = target.autoSubscriptionPrefix !== false;
           if (target.remoteProviders && Object.keys(target.remoteProviders).length) {
             nextCfg.remoteProviders = clone(target.remoteProviders);
           } else {
