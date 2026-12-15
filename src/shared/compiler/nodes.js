@@ -252,6 +252,7 @@ export function formatNodeFile(
         allSubs,
         config?.groups || [],
         config?.remoteProviders,
+        config?.autoSubscriptionPrefix,
       );
       const providers = hasIndex
         ? allProviders.filter((entry) => entry.id === targetId)

@@ -485,7 +485,7 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
   if (section === "groups" && Array.isArray(parsed["proxy-groups"])) {
     const prev = c.groups || [];
     const groupMatcher = createEntryMatcher(c, "groups", prev);
-    const remote = clashSubscriptions(subscriptions, prev, c.remoteProviders);
+    const remote = clashSubscriptions(subscriptions, prev, c.remoteProviders, c.autoSubscriptionPrefix);
     syncClashRemoteProviders(parsed["proxy-providers"], remote, c);
     const byTag = new Map(remote.map(({ tag, id }) => [tag, id]));
     const remoteIds = new Set(byTag.values());
