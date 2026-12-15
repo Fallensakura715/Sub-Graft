@@ -17,6 +17,9 @@ run_worker_first = ["/api/*", "/s/*"]
 [vars]
 SUBGRAFT_PUBLIC = "0"
 
+[previews.vars]
+SUBGRAFT_PUBLIC = "1"
+
 [observability]
 enabled = false
 
