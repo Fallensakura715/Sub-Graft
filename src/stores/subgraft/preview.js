@@ -470,7 +470,7 @@ export function createPreviewController({
         delete current.sectionOverrides[section];
       }
     } else {
-      (current.sectionOverrides ??= {})[section] = result.overrideText ?? nextText;
+      (current.sectionOverrides ??= {})[section] = nextText;
     }
     if (shouldClose) {
       state.sectionEditMode = false;
