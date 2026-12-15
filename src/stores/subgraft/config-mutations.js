@@ -1,4 +1,6 @@
 import { markRaw, toRaw } from "vue";
+import YAML from "yaml";
+import { clashProviderAliases, clashSubscriptions, fullConfigSections } from "../../shared/compiler.js";
 import { resolveLocale, tx } from "../../shared/i18n.js";
 import { isObjectConfig, isRemoteFragment } from "../../shared/section-meta.js";
 import {
@@ -27,6 +29,7 @@ import {
   supportsRemoteSubscriptions,
   uid,
 } from "../../shared/model.js";
+import { clashNodeNameMode } from "../../shared/model/clash-node-names.js";
 import { newConfigFragment } from "../../utils/format-label.js";
 import { setPath, uniqueLabel } from "../../utils/object-path.js";
 import { newXrayProxyNode } from "../../utils/xray-node.js";
@@ -1324,6 +1327,42 @@ export function createConfigMutations({
     save({ immediatePersist: true });
   }
 
+  // Older raw overrides can still contain a copy of the two managed fields.
+  // Only detach those on an explicit name edit and a verified source binding.
+  function detachLegacyProviderNames(subId) {
+    if (state.project.client !== "clash") return;
+    const overrides = cfg.value.sectionOverrides || {};
+    for (const [section, text] of Object.entries(overrides)) {
+      if (section !== "groups" && !fullConfigSections.has(section)) continue;
+      if (!text?.includes("additional-")) continue;
+      const doc = YAML.parseDocument(text);
+      const raw = doc.get("proxy-providers", true);
+      if (doc.errors.length || !YAML.isMap(raw) || raw.anchor) continue;
+      const sources = state.project.subscriptions.filter((s) => s?.url)
+        .map(({ id, name, url }) => ({ id, name, url: String(url).replaceAll(",", "%2C") }));
+      const remote = clashSubscriptions(sources, cfg.value.groups);
+      const item = remote.find(({ id }) => id === subId);
+      if (!item) return;
+      let tag = item.tag;
+      if (!raw.has(tag)) {
+        const urls = Object.fromEntries(raw.items.map(({ key, value }) => [key?.value, { url: value?.get?.("url") }]));
+        const generated = Object.fromEntries(remote.map(({ tag, provider }) => [tag, provider]));
+        tag = clashProviderAliases(urls, generated).get(tag);
+      }
+      if (!tag) continue;
+      const entry = raw.get(tag, true);
+      if (!YAML.isMap(entry) || entry.anchor || entry.get("url") !== item.provider.url) continue;
+      const ov = entry.get("override", true);
+      if (!YAML.isMap(ov) || ov.anchor) continue;
+      if (ov.get("additional-prefix", true)?.anchor || ov.get("additional-suffix", true)?.anchor) continue;
+      const prefix = ov.delete("additional-prefix");
+      const suffix = ov.delete("additional-suffix");
+      if (!prefix && !suffix) continue;
+      if (!ov.items.length) entry.delete("override");
+      overrides[section] = doc.toString({ lineWidth: 0 });
+    }
+  }
+
   function setRemoteProviderOption(subId, field, value, { typing = false } = {}) {
     if (!supportsRemoteSubscriptions(state.project.client)) return;
     if (
@@ -1340,11 +1379,28 @@ export function createConfigMutations({
     }
     const isDefaultTrueBool =
       field === "enabled" || field === "healthCheckEnable" || field === "healthCheckLazy";
-    const shouldOmit = isDefaultTrueBool
-      ? value !== false
-      : value === "" || value === null || value === undefined;
+    const clash = state.project.client === "clash";
+    const isNamingMode = clash && field === "nodeNameMode";
+    if (isNamingMode || field === "overridePrefix" || field === "overrideSuffix") detachLegacyProviderNames(subId);
+    const shouldOmit = isNamingMode
+      ? value !== "all" && value !== "duplicates"
+      : isDefaultTrueBool
+        ? value !== false
+        : value === "" || value === null || value === undefined;
     const map = (cfg.value.remoteProviders ??= {});
     const entry = (map[subId] ??= {});
+    if (isNamingMode && shouldOmit) {
+      delete entry.overridePrefix;
+      delete entry.overrideSuffix;
+      delete entry.nodeNamePrefixSource;
+    }
+    if (clash && (field === "overridePrefix" || field === "overrideSuffix")) {
+      if (entry.nodeNameMode === undefined && clashNodeNameMode(entry) === "all") {
+        if (!entry.overridePrefix && entry.overrideSuffix) entry.nodeNamePrefixSource = "none";
+        entry.nodeNameMode = "all";
+      }
+      if (field === "overridePrefix") delete entry.nodeNamePrefixSource;
+    }
     if (shouldOmit) {
       delete entry[field];
       if (!Object.keys(entry).length) delete map[subId];
@@ -1363,6 +1419,7 @@ export function createConfigMutations({
     if (!supportsRemoteSubscriptions(state.project.client)) return;
     const map = cfg.value.remoteProviders;
     if (!map || !Object.hasOwn(map, subId)) return;
+    detachLegacyProviderNames(subId);
     delete map[subId];
     if (!Object.keys(map).length) delete cfg.value.remoteProviders;
     save({ markCustom: true });

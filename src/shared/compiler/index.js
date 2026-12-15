@@ -189,6 +189,46 @@ function appendDisabledIniExtensions(text, rawConfig, client, locale = getLocale
   );
 }
 
+// A raw section can retain a previous provider tag after a subscription rename.
+// Only match on URL when it is unique on both sides and neither tag is in use.
+export function clashProviderAliases(raw, generated) {
+  function index(providers) {
+    const tags = new Map();
+    for (const [tag, provider] of Object.entries(providers)) {
+      const url = provider?.url;
+      if (url) tags.set(url, tags.has(url) ? null : tag);
+    }
+    return tags;
+  }
+  const aliases = new Map();
+  const old = index(raw);
+  for (const [url, tag] of index(generated)) {
+    const alias = old.get(url);
+    if (tag && alias && !Object.hasOwn(raw, tag) && !Object.hasOwn(generated, alias)) aliases.set(tag, alias);
+  }
+  return aliases;
+}
+
+// Reverse-sync stores names in the form even when unrelated fields force a raw
+// groups override. Reapply only the two managed keys, not the entire provider.
+function restoreClashProviderNames(raw, generated) {
+  if (!raw || !generated) return;
+  const aliases = clashProviderAliases(raw, generated);
+  for (const [tag, provider] of Object.entries(generated)) {
+    const key = aliases.get(tag) ?? tag;
+    if (!provider.override || !Object.hasOwn(raw, key)) continue;
+    const entry = raw[key];
+    if (!entry || entry.url !== provider.url) continue;
+    const ov = entry.override;
+    if (ov != null && (typeof ov !== "object" || Array.isArray(ov))) continue;
+    // Unsynced raw providers can still own literal overrides.
+    if (ov && (Object.hasOwn(ov, "additional-prefix") || Object.hasOwn(ov, "additional-suffix"))) continue;
+    for (const field of ["additional-prefix", "additional-suffix"]) {
+      if (provider.override[field]) (entry.override ??= {})[field] = provider.override[field];
+    }
+  }
+}
+
 function clearOverriddenComments(comments, client, section) {
   if (!comments) return;
   if (fullConfigSections.has(section)) {
@@ -300,6 +340,7 @@ export function compile(
     else text = iniConfig(c, client, rawConfig, remoteSubscriptions, mode, locale);
 
     if (config) {
+      const generatedProviders = config["proxy-providers"];
       config = mergeFragments(config, c, client, locale);
       for (const [sec, entries] of Object.entries(
         rawConfig?.nativeExtensionEntries || {},
@@ -313,6 +354,9 @@ export function compile(
       }
       for (const [section, value] of Object.entries(c.sectionOverrides || {})) {
         const extra = parseConfigSection(client, section, value, locale);
+        if (client === "clash" && (section === "groups" || fullConfigSections.has(section))) {
+          restoreClashProviderNames(extra["proxy-providers"], generatedProviders);
+        }
         clearOverriddenComments(comments, client, section);
         if (fullConfigSections.has(section)) config = extra;
         else {

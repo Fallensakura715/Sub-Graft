@@ -14,7 +14,7 @@ import {
   parseIni,
 } from "../compiler.js";
 import { canonicalEqual, iniSectionLookup } from "./helpers.js";
-import { syncClash } from "./clash.js";
+import { prepareClashProviderSync, syncClash } from "./clash.js";
 import { syncSingbox } from "./singbox.js";
 import { syncXray } from "./xray.js";
 import { syncIni } from "./ini.js";
@@ -181,8 +181,17 @@ function normalizeGroupsForCompare(client, slice, extraNodeNames, omittedGroupNa
   return slice;
 }
 
-function serializeSectionSlice(client, slice) {
+function serializeSectionSlice(client, slice, managedNames) {
   if (client === "clash") {
+    // A raw fallback for an unrelated custom field must not lock in managed names.
+    // Only remove fields that have already been synchronized to a bound subscription.
+    for (const tag of managedNames || []) {
+      const provider = slice["proxy-providers"]?.[tag];
+      if (!provider?.override) continue;
+      delete provider.override["additional-prefix"];
+      delete provider.override["additional-suffix"];
+      if (!Object.keys(provider.override).length) delete provider.override;
+    }
     return YAML.stringify(slice, { lineWidth: 0 }).trimEnd() + "\n";
   }
   if (isObjectConfig(client)) {
@@ -318,6 +327,10 @@ export function syncSectionToConfig(
   const next = structuredClone(currentConfig);
   const effectiveRemote = usesRemoteSubscriptions(client, next) ? remoteSubscriptions : [];
   const explicitMode = options.mode === "template" || options.mode === "full" ? options.mode : undefined;
+  const clashProviders = client === "clash" && effectiveRemote.length &&
+    (section === "groups" || fullConfigSections.has(section))
+    ? prepareClashProviderSync(next, effectiveRemote, options.baselineText, text, parsed["proxy-providers"])
+    : undefined;
 
   if (fullConfigSections.has(section)) {
     const fullOverrideKeys = Object.keys(next.sectionOverrides || {}).filter((key) =>
@@ -339,6 +352,7 @@ export function syncSectionToConfig(
       !hasFullOverride && baselineParsed
         ? sections.filter(
             (sec) =>
+              (sec === "groups" && clashProviders?.prefixEdited) ||
               !canonicalEqual(
                 sliceParsedSection(client, parsed, sec),
                 sliceParsedSection(client, baselineParsed, sec),
@@ -369,7 +383,7 @@ export function syncSectionToConfig(
             .map((g) => g.name)
         : [],
     );
-    const groupOptions = { extraNodeNames, baselineGroupNames, mode: explicitMode };
+    const groupOptions = { extraNodeNames, baselineGroupNames, mode: explicitMode, clashProviders };
     const compiledBalancers = client === "xray" ? xrayBaselineBalancers(parsed, next) : undefined;
 
     for (const sec of changedSections) {
@@ -442,7 +456,9 @@ export function syncSectionToConfig(
           ? normalizeGroupsForCompare(client, parsedSlice, extraNodeNames, new Set())
           : parsedSlice;
       if (Object.keys(sliceForOverride).length) {
-        (next.sectionOverrides ??= {})[sec] = serializeSectionSlice(client, sliceForOverride);
+        (next.sectionOverrides ??= {})[sec] = serializeSectionSlice(
+          client, sliceForOverride, sec === "groups" ? clashProviders?.managed : undefined,
+        );
       }
     }
 
@@ -452,7 +468,7 @@ export function syncSectionToConfig(
   if (next.sectionOverrides) delete next.sectionOverrides[section];
 
   const compiledBalancers = client === "xray" ? xrayBaselineBalancers(parsed, next) : undefined;
-  syncOneSection(client, section, parsed, next, effectiveRemote, { mode: explicitMode }, compiledBalancers);
+  syncOneSection(client, section, parsed, next, effectiveRemote, { mode: explicitMode, clashProviders }, compiledBalancers);
 
   let exactMatch = false;
   try {
@@ -480,5 +496,8 @@ export function syncSectionToConfig(
     exactMatch = false;
   }
 
-  return { errors: [], config: next, exactMatch };
+  const overrideText = !exactMatch && clashProviders?.managed.size
+    ? serializeSectionSlice(client, parsed, clashProviders.managed)
+    : undefined;
+  return { errors: [], config: next, exactMatch, overrideText };
 }
