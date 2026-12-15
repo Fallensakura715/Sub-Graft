@@ -1,7 +1,6 @@
 import YAML from "yaml";
 import { tx } from "../i18n.js";
 import { clashNodeNameMode } from "../model/clash-node-names.js";
-import { clashProviderAliases } from "../compiler.js";
 import {
   CLASH_DNS_POLICY_FIELDS, CLASH_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
   activeClientConfig, extractUrlExtension, fileTag, uid, newClashListener, newRule, lines, ruleTypesFor, withoutRemoteNodes,
@@ -39,13 +38,8 @@ function triBoolStr(v) {
 
 // Only a scalar carried through unchanged from an automatic preview is automatic.
 // Literal imports and explicit edits are fixed, even when they spell "[subscription]".
-export function prepareClashProviderSync(c, subscriptions, baseline, text, raw) {
+export function prepareClashProviderSync(c, subscriptions, baseline, text) {
   const remote = clashSubscriptions(subscriptions, c.groups, c.remoteProviders);
-  if (raw && c.sectionOverrides?.groups) {
-    const generated = Object.fromEntries(remote.map(({ tag, provider }) => [tag, provider]));
-    const aliases = clashProviderAliases(raw, generated);
-    for (const item of remote) item.tag = aliases.get(item.tag) ?? item.tag;
-  }
   const auto = new Set();
   let prefixEdited = false;
   let previous, edited;
@@ -66,7 +60,7 @@ export function prepareClashProviderSync(c, subscriptions, baseline, text, raw) 
     if (text.slice(after.range[0], after.range[1]) === literal) auto.add(tag);
     else prefixEdited = true;
   }
-  return { remote, auto, prefixEdited, managed: new Set() };
+  return { remote, auto, prefixEdited };
 }
 
 function parseClashRemoteProviderEntry(raw) {
@@ -142,7 +136,7 @@ function parseClashRemoteProviderEntry(raw) {
   return opt;
 }
 
-function syncClashRemoteProviders(parsedProviders, { remote, auto, managed }, c) {
+function syncClashRemoteProviders(parsedProviders, { remote, auto }, c) {
   if (!remote.length) return;
   const providersObj =
     parsedProviders && typeof parsedProviders === "object" && !Array.isArray(parsedProviders)
@@ -152,14 +146,13 @@ function syncClashRemoteProviders(parsedProviders, { remote, auto, managed }, c)
         : null;
   if (!providersObj) return;
   const next = { ...(c.remoteProviders || {}) };
-  for (const { id, tag, provider } of remote) {
+  for (const { id, tag } of remote) {
     if (Object.hasOwn(providersObj, tag)) {
       const parsedOpt = parseClashRemoteProviderEntry(providersObj[tag]);
       if (auto.has(tag)) delete parsedOpt.overridePrefix;
       const ov = providersObj[tag]?.override;
-      if (ov && (Object.hasOwn(ov, "additional-prefix") || Object.hasOwn(ov, "additional-suffix"))) {
-        if (providersObj[tag].url === provider.url) managed.add(tag);
-      } else if (clashNodeNameMode(next[id]) === "duplicates") {
+      const hasAffixes = ov && (Object.hasOwn(ov, "additional-prefix") || Object.hasOwn(ov, "additional-suffix"));
+      if (!hasAffixes && clashNodeNameMode(next[id]) === "duplicates") {
         // A dormant inline-only setting has no representation in a remote provider.
         for (const key of ["nodeNameMode", "overridePrefix", "overrideSuffix", "nodeNamePrefixSource"]) {
           if (Object.hasOwn(next[id], key)) parsedOpt[key] = next[id][key];

@@ -51,18 +51,22 @@ for (const section of ["groups", "preview"]) {
     const full = section === "preview";
     const original = full ? await store.generatePreview("full", false) : await store.generateSectionPreview(section);
     const edited = YAML.parse(original.text);
-    edited["proxy-providers"].北岸.override["additional-prefix"] = "[北岸]";
+    Object.assign(edited["proxy-providers"].北岸.override, {
+      "additional-prefix": "[北岸]", "additional-suffix": " ·专线",
+    });
     edited["proxy-providers"].南岸["health-check"].interval = 600;
     const text = YAML.stringify(edited, { lineWidth: 0 });
     if (!full) store.state.sectionDraft = text;
     const synced = full ? await store.savePreviewEdit(text) : await store.applySectionEdit();
     assert.deepEqual(synced.errors, []);
+    assert.equal(store.cfg.value.remoteProviders.a.nodeNameMode, "all");
     assert.equal(store.cfg.value.remoteProviders.a.overridePrefix, "[北岸]");
+    assert.equal(store.cfg.value.remoteProviders.a.overrideSuffix, " ·专线");
     assert.equal(store.cfg.value.remoteProviders.b.overridePrefix, undefined);
     store.state.project.subscriptions[0].name = "西岸";
     store.state.project.subscriptions[1].name = "东岸";
     const renamed = providers((await store.generatePreview("full", false)).text);
-    assert.deepEqual(renamed.西岸.override, { "additional-prefix": "[北岸]", udp: true });
+    assert.deepEqual(renamed.西岸.override, { "additional-prefix": "[北岸]", "additional-suffix": " ·专线", udp: true });
     assert.equal(renamed.东岸.override["additional-prefix"], "[东岸]");
     assert.equal(renamed.东岸["health-check"].interval, 600);
   });
@@ -112,55 +116,24 @@ test("Clash saved projects preserve legacy suffix-only output and clearing a fix
   assert.equal(store.cfg.value.remoteProviders.a, undefined);
 });
 
-test("Clash turning naming off clears both legacy fields without reviving a prefix from raw YAML", async (t) => {
+test("Clash switching off clears both affixes but keeps unrelated options and the other provider's paused mode", async (t) => {
   const store = workspace(t, {
-    a: { overridePrefix: "[北岸]", overrideSuffix: "!", overrideUdp: "true" },
+    a: { nodeNameMode: "all", overridePrefix: "[北岸]", overrideSuffix: "!", overrideUdp: "true" },
     b: { nodeNameMode: "duplicates", overridePrefix: "B-" },
   });
   const original = await store.generatePreview("full", false);
   const edited = YAML.parse(original.text);
-  edited["proxy-providers"].北岸["health-check"].lazy = true;
+  edited["proxy-providers"].北岸["health-check"].interval = 450;
   const saved = await store.savePreviewEdit(YAML.stringify(edited));
   assert.deepEqual(saved.errors, []);
   assert.equal(store.cfg.value.remoteProviders.b.nodeNameMode, "duplicates");
   assert.equal(store.cfg.value.remoteProviders.b.overridePrefix, "B-");
-  store.state.project.subscriptions[0].name = "西岸";
-  const bySource = (providers) => Object.values(providers).find(({ url }) => url === sources[0].url);
-  const renamed = YAML.parse((await store.generatePreview("full", false)).text);
-  const provider = bySource(renamed["proxy-providers"]);
-  assert.equal(provider.override["additional-prefix"], "[北岸]");
-  provider["health-check"].interval = 450;
-  assert.deepEqual((await store.savePreviewEdit(YAML.stringify(renamed))).errors, []);
   store.setRemoteProviderOption("a", "nodeNameMode", "off");
   assert.deepEqual(store.cfg.value.remoteProviders.a, { overrideUdp: "true", healthCheckInterval: 450 });
   const next = providers((await store.generatePreview("full", false)).text);
-  assert.deepEqual(bySource(next).override, { udp: true });
-  assert.deepEqual(providers(store.nodeFileContent("clash").text).西岸.override, { udp: true });
+  assert.deepEqual(next.北岸.override, { udp: true });
+  assert.deepEqual(providers(store.nodeFileContent("clash").text).北岸.override, { udp: true });
   assert.equal(next.南岸.override, undefined);
-});
-
-test("Clash Off detaches only the selected legacy raw provider, including after a rename", async (t) => {
-  for (const section of ["groups", "preview"]) {
-    const store = workspace(t, {
-      a: { overridePrefix: "[北岸]", overrideSuffix: "!", overrideUdp: "true" },
-      b: { overridePrefix: "B-" },
-    });
-    const original = section === "groups" ? await store.generateSectionPreview(section) : await store.generatePreview("full", false);
-    const raw = YAML.parse(original.text);
-    const bound = raw["proxy-providers"].北岸;
-    bound["health-check"].lazy = true;
-    raw["proxy-providers"].custom = { url: "https://nodes.example/custom", override: { "additional-suffix": "!" } };
-    store.cfg.value.sectionOverrides[section] = YAML.stringify(raw) + "# preserve this note\n";
-    if (section === "groups") store.state.project.subscriptions[0].name = "西岸";
-    store.setRemoteProviderOption("a", "nodeNameMode", "off");
-    const saved = store.cfg.value.sectionOverrides[section];
-    assert.match(saved, /# preserve this note/);
-    const next = providers((await store.generatePreview("full", false)).text);
-    assert.deepEqual(next.北岸.override, { udp: true });
-    assert.equal(next.北岸["health-check"].lazy, true);
-    assert.deepEqual(next.南岸, raw["proxy-providers"].南岸);
-    assert.deepEqual(next.custom, raw["proxy-providers"].custom);
-  }
 });
 
 test("Clash inline naming uses original names, not already decorated names, in preview, export and refresh", async (t) => {

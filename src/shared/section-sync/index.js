@@ -181,17 +181,8 @@ function normalizeGroupsForCompare(client, slice, extraNodeNames, omittedGroupNa
   return slice;
 }
 
-function serializeSectionSlice(client, slice, managedNames) {
+function serializeSectionSlice(client, slice) {
   if (client === "clash") {
-    // A raw fallback for an unrelated custom field must not lock in managed names.
-    // Only remove fields that have already been synchronized to a bound subscription.
-    for (const tag of managedNames || []) {
-      const provider = slice["proxy-providers"]?.[tag];
-      if (!provider?.override) continue;
-      delete provider.override["additional-prefix"];
-      delete provider.override["additional-suffix"];
-      if (!Object.keys(provider.override).length) delete provider.override;
-    }
     return YAML.stringify(slice, { lineWidth: 0 }).trimEnd() + "\n";
   }
   if (isObjectConfig(client)) {
@@ -329,7 +320,7 @@ export function syncSectionToConfig(
   const explicitMode = options.mode === "template" || options.mode === "full" ? options.mode : undefined;
   const clashProviders = client === "clash" && effectiveRemote.length &&
     (section === "groups" || fullConfigSections.has(section))
-    ? prepareClashProviderSync(next, effectiveRemote, options.baselineText, text, parsed["proxy-providers"])
+    ? prepareClashProviderSync(next, effectiveRemote, options.baselineText, text)
     : undefined;
 
   if (fullConfigSections.has(section)) {
@@ -456,9 +447,7 @@ export function syncSectionToConfig(
           ? normalizeGroupsForCompare(client, parsedSlice, extraNodeNames, new Set())
           : parsedSlice;
       if (Object.keys(sliceForOverride).length) {
-        (next.sectionOverrides ??= {})[sec] = serializeSectionSlice(
-          client, sliceForOverride, sec === "groups" ? clashProviders?.managed : undefined,
-        );
+        (next.sectionOverrides ??= {})[sec] = serializeSectionSlice(client, sliceForOverride);
       }
     }
 
@@ -496,8 +485,5 @@ export function syncSectionToConfig(
     exactMatch = false;
   }
 
-  const overrideText = !exactMatch && clashProviders?.managed.size
-    ? serializeSectionSlice(client, parsed, clashProviders.managed)
-    : undefined;
-  return { errors: [], config: next, exactMatch, overrideText };
+  return { errors: [], config: next, exactMatch };
 }
