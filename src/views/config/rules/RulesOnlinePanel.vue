@@ -150,7 +150,10 @@ const singboxOutboundOptions = computed(() =>
   store.policies({ excludeReject: true }),
 );
 
-const policyOptions = computed(() => store.policies());
+const policyOptions = computed(() => client.value === "quantumultx"
+  ? [["", t("沿用资源策略", "Use resource policy")], ...store.policies()]
+  : store.policies(),
+);
 
 const triStateOptions = computed(() => [
   ["", t("默认", "Default")],
@@ -471,7 +474,7 @@ function updateIosRuleNoResolve(item, checked) {
                 @update:model-value="updateIosRulePolicy(entry.item.data, $event)"
               />
               <UiField
-                :label="t('规则集地址 · url', 'Ruleset URL')"
+                :label="client === 'quantumultx' ? t('规则集地址或内置资源', 'Ruleset URL or built-in') : t('规则集地址 · url', 'Ruleset URL')"
                 :model-value="entry.item.data.source.url || ''"
                 wide
                 placeholder="https://example.com/rules.list"

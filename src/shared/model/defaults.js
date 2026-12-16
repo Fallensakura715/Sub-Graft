@@ -1,3 +1,4 @@
+import { loonFields, qxFields } from "./ios-fields.js";
 import { tx } from "../i18n.js";
 import {
   BUILTIN_TEMPLATE_NAMES,
@@ -826,8 +827,8 @@ export function defaultClient(id) {
       ...base,
       general: {
         allowWifiAccess: false,
-        wifiHttpPort: 7222,
-        wifiSocksPort: 7221,
+        wifiHttpPort: loonFields.wifiHttpPort.defaultValue,
+        wifiSocksPort: loonFields.wifiSocksPort.defaultValue,
         allowUdpProxy: true,
         interfaceMode: "",
         sniSniffing: false,
@@ -872,7 +873,7 @@ export function defaultClient(id) {
         profileImgUrl: "",
         serverCheckUserAgent: "",
         dohUserAgent: "",
-        dnsRejectDomainBehavior: "loopback",
+        dnsRejectDomainBehavior: qxFields.dnsRejectDomainBehavior.defaultValue,
         udpPolicyNotSupportedBehavior: "",
         fallbackUdpPolicy: "",
         icmpAutoReply: false,

@@ -1,3 +1,4 @@
+import { canonicalChoice, isQxBuiltin, loonFields, qxFields } from "../model/ios-fields.js";
 import { tx } from "../i18n.js";
 import {
   SUBSCRIPTION_ALL_ID,
@@ -51,6 +52,19 @@ function splitIniCsv(text) {
   }
   if (current.trim() || parts.length) parts.push(current.trim());
   return parts.filter(Boolean);
+}
+
+// Compare option values, not separator spaces or the order of named options.
+// Do not collapse duplicates, positional arguments or commas inside quotes.
+export function normalizeQxRemoteFilter(line) {
+  const parts = splitIniCsv(line);
+  const options = Object.create(null);
+  for (const part of parts.slice(1)) {
+    const option = /^([a-zA-Z0-9_-]+)\s*=\s*(.*)$/.exec(part);
+    if (!option || Object.hasOwn(options, option[1])) return parts;
+    options[option[1]] = option[2];
+  }
+  return { url: parts[0], options };
 }
 
 function unquote(value) {
@@ -161,25 +175,59 @@ const INI_RULE_KIND_MAP = {
   "USER-AGENT": "user_agent",
 };
 
+function syncSharedDns(client, c, kv) {
+  const d = c.dns;
+  d.servers = syncTextLineEntries(
+    c,
+    "dns.textServers:dns.servers",
+    d.servers,
+    kv.has("dns-server") ? String(kv.get("dns-server")) : "",
+  );
+  if (client === "loon") {
+    if (kv.has("ip-mode")) d.ipMode = String(kv.get("ip-mode"));
+    d.doh = kv.get("doh-server") || "";
+    d.doq = kv.get("doq-server") || "";
+  } else {
+    d.fallback = syncTextLineEntries(
+      c,
+      "dns.textServers:dns.fallback",
+      d.fallback,
+      kv.get("fallback-dns-server") || "",
+    );
+    d.dnsFallbackSystem = boolVal(kv.get("dns-fallback-system"), false);
+    d.dnsDirectSystem = boolVal(kv.get("dns-direct-system"), false);
+    d.dnsDirectFallbackProxy = boolVal(kv.get("dns-direct-fallback-proxy"), false);
+  }
+}
+
+function syncFields(fields, kv, general) {
+  for (const [name, field] of Object.entries(fields)) {
+    // Prefer the current spelling, independent of the order in the input.
+    const key = [field.key, ...(field.aliases || [])].find((key) => kv.has(key));
+    if (!key && field.requires) continue;
+    const raw = key ? kv.get(key) : field.defaultValue ?? "";
+    general[name] = field.kind === "choice"
+      ? canonicalChoice(field, raw) ?? raw
+      : /^\d+$/.test(raw) ? Number(raw) : raw;
+  }
+}
+
 export function syncIni(client, section, parsed, c, subscriptions = [], options = {}) {
   const g = (c.general ??= {});
   const d = (c.dns ??= {});
   const m = (c.mitm ??= {});
 
   if (section === "general") {
-    const kv = iniKV(iniSectionLookup(parsed, "General", "general") || []);
+    const generalLines = iniSectionLookup(parsed, "General");
+    const kv = iniKV(generalLines || []);
+    if (client !== "quantumultx" && generalLines && !options.skipSharedDns) syncSharedDns(client, c, kv);
     if (client === "loon") {
-      if (kv.has("ip-mode")) d.ipMode = String(kv.get("ip-mode"));
-      g.interfaceMode = kv.get("interface-mode") || "";
+      syncFields(loonFields, kv, g);
       g.sniSniffing = boolVal(kv.get("sni-sniffing"), false);
       g.disconnectOnPolicyChange = boolVal(kv.get("disconnect-on-policy-change"), false);
-      g.domainRejectMode = kv.get("domain-reject-mode") || "";
-      g.dnsRejectMode = kv.get("dns-reject-mode") || "";
       g.udpFallbackMode = kv.get("udp-fallback-mode") || "";
       g.allowUdpProxy = kv.has("allow-udp-proxy") ? boolVal(kv.get("allow-udp-proxy"), true) : true;
       g.allowWifiAccess = boolVal(kv.get("allow-wifi-access"), false);
-      if (kv.has("wifi-access-http-port")) g.wifiHttpPort = intVal(kv.get("wifi-access-http-port"), 7222);
-      if (kv.has("wifi-access-socket5-port")) g.wifiSocksPort = intVal(kv.get("wifi-access-socket5-port"), 7221);
       g.disableStun = boolVal(kv.get("disable-stun"), false);
       g.enableDnsHijack = boolVal(kv.get("enable-dns-hijack"), false);
       g.hijackDns = kv.get("hijack-dns") || "";
@@ -195,7 +243,7 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       g.realIp = kv.get("real-ip") || "";
     } else if (client === "quantumultx") {
       if (kv.has("server_check_url")) g.serverCheckUrl = String(kv.get("server_check_url"));
-      g.serverCheckTimeout = intVal(kv.get("server_check_timeout"), "");
+      syncFields(qxFields, kv, g);
       g.networkCheckUrl = kv.get("network_check_url") || "";
       g.geoLocationChecker = kv.get("geo_location_checker") || "";
       g.resourceParserUrl = kv.get("resource_parser_url") || "";
@@ -203,7 +251,6 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       g.serverCheckUserAgent = kv.get("server_check_user_agent") || "";
       g.dohUserAgent = kv.get("doh_user_agent") || "";
       g.runningModeTrigger = kv.get("running_mode_trigger") || "";
-      g.dnsRejectDomainBehavior = kv.get("dns_reject_domain_behavior") || "loopback";
       g.udpPolicyNotSupportedBehavior = kv.get("udp_policy_not_supported_behavior") || "";
       g.fallbackUdpPolicy = kv.get("fallback_udp_policy") || "";
       g.icmpAutoReply = boolVal(kv.get("icmp_auto_reply"), false);
@@ -255,9 +302,9 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       for (const raw of dnsLines) {
         const l = raw.trim();
         if (!l || /^[#;]/.test(l)) continue;
-        if (l === "no-system") noSys = true;
-        else if (l === "no-ipv6") noV6 = true;
-        else if (l === "prefer-doh3") doh3 = true;
+        if (/^no-system$/i.test(l)) noSys = true;
+        else if (/^no-ipv6$/i.test(l)) noV6 = true;
+        else if (/^prefer-doh3$/i.test(l)) doh3 = true;
         else if (/^doh-server\s*=/i.test(l)) {
           const val = l.split("=").slice(1).join("=").trim();
           if (val) dohList.push(val);
@@ -266,7 +313,9 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
           if (val) doqList.push(val);
         } else if (/^circumvent-ipv4-answer\s*=/i.test(l)) civ4 = l.split("=").slice(1).join("=").trim();
         else if (/^circumvent-ipv6-answer\s*=/i.test(l)) civ6 = l.split("=").slice(1).join("=").trim();
-        else if (/^server\s*=\s*\//i.test(l)) policies.push(l);
+        // The plain server list splits on commas. Keep domain and SSID
+        // selectors together with their endpoint in the native policy editor.
+        else if (/^server\s*=\s*(?:\/|.*,\s*(?:in|ex)cluded_ssids\s*=)/i.test(l)) policies.push(l);
         else if (/^server\s*=/i.test(l)) servers.push(l.split("=").slice(1).join("=").trim());
         else policies.push(l);
       }
@@ -283,27 +332,7 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       const genLines = iniSectionLookup(parsed, "General");
       if (genLines) {
         const kv = iniKV(genLines);
-        d.servers = syncTextLineEntries(
-          c,
-          "dns.textServers:dns.servers",
-          d.servers,
-          kv.has("dns-server") ? String(kv.get("dns-server")) : "",
-        );
-        if (client === "loon") {
-          if (kv.has("ip-mode")) d.ipMode = String(kv.get("ip-mode"));
-          d.doh = kv.get("doh-server") || "";
-          d.doq = kv.get("doq-server") || "";
-        } else {
-          d.fallback = syncTextLineEntries(
-            c,
-            "dns.textServers:dns.fallback",
-            d.fallback,
-            kv.get("fallback-dns-server") || "",
-          );
-          d.dnsFallbackSystem = boolVal(kv.get("dns-fallback-system"), false);
-          d.dnsDirectSystem = boolVal(kv.get("dns-direct-system"), false);
-          d.dnsDirectFallbackProxy = boolVal(kv.get("dns-direct-fallback-proxy"), false);
-        }
+        syncSharedDns(client, c, kv);
       }
       const hostLines = iniSectionLookup(parsed, "Host");
       d.hosts = hostLines ? hostLines.join("\n") : "";
@@ -706,21 +735,21 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
       if (!s || /^[#;]/.test(s)) continue;
       const parts = splitIniCsv(s);
       const url = parts[0];
-      if (!url || !/^https?:\/\//i.test(url)) continue;
-      let rulePolicy = "DIRECT";
+      if (!url || (!isQxBuiltin(client, url) && !/^https?:\/\//i.test(url))) continue;
+      let rulePolicy = client === "quantumultx" ? "" : "DIRECT";
       let tag = "";
       let imgUrl = "";
       let updateInterval = "";
       let optParser;
       let enabled = true;
       const sourceMeta = [];
-      for (const part of parts.slice(1)) {
-        const opt = /^([a-zA-Z0-9_-]+)\s*=\s*(.*)$/.exec(part);
+      for (let i = 1; i < parts.length; i++) {
+        const opt = /^([a-zA-Z0-9_-]+)\s*=\s*(.*)$/.exec(parts[i]);
         if (!opt) continue;
         const rawKey = opt[1];
         const key = rawKey.toLowerCase();
         const val = opt[2].trim();
-        if (key === "policy" || key === "force-policy") {
+        if (key === "force-policy" || (client !== "quantumultx" && key === "policy")) {
           rulePolicy = normalizeIniPolicy(client, val);
         } else if (key === "tag") {
           tag = val;
@@ -732,6 +761,10 @@ export function syncIni(client, section, parsed, c, subscriptions = [], options 
           optParser = boolVal(val, false);
         } else if (key === "enabled") {
           enabled = boolVal(val, true);
+        } else if (client === "quantumultx" && key === "require-devices") {
+          const ids = [val];
+          while (i + 1 < parts.length && !parts[i + 1].includes("=")) ids.push(parts[++i]);
+          sourceMeta.push(rawKey + "=" + ids.join(", "));
         } else {
           sourceMeta.push(rawKey + "=" + val);
         }

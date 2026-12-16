@@ -23,6 +23,30 @@ import {
   parseIni,
 } from "./shared.js";
 
+// Validate the token boundaries only. Keep the original line (including quoted
+// commas, spaces and escapes) for lossless native export.
+function isIniNode(value) {
+  if (/^(?:direct|reject(?:-[\w-]+)?)$/i.test(value)) return true;
+  let quoted = false;
+  let field = 0;
+  let start = 0;
+  for (let i = 0; i <= value.length; i++) {
+    const ch = value[i];
+    if (quoted && ch === "\\") {
+      i++;
+    } else if (ch === '"') {
+      quoted = !quoted;
+    } else if (!quoted && (ch === "," || i === value.length)) {
+      const token = value.slice(start, i).trim();
+      if (field === 0 && !/^[a-z][\w-]*$/i.test(token)) return false;
+      if (field === 1 && (!token || /\s/.test(token) && !/^".+"$/.test(token))) return false;
+      start = i + 1;
+      field++;
+    }
+  }
+  return !quoted && field >= 2;
+}
+
 export function parseNodes(text, client, locale = getLocale()) {
   if (client === "xray") return parseXrayNodes(text, locale);
   if (client === "clash") {
@@ -109,7 +133,7 @@ export function parseNodes(text, client, locale = getLocale()) {
       !name ||
       /^[a-z][\w+.-]*:\/\//i.test(name) ||
       /:\s*https?:\/\//i.test(name) ||
-      !/^(?:[a-zA-Z][a-zA-Z0-9_-]*\s*,\s*\S+|direct|reject(?:-[\w-]+)?)$/i.test(rhs)
+      !isIniNode(rhs)
     ) {
       throw Error(invalidFormatMsg);
     }

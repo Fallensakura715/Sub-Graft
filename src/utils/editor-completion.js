@@ -863,7 +863,7 @@ function confCompletion(
   if (optionVal && !isRule && shape?.ini === "rows") {
     const optKey = optionVal[1].trim();
     const options = confRowOptions(shape, name);
-    const vals = values(options[optKey] || {});
+    const vals = options[optKey]?.examples ?? values(options[optKey] || {});
     if (vals.length) {
       return {
         start: position - optionVal[2].length,

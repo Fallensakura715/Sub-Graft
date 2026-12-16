@@ -1,4 +1,5 @@
 <script setup>
+import { generalLock } from "@/shared/compiler/ios-general.js";
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
@@ -36,8 +37,12 @@ const headingTitle = computed(() =>
     : props.title,
 );
 
+const lock = computed(() => ["general", "dns"].includes(store.state.page)
+  ? generalLock(store.state.project.client, store.cfg.value.sectionOverrides)
+  : "",
+);
 const hasOverride = computed(() =>
-  Boolean(store.cfg.value.sectionOverrides?.[store.state.page]),
+  Boolean(lock.value || store.cfg.value.sectionOverrides?.[store.state.page]),
 );
 
 const isSingbox = computed(() => isSingboxClient(store.state.project.client));
@@ -106,5 +111,11 @@ async function openSectionPreview() {
         />
       </UiButton>
     </div>
+    <p v-if="lock" role="status" class="w-full text-sm text-muted">
+      {{ t(
+        '原文覆盖了共享的 [General] 段，常规和 DNS 表单已暂停编辑。请在「' + sectionName(lock, store.state.project.client, locale) + '」页查看本部分配置并恢复表单配置。',
+        'A raw [General] override locks both General and DNS. Open View Section Config on ' + sectionName(lock, store.state.project.client, locale) + ' and restore the form.',
+      ) }}
+    </p>
   </header>
 </template>

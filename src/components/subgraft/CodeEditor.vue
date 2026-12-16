@@ -65,7 +65,8 @@ const highlightRef = ref(null);
 const diagnostics = ref([]);
 const diagnosticIndex = ref(0);
 const activeDiagnosticIndex = ref(0);
-const statusState = ref("idle"); // idle | pending | valid | invalid
+const statusState = ref("idle"); // idle | pending | valid | warning | invalid
+const warningText = ref("");
 const validKind = ref("format"); // format | config
 
 const completionOpen = ref(false);
@@ -283,6 +284,7 @@ function formatDiagnosticStatus(idx = activeDiagnosticIndex.value) {
 
 const statusText = computed(() => {
   if (statusState.value === "pending") return t("检查中…", "Checking...");
+  if (statusState.value === "warning") return warningText.value;
   if (statusState.value === "valid") {
     return validKind.value === "config"
       ? t("配置有效", "Valid config")
@@ -302,7 +304,7 @@ function clearDiagnostics(nextStatus = "idle") {
   statusState.value = nextStatus;
 }
 
-function setDiagnostics(errors, kind = "format", sourceText = props.modelValue || "") {
+function setDiagnostics(errors, kind = "format", sourceText = props.modelValue || "", warnings = []) {
   const list = (errors || []).map((msg) =>
     editorDiagnostic(msg, sourceText),
   );
@@ -310,7 +312,8 @@ function setDiagnostics(errors, kind = "format", sourceText = props.modelValue |
   diagnosticIndex.value = 0;
   activeDiagnosticIndex.value = 0;
   validKind.value = kind;
-  statusState.value = list.length ? "invalid" : "valid";
+  warningText.value = warnings.join("\n");
+  statusState.value = list.length ? "invalid" : warningText.value ? "warning" : "valid";
 }
 
 function jumpToDiagnostic(advance = true) {
@@ -368,6 +371,7 @@ function scheduleCheck(text) {
         result.errors,
         props.scope === "preview" ? "config" : "format",
         text,
+        result.warnings,
       );
     } catch (error) {
       if (seq === validationSeq) setDiagnostics([error.message], "format", text);
@@ -864,7 +868,7 @@ watch(
 watch(() => props.modelValue, syncScroll, { flush: "post" });
 
 watch(locale, () => {
-  if (!props.readonly && props.scope !== "node-import" && diagnostics.value.length) {
+  if (!props.readonly && props.scope !== "node-import" && (diagnostics.value.length || statusState.value === "warning")) {
     scheduleCheck(props.modelValue || "");
   }
 });
@@ -1041,7 +1045,7 @@ defineExpose({
     >
       <span
         role="status"
-        :title="diagnostics.map((d) => d.message).join('\n') || undefined"
+        :title="statusState === 'warning' ? warningText : diagnostics.map((d) => d.message).join('\n') || undefined"
         :class="[
           'flex min-w-0 flex-1 items-center gap-1.5 truncate',
           statusState === 'invalid'
@@ -1059,7 +1063,7 @@ defineExpose({
               ? 'bg-danger'
               : statusState === 'valid'
                 ? 'bg-success'
-                : statusState === 'pending'
+                : statusState === 'pending' || statusState === 'warning'
                   ? 'bg-accent'
                   : 'bg-muted',
           ]"

@@ -1,3 +1,5 @@
+import { isGeneralFragment, sharesGeneral } from "./ios-general.js";
+import { validateIosSections } from "./validate-ios.js";
 import YAML from "yaml";
 import { getLocale, tx } from "../i18n.js";
 import {
@@ -395,12 +397,22 @@ export function compile(
       const overrideEntries = Object.entries(c.sectionOverrides || {});
       if (overrideEntries.length) {
         let sections = parseIniWithComments(text, locale);
-        const sharedGeneral = client === "loon" || client === "shadowrocket";
+        const sharedGeneral = sharesGeneral(client);
         for (const [section, value] of overrideEntries) {
+          if (sharedGeneral && section === "generalMode") continue;
           const extra = parseConfigSection(client, section, value, locale);
           if (fullConfigSections.has(section)) {
             sections = Object.assign(Object.create(null), extra);
           } else {
+            if (isGeneralFragment(client, section, c.sectionOverrides, extra)) {
+              const names = new Map(Object.keys(sections).map((name) => [name.toLowerCase(), name]));
+              for (const [name, values] of Object.entries(extra)) {
+                const key = names.get(name.toLowerCase()) || name;
+                if (key.toLowerCase() === "general") (sections[key] ??= []).push(...values);
+                else sections[key] = values;
+              }
+              continue;
+            }
             const extraHasGeneral = Object.keys(extra).some(
               (k) => k.toLowerCase() === "general",
             );
@@ -431,6 +443,10 @@ export function compile(
             )
             .join("\n\n") + "\n";
       }
+      validateIosSections(client, parseIni(text, locale), (section, message) => {
+        report.warningDetails.push({ section, message });
+        report.warnings.push(message);
+      }, locale, policy);
     }
     if (mode === "template" && client === "clash")
       text = tx("# 无订阅节点的基础模板\n", "# Base template without subscription nodes\n", locale) + text;

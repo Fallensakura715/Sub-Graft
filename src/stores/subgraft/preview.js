@@ -14,7 +14,7 @@ import {
   compile,
   compileSection,
   mergeNodes,
-  validateConfigText,
+  validateEditor,
 } from "../../shared/compiler.js";
 import { download } from "../../utils/backup.js";
 import { inlineNodeEntries, subscriptionSnapshot } from "./subscriptions.js";
@@ -124,7 +124,7 @@ export function createPreviewController({
       result.inputKey = previewKey(client, mode, input);
     }
     if (configText !== undefined) {
-      const checked = validateConfigText(client, String(configText), loc);
+      const checked = validateEditor({ client, scope: "preview", text: String(configText), locale: loc });
       result.errors = [...result.errors, ...checked.errors];
       result.errorDetails = [
         ...(result.errorDetails || []),
@@ -132,6 +132,14 @@ export function createPreviewController({
       ];
       if (!result.errors.length) {
         result.text = String(configText).trimEnd() + "\n";
+        if (client === "loon" || client === "quantumultx") {
+          // Manual edits can introduce or resolve compatibility warnings.
+          result.warningDetails = [
+            ...result.warningDetails.filter(({ section }) => section !== "general"),
+            ...(checked.warnings || []).map((message) => ({ section: "general", message })),
+          ];
+          result.warnings = result.warningDetails.map(({ message }) => message);
+        }
       }
     }
     return result;
@@ -490,6 +498,12 @@ export function createPreviewController({
     });
     if (result.errors?.length) return result;
     state.sectionBaseline = nextText;
+    if ((client === "loon" && (section === "general" || section === "dns")) ||
+        (client === "quantumultx" && (section === "general" || section === "dns"))) {
+      state.sectionPreviewResult = markRaw({
+        ...state.sectionPreviewResult, text: nextText, warnings: result.warnings || [],
+      });
+    }
     if (result.config && typeof result.config === "object") {
       const preservedNodes = cfg.value.nodes;
       state.project.clients[client] = { ...result.config, nodes: preservedNodes };
@@ -499,7 +513,7 @@ export function createPreviewController({
       if (current.sectionOverrides) {
         delete current.sectionOverrides[section];
       }
-    } else {
+    } else if (!result.overridesHandled) {
       (current.sectionOverrides ??= {})[section] = nextText;
     }
     if (shouldClose) {
