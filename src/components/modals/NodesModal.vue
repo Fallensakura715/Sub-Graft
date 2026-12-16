@@ -8,6 +8,7 @@ import {
   excludesSubscriptionNodes,
   usesRemoteSubscriptions,
 } from "@/shared/model.js";
+import { saveNodeDraft } from "@/utils/node-draft.js";
 import { readUpload } from "@/utils/backup.js";
 import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -230,6 +231,7 @@ const canExport = computed(() => {
 });
 
 async function uploadFile() {
+  if (busy.value) return;
   const accept = IMPORT_ACCEPT[inputFormat.value] || ".yaml,.yml,.json,.conf,.txt";
   const content = await readUpload(accept);
   if (content !== null) text.value = content;
@@ -300,22 +302,13 @@ async function save({ closeAfter = false } = {}) {
   }
   busy.value = true;
   try {
-    await store.saveNodesFromEditor(text.value, props.index, {
-      closeModal: closeAfter,
-      mode: props.mode,
-      ...(props.mode === "import"
-        ? { inputFormat: inputFormat.value }
-        : { client: viewClient.value }),
+    const saved = await saveNodeDraft({
+      text, inputFormat, baseline, baselineFormat, viewClient, nodeFile,
+      index: props.index, mode: props.mode, commit: store.saveNodesFromEditor,
     });
-    if (props.mode === "view") {
-      const synced = nodeFile.value.text;
-      text.value = synced;
-      baseline.value = synced;
-    } else {
-      baseline.value = text.value;
-      baselineFormat.value = inputFormat.value;
-    }
     modalRef.value?.dismissConfirm();
+    if (!saved) return false;
+    if (closeAfter) store.closeModal();
     return true;
   } catch (err) {
     modalRef.value?.dismissConfirm();
@@ -342,19 +335,9 @@ watch(
       active = false;
     });
     if (dirty.value) return;
-    if (payload.sharedText) {
-      text.value = payload.sharedText;
-      baseline.value = payload.sharedText;
-      inputFormat.value = payload.savedFormat;
-      baselineFormat.value = payload.savedFormat;
-      return;
-    }
     const draft = await store.getManualImportDraft(store.state.project.client);
     if (!active || dirty.value || busy.value) return;
-    const nextFormat =
-      draft.sourceClient && Object.hasOwn(CLIENTS, draft.sourceClient)
-        ? draft.sourceClient
-        : payload.savedFormat;
+    const nextFormat = draft.inputFormat;
     text.value = draft.text;
     baseline.value = draft.text;
     inputFormat.value = nextFormat;
@@ -552,6 +535,7 @@ onBeforeUnmount(() => {
           variant="ghost"
           size="sm"
           :title="t('从本地文件导入', 'Import from local file')"
+          :disabled="busy"
           @click="uploadFile"
         >
           <UiIcon name="upload" :size="14" />

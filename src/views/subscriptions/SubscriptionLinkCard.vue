@@ -133,7 +133,7 @@ async function openPreview() {
     const d =
       store.state.previewEdited &&
       saved?.client === requestedClient &&
-      saved.mode === "full"
+      saved.revision === store.state.configRevision && saved.mode === "full"
         ? saved
         : await store.previewRemote();
     if (!d || client.value !== requestedClient || store.state.appView !== "convert") return;
@@ -147,6 +147,7 @@ async function openPreview() {
       initialPreview: {
         client: requestedClient,
         mode: "full",
+        revision: d.revision,
         text: d.text,
         extension: ext,
         warnings: d.warnings,

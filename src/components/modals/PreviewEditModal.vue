@@ -18,6 +18,7 @@ const modalRef = ref(null);
 const editorRef = ref(null);
 const modalTitle = ref(store.state.modal.title);
 const editing = ref(!props.initialPreview);
+const preview = ref(props.initialPreview ?? store.state.compileResult);
 const baseline = ref(props.initialPreview?.text ?? store.state.previewDraft);
 const draft = ref(baseline.value);
 const errors = ref([]);
@@ -57,9 +58,10 @@ async function save({ closeAfter = false } = {}) {
   saving.value = true;
   errors.value = [];
   try {
-    const result = await store.savePreviewEdit(draft.value, {
-      closeModal: closeAfter,
-      initialPreview: props.initialPreview,
+    const submitted = draft.value;
+    const result = await store.savePreviewEdit(submitted, {
+      closeModal: false,
+      initialPreview: preview.value,
       baselineText: baseline.value,
     });
     if (result?.errors?.length) {
@@ -68,10 +70,13 @@ async function save({ closeAfter = false } = {}) {
       editorRef.value?.focusErrors(result.errors);
       return;
     }
-    const synced = store.state.previewDraft || draft.value;
-    draft.value = synced;
-    baseline.value = synced;
+    preview.value = result;
+    baseline.value = result.text;
     modalRef.value?.dismissConfirm();
+    // Loading the reverse-sync module may have yielded to another edit.
+    if (draft.value !== submitted) return;
+    draft.value = result.text;
+    if (closeAfter) store.closeModal();
   } catch (err) {
     errors.value = [err.message];
     modalRef.value?.dismissConfirm();

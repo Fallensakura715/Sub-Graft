@@ -20,6 +20,7 @@ import UiScrollbar from "@/components/ui/UiScrollbar.vue";
 import AppTopbar from "@/components/layout/AppTopbar.vue";
 import AppSidebar from "@/components/layout/AppSidebar.vue";
 import SubscriptionsView from "@/views/SubscriptionsView.vue";
+import RegistryWarning from "@/components/subgraft/RegistryWarning.vue";
 import ValidationBanner from "@/components/subgraft/ValidationBanner.vue";
 import ModalHost from "@/components/modals/ModalHost.vue";
 import UiToast from "@/components/ui/UiToast.vue";
@@ -234,6 +235,7 @@ onBeforeUnmount(() => {
     :data-mobile-scrolled="mobileChrome.scrolled.value ? 'true' : 'false'"
   >
     <AppTopbar />
+    <RegistryWarning v-if="store.state.registryDirty && !store.state.modal.open" />
 
     <div
       class="flex min-h-0 w-full flex-col overflow-hidden rounded-[var(--radius-frame)] border border-frame-border bg-window shadow-frame max-md:h-full max-md:flex-1 max-md:rounded-none max-md:border-0 max-md:shadow-none md:isolate md:h-[min(660px,calc(100dvh-132px))]"

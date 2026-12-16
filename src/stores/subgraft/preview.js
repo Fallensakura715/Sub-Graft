@@ -213,7 +213,7 @@ export function createPreviewController({
       ) {
         return null;
       }
-      state.compileResult = markRaw({ ...result, mode: resolvedMode, client: key, remote: needsNodes });
+      state.compileResult = markRaw({ ...result, mode: resolvedMode, client: key, revision: state.configRevision, remote: needsNodes });
       state.previewDraft = result.text || "";
       state.previewEdited = false;
       state.previewVerified = "";
@@ -261,7 +261,7 @@ export function createPreviewController({
         ...sourceErrors.map((message) => ({ message, section: "subscriptions" })),
       ];
     }
-    return result;
+    return { ...result, revision: state.configRevision };
   }
 
   async function compilePublishArtifact(client = state.project.client) {
@@ -331,10 +331,13 @@ export function createPreviewController({
     if (!preview?.text || (preview.client && preview.client !== key)) {
       throw Error(tr("请先生成配置预览", "Please generate a config preview first"));
     }
+    const revision = preview.revision ?? state.configRevision;
     const mode = preview.mode || "template";
     const text = nextText !== undefined ? String(nextText) : state.previewDraft;
     const { syncSectionToConfig } = await loadSectionSync();
-    if (key !== state.project.client) return null;
+    if (key !== state.project.client || revision !== state.configRevision) {
+      throw Error(tr("配置已更改，请重新生成预览。", "Config changed. Please regenerate the preview."));
+    }
     const { config: prepared, remoteSubscriptions } = prepareCompileInput(key, cfg.value, mode);
     const result = syncSectionToConfig(key, "preview", text, prepared, remoteSubscriptions, {
       baselineText: baselineText ?? preview.text,
@@ -374,6 +377,7 @@ export function createPreviewController({
       warningDetails: [],
       mode,
       client: key,
+      revision: state.configRevision,
     });
     state.compileResult = savedPreview;
     state.previewDraft = normalizedText;
@@ -487,8 +491,34 @@ export function createPreviewController({
     return result;
   }
 
+  function matchesPreview(mode) {
+    const preview = state.compileResult;
+    return preview?.client === state.project.client &&
+      preview.mode === mode && preview.revision === state.configRevision;
+  }
+
+  /** @param {"template"|"full"} mode */
+  async function exportPreview(mode) {
+    // A saved template has no providers, even when its text validates as a config.
+    const reuse = matchesPreview(mode) && state.previewDraft &&
+      state.previewDraft === state.previewVerified && state.previewDraft === state.compileResult.text;
+    if (reuse && mode === "full") {
+      const checked = validatePreviewExport(state.previewDraft);
+      if (checked.errors.length) {
+        state.compileResult = markRaw({ ...state.compileResult, ...checked, text: "" });
+        state.previewVerified = "";
+        return false;
+      }
+    }
+    if (!reuse && !(await generatePreview(mode))) return false;
+    if (!matchesPreview(mode) || state.compileResult.errors?.length) return false;
+    downloadConfig();
+    return true;
+  }
+
   function downloadConfig() {
     if (
+      !matchesPreview(state.compileResult?.mode) ||
       !state.compileResult?.text ||
       state.compileResult.errors?.length ||
       (state.previewDraft !== state.compileResult.text &&
@@ -511,6 +541,7 @@ export function createPreviewController({
 
   async function copyConfig() {
     if (
+      !matchesPreview(state.compileResult?.mode) ||
       !state.compileResult?.text ||
       state.compileResult.errors?.length ||
       (state.previewDraft !== state.compileResult.text &&
@@ -541,6 +572,7 @@ export function createPreviewController({
     savePreviewEdit,
     generateSectionPreview,
     applySectionEdit,
+    exportPreview,
     downloadConfig,
     copyConfig,
     dispose,

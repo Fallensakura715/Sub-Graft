@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { SUBSCRIPTION_NAME_LIMIT } from "@/shared/model.js";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import UiModal from "@/components/ui/UiModal.vue";
@@ -72,7 +73,7 @@ function submit() {
         :name="nameId"
         v-model="name"
         type="text"
-        maxlength="80"
+        :maxlength="SUBSCRIPTION_NAME_LIMIT"
         :placeholder="t('例如：我的日常订阅', 'e.g. Daily Subscription')"
         class="subgraft-input"
       />

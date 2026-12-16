@@ -6,12 +6,11 @@ import {
   isSingboxClient,
   nodeSubscriptionIds,
   stripSecrets,
-  supportsOptionalSubscriptionNodes,
-  supportsRemoteSubscriptions,
+  preservePresetState,
 } from "../../shared/model.js";
 import { createEditHistory } from "../../utils/history.js";
 import { availableNavItems } from "../../utils/nav.js";
-import { STORAGE_KEY, defaultPreferences, saveNavState, saveUnhydratedClients } from "./state.js";
+import { STORAGE_KEY, defaultPreferences, saveNavState, projectSnapshot } from "./state.js";
 import { mergeSubscriptionNodes, subscriptionNodes } from "./subscriptions.js";
 
 const PERSIST_DEBOUNCE_MS = 600;
@@ -48,6 +47,7 @@ export function createPersistenceController({
   scheduleCompile,
   unhydratedClients,
   onClientEdited,
+  onRestore,
   onRepoReset,
 }) {
   const history = createEditHistory(50);
@@ -206,6 +206,7 @@ export function createPersistenceController({
       pendingMitmHostIndex: state.pendingMitmHostIndex,
       manualNodesText: state.manualNodesText || "",
       manualNodesInputFormat: state.manualNodesInputFormat || "uri",
+      manualFormatsByClient: { ...state.manualFormatsByClient },
       manualNodesTextByClient: { ...(toRaw(state.manualNodesTextByClient) || {}) },
       manualNodesErrorsByClient: { ...(toRaw(state.manualNodesErrorsByClient) || {}) },
       manualNodesWarningsByClient: { ...(toRaw(state.manualNodesWarningsByClient) || {}) },
@@ -247,13 +248,12 @@ export function createPersistenceController({
   function writeStorageNow() {
     clearTimeout(persistTimer);
     persistTimer = null;
-    if (typeof localStorage === "undefined") return;
     try {
+      if (typeof localStorage === "undefined") return;
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify(stripSecrets(toRaw(state.project))),
+        JSON.stringify(projectSnapshot(stripSecrets(toRaw(state.project)), unhydratedClients)),
       );
-      if (unhydratedClients) saveUnhydratedClients(unhydratedClients);
       persistDirty = false;
     } catch {
       toast(t("浏览器存储不可用，请导出项目文件。", "Browser storage is unavailable. Please export your project file."));
@@ -296,13 +296,17 @@ export function createPersistenceController({
     immediatePersist = false,
     prefsOnly = false,
     switchingClient = false,
+    preservePendingPreset = false,
     editedClient = state.project.client,
   } = {}) {
     if (prefsOnly) {
       savePrefs();
       return;
     }
-    if (!switchingClient && editedClient) onClientEdited?.(editedClient);
+    if (!switchingClient && editedClient) {
+      state.editRevision++;
+      if (!preservePendingPreset) onClientEdited?.(editedClient);
+    }
     if (markCustom) markConfigCustom(editedClient);
     state.configRevision++;
     checkpoint();
@@ -314,6 +318,7 @@ export function createPersistenceController({
 
   /** Continuous text typing: coalesced history + debounced storage */
   function saveTyping(groupKey, { markCustom = false } = {}) {
+    state.editRevision++;
     onClientEdited?.(state.project.client);
     if (markCustom) markConfigCustom();
     pendingHistoryGroup = groupKey || "typing";
@@ -365,37 +370,15 @@ export function createPersistenceController({
     }
 
     const restoredUnhydrated = Array.isArray(snapshotUnhydrated) ? snapshotUnhydrated : [];
-    let unhydratedChanged = false;
+    unhydratedClients.clear();
     for (const clientId of restoredUnhydrated) {
       const preset = hydratedPresets.get(clientId);
       const target = projectState.project.clients?.[clientId];
       if (preset && target && typeof target === "object") {
-        const nextCfg = clone(preset);
-        nextCfg.nodes = target.nodes || [];
-        nextCfg.nodeWarnings = target.nodeWarnings || [];
-        if (supportsRemoteSubscriptions(clientId)) {
-          if (target.inlineNodes === true) nextCfg.inlineNodes = true;
-          else delete nextCfg.inlineNodes;
-          if (target.remoteProviders && Object.keys(target.remoteProviders).length) {
-            nextCfg.remoteProviders = clone(target.remoteProviders);
-          } else {
-            delete nextCfg.remoteProviders;
-          }
-        }
-        if (
-          supportsOptionalSubscriptionNodes(clientId) &&
-          typeof target.excludeSubscriptionNodes === "boolean"
-        ) {
-          nextCfg.excludeSubscriptionNodes = target.excludeSubscriptionNodes;
-        }
-        projectState.project.clients[clientId] = nextCfg;
-      } else if (!preset && unhydratedClients && !unhydratedClients.has(clientId)) {
+        projectState.project.clients[clientId] = preservePresetState(clientId, clone(preset), target);
+      } else {
         unhydratedClients.add(clientId);
-        unhydratedChanged = true;
       }
-    }
-    if (unhydratedChanged && unhydratedClients) {
-      saveUnhydratedClients(unhydratedClients);
     }
 
     const restoredSubs = projectState.project.subscriptions || [];
@@ -466,11 +449,13 @@ export function createPersistenceController({
     }
 
     state.project = projectState.project;
+    onRestore?.();
     state.pendingDnsServer = projectState.pendingDnsServer ?? null;
     state.pendingMitmHost = Boolean(projectState.pendingMitmHost);
     state.pendingMitmHostIndex = projectState.pendingMitmHostIndex ?? null;
     state.manualNodesText = projectState.manualNodesText || "";
     state.manualNodesInputFormat = projectState.manualNodesInputFormat || "uri";
+    state.manualFormatsByClient = { ...projectState.manualFormatsByClient };
     state.manualNodesTextByClient = { ...(projectState.manualNodesTextByClient || {}) };
     state.manualNodesErrorsByClient = { ...(projectState.manualNodesErrorsByClient || {}) };
     state.manualNodesWarningsByClient = { ...(projectState.manualNodesWarningsByClient || {}) };
@@ -573,7 +558,7 @@ export function createPersistenceController({
     savePrefs,
     saveTyping,
     flushPersist,
-    hasUnsavedDraft: () => state.editorDirty || persistDirty || state.sectionEditMode && state.sectionDraft !== state.sectionBaseline,
+    hasUnsavedDraft: () => state.registryDirty || state.editorDirty || persistDirty || state.sectionEditMode && state.sectionDraft !== state.sectionBaseline,
     undo,
     redo,
     handleHistoryKeydown,

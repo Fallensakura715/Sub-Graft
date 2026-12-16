@@ -1091,7 +1091,7 @@ export function createConfigMutations({
   function commitReorder(zone) {
     if (zone === "subscriptions") {
       syncSubscriptionNodes();
-      save({ immediatePersist: true });
+      save({ immediatePersist: true, preservePendingPreset: true });
       return;
     }
     if (zone === "inbound.entries") {
@@ -1313,7 +1313,7 @@ export function createConfigMutations({
     if (next) cfg.value.inlineNodes = true;
     else delete cfg.value.inlineNodes;
     state.previewEdited = false;
-    save({ immediatePersist: true });
+    save({ immediatePersist: true, preservePendingPreset: true });
   }
 
   function setExcludeSubscriptionNodes(enabled) {
@@ -1322,7 +1322,7 @@ export function createConfigMutations({
     if (cfg.value.excludeSubscriptionNodes === next) return;
     cfg.value.excludeSubscriptionNodes = next;
     state.previewEdited = false;
-    save({ immediatePersist: true });
+    save({ immediatePersist: true, preservePendingPreset: true });
   }
 
   function setRemoteProviderOption(subId, field, value, { typing = false } = {}) {
