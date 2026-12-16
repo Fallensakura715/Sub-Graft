@@ -854,6 +854,7 @@ test("handleHistoryKeydown supports Ctrl+Z, Ctrl+Shift+Z, and Ctrl+Y, and group-
 
 test("preview modal editing validates before saving, undo/redo shortcuts surface toast actions, and add-row positions track drags", async (t) => {
   const store = createSubGraftStore();
+  store.state.project.preferences.locale = "zh-CN";
   try {
     store.state.appView = "config";
     store.state.page = "preview";
@@ -1507,6 +1508,7 @@ test("publishConfig compiles final artifact in browser for remote and inline mod
   });
 
   const store = createSubGraftStore();
+  store.state.project.preferences.locale = "zh-CN";
   t.after(() => store.dispose());
 
   store.state.project.clients.clash = createPreset("clash", "simple");
@@ -2207,7 +2209,8 @@ test("Base64 full backup encodes pure JSON with credentials, URLs, and manual no
   assert.equal(target.state.project.clients.clash.nodes.length, 1);
   assert.equal(target.state.project.clients.clash.nodes[0].name, "Manual-JP");
 
-  // Invalid inputs reject cleanly
+  // These diagnostics assert the Chinese strings, independent of the OS locale.
+  target.state.project.preferences.locale = "zh-CN";
   assert.throws(() => target.importBackupText(""), /不能为空/);
   assert.throws(() => target.importBackupText("not@valid!base64"), /不是有效的 Base64/);
 });
@@ -3814,6 +3817,7 @@ test("singbox-lx variant switching remembers lastSingboxVariant, stays isolated 
 
 test("all add actions create collapsed entries by default; online rulesets, custom URLs, and MITM remote/local zones support add/toggle/reorder/delete", async (t) => {
   const store = createSubGraftStore();
+  store.state.project.preferences.locale = "zh-CN";
   t.after(() => store.dispose());
 
   // 1. Verify every add action across clients leaves newly added entry collapsed
