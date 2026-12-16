@@ -155,6 +155,7 @@ export function createSubGraftState() {
   const state = reactive({
     project: initialProject,
     appView: initialAppView,
+    settingsTarget: "",
     page: initialPage,
     lastSingboxVariant: isSingboxClient(initialProject.client)
       ? initialProject.client

@@ -143,7 +143,7 @@ async function onChooseTemplate(id) {
       class="subgraft-menu-item justify-start"
       @pointerenter="prefetchSettings"
       @focusin="prefetchSettings"
-      @click="close(); store.navigate('settings')"
+      @click="close(); store.navigate('settings', null, 'template-settings')"
     >
       <UiIcon name="settings" :size="14" class="text-muted" />
       <span>{{ t("管理全部模板", "Manage All Templates") }}</span>

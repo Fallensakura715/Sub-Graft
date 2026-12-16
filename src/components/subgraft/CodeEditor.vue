@@ -56,6 +56,9 @@ const emit = defineEmits(["update:modelValue", "typing", "save"]);
 const store = useSubGraft();
 const { t, locale, isEn } = useI18n();
 const editorId = useId();
+const tabHintId = useId();
+const tabMovesFocus = ref(false);
+const codeMode = computed(() => !props.readonly && props.format !== "text");
 const textareaRef = ref(null);
 const completionPopupRef = ref(null);
 const completionListRef = ref(null);
@@ -724,6 +727,17 @@ function onKeydown(event) {
 
   if (props.readonly) return;
 
+  if (codeMode.value && event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === "m") {
+    event.preventDefault();
+    if (!event.repeat) tabMovesFocus.value = !tabMovesFocus.value;
+    cancelCompletions();
+    return;
+  }
+  if (event.key === "Tab" && (!codeMode.value || tabMovesFocus.value)) {
+    cancelCompletions();
+    return;
+  }
+
   if (event.ctrlKey && !event.altKey && event.code === "Space") {
     event.preventDefault();
     cancelCompletions(false);
@@ -979,6 +993,7 @@ defineExpose({
           :rows="rows"
           :placeholder="placeholder || undefined"
           :aria-label="format === 'text' ? t('纯文本节点编辑器', 'Plain text node editor') : isEn ? `${format.toUpperCase()} config editor` : `${format.toUpperCase()} 配置编辑器`"
+          :aria-describedby="codeMode ? tabHintId : undefined"
           :aria-invalid="statusState === 'invalid'"
           wrap="off"
           spellcheck="false"
@@ -1000,9 +1015,12 @@ defineExpose({
         <UiScrollbar :target="textareaRef" axis="both" :watch-key="`${lineCount}:${modelValue.length}`" />
       </div>
 
-      <Teleport to="body">
+      <!-- A popup outside its modal is visible in the top layer but inert. -->
+      <Teleport
+        v-if="completionOpen && completionItems.length"
+        :to="textareaRef?.closest('dialog') || 'body'"
+      >
         <div
-          v-if="completionOpen && completionItems.length"
           ref="completionPopupRef"
           popover="manual"
           data-subgraft-popover
@@ -1020,6 +1038,7 @@ defineExpose({
               :key="field"
               type="button"
               role="option"
+              tabindex="-1"
               :aria-selected="idx === completionIndex"
               class="subgraft-menu-item shrink-0 font-mono text-xs"
               @click="insertCompletion(field)"
@@ -1039,6 +1058,16 @@ defineExpose({
       </Teleport>
     </div>
 
+    <div
+      v-if="codeMode"
+      :id="tabHintId"
+      aria-live="polite"
+      class="flex-none bg-surface px-3 py-1 text-xs text-muted"
+    >
+      {{ tabMovesFocus
+        ? t("Tab 移动焦点，Ctrl+M 恢复缩进", "Tab moves focus. Ctrl+M restores indentation.")
+        : t("Tab 缩进，Ctrl+M 切换为移动焦点", "Tab indents. Ctrl+M lets Tab move focus.") }}
+    </div>
     <div
       v-if="!readonly && scope !== 'node-import'"
       class="flex min-h-8 flex-none items-center justify-between gap-2 border-t border-line bg-surface px-3 py-1 text-xs"

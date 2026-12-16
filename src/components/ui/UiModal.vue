@@ -29,12 +29,18 @@ const effectiveOpen = computed(() => {
 
 const MODAL_CLOSE_DURATION_MS = 210;
 
+const activeDialog = inject("subgraft-active-dialog", null);
 const dialogRef = ref(null);
 const bodyRef = ref(null);
 const titleId = useId();
 const shown = ref(false);
 let openFrameId = 0;
 let closeTimer = null;
+
+function closeDialog() {
+  if (activeDialog && activeDialog.value === dialogRef.value) activeDialog.value = null;
+  if (dialogRef.value?.open) dialogRef.value.close();
+}
 
 function cancelTimers() {
   if (openFrameId && typeof cancelAnimationFrame === "function") {
@@ -56,7 +62,7 @@ watch(
         closeTimer = setTimeout(() => {
           closeTimer = null;
           if (!effectiveOpen.value && dialogRef.value?.open) {
-            dialogRef.value.close();
+            closeDialog();
           }
         }, MODAL_CLOSE_DURATION_MS);
       }
@@ -70,6 +76,7 @@ watch(
     if (!wasOpen) {
       shown.value = false;
       el.showModal();
+      if (activeDialog) activeDialog.value = el;
       // Commit the closed starting style before toggling data-open so the very
       // first open transition never gets skipped by browsers.
       void el.offsetWidth;
@@ -100,9 +107,7 @@ watch(
 
 onBeforeUnmount(() => {
   cancelTimers();
-  if (dialogRef.value?.open) {
-    dialogRef.value.close();
-  }
+  closeDialog();
 });
 
 function onCancel(event) {

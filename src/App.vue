@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { provideSubGraft, shouldShowBackendPrompt } from "@/stores";
 import { builtinBackendAddress, hasBuiltinBackend, parseBackendQueryParam } from "@/utils/api.js";
 import { APP_NAME, APP_VERSION_TAG } from "@/utils/app-info.js";
@@ -27,6 +27,17 @@ import UiToast from "@/components/ui/UiToast.vue";
 
 const store = provideSubGraft();
 const mainRef = ref(null);
+provide("subgraft-active-dialog", shallowRef(null));
+
+// Retire workspace actions (notably Undo) before the toast moves into a dialog.
+// Otherwise they can replace the project underneath an open editor.
+watch(
+  () => store.state.modal.open,
+  (open) => {
+    if (open && store.state.toast.actions.length) store.dismissToast();
+  },
+);
+
 const routeLoadError = ref("");
 const showRouteLoading = ref(false);
 let routeLoadSeq = 0;
@@ -252,9 +263,9 @@ onBeforeUnmount(() => {
             :class="[
               'subgraft-main min-h-0 min-w-0 flex-1 overscroll-contain [overflow-anchor:none]',
               isPreviewPage
-                ? 'flex flex-col overflow-hidden px-6 pt-5 pb-3'
+                ? 'flex flex-col overflow-y-auto px-6 pt-5 pb-3'
                 : store.state.appView === 'convert'
-                  ? 'flex flex-col overflow-y-auto md:overflow-hidden'
+                  ? 'flex flex-col overflow-y-auto'
                   : store.state.appView === 'settings'
                     ? 'overflow-y-auto px-8 pt-6 pb-14 max-[1050px]:px-6'
                     : 'overflow-y-auto px-6 pt-5 pb-14',
@@ -263,7 +274,7 @@ onBeforeUnmount(() => {
           <KeepAlive>
             <SubscriptionsView
               v-if="store.state.appView === 'convert'"
-              class="animate-subgraft-view flex min-h-0 flex-1 flex-col"
+              class="animate-subgraft-view"
             />
           </KeepAlive>
 
@@ -279,7 +290,7 @@ onBeforeUnmount(() => {
             :key="configRouteKey"
             :class="[
               'animate-subgraft-view',
-              isPreviewPage ? 'flex min-h-0 flex-1 flex-col' : '',
+              isPreviewPage ? 'flex flex-1 flex-col' : '',
             ]"
           >
             <ValidationBanner />
