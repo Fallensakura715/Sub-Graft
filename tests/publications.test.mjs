@@ -367,13 +367,28 @@ test('two server instances share a refresh lease and preserve multi-source membe
   const dir = await mkdtemp(path.join(os.tmpdir(), 'subgraft-lease-'));
   const sqlitePath = path.join(dir, 'sqlite.db');
   const hits = [];
+  // Hold the upstream until the other instance joins the lease. A fixed
+  // sleep can finish before the second server even opens SQLite under load.
+  const joined = Promise.withResolvers();
+  const deadline = setTimeout(() => joined.resolve(false), 15000);
+  const trackedOpen = async (options) => {
+    const db = await openDatabase(options);
+    return {
+      ...db,
+      async transaction(...args) {
+        const result = await db.transaction(...args);
+        if (result?.waiting) joined.resolve(true);
+        return result;
+      },
+    };
+  };
   const request = async (url) => {
     hits.push(url);
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await joined.promise;
     return good(sample('Shared', url.includes('second') ? 'other.example' : 'proxy.example'));
   };
-  const a = createServer({ sqlitePath, request });
-  const b = createServer({ sqlitePath, request });
+  const a = createServer({ sqlitePath, request, openDatabase: trackedOpen });
+  const b = createServer({ sqlitePath, request, openDatabase: trackedOpen });
   const [urlA, urlB] = await Promise.all([listen(a), listen(b)]);
   try {
     const config = createPreset('singbox', 'simple');
@@ -390,12 +405,15 @@ test('two server instances share a refresh lease and preserve multi-source membe
     assert.equal(first.headers.get('subscription-userinfo'), null);
     const output = await first.json();
     assert.deepEqual(output, await second.json());
+    assert.equal(await joined.promise, true, 'the second pull must wait on the active lease');
     assert.equal(hits.length, 2);
     assert.ok(output.outbounds.some((node) => node.tag === 'Shared Beta'));
     const group = output.outbounds.find((node) => node.tag === select.name);
     assert.ok(group.outbounds.includes('Shared Alpha'));
     assert.ok(!group.outbounds.includes('Shared Beta'));
   } finally {
+    clearTimeout(deadline);
+    joined.resolve(false);
     await Promise.all([close(a), close(b)]);
     await new Promise((resolve) => setTimeout(resolve, 25));
     await rm(dir, { recursive: true, force: true });
@@ -583,7 +601,7 @@ test('managed publication drafts read cached snapshots with zero upstream fetche
     const draft = await (await getDraft(pub.managementToken)).json();
     assert.equal(draft.sourceStats[0].info.download, 5);
     assert.equal(draft.sourceNodes[0].nodes[0].name, 'One');
-    const unchanged = await (await getDraft(pub.managementToken, { knownVersion: draft.version, refresh: true })).json();
+    const unchanged = await (await getDraft(pub.managementToken, { readToken: pub.readToken, knownVersion: draft.version, refresh: true })).json();
     assert.equal(unchanged.unchanged, true);
     assert.equal((await fetch(pub.url)).status, 200);
     assert.equal(requests, 1);
@@ -1345,7 +1363,7 @@ test("frontend-compiled publish skips backend compilation on publish/draft and c
       client: "singbox",
       config: sbConfig,
       sources: feed,
-      artifact: { text: artifactText, info: srcRes.entries[0].info },
+      artifact: { text: artifactText, info: srcRes.entries[0].info, sourceStats: [{ id: feed[0].id, snapshotRevision: srcRes.entries[0].snapshotRevision }] },
     });
     assert.equal(pubRes.status, 201);
     const pub = await pubRes.json();
@@ -1865,7 +1883,7 @@ test('/api/source parses once for allClients and supports compact mode, while wo
     assert.equal(wsBody.drafts.singbox.sourceNodes[0].nodes[0].tag, 'SharedNode');
 
     // 4. /api/publish/draft with matching knownVersion returns lightweight unchanged response
-    const unchanged = await post(origin + '/api/publish/draft', { client: 'clash', knownVersion: 1 }, mgmt);
+    const unchanged = await post(origin + '/api/publish/draft', { client: 'clash', readToken: p1.readToken, knownVersion: 1 }, mgmt);
     assert.equal(unchanged.status, 200);
     const unchangedBody = await unchanged.json();
     assert.equal(unchangedBody.unchanged, true);
@@ -2163,6 +2181,7 @@ test("publish stages config and artifact in parallel and workspace drafts load c
     const unchangedRes = await post(origin + "/api/publish/workspace", {
       includeDrafts: true,
       refresh: true,
+      readTokens: { clash: ws.drafts.clash.readToken, loon: ws.drafts.loon.readToken },
       knownVersions: { clash: ws.drafts.clash.version, loon: ws.drafts.loon.version },
     }, token);
     const unchanged = await unchangedRes.json();
@@ -2892,7 +2911,7 @@ test('isDynamicCacheFresh validates source snapshot updated timestamp after re-p
       client: 'singbox',
       config: sbConfig,
       sources: feed,
-      artifact: { text: artifactV1 },
+      artifact: { text: artifactV1, sourceStats: [{ id: feed[0].id, snapshotRevision: srcRes.entries[0].snapshotRevision }] },
     });
     assert.equal(pubRes.status, 201);
     const pub = await pubRes.json();

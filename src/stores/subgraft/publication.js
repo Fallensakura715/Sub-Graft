@@ -5,7 +5,7 @@ import { createTokenManager, createTokenRegistry, validToken } from "./publicati
 import { download } from "../../utils/backup.js";
 import { buildImportUrl } from "../../utils/subscriptions.js";
 import { hasActiveBackend, resolveApiBase, turnstileEnabled, turnstileUnavailableText } from "../../utils/api.js";
-import { hydratePublishedSources, mergeSubscriptionNodes, subscriptionNodes, tagNodesWithSub } from "./subscriptions.js";
+import { hydratePublishedSources, mergeSubscriptionNodes, subscriptionNodes, snapshotNodes } from "./subscriptions.js";
 
 const HEALTH_TTL_MS = 5 * 60 * 1000;
 const SYNC_THROTTLE_MS = 30 * 1000;
@@ -105,7 +105,13 @@ export function createPublicationController({
   const versions = ref(new Map());
   const lastSyncedAt = new Map();
   const lastWorkspaceSyncedAt = new Map();
+  // Only advance the write precondition when this device adopts the content.
+  // A cached registry entry or a rotated URL alone is not an editing baseline.
   const draftVersions = new Map();
+  function rememberDraft(key, { version, revision }) {
+    if (version !== undefined || revision) draftVersions.set(key, { version, revision });
+    else draftVersions.delete(key);
+  }
   const syncing = ref(false);
   const batchPublishing = ref(false);
   let latestSync = 0;
@@ -387,6 +393,7 @@ export function createPublicationController({
     const registryKeyForClient = recordKey(targetClient, base);
     const current = publicationFor(targetClient);
     const old = !asNew && !current?.stale && validToken(current?.managementToken) ? current : undefined;
+    const expectedRevision = old ? draftVersions.get(targetVersionKey)?.revision ?? null : null;
     const artifact = compilePublishArtifact
       ? await compilePublishArtifact(targetClient)
       : null;
@@ -410,7 +417,33 @@ export function createPublicationController({
     const sourceIds = state.project.subscriptions.map(({ id }) => id);
     const stats = new Map(state.project.subscriptions.map(({ id, info, updatedAt }) => [id, { info, updatedAt }]));
     const sources = payload.sources.map((source) => ({ ...source, ...stats.get(source.id) }));
-    const result = await backendApi("/api/publish", { ...payload, sources, ...(artifact ? { artifact } : {}), storage, challenge, sourceIds, newManagementToken }, headers(management), base);
+    const submit = (revision) => backendApi("/api/publish", {
+      ...payload, sources, ...(artifact ? { artifact } : {}), storage, challenge, sourceIds, newManagementToken,
+      ...(management && { expectedRevision: revision }),
+    }, headers(management), base);
+    let result;
+    try {
+      result = await submit(expectedRevision);
+    } catch (error) {
+      if (error.code !== "PUBLICATION_CONFLICT" || !management) throw error;
+      const conflict = Object.assign(Error(tr(
+        "远端配置已变化，已保留本地修改。请单独更新此客户端以处理冲突。",
+        "The remote config changed. Local edits were kept. Update this client individually to resolve the conflict.",
+      )), { status: 409, code: error.code });
+      // Never overwrite on a batch update or retry blindly. Even explicit
+      // replacement is conditional on the revision inspected before confirming.
+      if (silent || !globalThis.confirm || scopeBackendKey() !== startScopeBackend) throw conflict;
+      const latest = await fetchDraft(management, base, old, targetClient);
+      if (!latest.revision || scopeBackendKey() !== startScopeBackend ||
+          publicationVersion(configPayload({ client: targetClient })) !== payloadText) throw conflict;
+      const name = CLIENTS[targetClient].name;
+      if (!globalThis.confirm(tr(
+        `${name} 远端配置已变化（版本 ${latest.version}）。确定用本地配置覆盖远端吗？取消会保留本地修改。`,
+        `The remote ${name} config changed (version ${latest.version}). Overwrite it with this local config? Cancel to keep local edits.`,
+      ))) throw conflict;
+      result = await submit(latest.revision);
+      result.url ||= latest.url;
+    }
     invalidateInFlightSync();
     const value = {
       url: result.url || old?.url || "", managementToken: result.managementToken || management || newManagementToken,
@@ -422,8 +455,7 @@ export function createPublicationController({
       rememberSourceBaseline(submittedSources);
       versions.value.set(targetVersionKey, payloadText);
       lastSyncedAt.set(targetVersionKey, Date.now());
-      if (result.version !== undefined) draftVersions.set(targetVersionKey, result.version);
-      else draftVersions.delete(targetVersionKey);
+      rememberDraft(targetVersionKey, result);
       if (scopeBackendKey() === startScopeBackend && publicationVersion(configPayload({ client: targetClient })) === payloadText) {
         state.editedSources.delete(payload.client);
       }
@@ -654,10 +686,11 @@ export function createPublicationController({
 
   function publishedSources(draft) {
     const statsById = new Map((draft.sourceStats || []).map((stats) => [stats.id, stats]));
-    const nodesById = new Map((draft.sourceNodes || []).map(({ id, nodes }) => [id, nodes]));
+    const nodesById = new Map((draft.sourceNodes || []).map((entry) => [entry.id, entry]));
     return hydratePublishedSources(draft.sources, draft.client).map((source) => {
       const stats = statsById.get(source.id);
-      const nodes = nodesById.get(source.id);
+      const snapshot = nodesById.get(source.id);
+      const nodes = snapshot?.nodes;
       if (!stats && !Array.isArray(nodes)) return source;
       const sourceTs = Date.parse(source.updatedAt);
       const statsTs = Date.parse(stats?.updatedAt);
@@ -668,7 +701,7 @@ export function createPublicationController({
           ...source,
           info: source.info ?? stats?.info,
           ...(Array.isArray(nodes) && !source.nodesByClient?.[draft.client] && {
-            liveNodesByClient: { [draft.client]: tagNodesWithSub(nodes, source.id) },
+            liveNodesByClient: { [draft.client]: snapshotNodes(nodes, source.id, snapshot) },
           }),
         };
       }
@@ -682,18 +715,21 @@ export function createPublicationController({
         info: nextInfo,
         updatedAt: stats?.updatedAt || source.updatedAt,
         ...(stats?.nodeCount !== undefined && { nodeCounts: { ...source.nodeCounts, [draft.client]: stats.nodeCount } }),
-        ...(Array.isArray(nodes) && { liveNodesByClient: { [draft.client]: tagNodesWithSub(nodes, source.id) } }),
+        ...(Array.isArray(nodes) && { liveNodesByClient: { [draft.client]: snapshotNodes(nodes, source.id, snapshot) } }),
       };
     });
   }
 
-  function mergePublishedSources(draft, removedIds) {
+  function mergePublishedSources(draft, removedIds, replace = false) {
     const client = draft.client;
-    const sources = new Map(state.project.subscriptions.map((source) => [source.id, source]));
+    const previous = new Map(state.project.subscriptions.map((source) => [source.id, source]));
+    const sources = replace ? new Map() : previous;
     for (const source of publishedSources(draft)) {
       if (removedIds.has(source.id)) continue;
-      const current = sources.get(source.id);
-      if (current?.url && current.url !== source.url) continue;
+      const existing = previous.get(source.id);
+      const changedUrl = existing?.url && existing.url !== source.url;
+      if (changedUrl && !replace) continue;
+      const current = changedUrl ? undefined : existing;
       // localStorage strips url, nodes, and info while retaining updatedAt; only treat
       // current metadata as live when current.url is still populated in this session.
       const currentHasLiveData = Boolean(current?.url);
@@ -719,6 +755,7 @@ export function createPublicationController({
       sources.set(source.id, {
         ...source,
         ...current,
+        ...(replace && { name: source.name }),
         url: source.url,
         info: nextInfo,
         updatedAt: currentSameOrNewer ? current.updatedAt : (source.updatedAt || current?.updatedAt),
@@ -728,6 +765,19 @@ export function createPublicationController({
           ? { ...source.nodeCounts, ...current?.nodeCounts }
           : { ...current?.nodeCounts, ...source.nodeCounts },
       });
+    }
+    if (replace) {
+      // Never let an old URL's cached nodes follow a reused source ID into
+      // another client's preview. Keep manual nodes and unchanged sources.
+      const retained = [...sources.values()].filter(({ id, url }) => previous.get(id)?.url === url);
+      if (retained.length !== previous.size) {
+        for (const [other, config] of Object.entries(state.project.clients)) {
+          if (other === client) continue;
+          config.nodes = mergeSubscriptionNodes(retained, other, config.nodes, {
+            keepUncached: true, nodeOrder: config.nodeOrder,
+          });
+        }
+      }
     }
     state.project.subscriptions = [...sources.values()];
     const targetConfig = state.project.clients[client];
@@ -739,13 +789,13 @@ export function createPublicationController({
     }
   }
 
-  async function fetchDraft(managementToken, base, old, client, knownVersion) {
+  async function fetchDraft(managementToken, base, old, client, known) {
     // Older servers only stored the pull token's digest. Enroll a previously saved link when available.
     const readToken = old?.url?.split("/").at(-1);
     const draft = await backendApi("/api/publish/draft", {
       ...(client && { client }),
       ...(validToken(readToken) && { readToken }),
-      ...(knownVersion !== undefined && { knownVersion }),
+      ...(known?.revision ? { knownRevision: known.revision } : known && { knownVersion: known.version }),
     }, headers(managementToken), base);
     if (draft?.unchanged === true) return draft;
     if (!Object.hasOwn(CLIENTS, draft.client) || !draft.config || !Array.isArray(draft.sources)) throw Error(tr("发布配置无法同步", "Unable to sync published config"));
@@ -785,7 +835,7 @@ export function createPublicationController({
     const effectiveToken = managementToken || old?.managementToken || "";
     if (rawDraft?.unchanged === true) {
       lastSyncedAt.set(clientVersionKey, Date.now());
-      if (rawDraft.version !== undefined) draftVersions.set(clientVersionKey, rawDraft.version);
+      if (rawDraft.version !== undefined || rawDraft.revision) rememberDraft(clientVersionKey, rawDraft);
       const nextUrl = rawDraft.url || (validToken(rawDraft.readToken) ? (resolveApiBase(backend) || globalThis.location?.origin || "") + "/s/" + rawDraft.readToken : "");
       if (old && ((nextUrl && nextUrl !== old.url) || (rawDraft.storage && rawDraft.storage !== old.storage))) {
         saveRecord(registryKeyForClient, {
@@ -799,6 +849,14 @@ export function createPublicationController({
     const draft = normalizeDraft(rawDraft, backend);
     if (draft.client !== client) return false;
     const current = configPayload({ client });
+    const previousRevision = draftVersions.get(clientVersionKey)?.revision;
+    const changedRemotely = previousRevision && draft.revision && draft.revision !== previousRevision;
+    const activeEditing = client === state.project.client && (state.previewEdited || state.editorDirty || state.sectionEditMode);
+    if (changedRemotely && (activeEditing || state.editedSources.size ||
+        signature(current.config) !== baseline || publicationVersion(current) !== versions.value.get(clientVersionKey))) {
+      // Do not pair a newer URL/revision with an older, locally edited config.
+      return false;
+    }
     const localIds = new Set(state.project.subscriptions.map(({ id }) => id));
     const removedIds = new Set(restoreSources ? [] : old?.sourceIds?.filter((id) => !localIds.has(id)));
     const canMerge = restoreSources || !state.editedSources.size;
@@ -811,7 +869,14 @@ export function createPublicationController({
       ...(canMerge && { sourceIds: draft.sources.map(({ id }) => id) }),
     });
     if (canMerge) {
-      mergePublishedSources(draft, removedIds);
+      // Only a clean, single-client draft owns the entire source list.
+      // Shared workspaces and local-only entries still need the non-destructive merge.
+      const replace = changedRemotely &&
+        !draft.workspaceClients?.some((id) => id !== client) &&
+        publishedClients.value.every(([id]) => id === client) &&
+        state.project.subscriptions.every((source) => source.url &&
+          !Object.keys(source.nodesByClient || {}).some((id) => id !== client));
+      mergePublishedSources(draft, removedIds, replace);
     } else {
       const sourcesById = new Map(publishedSources(draft).map((source) => [source.id, source]));
       for (const source of state.project.subscriptions) {
@@ -836,11 +901,10 @@ export function createPublicationController({
     remote.config.nodeWarnings = [];
     const targetCfg = state.project.clients[client];
     const clean = signature(publicTemplate(current.config));
-    const activeEditing = client === state.project.client && (state.previewEdited || state.editorDirty || state.sectionEditMode);
     const untouchedOnDevice = Boolean(isClientUnhydrated?.(client));
-    const restoreConfig = !activeEditing &&
+    const restoreConfig = changedRemotely || (!activeEditing &&
       signature(current.config) === baseline && !state.editedSources.size && !versions.value.has(clientVersionKey) &&
-      (untouchedOnDevice || (signature(current.config) === clean && signature(publicTemplate(remote.config)) === clean));
+      (untouchedOnDevice || (signature(current.config) === clean && signature(publicTemplate(remote.config)) === clean)));
     if (restoreConfig) {
       // Local persistence omits credentials, so restore those fields when the saved config still matches.
       const mergedNodes = mergeSubscriptionNodes(state.project.subscriptions, client, remote.config.nodes, {
@@ -867,7 +931,11 @@ export function createPublicationController({
     if (canMerge) rememberSourceBaseline(captureSources(client));
     versions.value.set(clientVersionKey, publicationVersion(remote));
     lastSyncedAt.set(clientVersionKey, Date.now());
-    if (draft.version !== undefined) draftVersions.set(clientVersionKey, draft.version);
+    // Shared sources may still contain local changes (e.g. same ID, different
+    // URL). Do not silently adopt the remote revision in that case either.
+    if (!draft.revision || publicationVersion(configPayload({ client })) === versions.value.get(clientVersionKey)) {
+      rememberDraft(clientVersionKey, draft);
+    }
     return true;
   }
 
@@ -889,7 +957,7 @@ export function createPublicationController({
     const registryKeyForClient = recordKey();
     const client = state.project.client;
     const baseline = signature(configPayload({ client }).config);
-    const knownVersion = !restoreSources && versions.value.has(currentKey) ? draftVersions.get(currentKey) : undefined;
+    const known = !restoreSources && versions.value.has(currentKey) ? draftVersions.get(currentKey) : undefined;
     const isCurrent = () => latestSync === request && key.value === currentKey && record.value === old;
     activeSync = { request, isCurrent };
     syncing.value = true;
@@ -899,7 +967,7 @@ export function createPublicationController({
         backend,
         old,
         workspaceToken.value ? client : undefined,
-        knownVersion,
+        known,
       );
       if (!isCurrent()) return;
       const changed = applySyncedDraft(client, rawDraft, backend, {
@@ -951,6 +1019,7 @@ export function createPublicationController({
     const baselines = new Map();
     const readTokens = {};
     const knownVersions = {};
+    const knownRevisions = {};
     for (const client of Object.keys(CLIENTS)) {
       baselines.set(client, signature(configPayload({ client }).config));
       const existing = publicationFor(client);
@@ -958,7 +1027,9 @@ export function createPublicationController({
       if (validToken(readToken)) readTokens[client] = readToken;
       const cvKey = versionKey(client, backend);
       if (versions.value.has(cvKey) && draftVersions.has(cvKey)) {
-        knownVersions[client] = draftVersions.get(cvKey);
+        const known = draftVersions.get(cvKey);
+        if (known.revision) knownRevisions[client] = known.revision;
+        else knownVersions[client] = known.version;
       }
     }
     activeSync = { request, isCurrent };
@@ -968,6 +1039,7 @@ export function createPublicationController({
         includeDrafts: true,
         ...(Object.keys(readTokens).length && { readTokens }),
         ...(Object.keys(knownVersions).length && { knownVersions }),
+        ...(Object.keys(knownRevisions).length && { knownRevisions }),
       });
       if (!isCurrent()) return;
       if (!workspace) {
@@ -1174,7 +1246,7 @@ export function createPublicationController({
       const clientKey = versionKey(item.client, backend);
       versions.value.set(clientKey, publicationVersion(remotePayloads.get(item.client)));
       lastSyncedAt.set(clientKey, syncedNow);
-      if (item.version !== undefined) draftVersions.set(clientKey, item.version);
+      rememberDraft(clientKey, item);
     }
     lastWorkspaceSyncedAt.set(scopeBackendKey(backend), syncedNow);
     save({ immediatePersist: true });

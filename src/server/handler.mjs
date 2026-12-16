@@ -220,7 +220,7 @@ export function createHandler(options) {
             const browser = req.headers['x-subgraft-browser'];
             const owner = createHash('sha256').update(validToken(browser) ? browser : ip).digest('hex');
             const result = await publications.publish(data, { management, owner, ip, browser });
-            return sendJson(result.readToken && !result.reused ? 201 : 200, {
+            return sendJson(result.version === 1 && !result.reused ? 201 : 200, {
               ...result, ...(result.readToken && { url: publicUrl + '/s/' + result.readToken }),
             });
           }

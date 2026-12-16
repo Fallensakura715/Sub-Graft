@@ -1608,7 +1608,7 @@ const SAFE_UPSTREAM_ERRORS = new Set([
   '上游响应编码不受支持',
 ]);
 
-function parseUpdateInterval(value) {
+export function parseUpdateInterval(value) {
   const raw = Array.isArray(value) ? value[0] : value;
   const text = String(raw ?? '').trim();
   if (!/^\d+$/.test(text)) return null;

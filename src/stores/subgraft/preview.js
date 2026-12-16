@@ -17,7 +17,7 @@ import {
   validateConfigText,
 } from "../../shared/compiler.js";
 import { download } from "../../utils/backup.js";
-import { inlineNodeEntries } from "./subscriptions.js";
+import { inlineNodeEntries, subscriptionSnapshot } from "./subscriptions.js";
 
 const COMPILE_DEBOUNCE_MS = 120;
 const LARGE_COMPILE_DEBOUNCE_MS = 250;
@@ -301,18 +301,24 @@ export function createPreviewController({
         ? JSON.stringify(compiled.config, null, 2) + "\n"
         : compiled.text;
     const subs = state.project.subscriptions.filter((source) => source.url);
-    const info = embedsSubs && subs.length === 1 ? subs[0].info || null : null;
-    const sourceStats = subs
-      .filter((source) => source.updatedAt || source.info)
-      .map((source) => ({
+    const single = embedsSubs && subs.length === 1 ? subs[0] : null;
+    const metadata = single && (subscriptionSnapshot(single, client) || single);
+    const sourceStats = subs.flatMap((source) => {
+      const snapshot = subscriptionSnapshot(source, client);
+      const { info, updatedAt, snapshotRevision } = snapshot || source;
+      if (!updatedAt && !info && !snapshotRevision) return [];
+      return [{
         id: source.id,
-        info: source.info || null,
-        ...(source.updatedAt && { updatedAt: source.updatedAt }),
-        ...(source.nodeCounts?.[client] !== undefined && {
-          nodeCount: source.nodeCounts[client],
-        }),
-      }));
-    return { text, info, sourceStats };
+        info: info || null,
+        ...(updatedAt && { updatedAt }),
+        ...(snapshot && { snapshotRevision }),
+        ...(source.nodeCounts?.[client] !== undefined && { nodeCount: source.nodeCounts[client] }),
+      }];
+    });
+    return {
+      text, info: metadata?.info || null, sourceStats,
+      ...(metadata?.updateInterval && { updateInterval: metadata.updateInterval }),
+    };
   }
 
   function validatePreviewExport(text) {

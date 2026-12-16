@@ -78,6 +78,24 @@ export function tagNodesWithSub(nodes, subId) {
   );
 }
 
+// Keep provenance on the exact live array used by inlineNodeEntries. A different
+// client's refresh can change shared source metadata without replacing this array.
+// Manual edits, JSON copies and restored caches intentionally lose this evidence.
+const provenance = Symbol("source snapshot");
+
+export function snapshotNodes(nodes, id, meta) {
+  const tagged = tagNodesWithSub(nodes, id);
+  if (meta?.snapshotRevision) {
+    const { snapshotRevision, updatedAt, info, updateInterval } = meta;
+    Object.defineProperty(tagged, provenance, { value: { snapshotRevision, updatedAt, info, updateInterval } });
+  }
+  return tagged;
+}
+
+export function subscriptionSnapshot(source, client) {
+  return toRaw(subscriptionNodes(source, client))?.[provenance];
+}
+
 function sourceIds(node) {
   const raw = toRaw(node);
   return raw?._subIds?.length ? raw._subIds : raw?._subId ? [raw._subId] : [];
@@ -366,7 +384,7 @@ export function createSubscriptionController({
       for (const [client, converted] of Object.entries(clientMap)) {
         if (!Object.hasOwn(CLIENTS, client)) continue;
         if (Array.isArray(converted?.nodes) && !converted.error) {
-          (source.liveNodesByClient ??= {})[client] = tagNodesWithSub(converted.nodes, source.id);
+          (source.liveNodesByClient ??= {})[client] = snapshotNodes(converted.nodes, source.id, result);
           (source.nodeCounts ??= {})[client] = converted.nodes.length;
           touchedClients.add(client);
           for (const warning of converted.warnings || []) {
