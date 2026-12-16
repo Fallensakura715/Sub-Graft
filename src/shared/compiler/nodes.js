@@ -1,10 +1,13 @@
+import { dialerOf, isClashProxy, singboxNodeWriter, withDialer } from "./node-links.js";
 import YAML from "yaml";
+import { parseJsonc } from "./jsonc.js";
 import { getLocale, tx } from "../i18n.js";
 import { clashNodeNameAffixes, clashNodeNameMode } from "../model/clash-node-names.js";
 import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
   excludesSubscriptionNodes,
+  isEntryEnabled,
   isSingboxClient,
   onlyManualNodes,
   stripNodeMeta,
@@ -26,17 +29,17 @@ export function parseNodes(text, client, locale = getLocale()) {
     const v = YAML.parse(text);
     const nodes = Array.isArray(v)
       ? v
-      : v?.proxies ?? (v && typeof v === "object" && v.name && v.type && v.server ? [v] : null);
+      : v?.proxies ?? (isClashProxy(v) ? [v] : null);
     if (!Array.isArray(nodes) || !nodes.length)
       throw Error(tx("未返回有效的 Clash proxies 节点", "No valid Clash proxies nodes returned", locale));
     return nodes.map((n) => {
-      if (!n.name || !n.type || !n.server)
+      if (!isClashProxy(n))
         throw Error(tx("节点缺少 name/type/server", "Node is missing name, type, or server", locale));
       return n;
     });
   }
   if (isSingboxClient(client)) {
-    const v = JSON.parse(text);
+    const v = parseJsonc(text, locale);
     const markEndpoint = (n, force = false) =>
       n && typeof n === "object" && (force || SINGBOX_ENDPOINT_TYPES.has(n.type))
         ? { ...n, _singboxEndpoint: true }
@@ -116,8 +119,6 @@ export function parseNodes(text, client, locale = getLocale()) {
   return result;
 }
 
-const nodeIdentityCache = new WeakMap();
-
 function stableStringify(value, skipMeta = false) {
   if (value && typeof value === "object" && typeof value.toJSON === "function") {
     value = value.toJSON();
@@ -152,15 +153,6 @@ function stableStringify(value, skipMeta = false) {
   return out + "}";
 }
 
-function nodeIdentity(node) {
-  if (!node || typeof node !== "object") return JSON.stringify(node);
-  const cached = nodeIdentityCache.get(node);
-  if (cached !== undefined) return cached;
-  const fingerprint = stableStringify(node, true);
-  nodeIdentityCache.set(node, fingerprint);
-  return fingerprint;
-}
-
 function renameNode(node, name, client) {
   const renamed = node.tag === undefined ? { ...node, name } : { ...node, tag: name };
   if (node._native) {
@@ -171,20 +163,57 @@ function renameNode(node, name, client) {
   return renamed;
 }
 
-export function mergeNodes(client, entries, reserved = [], { remoteProviders } = {}) {
-  const nodes = new Map();
+export function mergeNodes(client, entries, reserved = [], config = {}) {
+  const { remoteProviders } = config;
   const sourceNames = new Map(entries.map(({ id, name }) => [id, name]));
-  for (const { id, nodes: values } of entries) {
-    for (const value of values || []) {
-      const key = nodeIdentity(value);
-      const existing = nodes.get(key);
-      const ids = new Set([...(existing?._subIds || []), ...(value._subIds || []), id].filter(Boolean));
-      nodes.set(key, { ...(existing || value), _subIds: [...ids] });
+  // Resolve per source before deduplication. Intern from the end of each chain
+  // so an arbitrarily deep chain costs linear space and no JS recursion.
+  const records = [];
+  for (const { id, nodes } of entries) {
+    const local = new Map();
+    const start = records.length;
+    for (const node of nodes || []) {
+      const name = node.tag || node.name;
+      const record = { id, node, identity: stableStringify(node, true) };
+      records.push(record);
+      if (!local.has(name)) local.set(name, record);
+      else if (local.get(name)?.identity !== record.identity) local.set(name, null);
     }
+    for (let i = start; i < records.length; i++) {
+      const record = records[i];
+      const ref = dialerOf(client, record.node);
+      // Disabled Xray outbounds are still editable, but their edges are not active.
+      if (!ref || !isEntryEnabled(config, "nodes", record.node, i)) continue;
+      record.parent = local.get(ref);
+      if (record.parent === null) throw Error(tx("同一来源有多个同名拨号目标：" + ref, "Ambiguous dialer in source: " + ref));
+    }
+  }
+  const keys = new Map();
+  for (const root of records) {
+    const chain = [];
+    for (let r = root; r && !r.key; r = r.parent) {
+      if (r.visiting) throw Error(tx("节点拨号引用存在循环", "Circular node dialer reference"));
+      r.visiting = true;
+      chain.push(r);
+    }
+    while (chain.length) {
+      const r = chain.pop();
+      const key = (r.parent?.key || 0) + ":" + r.identity;
+      if (!keys.has(key)) keys.set(key, keys.size + 1);
+      r.key = keys.get(key);
+    }
+  }
+  const nodes = new Map();
+  for (const { key, id, node, parent } of records) {
+    if (!nodes.has(key)) nodes.set(key, { node, parent, ids: new Set() });
+    const { ids } = nodes.get(key);
+    for (const source of [...(node._subIds || []), id]) if (source) ids.add(source);
   }
   const counts = new Map();
   const occupied = new Set(reserved);
-  for (const { tag, name } of nodes.values()) {
+  for (const record of nodes.values()) {
+    record.node = { ...record.node, _subIds: [...record.ids] };
+    const { tag, name } = record.node;
     const label = tag || name;
     counts.set(label, 1 + (counts.get(label) || 0));
   }
@@ -195,7 +224,7 @@ export function mergeNodes(client, entries, reserved = [], { remoteProviders } =
     const providerOption = (id) => Object.hasOwn(remoteProviders, id) ? remoteProviders[id] : undefined;
     const enabledSources = new Map();
     const subscriptionCounts = new Map();
-    for (const node of nodes.values()) {
+    for (const { node } of nodes.values()) {
       const ids = node._subIds;
       if (ids.includes(SUBSCRIPTION_MANUAL_ID)) continue;
       const id = ids.find((id) => providerOption(id)?.enabled !== false);
@@ -205,7 +234,7 @@ export function mergeNodes(client, entries, reserved = [], { remoteProviders } =
       subscriptionCounts.set(name, (subscriptionCounts.get(name) || 0) + 1);
     }
     finalCounts = new Map();
-    for (const node of nodes.values()) {
+    for (const { node } of nodes.values()) {
       const original = node.tag || node.name;
       const id = enabledSources.get(node);
       const option = id === undefined ? undefined : providerOption(id);
@@ -225,40 +254,30 @@ export function mergeNodes(client, entries, reserved = [], { remoteProviders } =
   for (const [name, count] of finalCounts) {
     if (!occupied.has(name) && (count === 1 || unchanged.get(name) === 1)) used.add(name);
   }
-  const renameBySubId = new Map();
-  const renamed = [...nodes.values()].map((node) => {
+  const nextSuffix = new Map();
+  for (const record of nodes.values()) {
+    const node = record.node;
     const name = node.tag || node.name;
     const preferred = byNode.get(node) ?? name;
     if (!occupied.has(preferred) && (
       finalCounts.get(preferred) === 1 || (preferred === name && unchanged.get(name) === 1)
     )) {
-      return preferred === name ? node : renameNode(node, preferred, client);
+      if (preferred !== name) record.node = renameNode(node, preferred, client);
+      continue;
     }
     const source = sourceNames.get(node._subIds[0]) || "手工节点";
     const base = preferred !== name ? preferred : name + " " + source.replace(/[=,\r\n]/g, " ").trim();
     let label = base;
-    for (let suffix = 2; used.has(label); suffix++) label = base + " " + suffix;
+    let suffix = nextSuffix.get(base) ?? 2;
+    while (used.has(label)) label = base + " " + suffix++;
+    nextSuffix.set(base, suffix);
     used.add(label);
-    const scopeIds = node._subIds?.length ? node._subIds : [SUBSCRIPTION_MANUAL_ID];
-    for (const subId of scopeIds) {
-      let map = renameBySubId.get(subId);
-      if (!map) {
-        map = new Map();
-        renameBySubId.set(subId, map);
-      }
-      if (!map.has(name)) map.set(name, label);
-    }
-    return renameNode(node, label, client);
-  });
-  if (!renameBySubId.size || !isSingboxClient(client)) return renamed;
-  return renamed.map((node) => {
-    if (typeof node.detour !== "string" || !node.detour) return node;
-    const scopeIds = node._subIds?.length ? node._subIds : [SUBSCRIPTION_MANUAL_ID];
-    for (const subId of scopeIds) {
-      const mapped = renameBySubId.get(subId)?.get(node.detour);
-      if (mapped) return { ...node, detour: mapped };
-    }
-    return node;
+    record.node = renameNode(node, label, client);
+  }
+  return [...nodes.values()].map(({ node, parent }) => {
+    if (!parent) return node;
+    const target = nodes.get(parent.key).node;
+    return withDialer(client, node, target.tag || target.name);
   });
 }
 
@@ -362,7 +381,14 @@ export function formatNodeFile(
   }
 
   const rawNodes = nodes || [];
-  const cleanNodes = rawNodes.map(stripNodeMeta);
+  let writeNode = stripNodeMeta;
+  if (isSingboxClient(client)) {
+    const groups = (config?.groups || [])
+      .filter((g, i) => isEntryEnabled(config, "groups", g, i))
+      .map((g) => ({ type: g.type, tag: g.name }));
+    writeNode = singboxNodeWriter(rawNodes, groups, config?.nativeBase?.endpoints);
+  }
+  const cleanNodes = rawNodes.map(writeNode);
   let text = "";
   if (client === "clash") {
     text = YAML.stringify({ proxies: cleanNodes });

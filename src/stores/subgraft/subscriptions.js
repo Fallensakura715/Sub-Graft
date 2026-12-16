@@ -753,7 +753,7 @@ export function createSubscriptionController({
     if (!config) return [];
     const entries = inlineNodeEntries(state.project.subscriptions, client, config.nodes, tr("手工节点", "Manual Nodes"));
     const reserved = ["DIRECT", "REJECT", ...(config.groups || []).map(({ name }) => name)];
-    const merged = mergeNodes(client, entries, reserved, { remoteProviders: config.remoteProviders });
+    const merged = mergeNodes(client, entries, reserved, config);
     return client === "xray" && Array.isArray(config.nodeOrder) && config.nodeOrder.length
       ? applyNodeOrder(merged, config.nodeOrder)
       : merged;
@@ -782,11 +782,22 @@ export function createSubscriptionController({
     // Single-source edits are saved back as input, never as decorated output.
     // This also preserves literal names that happen to start with the prefix.
     const decorate = configured?.enabled !== false && clashNodeNameMode(configured) !== "off";
-    const inlineList = !hasIndex
-      ? mergedInlineNodes(client)
-      : decorate && !editing
+    let inlineList;
+    if (hasIndex) {
+      inlineList = decorate && !editing
         ? mergedInlineNodes(client).filter((node) => nodeSubscriptionIds(node).includes(subId))
         : subscriptionNodes(subscription, client) || [];
+    } else {
+      try {
+        inlineList = mergedInlineNodes(client);
+      } catch (error) {
+        // Allow repairs in the editor only. Never export a partial combined file.
+        if (!editing) throw error;
+        const nodes = hasEmbeddedSubscriptionNodes(client) ? [] : manualNodes(client);
+        const raw = formatNodeFile(client, config, subs, { nodes });
+        return { ...raw, text: nodes.length ? raw.text : "", mergeError: error.message };
+      }
+    }
     const file = formatNodeFile(client, config, subs, { index, nodes: inlineList });
     if (editing && decorate) file.originalNames = true;
     return file;

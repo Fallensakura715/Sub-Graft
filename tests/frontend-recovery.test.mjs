@@ -540,6 +540,50 @@ test("a dirty single-source editor never saves into a replacement source or node
   assert.equal(editor.baseline.value, "original");
 });
 
+test("single-source Clash editing keeps raw names and dialers; only output decorates duplicates", async (t) => {
+  const store = fixture(t).open();
+  const original = "[One]Proxy A!";
+  const relay = { ...node, name: original };
+  const leaf = { ...node, name: "Leaf", "dialer-proxy": original };
+  store.state.project.clients.clash = {
+    ...createPreset("clash", "simple"), inlineNodes: true,
+    remoteProviders: {
+      one: { nodeNameMode: "all", overrideSuffix: "!" },
+      two: { nodeNameMode: "duplicates", overrideSuffix: "?" },
+    },
+  };
+  store.state.project.subscriptions = [
+    { ...source, nodesByClient: { clash: [relay, leaf] } },
+    { ...source, id: "two", name: "Two", nodesByClient: { clash: [{ ...relay, server: "other.example" }] } },
+  ];
+  for (const index of [0, 1]) {
+    const nodeFile = computed(() => store.nodeFileContent("clash", { index, editing: true }));
+    const baseline = ref(nodeFile.value.text);
+    const text = ref(baseline.value);
+    for (const port of [1111, 2222]) {
+      const doc = YAML.parse(text.value);
+      assert.equal(doc.proxies[0].name, original);
+      if (index === 0) assert.equal(doc.proxies[1]["dialer-proxy"], original);
+      doc.proxies[0].port = port;
+      text.value = YAML.stringify(doc);
+      assert.ok(await saveNodeDraft({
+        mode: "view", index, text, baseline, nodeFile, viewClient: ref("clash"),
+        inputFormat: ref("uri"), baselineFormat: ref("uri"), commit: store.saveNodesFromEditor,
+      }));
+      assert.equal(store.state.project.subscriptions[index].nodesByClient.clash[0].name, original);
+      const output = YAML.parse(store.nodeFileContent("clash", { index }).text).proxies;
+      assert.equal(output[0].name, index === 0 ? "[One]" + original + "!" : "[Two]" + original + "?");
+      assert.equal(output[0].port, port);
+      if (index === 0) assert.equal(output[1]["dialer-proxy"], output[0].name);
+    }
+  }
+  const preview = await store.generatePreview("full");
+  assert.deepEqual(preview.errors, []);
+  assert.deepEqual(YAML.parse(preview.text).proxies.map((entry) => entry.name), [
+    "[One]" + original + "!", "[One]Leaf!", "[Two]" + original + "?",
+  ]);
+});
+
 for (const operation of ["syncWorkspace", "publishConfig", "refreshSources"]) {
   test(operation + " cannot write a stale tab over an edit saved during the request", async (t) => {
     const { open, data } = fixture(t);

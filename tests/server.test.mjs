@@ -288,11 +288,11 @@ test('local shared section-sync and compileSection round-trip full preview and i
   const sb = createPreset('singbox', 'routing');
   const sbDns = compileSection(sb, 'singbox', 'dns');
   const sbObj = JSON.parse(sbDns.text);
-  sbObj.dns.disable_cache = true;
+  sbObj.dns.disable_cache = false;
   sbObj.dns.optimistic = true;
   const sbSynced = syncSectionToConfig('singbox', 'dns', JSON.stringify(sbObj, null, 2), sb);
   assert.deepEqual(sbSynced.errors, []);
-  assert.equal(sbSynced.config.dns.cache, false);
+  assert.equal(sbSynced.config.dns.cache, true);
   assert.equal(sbSynced.config.dns.optimistic, true);
 });
 

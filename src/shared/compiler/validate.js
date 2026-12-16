@@ -43,6 +43,7 @@ import {
   validateConfigText,
   validateRuleSourceUrl,
 } from "./shared.js";
+import { assertDialerTargets, assertSingboxCapabilities } from "./sections.js";
 
 const SINGBOX_VALID_ACTIONS = new Set(SINGBOX_ROUTE_ACTIONS.map(([a]) => a));
 const SINGBOX_VALID_DNS_ACTIONS = new Set([
@@ -786,7 +787,7 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
         }
         const obfsType = String(extraObj?.obfs?.type ?? g.obfsType ?? "").trim();
         const obfsPass = String(extraObj?.obfs?.password ?? g.obfsPassword ?? "");
-        if (obfsType === "salamander" && !obfsPass) {
+        if (isLx && obfsType === "salamander" && !obfsPass) {
           addWarning(
             "groups",
             tx(
@@ -1797,6 +1798,7 @@ export function validateEditor({ client, scope, text, section = "", locale = get
       if (!trimmed) throw Error(tx("配置片段不能为空", "Config fragment cannot be empty", locale));
       if (isObjectConfig(client)) {
         const value = client === "clash" ? YAML.parse(trimmed) : parseJsonc(trimmed, locale);
+        if (client === "singbox" && scope === "outbound") assertSingboxCapabilities({ outbounds: [value] }, locale);
         if (!value || typeof value !== "object" || Array.isArray(value)) {
           throw Error(tx("配置片段必须是对象", "Config fragment must be an object", locale));
         }
@@ -1952,7 +1954,7 @@ function assertCanonicalJsonKeys(node, canonicalMap, parentKey = "", locale = ge
   }
 }
 
-export function assertSingbox115Config(config, locale = getLocale()) {
+export function assertSingbox115Config(config, locale = getLocale(), isLx = false) {
   if (!config || typeof config !== "object") return;
   if (
     Array.isArray(config.inbounds) &&
@@ -1969,6 +1971,7 @@ export function assertSingbox115Config(config, locale = getLocale()) {
       ),
     );
   }
+  if (!isLx) assertSingboxCapabilities(config, locale);
   if (Array.isArray(config.outbounds)) {
     const removed = config.outbounds.find((item) =>
       SINGBOX_REMOVED_OUTBOUND_TYPES.has(item?.type),
@@ -2059,6 +2062,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
       throw Error(tx("Clash 配置缺少有效字段", "Clash config is missing valid fields", locale));
     }
     assertClashProxyDns(parsed, locale);
+    assertDialerTargets(client, parsed, locale);
     if (
       parsed["rule-providers"] &&
       typeof parsed["rule-providers"] === "object" &&
@@ -2124,6 +2128,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
         ),
       );
     }
+    assertDialerTargets(client, parsed, locale);
     assertCanonicalJsonKeys(parsed, CANONICAL_JSON_KEYS[client], "", locale);
     if (!Object.keys(parsed).some((key) => PUBLISHED_TOP_KEYS[client].has(key))) {
       throw Error(
@@ -2135,7 +2140,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
       );
     }
     if (isSingboxClient(client)) {
-      assertSingbox115Config(parsed, locale);
+      assertSingbox115Config(parsed, locale, isSingboxLx(client));
       if (Array.isArray(parsed.route?.rule_set)) {
         for (const entry of parsed.route.rule_set) {
           if (entry && typeof entry === "object" && entry.url !== undefined) {

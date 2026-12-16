@@ -1,3 +1,4 @@
+import { usesTlsForm } from "../../shared/model/singbox-capabilities.js";
 import { markRaw, toRaw } from "vue";
 import { resolveLocale, tx } from "../../shared/i18n.js";
 import { isObjectConfig, isRemoteFragment } from "../../shared/section-meta.js";
@@ -777,7 +778,7 @@ export function createConfigMutations({
             filter: "",
             excludeFilter: "",
             members: [],
-            ...(resolvedType === "hysteria2" ? { tlsEnabled: true } : {}),
+            ...(usesTlsForm(resolvedType, state.project.client === "singbox-lx") ? { tlsEnabled: true } : {}),
             ...(resolvedType === "masque"
               ? { profile: "cloudflare", vhttp: "auto", serverPort: 443, mtu: 1280 }
               : {}),

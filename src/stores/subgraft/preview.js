@@ -96,7 +96,7 @@ export function createPreviewController({
       );
     } else {
       const entries = inlineNodeEntries(state.project.subscriptions, client, existingNodes, tr("手工节点", "Manual Nodes"));
-      config.nodes = mergeNodes(client, entries, reserved, { remoteProviders: config.remoteProviders });
+      config.nodes = mergeNodes(client, entries, reserved, config);
     }
     if (client === "xray" && Array.isArray(config.nodeOrder) && config.nodeOrder.length) {
       config.nodes = applyNodeOrder(config.nodes, config.nodeOrder);

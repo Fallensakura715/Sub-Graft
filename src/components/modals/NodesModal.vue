@@ -230,7 +230,7 @@ const tabIndicator = useSlidingIndicator(
 
 const canCopy = computed(() => Boolean(text.value.trim()));
 const canExport = computed(() => {
-  if (props.mode !== "view") return false;
+  if (props.mode !== "view" || nodeFile.value.mergeError) return false;
   return nodeFile.value.mode === "inline" || nodeFile.value.mode === "manual"
     ? nodeFile.value.localCount > 0
     : Boolean(nodeFile.value.text.trim());
@@ -771,11 +771,11 @@ onBeforeUnmount(() => {
       </div>
 
       <div
-        v-else-if="!isRemoteMode && !hydrating && viewManualWarnings.length"
+        v-else-if="!isRemoteMode && !hydrating && (nodeFile.mergeError || viewManualWarnings.length)"
         role="status"
         class="flex flex-none items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning"
       >
-        <span>{{ viewManualWarnings.join(" ") }}</span>
+        <span>{{ nodeFile.mergeError || viewManualWarnings.join(" ") }}</span>
       </div>
     </template>
 

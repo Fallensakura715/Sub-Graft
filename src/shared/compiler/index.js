@@ -49,6 +49,7 @@ import {
   validateConfigText,
   validateRuleSourceUrl,
 } from "./shared.js";
+import { assertDialerTargets } from "./sections.js";
 import {
   assertSingbox115Config,
   validate,
@@ -369,8 +370,9 @@ export function compile(
         }
       }
       if (isSingboxClient(client)) {
-        assertSingbox115Config(config, locale);
+        assertSingbox115Config(config, locale, isSingboxLx(client));
       }
+      assertDialerTargets(client, config, locale);
       text =
         client === "clash"
           ? stringifyYamlWithComments(config, comments, { client })

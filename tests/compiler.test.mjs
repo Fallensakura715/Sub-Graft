@@ -2268,7 +2268,7 @@ test('audit regressions: Loon DNS override keeps General, omitted enabled rules 
   // H6: sing-box WireGuard endpoints + shadowtls carrier exclusion
   const nodes = parseNodes(JSON.stringify({
     outbounds: [
-      { type: 'shadowtls', tag: 'st-carrier', server: '1.1.1.1', server_port: 443 },
+      { type: 'shadowtls', tag: 'st-carrier', server: '1.1.1.1', server_port: 443, tls: { enabled: true } },
       { type: 'shadowsocks', tag: 'ss-node', method: '2022-blake3-aes-128-gcm', password: 'pw', detour: 'st-carrier' },
     ],
     endpoints: [

@@ -44,6 +44,7 @@ const props = defineProps({
   format: { type: String, default: "yaml" }, // yaml | json | conf | text
   scope: { type: String, default: "fragment" }, // preview | section-preview | rule | dns-rule | fragment | node-import
   section: { type: String, default: "" },
+  outboundType: { type: String, default: "" },
   readonly: { type: Boolean, default: false },
   rows: { type: Number, default: 8 },
   placeholder: { type: String, default: "" },
@@ -550,6 +551,7 @@ async function openCompletions(explicit = false, expectedSeq) {
   const range = engine(editor.value, editor.selectionStart, {
     format: props.format,
     scope: props.scope === "outbound-extra" ? "outbound" : props.scope,
+    outboundType: props.outboundType,
     client: store.state.project.client,
     section:
       props.scope === "section-preview"
