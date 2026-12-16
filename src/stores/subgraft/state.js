@@ -111,7 +111,7 @@ function loadProjectState() {
     }
     const unhydrated = pendingPresets(rawParsed, legacy);
     if (!rawParsed?.clients?.["singbox-lx"]) unhydrated.add("singbox-lx");
-    return { project, unhydrated };
+    return { project, unhydrated, storageBaseline: raw };
   } catch {
     return { project: newProject(), unhydrated: new Set(Object.keys(CLIENTS)) };
   }
@@ -129,7 +129,7 @@ export const defaultPreferences = () => ({
 });
 
 export function createSubGraftState() {
-  const { project: initialProject, unhydrated: unhydratedClients } = loadProjectState();
+  const { project: initialProject, unhydrated: unhydratedClients, storageBaseline } = loadProjectState();
   initialProject.preferences ??= defaultPreferences();
   const savedNav = loadNavState();
   initialProject.client =
@@ -208,7 +208,6 @@ export function createSubGraftState() {
 
     // Monotonic revision bumped on committed config/source/template mutations
     configRevision: 0,
-    editRevision: 0,
     registryDirty: false,
 
     // Undo / Redo reactive indicators
@@ -258,6 +257,7 @@ export function createSubGraftState() {
     t,
     navList,
     validationIssues,
+    storageBaseline,
     unhydratedClients,
   };
 }

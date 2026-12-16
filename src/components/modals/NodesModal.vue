@@ -149,11 +149,17 @@ const modalTitle = computed(() => {
   return t(`${sourceName} · 节点文件`, `${sourceName} · Node File`);
 });
 
+let baselineSource = "";
+const viewedSource = computed(() => {
+  const source = props.index == null ? null : store.state.project.subscriptions[props.index];
+  return source ? JSON.stringify([source.id, source.url]) : "";
+});
+
 const nodeFile = computed(() => {
   if (props.mode !== "view") {
     return { mode: "inline", text: "", remoteCount: 0, localCount: 0 };
   }
-  return store.nodeFileContent(viewClient.value, { index: props.index });
+  return store.nodeFileContent(viewClient.value, { index: props.index, editing: true });
 });
 
 const manualSyncSummary = computed(() => {
@@ -305,6 +311,7 @@ async function save({ closeAfter = false } = {}) {
     const saved = await saveNodeDraft({
       text, inputFormat, baseline, baselineFormat, viewClient, nodeFile,
       index: props.index, mode: props.mode, commit: store.saveNodesFromEditor,
+      sourceChanged: baselineSource !== viewedSource.value,
     });
     modalRef.value?.dismissConfirm();
     if (!saved) return false;
@@ -348,13 +355,16 @@ watch(
 
 // Keep view modal editor synced with active viewClient node file
 watch(
-  () => (props.mode === "view" ? { client: viewClient.value, text: nodeFile.value.text } : null),
+  () => props.mode === "view"
+    ? { client: viewClient.value, text: nodeFile.value.text, source: viewedSource.value }
+    : null,
   (payload, previous) => {
     if (!payload || busy.value) return;
     const switchedClient = previous && payload.client !== previous.client;
     if (!switchedClient && dirty.value) return;
     text.value = payload.text;
     baseline.value = payload.text;
+    baselineSource = payload.source;
   },
   { immediate: true },
 );
@@ -745,6 +755,10 @@ onBeforeUnmount(() => {
           {{ t("汇总节点文件包含订阅来源节点，为避免混淆归属已设为只读；如需修改请编辑单个订阅或使用「导入节点」修改手动节点。", "This combined view includes subscription nodes and is read-only to preserve ownership. Edit an individual subscription or use Import Nodes to modify manual nodes.") }}
         </span>
       </div>
+
+      <p v-else-if="nodeFile.originalNames" class="flex-none text-xs text-muted">
+        {{ t("这里编辑原始节点名，导出和生成配置时才应用前后缀。", "Edit original node names here. Prefixes and suffixes apply on export and in generated configs.") }}
+      </p>
 
       <div
         v-if="!isRemoteMode && !hydrating && viewManualError"

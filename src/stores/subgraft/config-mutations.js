@@ -32,7 +32,7 @@ import { newConfigFragment } from "../../utils/format-label.js";
 import { setPath, uniqueLabel } from "../../utils/object-path.js";
 import { newXrayProxyNode } from "../../utils/xray-node.js";
 import { saveNavState } from "./state.js";
-import { subscriptionNodes } from "./subscriptions.js";
+import { setEditedSubscriptionNodes, subscriptionNodes } from "./subscriptions.js";
 
 export function createConfigMutations({
   state,
@@ -125,12 +125,7 @@ export function createConfigMutations({
       } else {
         nextList.splice(matchIdx, 1);
       }
-      if (sub.liveNodesByClient && Object.hasOwn(sub.liveNodesByClient, "xray")) {
-        delete sub.liveNodesByClient.xray;
-        if (!Object.keys(sub.liveNodesByClient).length) delete sub.liveNodesByClient;
-      }
-      (sub.nodesByClient ??= {}).xray = markRaw(nextList);
-      (sub.nodeCounts ??= {}).xray = nextList.length;
+      setEditedSubscriptionNodes(sub, "xray", nextList);
     }
   }
 

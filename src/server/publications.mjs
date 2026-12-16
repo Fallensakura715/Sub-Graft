@@ -251,6 +251,7 @@ export function createPublications(options, compileRequest) {
           id: entry.id,
           info: statInfo,
           ...(validToken(entry.snapshotRevision) && { snapshotRevision: entry.snapshotRevision }),
+          ...(entry.edited === true && { edited: true }),
           ...(updatedAt && { updatedAt }),
           ...(nodeCount !== undefined && { nodeCount }),
         });
@@ -680,6 +681,9 @@ export function createPublications(options, compileRequest) {
         snapRowByKey.set(row.id, row);
       }
     }
+    // A static republish can omit inline nodes. Keep any saved edits tied to
+    // their original snapshot, never to a newer revision supplied without nodes.
+    const submittedNodes = new Map(input.sources.map(({ id, nodes }) => [id, Array.isArray(nodes)]));
     if (current && savedConfig) {
       const previousById = new Map(savedConfig.sources.map((source) => [source.id, source]));
       for (const source of input.sources) {
@@ -694,11 +698,16 @@ export function createPublications(options, compileRequest) {
             source.info = saved.info;
           }
         }
-        previousById.delete(source.id);
       }
       const retained = Array.isArray(data.sourceIds) ? new Set(data.sourceIds) : null;
-      const savedSources = [...previousById.values()].filter(({ id }) => !retained || retained.has(id));
+      const savedSources = savedConfig.sources.filter(({ id }) => !submittedNodes.has(id) && (!retained || retained.has(id)));
       input.sources = normalizeSources([...input.sources, ...savedSources], options, { keepNodes: true });
+      for (const source of input.sources) {
+        const saved = previousById.get(source.id);
+        if (!submittedNodes.get(source.id) && saved?.editedFromRevision && source.url === saved.url) {
+          source.editedFromRevision = saved.editedFromRevision;
+        }
+      }
       if (!input.config.nodes?.length && savedConfig.config.nodes?.length && !retained) input.config = { ...input.config, nodes: savedConfig.config.nodes };
       if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
     }
@@ -784,15 +793,19 @@ export function createPublications(options, compileRequest) {
     const checked = await compileRequest({ ...input, mode: "template", structuralOnly: true });
     if (checked.errors?.length) throw Error(checked.errors.join("；"));
     const isStatic = !embedsSubscriptionNodes(input.client, input.config) || input.sources.length === 0;
-    let submittedArtifact;
-    if (isStatic) {
-      if (data.artifact !== undefined && data.artifact !== null) {
-        normalizePublishedArtifact(input.client, data.artifact, input.sources);
+    let submittedArtifact = normalizePublishedArtifact(input.client, data.artifact, input.sources);
+    const edits = submittedArtifact?.sourceStats.filter((stat) => stat.edited && stat.snapshotRevision);
+    if (edits?.length) {
+      const byId = new Map(input.sources.map((source) => [source.id, source]));
+      for (const stat of edits) {
+        if (submittedNodes.get(stat.id)) byId.get(stat.id).editedFromRevision = stat.snapshotRevision;
+        else delete stat.snapshotRevision;
       }
+      if (Buffer.byteLength(JSON.stringify(input)) > options.maxConfigBytes) throw serviceError(413, '发布配置超过大小限制');
+    }
+    if (isStatic) {
       const compiled = await compilePublished(input, options, compileRequest);
       submittedArtifact = buildValidatedArtifact(input.client, compiled);
-    } else {
-      submittedArtifact = normalizePublishedArtifact(input.client, data.artifact, input.sources);
     }
     const binding = data.storage || !current ? normalizeBinding(data.storage, options) : previousBinding;
     const changeStorage = current && JSON.stringify(binding) !== JSON.stringify(previousBinding);
@@ -1092,7 +1105,7 @@ export function createPublications(options, compileRequest) {
             : undefined,
         ]);
         if (!draft) throw missingPublication();
-        const sources = draft.sources.map(({ remote, ...source }) => source);
+        const sources = draft.sources.map(({ remote, editedFromRevision, ...source }) => source);
         return { ...item, draft, artifact, sources };
       }),
     );
@@ -1140,14 +1153,16 @@ export function createPublications(options, compileRequest) {
       const { row, draft, artifact, sources, version, matches, storage, savedReadToken } = item;
       const { sourceStats, sourceNodes } = mergeSnapshotStats(
         artifact?.sourceStats,
-        sources.map((source) => {
+        draft.sources.map((source) => {
           const converted = convertedByUrl.get(source.url);
           if (!converted) return null;
-          const entry = converted.byClient[draft.client];
+          const edited = source.editedFromRevision && source.editedFromRevision === converted.snapshot.version;
+          const entry = edited ? source : converted.byClient[draft.client];
           return {
             id: source.id,
             source,
             ...snapshotMeta(converted.snapshot),
+            ...(edited && { edited: true }),
             nodes: !entry?.error && Array.isArray(entry?.nodes) ? entry.nodes : null,
           };
         }),
@@ -1239,7 +1254,9 @@ export function createPublications(options, compileRequest) {
       } else if (existingStat.info == null && info) {
         sourceStats.set(id, { ...existingStat, info });
       }
-      if (Array.isArray(nodes)) sourceNodes.set(id, { id, nodes, ...snapshotMeta(entry) });
+      if (Array.isArray(nodes)) sourceNodes.set(id, {
+        id, nodes, ...snapshotMeta(entry), ...(entry.edited && { edited: true }),
+      });
     }
     return {
       sourceStats: [...sourceStats.values()],

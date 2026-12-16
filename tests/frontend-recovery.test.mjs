@@ -409,3 +409,229 @@ test("a failed registry read never overwrites another backend's saved token", as
   assert.equal(open().workspaceToken.value, token);
   assert.equal(requests.mock.calls.length, 1);
 });
+
+test("a stale tab can hydrate a pending preset without replacing a newer workspace snapshot", async (t) => {
+  const { open, data } = fixture(t);
+  const first = open();
+  first.state.project.clients.clash = createPreset("clash", "simple");
+  first.save({ immediatePersist: true });
+
+  const gate = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async () => Response.json(await gate.promise));
+  const second = open();
+  second.switchClient("loon");
+  const loading = second.hydrateInitialPreset("loon");
+  first.state.project.clients.loon.inlineNodes = true;
+  first.state.project.clients.loon.remoteProviders = { fixture: { fastOpen: "true" } };
+  await first.generatePreview("full");
+  await first.savePreviewEdit(first.state.previewDraft.replace("log-level: info", "log-level: debug"));
+  assert.equal(JSON.parse(data.get(projectKey)).clients.clash.logLevel, "debug");
+
+  gate.resolve(createPreset("loon", "simple"));
+  assert.equal(await loading, true);
+  second.flushPersist();
+  const stored = JSON.parse(data.get(projectKey));
+  assert.equal(stored.clients.clash.logLevel, "debug");
+  assert.equal(stored.client, "clash");
+  assert.ok(stored.clients.loon.rules.length);
+  assert.equal(stored.clients.loon.inlineNodes, true);
+  assert.deepEqual(stored.clients.loon.remoteProviders, { fixture: { fastOpen: "true" } });
+  assert.ok(!stored.hydration.pending.includes("loon"));
+  assert.ok(stored.hydration.pending.includes("singbox"));
+  assert.equal(open().state.project.clients.clash.logLevel, "debug");
+});
+
+test("a late preset never restores a client edited elsewhere, even when retrying storage", async (t) => {
+  const { open, data, blocked } = fixture(t);
+  const first = open();
+  first.savePrefs();
+  const second = open();
+  const gate = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async () => Response.json(await gate.promise));
+  const loading = second.hydrateInitialPreset("loon");
+  blocked.add(projectKey);
+  gate.resolve(createPreset("loon", "simple"));
+  assert.ok(await loading);
+  assert.equal(second.hasUnsavedDraft(), true);
+  blocked.clear();
+  first.state.project.clients.loon.logLevel = "debug";
+  first.save({ editedClient: "loon", immediatePersist: true });
+  const edited = data.get(projectKey);
+  second.flushPersist();
+  assert.equal(data.get(projectKey), edited);
+  assert.equal(second.hasUnsavedDraft(), false);
+});
+
+test("home preview saves across unrelated preset and remote node loads, but not provider changes", async (t) => {
+  const store = fixture(t).open();
+  store.state.project.clients.clash = createPreset("clash", "simple");
+  store.markClientHydrated("clash");
+  store.saveSource(-1, source);
+  const gate = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (path) => {
+    if (path.endsWith("/health")) return Response.json({ ok: true, version: 2 });
+    if (path.endsWith("/api/source")) return Response.json({ entries: [
+      { id: store.state.project.subscriptions[0].id, nodes: [node], warnings: ["fixture"] },
+    ] });
+    return Response.json(await gate.promise);
+  });
+  const loading = store.hydrateInitialPreset("loon");
+  const home = await store.previewRemote();
+  await store.ensureSubscriptionNodes();
+  const first = await store.savePreviewEdit(home.text.replace("log-level: info", "log-level: debug"), {
+    initialPreview: home, closeModal: false,
+  });
+  assert.deepEqual(first.errors, []);
+  assert.equal(store.cfg.value.logLevel, "debug");
+  gate.resolve(createPreset("loon", "simple"));
+  assert.ok(await loading);
+  const second = await store.savePreviewEdit(first.text.replace("log-level: debug", "log-level: warning"), {
+    initialPreview: first, closeModal: false,
+  });
+  assert.deepEqual(second.errors, []);
+  assert.equal(store.cfg.value.logLevel, "warning");
+  store.saveSource(0, { ...source, url: source.url + "/changed" });
+  await assert.rejects(store.savePreviewEdit(first.text, { initialPreview: second }), /配置已更改|Config changed/);
+  assert.equal(store.cfg.value.logLevel, "warning");
+});
+
+test("preview export ignores an inactive preset but edits reject changed inline nodes and pending typing", async (t) => {
+  const store = fixture(t).open();
+  store.state.project.clients.clash = { ...createPreset("clash", "simple"), inlineNodes: true };
+  store.markClientHydrated("clash");
+  store.state.project.subscriptions = [{ ...source, nodesByClient: { clash: [node] } }];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    if (path.endsWith("/health")) return Response.json({ ok: true, version: 2 });
+    if (path.endsWith("/api/source")) return Response.json({ entries: [
+      { id: source.id, nodes: [{ ...node, port: 8080 }] },
+    ] });
+    return Response.json(createPreset("loon", "simple"));
+  });
+  await store.generatePreview("full");
+  const preview = store.state.compileResult;
+  assert.ok(await store.hydrateInitialPreset("loon"));
+  let blob;
+  globalThis.document = { createElement: () => ({ click() {} }) };
+  t.after(() => { delete globalThis.document; });
+  t.mock.method(URL, "createObjectURL", (file) => { blob = file; return "blob:fixture"; });
+  store.downloadConfig();
+  assert.equal(await blob.text(), preview.text);
+  await store.ensureSubscriptionNodes({ force: true });
+  assert.throws(() => store.downloadConfig());
+  await assert.rejects(store.savePreviewEdit(preview.text, { initialPreview: preview }), /配置已更改|Config changed/);
+  await store.generatePreview("full");
+  const initialPreview = store.state.compileResult;
+  store.cfg.value.logLevel = "warning";
+  store.saveTyping("logLevel");
+  await assert.rejects(store.savePreviewEdit(initialPreview.text, { initialPreview }), /配置已更改|Config changed/);
+  assert.equal(store.cfg.value.logLevel, "warning");
+});
+
+test("a dirty single-source editor never saves into a replacement source or node list", async () => {
+  const editor = {
+    mode: "view", index: 0, text: ref("my draft"), baseline: ref("original"), viewClient: ref("clash"),
+    inputFormat: ref("uri"), baselineFormat: ref("uri"), nodeFile: ref({ text: "updated" }),
+    commit() { assert.fail("must not publish a stale draft"); },
+  };
+  await assert.rejects(saveNodeDraft(editor), /订阅或节点已更改|source or its nodes changed/);
+  editor.nodeFile.value.text = "original";
+  await assert.rejects(saveNodeDraft({ ...editor, sourceChanged: true }), /订阅或节点已更改|source or its nodes changed/);
+  assert.equal(editor.text.value, "my draft");
+  assert.equal(editor.baseline.value, "original");
+});
+
+for (const operation of ["syncWorkspace", "publishConfig", "refreshSources"]) {
+  test(operation + " cannot write a stale tab over an edit saved during the request", async (t) => {
+    const { open, data } = fixture(t);
+    const token = "t".repeat(32);
+    data.set(registryKey, JSON.stringify({ [JSON.stringify(["workspace", ""])]: { managementToken: token } }));
+    const older = open();
+    older.state.project.clients.clash = createPreset("clash", "simple");
+    older.save({ immediatePersist: true });
+    if (operation === "refreshSources") older.saveSource(-1, source);
+    const newer = open();
+    t.mock.method(globalThis, "fetch", async (path) => {
+      if (path.endsWith("/health")) return Response.json({ ok: true, version: 2 });
+      newer.cfg.value.logLevel = "debug";
+      newer.save({ immediatePersist: true });
+      if (operation === "syncWorkspace") return Response.json({ clients: ["loon"], drafts: [
+        { client: "loon", config: createPreset("loon", "simple"), sources: [] },
+      ] });
+      if (operation === "refreshSources") return Response.json({ entries: [
+        { id: older.state.project.subscriptions[0].id, nodes: [node] },
+      ] });
+      return Response.json({ managementToken: token, url: "https://backend.example/s/test" });
+    });
+    if (operation === "syncWorkspace") await older.syncWorkspace({ auto: true });
+    else await older[operation]();
+    older.flushPersist();
+    assert.equal(open().cfg.value.logLevel, "debug");
+    if (operation === "syncWorkspace") assert.ok(older.state.project.clients.loon.rules.length);
+    if (operation === "refreshSources") assert.equal(older.cfg.value.nodes.length, 1);
+    if (operation === "publishConfig") assert.equal(open().pullUrl.value, "https://backend.example/s/test");
+  });
+}
+
+test("a single tab persists a synced preset but a receipt does not flush ongoing typing", async (t) => {
+  const { open, data } = fixture(t);
+  const token = "t".repeat(32);
+  data.set(registryKey, JSON.stringify({ [JSON.stringify(["workspace", ""])]: { managementToken: token } }));
+  const store = open();
+  store.state.project.clients.clash = createPreset("clash", "simple");
+  store.save({ immediatePersist: true });
+  t.mock.method(globalThis, "fetch", async (path) => {
+    if (path.endsWith("/workspace")) return Response.json({ clients: ["loon"], drafts: [
+      { client: "loon", config: createPreset("loon", "simple"), sources: [] },
+    ] });
+    store.cfg.value.logLevel = "debug";
+    store.saveTyping("logLevel");
+    return Response.json({ managementToken: token, url: "https://backend.example/s/test" });
+  });
+  await store.syncWorkspace({ auto: true });
+  assert.ok(open().state.project.clients.loon.rules.length);
+  await store.publishConfig();
+  assert.equal(open().cfg.value.logLevel, "info");
+  assert.equal(store.hasUnsavedDraft(), true);
+  store.flushPersist();
+  assert.equal(open().cfg.value.logLevel, "debug");
+});
+
+test("an unrelated Loon edit and initial load do not cancel a pending Clash template", async (t) => {
+  const store = fixture(t).open();
+  const gate = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (path) => Response.json(
+    path.includes("routing") ? await gate.promise : createPreset(path.includes("loon") ? "loon" : "clash", "simple"),
+  ));
+  const pending = store.chooseTemplate("routing");
+  await store.hydrateInitialPreset();
+  store.switchClient("loon");
+  await store.hydrateInitialPreset();
+  store.cfg.value.general.wifiHttpPort = 9001;
+  store.saveTyping("wifiHttpPort");
+  gate.resolve(createPreset("clash", "routing"));
+  await pending;
+  assert.equal(store.state.project.clients.clash.templateId, "routing");
+  assert.equal(store.cfg.value.general.wifiHttpPort, 9001);
+  assert.equal(store.state.toast.visible, false);
+});
+
+for (const change of ["sync", "restore"]) {
+  test(change + " replacing Clash cancels a pending Clash template", async (t) => {
+    const { open, data } = fixture(t);
+    data.set(registryKey, JSON.stringify({ [JSON.stringify(["workspace", ""])]: { managementToken: "t".repeat(32) } }));
+    const store = open();
+    const replacement = newProject();
+    replacement.clients.clash.logLevel = "debug";
+    const gate = Promise.withResolvers();
+    t.mock.method(globalThis, "fetch", async (path) => Response.json(path.endsWith("/workspace")
+      ? { clients: ["clash"], drafts: [{ client: "clash", config: replacement.clients.clash, sources: [] }] }
+      : await gate.promise));
+    const pending = store.chooseTemplate("routing");
+    if (change === "sync") await store.syncWorkspace({ auto: true });
+    else store.importParsedBackup(replacement);
+    assert.equal(store.cfg.value.logLevel, "debug");
+    gate.resolve(createPreset("clash", "routing"));
+    await pending;
+    assert.equal(store.cfg.value.logLevel, "debug");
+  });
+}

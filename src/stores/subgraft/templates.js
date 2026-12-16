@@ -32,16 +32,34 @@ export function createTemplateController({
   const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   const presetCache = new Map();
   const pendingHydrations = new Map();
-  const installSeqByClient = new Map();
+  const pendingInstalls = new Map();
+
+  // Only a newer request, edit or adopted sync for this target can supersede it.
+  function beginInstall(client) {
+    const project = state.project;
+    const request = { changed: false };
+    pendingInstalls.set(client, request);
+    return () => {
+      if (pendingInstalls.get(client) !== request || state.project !== project) return false;
+      pendingInstalls.delete(client);
+      if (request.changed && project.client === client) {
+        toast(tr("加载期间配置已修改，未切换模板。", "Config changed during loading. Template not switched."));
+      }
+      return !request.changed;
+    };
+  }
 
   function markClientHydrated(client) {
     if (!client) return;
     unhydratedClients.delete(client);
+    const request = pendingInstalls.get(client);
+    if (request) request.changed = true;
   }
 
   function markAllHydrated() {
     unhydratedClients.clear();
     pendingHydrations.clear();
+    pendingInstalls.clear();
   }
 
   function clearPreviewState(client) {
@@ -62,25 +80,18 @@ export function createTemplateController({
   async function installTemplate(id) {
     const project = state.project;
     const client = project.client;
-    const seq = (installSeqByClient.get(client) || 0) + 1;
-    installSeqByClient.set(client, seq);
-    const revision = state.editRevision;
     const custom = project.customTemplates.some(
       (tpl) => tpl.id === id && tpl.client === client,
     );
     if (custom) {
+      pendingInstalls.delete(client);
       endEditGroup();
       markClientHydrated(client);
       return applyTemplate(project, id);
     }
+    const canInstall = beginInstall(client);
     const config = await fetchBuiltinPreset(client, id, { cache: presetCache });
-    if (installSeqByClient.get(client) !== seq || state.project !== project) {
-      return null;
-    }
-    if (state.editRevision !== revision) {
-      toast(tr("加载期间配置已修改，未切换模板。", "Config changed during loading. Template not switched."));
-      return null;
-    }
+    if (!canInstall()) return null;
     endEditGroup();
     markClientHydrated(client);
     preservePresetState(client, config, project.clients[client]);
@@ -104,8 +115,9 @@ export function createTemplateController({
         rememberHydratedPreset?.(client, config);
         project.clients[client] = preservePresetState(client, config, project.clients[client]);
         state.configRevision++;
-        markClientHydrated(client);
-        savePrefs();
+        // Finishing the initial load is not an edit of a user's requested template.
+        unhydratedClients.delete(client);
+        savePrefs({ hydratedClient: client });
         if (!state.canUndo && !state.canRedo) {
           replaceBaseline?.();
         }
@@ -164,7 +176,7 @@ export function createTemplateController({
 
   function newBlankTemplate() {
     const client = state.project.client;
-    installSeqByClient.set(client, (installSeqByClient.get(client) || 0) + 1);
+    pendingInstalls.delete(client);
     markClientHydrated(client);
     endEditGroup();
     applyTemplate(state.project, "custom");
@@ -195,12 +207,9 @@ export function createTemplateController({
 
   async function copyFromSingbox() {
     if (state.project.client !== "singbox-lx") return;
-    const revision = state.editRevision;
-    const project = state.project;
-    if (unhydratedClients.has("singbox")) {
-      await hydrateInitialPreset("singbox");
-    }
-    if (state.project !== project || state.editRevision !== revision || unhydratedClients.has("singbox")) return;
+    const canInstall = beginInstall("singbox-lx");
+    const ready = !unhydratedClients.has("singbox") || await hydrateInitialPreset("singbox");
+    if (!canInstall() || !ready) return;
     endEditGroup();
     const src = state.project.clients.singbox;
     const dst = state.project.clients["singbox-lx"];

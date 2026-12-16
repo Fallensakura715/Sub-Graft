@@ -391,3 +391,312 @@ test('a multi-source fallback does not expose one feed as aggregate metadata', a
   assert.equal(pull.headers.get('subscription-userinfo'), null);
   assert.equal(pull.headers.get('profile-update-interval'), null);
 });
+
+for (const refreshMs of [60000, 0]) {
+  test('inline subscription edits follow their exact snapshot and cache policy, refreshMs=' + refreshMs, async (t) => {
+    let hits = 0;
+    const { base, db, post } = await fixture(t, {
+      refreshMs,
+      request: async () => ({
+        status: 200, text: 'ss://YWVzLTEyOC1nY206cGFzcw@proxy.example:443#Upstream' + ++hits,
+        headers: { 'profile-update-interval': '8', 'subscription-userinfo': 'upload=4; download=' + hits + '; total=100' },
+      }),
+    });
+    const writer = device(t, base);
+    writer.state.project.client = 'singbox';
+    writer.state.project.clients.singbox = createPreset('singbox', 'simple');
+    writer.state.project.subscriptions = structuredClone(sources);
+    const url = await writer.publishConfig();
+    const observer = device(t, base);
+    await observer.claimPublication(writer.workspaceToken.value);
+    const file = () => writer.nodeFileContent('singbox', { index: 0 }).text;
+    await writer.saveNodesFromEditor(file().replace('Upstream1', 'Edit1'), 0);
+    await writer.saveNodesFromEditor(file().replace('Edit1', 'Edited'), 0);
+    assert.ok(writer.undo());
+    assert.match(file(), /Edit1/);
+    assert.ok(writer.redo());
+    assert.equal(await writer.publishConfig(), url);
+    const pull = async (name, count) => {
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('profile-update-interval'), '8');
+      assert.match(response.headers.get('subscription-userinfo'), new RegExp('download=' + count));
+      const config = await response.json();
+      assert.deepEqual(config.outbounds.filter(({ type }) => type === 'shadowsocks').map(({ tag }) => tag), [name]);
+      assert.equal(hits, count);
+    };
+    if (refreshMs === 0) {
+      await pull('Upstream2', 2);
+      return;
+    }
+    await pull('Edited', 1);
+    await observer.syncWorkspace({ force: true });
+    assert.match(observer.nodeFileContent('singbox', { index: 0 }).text, /Edited/);
+    assert.equal(observer.hasUnpublishedChanges.value, false);
+    const reader = device(t, base);
+    await reader.claimPublication(writer.workspaceToken.value);
+    assert.match(reader.nodeFileContent('singbox', { index: 0 }).text, /Edited/);
+    await reader.publishConfig();
+    await pull('Edited', 1);
+    // A newer upstream revision, not the draft's old edited copy, now wins.
+    await post('source', { client: 'singbox', sources, force: true }, null);
+    await pull('Upstream2', 2);
+    await reader.publishConfig();
+    await pull('Upstream2', 2);
+    await db.all('UPDATE subgraft_source_snapshot SET updated = ?', Date.now() - 90000);
+    await pull('Upstream3', 3);
+  });
+}
+
+for (const client of ['clash', 'loon', 'quantumultx', 'shadowrocket']) {
+  test(client + ': a temporary static publish preserves edits only for the same upstream snapshot', async (t) => {
+    let hits = 0;
+    const { base, post } = await fixture(t, { request: async () => ({
+      status: 200, headers: {}, text: 'ss://YWVzLTEyOC1nY206cGFzcw@proxy.example:443#Upstream' + ++hits,
+    }) });
+    const setInline = (store, enabled) => client === 'shadowrocket'
+      ? store.setExcludeSubscriptionNodes(!enabled) : store.setInlineNodes(enabled);
+    const file = (store) => store.nodeFileContent(client, { index: 0, editing: true }).text;
+    const writer = device(t, base);
+    writer.state.project.client = client;
+    writer.state.project.clients[client] = createPreset(client, 'simple');
+    writer.state.project.subscriptions = structuredClone(sources);
+    setInline(writer, true);
+    const url = await writer.publishConfig();
+    const pull = async () => {
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      return response.text();
+    };
+    await writer.saveNodesFromEditor(file(writer).replace('Upstream1', 'Edited'), 0);
+    await writer.publishConfig();
+    assert.match(await pull(), /Edited/);
+    setInline(writer, false);
+    await writer.publishConfig();
+    assert.doesNotMatch(await pull(), /Edited|Upstream1/);
+    const reader = device(t, base);
+    await reader.claimPublication(writer.workspaceToken.value);
+    setInline(reader, true);
+    assert.match(file(reader), /Edited/);
+    assert.equal(await reader.publishConfig(), url);
+    assert.match(await pull(), /Edited/);
+    assert.equal(hits, 1);
+    await post('source', { client, sources, force: true }, null);
+    assert.match(await pull(), /Upstream2/);
+    assert.equal(hits, 2);
+  });
+}
+
+test('refreshing one of two feeds rebuilds the other from its own edit until that feed changes', async (t) => {
+  const second = { id: 'two', name: 'Other', url: 'https://nodes.example/two' };
+  let hits = 0;
+  const { base, post } = await fixture(t, { request: async (url) => {
+    ++hits;
+    const other = String(url).endsWith('/two');
+    const tag = other ? 'Other' : 'First';
+    return { status: 200, headers: {}, text: 'ss://YWVzLTEyOC1nY206cGFzcw@proxy.example:' + (other ? 444 : 443) + '#' + tag };
+  } });
+  const writer = device(t, base);
+  writer.state.project.client = 'singbox';
+  writer.state.project.clients.singbox = createPreset('singbox', 'simple');
+  writer.state.project.subscriptions = structuredClone([...sources, second]);
+  const url = await writer.publishConfig();
+  const file = writer.nodeFileContent('singbox', { index: 0 }).text;
+  await writer.saveNodesFromEditor(file.replace('First', 'Edited'), 0);
+  await writer.publishConfig();
+  for (const [source, tag] of [[second, 'Edited'], [sources[0], 'First']]) {
+    await post('source', { client: 'singbox', sources: [source], force: true }, null);
+    const config = await (await fetch(url)).json();
+    assert.deepEqual(config.outbounds.filter(({ type }) => type === 'shadowsocks').map(({ tag }) => tag), [tag, 'Other']);
+  }
+  assert.equal(hits, 4);
+});
+
+for (const mode of ['syncPublication', 'syncWorkspace']) {
+  test(mode + ': undo after adopting remote settings only reverses the next local change', async (t) => {
+    const { base, create, publish } = await fixture(t);
+    const original = body();
+    original.config.ipv6 = true;
+    const first = await create(original);
+    const store = device(t, base);
+    await store.claimPublication(token);
+    store.cfg.value.logLevel = 'debug';
+    store.save();
+    assert.ok(store.undo());
+    assert.ok(store.state.canUndo && store.state.canRedo);
+    await store[mode]({ force: true });
+    assert.ok(store.state.canUndo && store.state.canRedo, 'unchanged sync must preserve history');
+    const same = await publish({ ...original, expectedRevision: first.revision });
+    await store[mode]({ force: true });
+    assert.ok(store.state.canUndo && store.state.canRedo, 'new revision with identical content must preserve history');
+    original.config.ipv6 = false;
+    assert.equal((await publish({ ...original, expectedRevision: same.revision })).status, 200);
+    await store[mode]({ force: true });
+    assert.equal(store.cfg.value.ipv6, false);
+    assert.equal(store.redo(), false, 'redo cannot restore an obsolete snapshot');
+    assert.equal(store.undo(), false, 'undo cannot cross the remote change');
+    store.cfg.value.general.tcpConcurrent = true;
+    store.save({ markCustom: true });
+    assert.ok(store.undo());
+    assert.equal(store.cfg.value.general.tcpConcurrent, false);
+    assert.equal(store.cfg.value.ipv6, false);
+    assert.equal(store.hasUnpublishedChanges.value, false);
+    assert.equal(store.undo(), false);
+    assert.ok(store.redo());
+    assert.equal(store.cfg.value.ipv6, false);
+    assert.equal(store.cfg.value.general.tcpConcurrent, true);
+  });
+}
+
+test('sync of an inactive client retains pending local typing and records it in the new baseline', async (t) => {
+  const { base, create, publish } = await fixture(t);
+  await create();
+  await publish(body('loon'));
+  const store = device(t, base);
+  await store.claimPublication(token);
+  const remote = body('loon');
+  remote.config.logLevel = 'debug';
+  await publish(remote);
+  const previous = store.cfg.value.general.ntpServer;
+  store.cfg.value.general.ntpServer = 'fixture.example';
+  store.saveTyping('ntpServer');
+  await store.syncWorkspace({ force: true });
+  assert.equal(store.cfg.value.general.ntpServer, 'fixture.example');
+  assert.equal(store.state.project.clients.loon.logLevel, 'debug');
+  assert.ok(store.hasUnpublishedChanges.value);
+  store.cfg.value.general.tcpConcurrent = true;
+  store.save();
+  assert.ok(store.undo());
+  assert.equal(store.cfg.value.general.ntpServer, 'fixture.example');
+  assert.equal(store.state.project.clients.loon.logLevel, 'debug');
+  assert.ok(store.undo(), 'pending Clash typing must remain independently undoable');
+  assert.equal(store.cfg.value.general.ntpServer, previous);
+  assert.equal(store.state.project.clients.loon.logLevel, 'debug');
+  assert.equal(store.undo(), false);
+  assert.ok(store.redo());
+  assert.equal(store.cfg.value.general.ntpServer, 'fixture.example');
+  assert.equal(store.state.project.clients.loon.logLevel, 'debug');
+});
+
+test('sync rebases both stacks without reviving older settings or subscriptions', async (t) => {
+  const { base, create, publish } = await fixture(t);
+  await create();
+  await publish(body('loon'));
+  const store = device(t, base);
+  await store.claimPublication(token);
+  const next = [...sources, { id: 'extra', name: 'Second', url: 'https://nodes.example/second' }];
+  store.cfg.value.logLevel = 'debug';
+  store.save();
+  store.cfg.value.logLevel = 'warning';
+  store.save();
+  assert.ok(store.undo());
+  const remote = body('loon');
+  remote.config.logLevel = 'debug';
+  await publish({ ...remote, sources: next });
+  await store.syncWorkspace({ force: true });
+  remote.config.general.testTimeout = 9;
+  await publish({ ...remote, sources: next });
+  await store.syncWorkspace({ force: true });
+  for (const [operation, level] of [['redo', 'warning'], ['undo', 'debug'], ['undo', 'info']]) {
+    assert.ok(store[operation](), operation);
+    assert.equal(store.cfg.value.logLevel, level);
+    assert.equal(store.state.project.clients.loon.logLevel, 'debug');
+    assert.equal(store.state.project.clients.loon.general.testTimeout, 9);
+    assert.deepEqual(store.state.project.subscriptions.map(({ id }) => id), ['s', 'extra']);
+    assert.equal(store.hasUnpublishedChangesFor('loon'), false);
+  }
+  assert.equal(store.undo(), false);
+});
+
+test('syncing Loon leaves the undo of a published sing-box node edit intact', async (t) => {
+  const { base, create, publish } = await fixture(t, {
+    request: async () => ({ status: 200, headers: {}, text: 'ss://YWVzLTEyOC1nY206cGFzcw@proxy.example:443#Upstream' }),
+  });
+  await create(body('singbox'));
+  await publish(body('loon'));
+  const store = device(t, base);
+  store.state.project.client = 'singbox';
+  await store.claimPublication(token);
+  await store.ensureSubscriptionNodes();
+  const file = () => store.nodeFileContent('singbox', { index: 0 }).text;
+  await store.saveNodesFromEditor(file().replace('Upstream', 'First'), 0);
+  await store.saveNodesFromEditor(file().replace('First', 'Second'), 0);
+  await store.publishConfig();
+  const remote = body('loon');
+  remote.config.logLevel = 'debug';
+  await publish(remote);
+  await store.syncWorkspace({ force: true });
+  assert.equal(store.state.project.clients.loon.logLevel, 'debug');
+  assert.match(file(), /Second/);
+  assert.ok(store.undo());
+  assert.match(file(), /First/);
+  assert.equal(store.state.project.clients.loon.logLevel, 'debug');
+  assert.ok(store.redo());
+  assert.match(file(), /Second/);
+});
+
+for (const first of ['clash', 'loon']) {
+  test('workspace sync checks shared additions against the pre-merge state, first: ' + first, async (t) => {
+    const { base, create, publish } = await fixture(t);
+    const clients = [first, first === 'clash' ? 'loon' : 'clash'];
+    await create(body(clients[0]));
+    await publish(body(clients[1]));
+    const store = device(t, base);
+    await store.claimPublication(token);
+    const next = [...sources, { id: 'new', name: 'Other', url: 'https://nodes.example/other' }];
+    for (const client of clients) {
+      const item = body(client);
+      item.config.logLevel = 'debug';
+      assert.equal((await publish({ ...item, sources: next })).status, 200);
+    }
+    await store.syncWorkspace({ force: true });
+    assert.deepEqual(store.state.project.subscriptions.map(({ id }) => id), ['s', 'new']);
+    for (const client of clients) {
+      assert.equal(store.state.project.clients[client].logLevel, 'debug');
+      assert.equal(store.hasUnpublishedChangesFor(client), false);
+    }
+    assert.deepEqual(await store.publishAllPublished(), { updated: [], failed: [] });
+  });
+}
+
+test('workspace sync still protects a real local edit made while the response is pending', async (t) => {
+  const { base, create, publish } = await fixture(t);
+  await create(body());
+  await publish(body('loon'));
+  const store = device(t, base);
+  await store.claimPublication(token);
+  for (const client of ['clash', 'loon']) {
+    const item = body(client);
+    item.config.logLevel = 'debug';
+    await publish({ ...item, sources: [...sources, { id: 'new', name: 'Other', url: 'https://nodes.example/other' }] });
+  }
+  const sync = store.syncWorkspace({ force: true });
+  store.state.project.clients.loon.logLevel = 'warning';
+  store.save({ editedClient: 'loon' });
+  await sync;
+  assert.equal(store.cfg.value.logLevel, 'debug');
+  assert.equal(store.state.project.clients.loon.logLevel, 'warning');
+  assert.ok(store.hasUnpublishedChangesFor('loon'));
+  await assert.rejects(store.publishConfig(undefined, undefined, { client: 'loon', silent: true }), { status: 409 });
+});
+
+test('a pending node import cannot bind to a different feed or a newer refresh', async (t) => {
+  const store = device(t, 'https://backend.example.invalid');
+  store.state.project.client = 'singbox';
+  store.state.project.subscriptions = structuredClone(sources);
+  const source = store.state.project.subscriptions[0];
+  const response = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async () => {
+    await response.promise;
+    return Response.json({ nodes: [{ tag: 'Old' }] });
+  });
+  const pending = store.saveNodesFromEditor('synthetic', 0, { inputFormat: 'uri' });
+  source.liveNodesByClient = { singbox: [{ tag: 'New' }] };
+  response.resolve();
+  await assert.rejects(pending, /订阅节点已变化|Subscription nodes changed/);
+  assert.equal(source.liveNodesByClient.singbox[0].tag, 'New');
+  const second = store.saveNodesFromEditor('synthetic', 0, { inputFormat: 'uri' });
+  source.url = 'https://nodes.example/another';
+  await assert.rejects(second, /订阅节点已变化|Subscription nodes changed/);
+  assert.equal(source.nodesByClient, undefined);
+});

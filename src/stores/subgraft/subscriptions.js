@@ -80,20 +80,31 @@ export function tagNodesWithSub(nodes, subId) {
 
 // Keep provenance on the exact live array used by inlineNodeEntries. A different
 // client's refresh can change shared source metadata without replacing this array.
-// Manual edits, JSON copies and restored caches intentionally lose this evidence.
+// Only an explicit edit of these nodes may carry the same base revision forward;
+// an unbound JSON copy or another client's metadata is never proof of freshness.
 const provenance = Symbol("source snapshot");
 
 export function snapshotNodes(nodes, id, meta) {
   const tagged = tagNodesWithSub(nodes, id);
   if (meta?.snapshotRevision) {
-    const { snapshotRevision, updatedAt, info, updateInterval } = meta;
-    Object.defineProperty(tagged, provenance, { value: { snapshotRevision, updatedAt, info, updateInterval } });
+    const { snapshotRevision, updatedAt, info, updateInterval, edited } = meta;
+    Object.defineProperty(tagged, provenance, { value: { snapshotRevision, updatedAt, info, updateInterval, edited } });
   }
   return tagged;
 }
 
 export function subscriptionSnapshot(source, client) {
   return toRaw(subscriptionNodes(source, client))?.[provenance];
+}
+
+export function setEditedSubscriptionNodes(source, client, nodes) {
+  const base = subscriptionSnapshot(source, client);
+  if (source.liveNodesByClient) {
+    delete source.liveNodesByClient[client];
+    if (!Object.keys(source.liveNodesByClient).length) delete source.liveNodesByClient;
+  }
+  (source.nodesByClient ??= {})[client] = snapshotNodes(nodes, source.id, { ...base, edited: true });
+  (source.nodeCounts ??= {})[client] = nodes.length;
 }
 
 function sourceIds(node) {
@@ -748,7 +759,7 @@ export function createSubscriptionController({
       : merged;
   }
 
-  function nodeFileContent(client = state.project.client, { index } = {}) {
+  function nodeFileContent(client = state.project.client, { index, editing = false } = {}) {
     if (!Object.hasOwn(CLIENTS, client)) throw Error(tr("未知客户端", "Unknown client"));
     const config = state.project.clients[client];
     const subs = state.project.subscriptions || [];
@@ -768,15 +779,17 @@ export function createSubscriptionController({
     const subId = subscription?.id;
     const configured = client === "clash" && subId && config?.remoteProviders &&
       Object.hasOwn(config.remoteProviders, subId) ? config.remoteProviders[subId] : undefined;
+    // Single-source edits are saved back as input, never as decorated output.
+    // This also preserves literal names that happen to start with the prefix.
+    const decorate = configured?.enabled !== false && clashNodeNameMode(configured) !== "off";
     const inlineList = !hasIndex
       ? mergedInlineNodes(client)
-      : configured?.enabled !== false && clashNodeNameMode(configured) !== "off"
+      : decorate && !editing
         ? mergedInlineNodes(client).filter((node) => nodeSubscriptionIds(node).includes(subId))
         : subscriptionNodes(subscription, client) || [];
-    return formatNodeFile(client, config, subs, {
-      index,
-      nodes: inlineList,
-    });
+    const file = formatNodeFile(client, config, subs, { index, nodes: inlineList });
+    if (editing && decorate) file.originalNames = true;
+    return file;
   }
 
   async function ensureSubscriptionNodes({
@@ -808,7 +821,7 @@ export function createSubscriptionController({
       if (result.skipped) {
         return { fetched: 0, errors: [], skipped: true };
       }
-      if (result.fetched > 0) save({ prefsOnly: true });
+      if (result.fetched > 0) save({ prefsOnly: true, background: true });
       return { fetched: result.fetched, errors: result.notices };
     } catch (error) {
       if (silent) return { fetched: 0, errors: [error.message] };
@@ -846,7 +859,7 @@ export function createSubscriptionController({
       if (withoutUrl.length && !withUrl.length) {
         project.clients[key].nodeWarnings = notices;
       }
-      save({ immediatePersist: true });
+      save({ immediatePersist: true, background: true });
       toast(
         notices.join(tr("；", "; ")) ||
           tr(
@@ -1086,7 +1099,10 @@ export function createSubscriptionController({
         ),
       );
     }
-    const sourceId = hasIndex ? state.project.subscriptions[index]?.id : null;
+    const targetSource = hasIndex ? state.project.subscriptions[index] : null;
+    const sourceId = targetSource?.id;
+    const sourceUrl = targetSource?.url;
+    const originalNodes = subscriptionNodes(targetSource, resolvedClient);
     if (hasIndex && !sourceId) {
       throw Error(tr("订阅不存在", "Subscription not found"));
     }
@@ -1106,12 +1122,7 @@ export function createSubscriptionController({
         const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
         if (!s) return false;
         if (s.url) rememberSubCache?.(s);
-        if (s.liveNodesByClient) {
-          delete s.liveNodesByClient[resolvedClient];
-          if (!Object.keys(s.liveNodesByClient).length) delete s.liveNodesByClient;
-        }
-        (s.nodesByClient ??= {})[resolvedClient] = markRaw([]);
-        (s.nodeCounts ??= {})[resolvedClient] = 0;
+        setEditedSubscriptionNodes(s, resolvedClient, []);
         s.warnings = [];
         targetConfig.nodes = mergeSubscriptionNodes(
           state.project.subscriptions,
@@ -1167,16 +1178,11 @@ export function createSubscriptionController({
     } else {
       const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
       if (!s) return false;
-      if (s.url) rememberSubCache?.(s);
-      if (s.liveNodesByClient) {
-        delete s.liveNodesByClient[resolvedClient];
-        if (!Object.keys(s.liveNodesByClient).length) delete s.liveNodesByClient;
+      if (sourceUrl !== s.url || subscriptionNodes(s, resolvedClient) !== originalNodes) {
+        throw Error(tr("订阅节点已变化，请重新打开节点文件。", "Subscription nodes changed. Reopen the node file."));
       }
-      (s.nodesByClient ??= {})[resolvedClient] = tagNodesWithSub(
-        d.nodes,
-        s.id,
-      );
-      (s.nodeCounts ??= {})[resolvedClient] = d.nodes.length;
+      if (s.url) rememberSubCache?.(s);
+      setEditedSubscriptionNodes(s, resolvedClient, d.nodes);
       s.warnings = d.warnings || [];
       currentTarget.nodes = mergeSubscriptionNodes(
         state.project.subscriptions,

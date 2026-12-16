@@ -88,7 +88,7 @@ function publicationVersion({ client, config, sources }) {
 export function createPublicationController({
   state, cfg, prefs, locale, t, api, toast, openModal, closeModal, switchClient, save,
   markClientHydrated, isClientUnhydrated, compilePublishArtifact, ensureSubscriptionNodes, hasUncachedSubscriptionSources,
-  replaceBaseline, scheduleCompile,
+  replaceBaseline, flushHistory, scheduleCompile,
 }) {
   const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
   const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
@@ -472,7 +472,7 @@ export function createPublicationController({
       if (result.workspace) next[workspaceKey(base)] = { managementToken: value.managementToken };
     });
     // The receipt changes publication metadata, not the displayed config.
-    save({ prefsOnly: true });
+    save({ prefsOnly: true, background: true });
     if (!saved) warnRegistry();
     else if (!silent) toast(result.reused ? tr("已恢复订阅链接", "Subscription link restored") : old ? tr("配置已更新", "Config updated") : tr("订阅链接已生成", "Subscription link created"));
     return value.url;
@@ -720,7 +720,7 @@ export function createPublicationController({
     });
   }
 
-  function mergePublishedSources(draft, removedIds, replace = false) {
+  function mergePublishedSources(draft, removedIds, { replace, adopt }) {
     const client = draft.client;
     const previous = new Map(state.project.subscriptions.map((source) => [source.id, source]));
     const sources = replace ? new Map() : previous;
@@ -743,8 +743,14 @@ export function createPublicationController({
         currentHasLiveData &&
         Number.isFinite(currentTs) &&
         (!Number.isFinite(sourceTs) || currentTs >= sourceTs);
+      // Two edits of the same upstream snapshot share a timestamp. Once a
+      // clean device accepts the new draft, its per-client edits must win.
+      const nodesByClient = { ...source.nodesByClient, ...current?.nodesByClient };
+      if (adopt && source.nodesByClient?.[client]) nodesByClient[client] = source.nodesByClient[client];
       const liveNodesByClient = { ...current?.liveNodesByClient };
-      if (source.liveNodesByClient?.[client] && (!currentSameOrNewer || !subscriptionNodes(current, client))) {
+      if (source.liveNodesByClient?.[client] && (
+        !currentSameOrNewer || !subscriptionNodes(current, client) || (adopt && !currentStrictlyNewer)
+      )) {
         liveNodesByClient[client] = source.liveNodesByClient[client];
       }
       const nextInfo = currentStrictlyNewer
@@ -759,9 +765,9 @@ export function createPublicationController({
         url: source.url,
         info: nextInfo,
         updatedAt: currentSameOrNewer ? current.updatedAt : (source.updatedAt || current?.updatedAt),
-        nodesByClient: { ...source.nodesByClient, ...current?.nodesByClient },
+        nodesByClient,
         liveNodesByClient,
-        nodeCounts: currentSameOrNewer
+        nodeCounts: currentStrictlyNewer || (!adopt && currentSameOrNewer)
           ? { ...source.nodeCounts, ...current?.nodeCounts }
           : { ...current?.nodeCounts, ...source.nodeCounts },
       });
@@ -829,7 +835,7 @@ export function createPublicationController({
     }
   }
 
-  function applySyncedDraft(client, rawDraft, backend, { old, managementToken, restoreSources = false, baseline }) {
+  function applySyncedDraft(client, rawDraft, backend, { old, managementToken, restoreSources = false, baseline, beforeMerge }) {
     const clientVersionKey = versionKey(client, backend);
     const registryKeyForClient = recordKey(client, backend);
     const effectiveToken = managementToken || old?.managementToken || "";
@@ -848,15 +854,18 @@ export function createPublicationController({
     }
     const draft = normalizeDraft(rawDraft, backend);
     if (draft.client !== client) return false;
-    const current = configPayload({ client });
+    const current = beforeMerge ?? configPayload({ client });
+    const before = publicationVersion(current);
     const previousRevision = draftVersions.get(clientVersionKey)?.revision;
     const changedRemotely = previousRevision && draft.revision && draft.revision !== previousRevision;
     const activeEditing = client === state.project.client && (state.previewEdited || state.editorDirty || state.sectionEditMode);
     if (changedRemotely && (activeEditing || state.editedSources.size ||
-        signature(current.config) !== baseline || publicationVersion(current) !== versions.value.get(clientVersionKey))) {
+        signature(current.config) !== baseline || before !== versions.value.get(clientVersionKey))) {
       // Do not pair a newer URL/revision with an older, locally edited config.
       return false;
     }
+    // Pending typing belongs to the pre-sync side of the history boundary.
+    flushHistory?.();
     const localIds = new Set(state.project.subscriptions.map(({ id }) => id));
     const removedIds = new Set(restoreSources ? [] : old?.sourceIds?.filter((id) => !localIds.has(id)));
     const canMerge = restoreSources || !state.editedSources.size;
@@ -876,7 +885,7 @@ export function createPublicationController({
         publishedClients.value.every(([id]) => id === client) &&
         state.project.subscriptions.every((source) => source.url &&
           !Object.keys(source.nodesByClient || {}).some((id) => id !== client));
-      mergePublishedSources(draft, removedIds, replace);
+      mergePublishedSources(draft, removedIds, { replace, adopt: changedRemotely });
     } else {
       const sourcesById = new Map(publishedSources(draft).map((source) => [source.id, source]));
       for (const source of state.project.subscriptions) {
@@ -933,10 +942,17 @@ export function createPublicationController({
     lastSyncedAt.set(clientVersionKey, Date.now());
     // Shared sources may still contain local changes (e.g. same ID, different
     // URL). Do not silently adopt the remote revision in that case either.
-    if (!draft.revision || publicationVersion(configPayload({ client })) === versions.value.get(clientVersionKey)) {
+    const after = publicationVersion(configPayload({ client }));
+    if (!draft.revision || after === versions.value.get(clientVersionKey)) {
       rememberDraft(clientVersionKey, draft);
     }
-    return true;
+    return { contentChanged: before !== after };
+  }
+
+  function finishSync(contentChanged) {
+    if (!contentChanged || !replaceBaseline?.({ afterSync: true })) state.configRevision++;
+    save({ prefsOnly: true, background: true });
+    if (!state.previewEdited) scheduleCompile?.();
   }
 
   async function syncPublication({ restoreSources = false, force = false, auto = false } = {}) {
@@ -977,14 +993,7 @@ export function createPublicationController({
         baseline,
       });
       if (!changed) return;
-      state.configRevision++;
-      save({ prefsOnly: true });
-      if (!state.canUndo && !state.canRedo) {
-        replaceBaseline?.();
-      }
-      if (!state.previewEdited) {
-        scheduleCompile?.();
-      }
+      finishSync(changed.contentChanged);
       if (restoreSources) toast(tr("已同步订阅来源和节点", "Synced subscriptions and nodes"));
     } catch (err) {
       if (isCurrent() && err.code === "PUBLICATION_NOT_FOUND") {
@@ -1067,7 +1076,16 @@ export function createPublicationController({
         : workspace.drafts && typeof workspace.drafts === "object"
           ? Object.values(workspace.drafts)
           : [];
+      // Compare all changed drafts to the same device state, captured after
+      // the request returns but before the first shared source is merged.
+      const beforeMerge = new Map();
+      for (const item of rawBatch) {
+        if (item && !item.unchanged && Object.hasOwn(CLIENTS, item.client)) {
+          beforeMerge.set(item.client, configPayload({ client: item.client }));
+        }
+      }
       let updatedAny = false;
+      let contentChanged = false;
       for (const item of rawBatch) {
         if (!item || !Object.hasOwn(CLIENTS, item.client)) continue;
         const client = item.client;
@@ -1077,20 +1095,15 @@ export function createPublicationController({
           managementToken: token,
           restoreSources: false,
           baseline: baselines.get(client),
+          beforeMerge: beforeMerge.get(client),
         });
-        if (changed) updatedAny = true;
+        if (changed) {
+          updatedAny = true;
+          contentChanged ||= changed.contentChanged;
+        }
       }
       lastWorkspaceSyncedAt.set(wsKey, Date.now());
-      if (updatedAny) {
-        state.configRevision++;
-        save({ prefsOnly: true });
-        if (!state.canUndo && !state.canRedo) {
-          replaceBaseline?.();
-        }
-        if (!state.previewEdited) {
-          scheduleCompile?.();
-        }
-      }
+      if (updatedAny) finishSync(contentChanged);
     } catch (err) {
       if (isCurrent() && err.code === "PUBLICATION_NOT_FOUND") {
         for (const client of Object.keys(CLIENTS)) {

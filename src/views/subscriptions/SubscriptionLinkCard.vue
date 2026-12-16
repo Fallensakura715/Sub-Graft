@@ -148,6 +148,7 @@ async function openPreview() {
         client: requestedClient,
         mode: "full",
         revision: d.revision,
+        inputKey: d.inputKey,
         text: d.text,
         extension: ext,
         warnings: d.warnings,

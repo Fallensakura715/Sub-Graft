@@ -1695,7 +1695,9 @@ export async function compilePublished(data, options, compileRequest, getSnapsho
   });
   const fetched = await mapSources(snapshots, options.concurrency, async ({ source, snapshot }) => {
     try {
-      const converted = await parseUpstream(snapshot.text, data.client, options.loadUtilities);
+      const converted = source.editedFromRevision && source.editedFromRevision === snapshot.version
+        ? { nodes: source.nodes, warnings: [] }
+        : await parseUpstream(snapshot.text, data.client, options.loadUtilities);
       return {
         ...source,
         ...converted,

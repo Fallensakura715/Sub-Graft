@@ -25,6 +25,7 @@ export function createSubGraftStore() {
     t,
     navList,
     validationIssues,
+    storageBaseline,
     unhydratedClients,
   } = createSubGraftState();
 
@@ -79,6 +80,7 @@ export function createSubGraftStore() {
     toast,
     scheduleCompile: () => preview.scheduleCompile(),
     unhydratedClients,
+    storageBaseline,
     onRestore: () => {
       publication.recomputeSourceEdits();
       void templates.hydrateInitialPreset();
@@ -131,6 +133,7 @@ export function createSubGraftStore() {
     ensureSubscriptionNodes: (opts) => subscriptions.ensureSubscriptionNodes(opts),
     hasUncachedSubscriptionSources: (client) => subscriptions.hasUncachedSubscriptionSources(client),
     replaceBaseline: persistence.replaceBaseline,
+    flushHistory: persistence.flushHistory,
     scheduleCompile: () => preview.scheduleCompile(),
     ...navigation,
   });

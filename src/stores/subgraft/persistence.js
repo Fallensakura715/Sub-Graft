@@ -7,11 +7,12 @@ import {
   nodeSubscriptionIds,
   stripSecrets,
   preservePresetState,
+  publicTemplate,
 } from "../../shared/model.js";
 import { createEditHistory } from "../../utils/history.js";
 import { availableNavItems } from "../../utils/nav.js";
-import { STORAGE_KEY, defaultPreferences, saveNavState, projectSnapshot } from "./state.js";
-import { mergeSubscriptionNodes, subscriptionNodes } from "./subscriptions.js";
+import { STORAGE_KEY, defaultPreferences, pendingPresets, saveNavState, projectSnapshot } from "./state.js";
+import { mergeSubscriptionNodes, snapshotNodes, subscriptionNodes, subscriptionSnapshot } from "./subscriptions.js";
 
 const PERSIST_DEBOUNCE_MS = 600;
 const HISTORY_TYPING_DEBOUNCE_MS = 350;
@@ -46,6 +47,7 @@ export function createPersistenceController({
   toast,
   scheduleCompile,
   unhydratedClients,
+  storageBaseline = null,
   onClientEdited,
   onRestore,
   onRepoReset,
@@ -55,6 +57,8 @@ export function createPersistenceController({
   const hydratedPresets = new Map();
   let persistTimer = null;
   let persistDirty = false;
+  let backgroundOnly = true;
+  const pendingPresetWrites = new Set();
   let historyTimer = null;
   let pendingHistoryGroup = undefined;
 
@@ -167,7 +171,12 @@ export function createPersistenceController({
       const rawEdited = toRaw(sub.nodesByClient);
       if (rawEdited && typeof rawEdited === "object") {
         for (const [clientId, arr] of Object.entries(rawEdited)) {
-          if (Array.isArray(toRaw(arr))) markStripped(clientId, sub.id);
+          if (!Array.isArray(toRaw(arr))) continue;
+          markStripped(clientId, sub.id);
+          // JSON history drops the array's symbol. Keep edit provenance only in
+          // this in-memory undo entry, never in project storage or backups.
+          const base = subscriptionSnapshot(sub, clientId);
+          if (base?.edited) (meta.editBases ??= {})[clientId] = base;
         }
       }
       return meta;
@@ -221,9 +230,9 @@ export function createPersistenceController({
     syncHistoryFlags();
   }
 
-  function replaceBaseline() {
+  function replaceBaseline({ afterSync = false } = {}) {
     if (historyTimer) return false;
-    history.replaceCurrent(snapshotNow());
+    history.replaceCurrent(snapshotNow(), { afterSync });
     state.configRevision++;
     syncHistoryFlags();
     return true;
@@ -245,22 +254,49 @@ export function createPersistenceController({
     history.endGroup();
   }
 
+  // Another tab may have saved while this preset was in flight. Never promote
+  // that tab's snapshot to our baseline: our in-memory project is still older.
+  function mergePendingPresets(raw) {
+    if (!raw || !pendingPresetWrites.size) return;
+    const latest = JSON.parse(raw);
+    if (latest.publicationScope !== state.project.publicationScope) return;
+    const pending = pendingPresets(latest);
+    let changed = false;
+    for (const client of pendingPresetWrites) {
+      const preset = hydratedPresets.get(client);
+      if (!preset || !pending.delete(client)) continue;
+      latest.clients[client] = publicTemplate(
+        preservePresetState(client, clone(preset), latest.clients[client]),
+      );
+      changed = true;
+    }
+    if (changed) localStorage.setItem(STORAGE_KEY, JSON.stringify(projectSnapshot(latest, pending)));
+  }
+
   function writeStorageNow() {
     clearTimeout(persistTimer);
     persistTimer = null;
     try {
       if (typeof localStorage === "undefined") return;
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(projectSnapshot(stripSecrets(toRaw(state.project)), unhydratedClients)),
-      );
+      const current = backgroundOnly ? localStorage.getItem(STORAGE_KEY) : storageBaseline;
+      if (current !== storageBaseline) {
+        mergePendingPresets(current);
+      } else {
+        const next = JSON.stringify(projectSnapshot(stripSecrets(toRaw(state.project)), unhydratedClients));
+        localStorage.setItem(STORAGE_KEY, next);
+        storageBaseline = next;
+      }
+      pendingPresetWrites.clear();
+      backgroundOnly = true;
       persistDirty = false;
     } catch {
       toast(t("浏览器存储不可用，请导出项目文件。", "Browser storage is unavailable. Please export your project file."));
     }
   }
 
-  function schedulePersist(immediate = false) {
+  function schedulePersist(immediate = false, background = false) {
+    if (background && !backgroundOnly) return; // Don't flush pending typing or retry a failed user write.
+    backgroundOnly = background;
     state.project.updatedAt = new Date().toISOString();
     persistDirty = true;
     clearTimeout(persistTimer);
@@ -286,8 +322,9 @@ export function createPersistenceController({
   }
 
   /** Persist user preferences without invalidating preview, adding an undo step */
-  function savePrefs() {
-    schedulePersist(true);
+  function savePrefs({ hydratedClient, background = false } = {}) {
+    if (hydratedClient) pendingPresetWrites.add(hydratedClient);
+    schedulePersist(true, background || Boolean(hydratedClient));
   }
 
   /** Discrete change (button click, toggle, select, reorder, delete, import) */
@@ -295,22 +332,20 @@ export function createPersistenceController({
     markCustom = false,
     immediatePersist = false,
     prefsOnly = false,
+    background = false,
     switchingClient = false,
     preservePendingPreset = false,
     editedClient = state.project.client,
   } = {}) {
     if (prefsOnly) {
-      savePrefs();
+      savePrefs({ background });
       return;
     }
-    if (!switchingClient && editedClient) {
-      state.editRevision++;
-      if (!preservePendingPreset) onClientEdited?.(editedClient);
-    }
+    if (!switchingClient && editedClient && !preservePendingPreset) onClientEdited?.(editedClient);
     if (markCustom) markConfigCustom(editedClient);
     state.configRevision++;
     checkpoint();
-    schedulePersist(immediatePersist);
+    schedulePersist(immediatePersist, switchingClient || background);
     if (editedClient === state.project.client) {
       scheduleCompile();
     }
@@ -318,7 +353,6 @@ export function createPersistenceController({
 
   /** Continuous text typing: coalesced history + debounced storage */
   function saveTyping(groupKey, { markCustom = false } = {}) {
-    state.editRevision++;
     onClientEdited?.(state.project.client);
     if (markCustom) markConfigCustom();
     pendingHistoryGroup = groupKey || "typing";
@@ -385,8 +419,11 @@ export function createPersistenceController({
     for (const sub of restoredSubs) {
       if (sub.nodesByClient && typeof sub.nodesByClient === "object") {
         for (const [clientId, arr] of Object.entries(sub.nodesByClient)) {
-          if (Array.isArray(arr)) sub.nodesByClient[clientId] = markRaw(arr);
+          if (!Array.isArray(arr)) continue;
+          const base = sub.editBases?.[clientId];
+          sub.nodesByClient[clientId] = base ? snapshotNodes(arr, sub.id, base) : markRaw(arr);
         }
+        delete sub.editBases;
       }
       const cached = subNodeCache.get(subCacheKey(sub));
       if (cached) {
@@ -552,6 +589,7 @@ export function createPersistenceController({
     rememberSubCache,
     rememberHydratedPreset,
     checkpoint,
+    flushHistory,
     replaceBaseline,
     endEditGroup,
     save,
