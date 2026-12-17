@@ -53,10 +53,10 @@ function deleteBackend(idx) {
 </script>
 
 <template>
-  <section id="backend-settings" class="subgraft-panel scroll-mt-4 p-5">
-    <div class="mb-4 flex items-center gap-2">
+  <section id="backend-settings" class="subgraft-panel scroll-mt-4 p-5 max-md:scroll-mt-[calc(var(--subgraft-mobile-top-chrome-h)+1rem)]">
+    <div class="mb-4 flex flex-wrap items-center gap-2">
       <UiIcon name="server" :size="16" class="text-muted" />
-      <h2 class="text-md font-semibold text-ink-strong">{{ t("发布后端", "Publishing Backends") }}</h2>
+      <h2 tabindex="-1" class="text-md font-semibold text-ink-strong">{{ t("发布后端", "Publishing Backends") }}</h2>
       <span class="flex-1" />
       <UiButton
         variant="soft-primary"
@@ -73,7 +73,7 @@ function deleteBackend(idx) {
         v-for="(b, idx) in store.prefs.value.backends"
         :key="b.id"
         :class="[
-          'flex items-center gap-2.5 transition-colors duration-150',
+          'flex flex-wrap items-center gap-2.5 transition-colors duration-150',
           idx > 0 ? 'border-t border-line-subtle pt-3' : '',
           idx < store.prefs.value.backends.length - 1 ? 'pb-3' : '',
         ]"
@@ -83,7 +83,7 @@ function deleteBackend(idx) {
         >
           <UiIcon name="server" :size="15" />
         </span>
-        <div class="min-w-0 flex-1">
+        <div class="min-w-0 flex-1 max-sm:basis-[calc(100%-3rem)]">
           <div class="flex min-w-0 items-baseline gap-2">
             <strong class="max-w-[55%] flex-none truncate text-sm font-medium text-ink-strong" :title="backendDisplayName(b, locale)">
               {{ backendDisplayName(b, locale) }}
@@ -92,7 +92,7 @@ function deleteBackend(idx) {
               {{ b.url || builtinBackendAddress }}
             </small>
           </div>
-          <small class="mt-0.5 block text-xs text-muted">
+          <small class="mt-0.5 block text-xs wrap-anywhere text-muted">
             {{ storageLabel(b.storage, locale) }}
           </small>
         </div>

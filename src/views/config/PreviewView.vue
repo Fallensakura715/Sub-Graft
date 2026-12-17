@@ -135,7 +135,7 @@ function onDownload() {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
+  <div class="flex flex-auto flex-col">
     <!-- Top Header: Mode segmented control separated from primary export action -->
     <SectionHeader :title="t('完整配置', 'Full Config')" class="!mb-2.5 flex-none">
       <template #actions>
@@ -167,7 +167,7 @@ function onDownload() {
 
     <section
       :aria-label="t('配置文件', 'Configuration file')"
-      class="subgraft-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      class="subgraft-panel flex min-h-min min-w-0 flex-auto flex-col overflow-hidden"
     >
       <!-- File Bar with uniform borderless action buttons -->
       <div
@@ -187,11 +187,11 @@ function onDownload() {
           </span>
         </h2>
 
-        <div class="flex min-h-[calc(1.75rem+6px)] flex-none flex-wrap items-center gap-1.5">
+        <div class="flex min-h-[calc(1.75rem+6px)] max-w-full min-w-0 flex-wrap items-center gap-1.5 max-sm:basis-full">
           <div
             v-if="supportsRemote"
             key="preview-remote"
-            class="mr-1 flex items-center"
+            class="mr-1 flex min-w-0 items-center"
             :title="t('远程订阅链接：写入订阅地址；内嵌节点：将全部订阅节点写入配置', 'Remote Subscription: embeds subscription links. Inline Nodes: embeds all subscription nodes inline.')"
           >
             <UiSegmented
@@ -205,7 +205,7 @@ function onDownload() {
           <div
             v-else-if="supportsOptionalSubNodes"
             key="preview-optional-sub"
-            class="mr-1 flex items-center"
+            class="mr-1 flex min-w-0 items-center"
             :title="t('仅含手动节点：仅内嵌手动导入节点；包含订阅节点：同时内嵌订阅与手动节点', 'Manual Nodes Only: embeds manual nodes only. Include Subscription Nodes: embeds subscription and manual nodes.')"
           >
             <UiSegmented
@@ -296,12 +296,14 @@ function onDownload() {
         </div>
       </Transition>
 
+      <!-- Allow the main view to scroll rather than squeezing the editor
+           to zero height under wrapped controls and diagnostics. -->
       <CodeEditor
         :model-value="store.state.compileBusy ? t('正在生成配置…', 'Generating configuration...') : store.state.previewDraft"
         :format="clientMeta.ext"
         scope="preview"
         readonly
-        :rows="24"
+        :rows="4"
         tall
         class="!rounded-none !border-0"
         :placeholder="editorPlaceholder"

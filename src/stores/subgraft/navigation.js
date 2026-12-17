@@ -26,7 +26,8 @@ export function createNavigationController({ state, locale, getHandlers }) {
     state.modal.props = {};
   }
 
-  function navigate(view, page) {
+  function navigate(view, page, settingsTarget = "") {
+    state.settingsTarget = view === "settings" ? settingsTarget : "";
     state.appView = view;
     if (page) state.page = page;
     if (

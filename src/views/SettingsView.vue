@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 import { useSubGraft } from "@/stores";
 import { UI_CLIENTS, backendDisplayName, uiClientId } from "@/shared/model.js";
 import { useI18n } from "@/composables/use-i18n.js";
@@ -18,6 +18,15 @@ const clientOptions = Object.entries(UI_CLIENTS).map(([id, c]) => [id, c.name]);
 
 const store = useSubGraft();
 const { t, locale } = useI18n();
+
+// The async route is mounted after the shell resets its scroll position.
+onMounted(() => {
+  const target = store.state.settingsTarget;
+  if (!target) return;
+  const section = document.getElementById(target);
+  section?.scrollIntoView({ block: "start" });
+  section?.querySelector("h2")?.focus({ preventScroll: true });
+});
 
 const backendOptions = computed(() =>
   store.prefs.value.backends.map((b) => [b.url, backendDisplayName(b, locale.value)]),
@@ -56,7 +65,7 @@ function prefetchModalKind(kind) {
 </script>
 
 <template>
-  <div class="mx-auto grid max-w-[820px] gap-4">
+  <div class="mx-auto grid max-w-[820px] grid-cols-1 gap-4">
     <SettingsSyncSection :backend-options="backendOptions" />
 
     <!-- Default preferences -->

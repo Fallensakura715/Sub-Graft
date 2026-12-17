@@ -1,3 +1,4 @@
+import { syncCacheOptions, tlsEnabled as tlsField, usesTlsForm } from "../model/singbox-capabilities.js";
 import { tx } from "../i18n.js";
 import {
   SINGBOX_INBOUND_TYPES,
@@ -336,9 +337,7 @@ export function syncSingbox(section, parsed, c, options) {
     d.strategy = dns.strategy ? String(dns.strategy) : "";
     d.timeout = dns.timeout ? String(dns.timeout) : "";
     d.reverse = boolVal(dns.reverse_mapping, false);
-    d.cache = !boolVal(dns.disable_cache, false);
-    d.disableExpire = boolVal(dns.disable_expire, false);
-    d.optimistic = boolVal(dns.optimistic, false);
+    syncCacheOptions(d, dns);
     d.cacheCapacity = intVal(dns.cache_capacity, "");
     d.clientSubnet = dns.client_subnet ? String(dns.client_subnet) : "";
     if (Array.isArray(dns.servers)) {
@@ -741,6 +740,19 @@ export function syncSingbox(section, parsed, c, options) {
             : null;
           if (obfsRest && Object.keys(obfsRest).length) rest.obfs = obfsRest;
 
+          extraProtoFields = {
+            serverPorts: Array.isArray(o.server_ports) ? o.server_ports.join("\n") : "",
+            hopInterval: o.hop_interval ? String(o.hop_interval) : "",
+            hopIntervalMax: o.hop_interval_max ? String(o.hop_interval_max) : "",
+            upMbps: intVal(o.up_mbps, ""),
+            downMbps: intVal(o.down_mbps, ""),
+            bbrProfile: o.bbr_profile ? String(o.bbr_profile) : "",
+            obfsType: obfsObj?.type ? String(obfsObj.type) : "",
+            obfsPassword: obfsObj?.password ? String(obfsObj.password) : "",
+          };
+        }
+        if (usesTlsForm(o.type, isLx)) {
+          delete rest.tls;
           const tlsObj = o.tls && typeof o.tls === "object" && !Array.isArray(o.tls) ? o.tls : null;
           let tlsEnabled = false;
           let tlsServerName = "";
@@ -749,9 +761,9 @@ export function syncSingbox(section, parsed, c, options) {
           if (tlsObj) {
             const tlsRest = {};
             for (const [k, v] of Object.entries(tlsObj)) {
-              if (k === "enabled") {
-                if (v === true) tlsEnabled = true;
-                else tlsRest.enabled = v;
+              if (k === tlsField.key) {
+                tlsEnabled = v === true;
+                if (isLx && v !== true) tlsRest.enabled = v;
               } else if (k === "server_name" && typeof v === "string" && v.trim()) {
                 tlsServerName = v.trim();
               } else if (k === "insecure" && v === true) {
@@ -764,20 +776,12 @@ export function syncSingbox(section, parsed, c, options) {
             }
             if (Object.keys(tlsRest).length) rest.tls = tlsRest;
           }
-          extraProtoFields = {
-            serverPorts: Array.isArray(o.server_ports) ? o.server_ports.join("\n") : "",
-            hopInterval: o.hop_interval ? String(o.hop_interval) : "",
-            hopIntervalMax: o.hop_interval_max ? String(o.hop_interval_max) : "",
-            upMbps: intVal(o.up_mbps, ""),
-            downMbps: intVal(o.down_mbps, ""),
-            bbrProfile: o.bbr_profile ? String(o.bbr_profile) : "",
-            obfsType: obfsObj?.type ? String(obfsObj.type) : "",
-            obfsPassword: obfsObj?.password ? String(obfsObj.password) : "",
-            tlsEnabled,
+          Object.assign(extraProtoFields, {
+            [tlsField.form]: tlsEnabled,
             tlsServerName,
             tlsInsecure,
             tlsAlpn,
-          };
+          });
         } else if (isLx && o.type === "masque") {
           const tlsObj = o.tls && typeof o.tls === "object" && !Array.isArray(o.tls) ? o.tls : null;
           if (tlsObj) {

@@ -1,4 +1,5 @@
 <script setup>
+import { hysteriaObfs, usesTlsForm } from "@/shared/model/singbox-capabilities.js";
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
@@ -53,6 +54,7 @@ const isCustom = computed(() => props.item.type === "custom");
 const isDirect = computed(() => props.item.type === "direct");
 const isChain = computed(() => isLx.value && props.item.type === "chain");
 const isHysteria2 = computed(() => props.item.type === "hysteria2");
+const showTls = computed(() => usesTlsForm(props.item.type, isLx.value));
 const hasLxOutboundPanel = computed(
   () =>
     isLx.value &&
@@ -63,8 +65,7 @@ const hasLxOutboundPanel = computed(
 
 const obfsTypeOptions = computed(() => [
   ["none", t("禁用", "Off")],
-  ["salamander", "Salamander"],
-  ["gecko", "Gecko"],
+  ...hysteriaObfs.map((type) => [type, type[0].toUpperCase() + type.slice(1)]),
 ]);
 
 const bbrProfileOptions = computed(() => [
@@ -485,41 +486,43 @@ const detourOptions = computed(() => {
           @commit="store.save({ markCustom: true })"
         />
       </div>
+    </div>
 
-      <div class="space-y-2 border-t border-line-subtle pt-2.5">
-        <UiToggleRow
-          :label="t('启用 TLS · tls.enabled', 'Enable TLS')"
-          :model-value="Boolean(item.tlsEnabled)"
-          @update:model-value="item.tlsEnabled = $event; store.save({ markCustom: true })"
+    <div v-if="showTls" class="space-y-2 border-t border-line-subtle pt-2.5">
+      <UiToggleRow
+        :disabled="!isLx && item.tlsEnabled === true"
+        :help="isLx ? '' : t('此协议必须启用 TLS，额外 JSON 中的设置优先。', 'TLS is required. Extra JSON takes precedence.')"
+        :label="t('启用 TLS · tls.enabled', 'Enable TLS')"
+        :model-value="Boolean(item.tlsEnabled)"
+        @update:model-value="item.tlsEnabled = $event; store.save({ markCustom: true })"
+      />
+      <div v-if="item.tlsEnabled || item.tlsServerName || item.tlsInsecure || item.tlsAlpn" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <UiField
+          :label="t('SNI 域名 · tls.server_name', 'TLS Server Name (SNI)')"
+          :model-value="item.tlsServerName || ''"
+          placeholder="example.com"
+          @update:model-value="item.tlsServerName = $event"
+          @typing="store.saveTyping(`group-hy-sni:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
         />
-        <div v-if="item.tlsEnabled || item.tlsServerName || item.tlsInsecure || item.tlsAlpn" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UiField
-            :label="t('SNI 域名 · tls.server_name', 'TLS Server Name (SNI)')"
-            :model-value="item.tlsServerName || ''"
-            placeholder="example.com"
-            @update:model-value="item.tlsServerName = $event"
-            @typing="store.saveTyping(`group-hy-sni:${item.id}`, { markCustom: true })"
-            @commit="store.endEditGroup()"
-          />
-          <UiField
-            :label="t('ALPN · tls.alpn（每行一个）', 'ALPN (one per line)')"
-            :model-value="item.tlsAlpn || ''"
-            area
-            auto-grow
-            :rows="2"
-            placeholder="h3"
-            @update:model-value="item.tlsAlpn = $event"
-            @typing="store.saveTyping(`group-hy-alpn:${item.id}`, { markCustom: true })"
-            @commit="store.endEditGroup()"
-          />
-        </div>
-        <UiToggleRow
-          v-if="item.tlsEnabled || item.tlsServerName || item.tlsInsecure || item.tlsAlpn"
-          :label="t('跳过证书校验 · tls.insecure', 'Skip TLS Verification')"
-          :model-value="Boolean(item.tlsInsecure)"
-          @update:model-value="item.tlsInsecure = $event; store.save({ markCustom: true })"
+        <UiField
+          :label="t('ALPN · tls.alpn（每行一个）', 'ALPN (one per line)')"
+          :model-value="item.tlsAlpn || ''"
+          area
+          auto-grow
+          :rows="2"
+          placeholder="h3"
+          @update:model-value="item.tlsAlpn = $event"
+          @typing="store.saveTyping(`group-hy-alpn:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
         />
       </div>
+      <UiToggleRow
+        v-if="item.tlsEnabled || item.tlsServerName || item.tlsInsecure || item.tlsAlpn"
+        :label="t('跳过证书校验 · tls.insecure', 'Skip TLS Verification')"
+        :model-value="Boolean(item.tlsInsecure)"
+        @update:model-value="item.tlsInsecure = $event; store.save({ markCustom: true })"
+      />
     </div>
 
     <!-- sing-box-lx protocol & transport fields -->
@@ -592,6 +595,7 @@ const detourOptions = computed(() => {
           :model-value="item.values || ''"
           format="json"
           scope="outbound-extra"
+          :outbound-type="item.type"
           section="groups"
           :rows="4"
           @update:model-value="item.values = $event"

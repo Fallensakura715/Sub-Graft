@@ -6,13 +6,11 @@ import {
   clone,
   defaultSingboxLx,
   publicTemplate,
-  supportsOptionalSubscriptionNodes,
-  supportsRemoteSubscriptions,
+  preservePresetState,
   templateDisplayName,
   uid,
 } from "../../shared/model.js";
 import { fetchBuiltinPreset, prefetchBuiltinPreset } from "../../utils/presets.js";
-import { saveUnhydratedClients } from "./state.js";
 
 export function createTemplateController({
   state,
@@ -25,6 +23,8 @@ export function createTemplateController({
   closeModal,
   unhydratedClients,
   replaceBaseline,
+  endEditGroup,
+  savePrefs,
   rememberHydratedPreset,
   scheduleCompile,
 }) {
@@ -32,20 +32,34 @@ export function createTemplateController({
   const tr = (zh, en) => (t ? t(zh, en) : tx(zh, en, currentLocale()));
   const presetCache = new Map();
   const pendingHydrations = new Map();
-  const installSeqByClient = new Map();
+  const pendingInstalls = new Map();
+
+  // Only a newer request, edit or adopted sync for this target can supersede it.
+  function beginInstall(client) {
+    const project = state.project;
+    const request = { changed: false };
+    pendingInstalls.set(client, request);
+    return () => {
+      if (pendingInstalls.get(client) !== request || state.project !== project) return false;
+      pendingInstalls.delete(client);
+      if (request.changed && project.client === client) {
+        toast(tr("加载期间配置已修改，未切换模板。", "Config changed during loading. Template not switched."));
+      }
+      return !request.changed;
+    };
+  }
 
   function markClientHydrated(client) {
     if (!client) return;
-    if (unhydratedClients.delete(client)) {
-      saveUnhydratedClients(unhydratedClients);
-    }
+    unhydratedClients.delete(client);
+    const request = pendingInstalls.get(client);
+    if (request) request.changed = true;
   }
 
   function markAllHydrated() {
-    if (unhydratedClients.size) {
-      unhydratedClients.clear();
-      saveUnhydratedClients(unhydratedClients);
-    }
+    unhydratedClients.clear();
+    pendingHydrations.clear();
+    pendingInstalls.clear();
   }
 
   function clearPreviewState(client) {
@@ -66,31 +80,21 @@ export function createTemplateController({
   async function installTemplate(id) {
     const project = state.project;
     const client = project.client;
-    const seq = (installSeqByClient.get(client) || 0) + 1;
-    installSeqByClient.set(client, seq);
-    markClientHydrated(client);
     const custom = project.customTemplates.some(
       (tpl) => tpl.id === id && tpl.client === client,
     );
     if (custom) {
+      pendingInstalls.delete(client);
+      endEditGroup();
+      markClientHydrated(client);
       return applyTemplate(project, id);
     }
+    const canInstall = beginInstall(client);
     const config = await fetchBuiltinPreset(client, id, { cache: presetCache });
-    if (installSeqByClient.get(client) !== seq || state.project !== project) {
-      return null;
-    }
-    const latest = state.project.clients[client];
-    config.nodes = latest?.nodes || [];
-    config.nodeWarnings = latest?.nodeWarnings || [];
-    if (supportsRemoteSubscriptions(client)) {
-      if (latest?.inlineNodes === true) config.inlineNodes = true;
-      if (latest?.remoteProviders && Object.keys(latest.remoteProviders).length) {
-        config.remoteProviders = clone(latest.remoteProviders);
-      }
-    }
-    if (supportsOptionalSubscriptionNodes(client) && typeof latest?.excludeSubscriptionNodes === "boolean") {
-      config.excludeSubscriptionNodes = latest.excludeSubscriptionNodes;
-    }
+    if (!canInstall()) return null;
+    endEditGroup();
+    markClientHydrated(client);
+    preservePresetState(client, config, project.clients[client]);
     if (Object.hasOwn(BUILTIN_TEMPLATE_NAMES, id)) {
       config.templateName = BUILTIN_TEMPLATE_NAMES[id];
     }
@@ -101,28 +105,19 @@ export function createTemplateController({
 
   async function hydrateInitialPreset(client = state.project.client) {
     if (!Object.hasOwn(CLIENTS, client) || !unhydratedClients.has(client)) return false;
-    if (pendingHydrations.has(client)) return pendingHydrations.get(client);
     const project = state.project;
+    const pending = pendingHydrations.get(client);
+    if (pending?.project === project) return pending.task;
     const task = (async () => {
       try {
         const config = await fetchBuiltinPreset(client, "simple", { cache: presetCache });
         if (!unhydratedClients.has(client) || state.project !== project) return false;
         rememberHydratedPreset?.(client, config);
-        const previous = state.project.clients[client];
-        config.nodes = previous?.nodes || [];
-        config.nodeWarnings = previous?.nodeWarnings || [];
-        if (supportsRemoteSubscriptions(client)) {
-          if (previous?.inlineNodes === true) config.inlineNodes = true;
-          if (previous?.remoteProviders && Object.keys(previous.remoteProviders).length) {
-            config.remoteProviders = clone(previous.remoteProviders);
-          }
-        }
-        if (supportsOptionalSubscriptionNodes(client) && typeof previous?.excludeSubscriptionNodes === "boolean") {
-          config.excludeSubscriptionNodes = previous.excludeSubscriptionNodes;
-        }
-        state.project.clients[client] = config;
+        project.clients[client] = preservePresetState(client, config, project.clients[client]);
         state.configRevision++;
-        markClientHydrated(client);
+        // Finishing the initial load is not an edit of a user's requested template.
+        unhydratedClients.delete(client);
+        savePrefs({ hydratedClient: client });
         if (!state.canUndo && !state.canRedo) {
           replaceBaseline?.();
         }
@@ -133,10 +128,10 @@ export function createTemplateController({
       } catch {
         return false;
       } finally {
-        pendingHydrations.delete(client);
+        if (pendingHydrations.get(client)?.task === task) pendingHydrations.delete(client);
       }
     })();
-    pendingHydrations.set(client, task);
+    pendingHydrations.set(client, { project, task });
     return task;
   }
 
@@ -181,8 +176,9 @@ export function createTemplateController({
 
   function newBlankTemplate() {
     const client = state.project.client;
-    installSeqByClient.set(client, (installSeqByClient.get(client) || 0) + 1);
+    pendingInstalls.delete(client);
     markClientHydrated(client);
+    endEditGroup();
     applyTemplate(state.project, "custom");
     clearPreviewState(client);
     save({ immediatePersist: true });
@@ -211,9 +207,10 @@ export function createTemplateController({
 
   async function copyFromSingbox() {
     if (state.project.client !== "singbox-lx") return;
-    if (unhydratedClients.has("singbox")) {
-      await hydrateInitialPreset("singbox");
-    }
+    const canInstall = beginInstall("singbox-lx");
+    const ready = !unhydratedClients.has("singbox") || await hydrateInitialPreset("singbox");
+    if (!canInstall() || !ready) return;
+    endEditGroup();
     const src = state.project.clients.singbox;
     const dst = state.project.clients["singbox-lx"];
     if (!src || !dst) return;

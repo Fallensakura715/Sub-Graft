@@ -1,4 +1,5 @@
 <script setup>
+import { canonicalChoice, loonFields, qxFields } from "@/shared/model/ios-fields.js";
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
@@ -11,6 +12,11 @@ const { t } = useI18n();
 const client = computed(() => store.state.project.client);
 const c = computed(() => store.cfg.value);
 const g = computed(() => c.value.general || {});
+
+function choices(field, value) {
+  if (!value || canonicalChoice(field, value)) return field.values;
+  return [...field.values, [value, t(value + "（历史值）", value + " (legacy)")]];
+}
 
 function setGen(key, value) {
   (c.value.general ??= {})[key] = value;
@@ -34,7 +40,7 @@ function setGen(key, value) {
           <UiField
             :label="t('网卡模式 · interface-mode', 'Interface Mode')"
             :model-value="g.interfaceMode || ''"
-            :options="[['auto', 'auto'], ['wifi', 'wifi'], ['cellular', 'cellular']]"
+            :options="choices(loonFields.interfaceMode, g.interfaceMode)"
             dropdown
             inline
             clearable
@@ -45,7 +51,7 @@ function setGen(key, value) {
           <UiField
             :label="t('域名拒绝方式 · domain-reject-mode', 'Domain Reject Mode')"
             :model-value="g.domainRejectMode || ''"
-            :options="[['DNS', 'DNS'], ['HTTP', 'HTTP'], ['CLOSE', 'CLOSE']]"
+            :options="choices(loonFields.domainRejectMode, g.domainRejectMode)"
             dropdown
             inline
             clearable
@@ -56,7 +62,7 @@ function setGen(key, value) {
           <UiField
             :label="t('DNS 拒绝应答 · dns-reject-mode', 'DNS Reject Response')"
             :model-value="g.dnsRejectMode || ''"
-            :options="[['LoopbackIP', 'LoopbackIP'], ['NXDOMAIN', 'NXDOMAIN']]"
+            :options="choices(loonFields.dnsRejectMode, g.dnsRejectMode)"
             dropdown
             inline
             clearable
@@ -108,16 +114,20 @@ function setGen(key, value) {
           <div class="subgraft-collapse-inner" :inert="!g.allowWifiAccess">
             <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 px-0.5 pt-1 pb-1 sm:grid-cols-2">
               <UiField
-                :label="t('HTTP 共享端口 · wifi-access-http-port', 'Wi-Fi Sharing HTTP Port')"
-                :model-value="g.wifiHttpPort ?? 7222"
+                :label="t('HTTP 共享端口 · ' + loonFields.wifiHttpPort.key, 'Wi-Fi Sharing HTTP Port')"
+                :model-value="g.wifiHttpPort ?? loonFields.wifiHttpPort.defaultValue"
+                :min="loonFields.wifiHttpPort.min"
+                :max="loonFields.wifiHttpPort.max"
                 type="number"
                 @update:model-value="setGen('wifiHttpPort', $event)"
                 @typing="store.saveTyping('lg.whp', { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
               <UiField
-                :label="t('SOCKS5 共享端口 · wifi-access-socket5-port', 'Wi-Fi Sharing SOCKS5 Port')"
-                :model-value="g.wifiSocksPort ?? 7221"
+                :label="t('SOCKS5 共享端口 · ' + loonFields.wifiSocksPort.key, 'Wi-Fi Sharing SOCKS5 Port')"
+                :model-value="g.wifiSocksPort ?? loonFields.wifiSocksPort.defaultValue"
+                :min="loonFields.wifiSocksPort.min"
+                :max="loonFields.wifiSocksPort.max"
                 type="number"
                 @update:model-value="setGen('wifiSocksPort', $event)"
                 @typing="store.saveTyping('lg.wsp', { markCustom: true })"
@@ -243,7 +253,10 @@ function setGen(key, value) {
       <UiPanel :title="t('节点检测与资源 · [general]', 'Server Checks & Resources')">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField :label="t('节点测速地址 · server_check_url', 'Server Check URL')" :model-value="g.serverCheckUrl" @update:model-value="setGen('serverCheckUrl', $event)" @typing="store.saveTyping('qg.scu', { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('测速超时（毫秒）· server_check_timeout', 'Check Timeout (ms)')" :model-value="g.serverCheckTimeout" type="number" placeholder="3000" @update:model-value="setGen('serverCheckTimeout', $event)" @typing="store.saveTyping('qg.sct', { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField :label="t('测速超时（毫秒）· server_check_timeout', 'Check Timeout (ms)')" :model-value="g.serverCheckTimeout" type="number"
+            :min="qxFields.serverCheckTimeout.min" :max="qxFields.serverCheckTimeout.max"
+            :help="t('超过 ' + qxFields.serverCheckTimeout.max + ' 毫秒将被忽略。', 'Values above ' + qxFields.serverCheckTimeout.max + ' ms are ignored.')"
+            placeholder="3000" @update:model-value="setGen('serverCheckTimeout', $event)" @typing="store.saveTyping('qg.sct', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField :label="t('网络检测地址 · network_check_url', 'Network Check URL')" :model-value="g.networkCheckUrl" @update:model-value="setGen('networkCheckUrl', $event)" @typing="store.saveTyping('qg.ncu', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField :label="t('节点归属地检测 · geo_location_checker', 'Geo Location Checker')" :model-value="g.geoLocationChecker" @update:model-value="setGen('geoLocationChecker', $event)" @typing="store.saveTyping('qg.glc', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField :label="t('资源解析器 · resource_parser_url', 'Resource Parser URL')" :model-value="g.resourceParserUrl" @update:model-value="setGen('resourceParserUrl', $event)" @typing="store.saveTyping('qg.rpu', { markCustom: true })" @commit="store.endEditGroup()" />
@@ -257,8 +270,9 @@ function setGen(key, value) {
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField
             :label="t('拒绝域名行为 · dns_reject_domain_behavior', 'Rejected Domain Behavior')"
-            :model-value="g.dnsRejectDomainBehavior || 'loopback'"
-            :options="[['loopback', 'loopback'], ['nxdomain', 'nxdomain']]"
+            :model-value="g.dnsRejectDomainBehavior || qxFields.dnsRejectDomainBehavior.defaultValue"
+            :options="choices(qxFields.dnsRejectDomainBehavior, g.dnsRejectDomainBehavior)"
+            dropdown
             inline
             @update:model-value="setGen('dnsRejectDomainBehavior', $event)"
             @commit="store.save({ markCustom: true })"

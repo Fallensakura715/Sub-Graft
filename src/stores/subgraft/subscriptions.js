@@ -3,9 +3,9 @@ import { resolveLocale, tx } from "../../shared/i18n.js";
 import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
+  SUBSCRIPTION_NAME_LIMIT,
   applyNodeOrder,
   excludesSubscriptionNodes,
-  isSingboxClient,
   nodeSubscriptionIds,
   uid,
   usesRemoteSubscriptions,
@@ -78,22 +78,51 @@ export function tagNodesWithSub(nodes, subId) {
   );
 }
 
+// Keep provenance on the exact live array used by inlineNodeEntries. A different
+// client's refresh can change shared source metadata without replacing this array.
+// Only an explicit edit of these nodes may carry the same base revision forward;
+// an unbound JSON copy or another client's metadata is never proof of freshness.
+const provenance = Symbol("source snapshot");
+
+export function snapshotNodes(nodes, id, meta) {
+  const tagged = tagNodesWithSub(nodes, id);
+  if (meta?.snapshotRevision) {
+    const { snapshotRevision, updatedAt, info, updateInterval, edited } = meta;
+    Object.defineProperty(tagged, provenance, { value: { snapshotRevision, updatedAt, info, updateInterval, edited } });
+  }
+  return tagged;
+}
+
+export function subscriptionSnapshot(source, client) {
+  return toRaw(subscriptionNodes(source, client))?.[provenance];
+}
+
+export function setEditedSubscriptionNodes(source, client, nodes) {
+  const base = subscriptionSnapshot(source, client);
+  if (source.liveNodesByClient) {
+    delete source.liveNodesByClient[client];
+    if (!Object.keys(source.liveNodesByClient).length) delete source.liveNodesByClient;
+  }
+  (source.nodesByClient ??= {})[client] = snapshotNodes(nodes, source.id, { ...base, edited: true });
+  (source.nodeCounts ??= {})[client] = nodes.length;
+}
+
 function sourceIds(node) {
   const raw = toRaw(node);
   return raw?._subIds?.length ? raw._subIds : raw?._subId ? [raw._subId] : [];
 }
 
 export function subscriptionNodes(source, client) {
-  const raw = toRaw(source);
-  return raw?.liveNodesByClient?.[client] ?? raw?.nodesByClient?.[client];
+  // Track map/slot replacement in Vue; only the potentially large array is raw.
+  return toRaw(source?.liveNodesByClient?.[client] ?? source?.nodesByClient?.[client]);
 }
 
 export function inlineNodeEntries(subscriptions, client, existingNodes, manualLabel) {
   const manual = { id: SUBSCRIPTION_MANUAL_ID, name: manualLabel, nodes: [] };
   const sources = new Map();
   const uncached = new Map();
-  for (const source of toRaw(subscriptions) || []) {
-    const cached = toRaw(subscriptionNodes(source, client));
+  for (const source of subscriptions || []) {
+    const cached = subscriptionNodes(source, client);
     const entry = { id: source.id, name: source.name, nodes: cached ?? [] };
     sources.set(source.id, entry);
     if (cached == null) uncached.set(source.id, entry.nodes);
@@ -366,7 +395,7 @@ export function createSubscriptionController({
       for (const [client, converted] of Object.entries(clientMap)) {
         if (!Object.hasOwn(CLIENTS, client)) continue;
         if (Array.isArray(converted?.nodes) && !converted.error) {
-          (source.liveNodesByClient ??= {})[client] = tagNodesWithSub(converted.nodes, source.id);
+          (source.liveNodesByClient ??= {})[client] = snapshotNodes(converted.nodes, source.id, result);
           (source.nodeCounts ??= {})[client] = converted.nodes.length;
           touchedClients.add(client);
           for (const warning of converted.warnings || []) {
@@ -645,6 +674,7 @@ export function createSubscriptionController({
 
   function clearClientManualText(client = state.project.client) {
     delete state.manualNodesTextByClient[client];
+    delete state.manualFormatsByClient[client];
     delete state.manualNodesErrorsByClient[client];
     delete state.manualNodesWarningsByClient[client];
     if (Object.keys(CLIENTS).every((id) => !manualNodes(id).length)) {
@@ -663,6 +693,7 @@ export function createSubscriptionController({
     if (ownSavedText && ownNodes.length) {
       return {
         text: ownSavedText,
+        inputFormat: state.manualFormatsByClient[client] || state.manualNodesInputFormat,
         error: "",
         warnings: ownWarnings,
         sourceClient: "",
@@ -671,7 +702,8 @@ export function createSubscriptionController({
     }
     if (ownNodes.length) {
       return {
-        text: await nodesText(ownNodes, client),
+        text: nodesText(ownNodes, client),
+        inputFormat: client,
         error: "",
         warnings: ownWarnings,
         sourceClient: "",
@@ -681,6 +713,7 @@ export function createSubscriptionController({
     if (state.manualNodesText) {
       return {
         text: state.manualNodesText,
+        inputFormat: state.manualNodesInputFormat,
         error: ownError,
         warnings: [],
         sourceClient: "",
@@ -692,7 +725,8 @@ export function createSubscriptionController({
       const otherNodes = manualNodes(other);
       if (otherNodes.length) {
         return {
-          text: await nodesText(otherNodes, other),
+          text: nodesText(otherNodes, other),
+          inputFormat: other,
           error: "",
           warnings: [],
           sourceClient: other,
@@ -702,6 +736,7 @@ export function createSubscriptionController({
     }
     return {
       text: "",
+      inputFormat: state.manualNodesInputFormat,
       error: "",
       warnings: [],
       sourceClient: "",
@@ -709,32 +744,22 @@ export function createSubscriptionController({
     };
   }
 
-  async function nodesText(nodes, client = state.project.client) {
-    const cleanNodes = (toRaw(nodes) || []).map(stripNodeMeta);
-    if (client === "clash") {
-      const { default: YAML } = await import("yaml");
-      return YAML.stringify({ proxies: cleanNodes });
-    }
-    if (isSingboxClient(client) || client === "xray") {
-      return JSON.stringify({ outbounds: cleanNodes }, null, 2);
-    }
-    return cleanNodes
-      .map((n) => (typeof n === "string" ? n : n._native || n.raw || n.line || ""))
-      .join("\n");
+  function nodesText(nodes, client) {
+    return formatNodeFile(client, { inlineNodes: true }, [], { nodes }).text;
   }
 
   function mergedInlineNodes(client = state.project.client) {
-    const config = toRaw(state.project.clients[client]);
+    const config = state.project.clients[client];
     if (!config) return [];
     const entries = inlineNodeEntries(state.project.subscriptions, client, config.nodes, tr("手工节点", "Manual Nodes"));
     const reserved = ["DIRECT", "REJECT", ...(config.groups || []).map(({ name }) => name)];
-    const merged = mergeNodes(client, entries, reserved, { remoteProviders: config.remoteProviders });
+    const merged = mergeNodes(client, entries, reserved, config);
     return client === "xray" && Array.isArray(config.nodeOrder) && config.nodeOrder.length
       ? applyNodeOrder(merged, config.nodeOrder)
       : merged;
   }
 
-  function nodeFileContent(client = state.project.client, { index } = {}) {
+  function nodeFileContent(client = state.project.client, { index, editing = false } = {}) {
     if (!Object.hasOwn(CLIENTS, client)) throw Error(tr("未知客户端", "Unknown client"));
     const config = state.project.clients[client];
     const subs = state.project.subscriptions || [];
@@ -754,15 +779,28 @@ export function createSubscriptionController({
     const subId = subscription?.id;
     const configured = client === "clash" && subId && config?.remoteProviders &&
       Object.hasOwn(config.remoteProviders, subId) ? config.remoteProviders[subId] : undefined;
-    const inlineList = !hasIndex
-      ? mergedInlineNodes(client)
-      : configured?.enabled !== false && clashNodeNameMode(configured) !== "off"
+    // Single-source edits are saved back as input, never as decorated output.
+    // This also preserves literal names that happen to start with the prefix.
+    const decorate = configured?.enabled !== false && clashNodeNameMode(configured) !== "off";
+    let inlineList;
+    if (hasIndex) {
+      inlineList = decorate && !editing
         ? mergedInlineNodes(client).filter((node) => nodeSubscriptionIds(node).includes(subId))
         : subscriptionNodes(subscription, client) || [];
-    return formatNodeFile(client, config, subs, {
-      index,
-      nodes: inlineList,
-    });
+    } else {
+      try {
+        inlineList = mergedInlineNodes(client);
+      } catch (error) {
+        // Allow repairs in the editor only. Never export a partial combined file.
+        if (!editing) throw error;
+        const nodes = hasEmbeddedSubscriptionNodes(client) ? [] : manualNodes(client);
+        const raw = formatNodeFile(client, config, subs, { nodes });
+        return { ...raw, text: nodes.length ? raw.text : "", mergeError: error.message };
+      }
+    }
+    const file = formatNodeFile(client, config, subs, { index, nodes: inlineList });
+    if (editing && decorate) file.originalNames = true;
+    return file;
   }
 
   async function ensureSubscriptionNodes({
@@ -794,7 +832,7 @@ export function createSubscriptionController({
       if (result.skipped) {
         return { fetched: 0, errors: [], skipped: true };
       }
-      if (result.fetched > 0) save({ prefsOnly: true });
+      if (result.fetched > 0) save({ prefsOnly: true, background: true });
       return { fetched: result.fetched, errors: result.notices };
     } catch (error) {
       if (silent) return { fetched: 0, errors: [error.message] };
@@ -832,7 +870,7 @@ export function createSubscriptionController({
       if (withoutUrl.length && !withUrl.length) {
         project.clients[key].nodeWarnings = notices;
       }
-      save({ immediatePersist: true });
+      save({ immediatePersist: true, background: true });
       toast(
         notices.join(tr("；", "; ")) ||
           tr(
@@ -862,7 +900,7 @@ export function createSubscriptionController({
       let n = state.project.subscriptions.length + 1;
       do { label = tr("订阅 ", "Subscription ") + n++; } while (used.has(label.toLowerCase()));
     }
-    if (label.length > 80) throw Error(tr("订阅名称最多 80 个字符", "Subscription name can be at most 80 characters"));
+    if (label.length > SUBSCRIPTION_NAME_LIMIT) throw Error(tr("订阅名称最多 80 个字符", "Subscription name can be at most 80 characters"));
     if (used.has(label.toLowerCase())) throw Error(tr("订阅名称不能重复", "Subscription names must be unique"));
     const entry = { id: uid(), name: label, url: trimmedUrl };
     if (index >= 0) {
@@ -924,10 +962,11 @@ export function createSubscriptionController({
     const hasIndex = index !== undefined && index !== null;
     const effectiveMode = mode || (!hasIndex ? "import" : "view");
     if (!hasIndex && effectiveMode === "import") {
-      if (inputFormat) state.manualNodesInputFormat = inputFormat;
       if (!String(text || "").trim()) {
+        if (inputFormat) state.manualNodesInputFormat = inputFormat;
         state.manualNodesText = "";
         state.manualNodesTextByClient = {};
+        state.manualFormatsByClient = {};
         state.manualNodesErrorsByClient = {};
         state.manualNodesWarningsByClient = {};
         for (const client of Object.keys(CLIENTS)) {
@@ -953,7 +992,7 @@ export function createSubscriptionController({
         },
         base,
       );
-      if (state.project !== project || state.project.backend !== base) return;
+      if (state.project !== project || state.project.backend !== base) return false;
       const conversions =
         d.conversions && typeof d.conversions === "object"
           ? d.conversions
@@ -963,6 +1002,7 @@ export function createSubscriptionController({
         Object.entries(conversions).some(
           ([client, res]) => client !== activeClient && Array.isArray(res?.nodes) && !res?.error,
         );
+      state.manualNodesInputFormat = inputFormat || "uri";
       state.manualNodesText = text;
       const syncedClients = [];
       const unsupportedClients = [];
@@ -980,6 +1020,7 @@ export function createSubscriptionController({
           );
           config.nodeWarnings = converted.warnings || [];
           state.manualNodesTextByClient[client] = text;
+          state.manualFormatsByClient[client] = state.manualNodesInputFormat;
           delete state.manualNodesErrorsByClient[client];
           if (converted.warnings?.length) {
             state.manualNodesWarningsByClient[client] = [...converted.warnings];
@@ -999,6 +1040,7 @@ export function createSubscriptionController({
             );
             if (!config.nodes.length) delete config.nodeOrder;
             delete state.manualNodesTextByClient[client];
+            delete state.manualFormatsByClient[client];
             delete state.manualNodesWarningsByClient[client];
             state.manualNodesErrorsByClient[client] =
               converted?.error || tr("当前客户端暂不支持该节点协议", "This node protocol is not supported by the current client");
@@ -1009,6 +1051,7 @@ export function createSubscriptionController({
             !filterManualNodes(config.nodes, state.project.subscriptions).length
           ) {
             delete state.manualNodesTextByClient[client];
+            delete state.manualFormatsByClient[client];
             delete state.manualNodesWarningsByClient[client];
             state.manualNodesErrorsByClient[client] = converted.error;
             unsupportedClients.push(CLIENTS[client].name);
@@ -1067,7 +1110,10 @@ export function createSubscriptionController({
         ),
       );
     }
-    const sourceId = hasIndex ? state.project.subscriptions[index]?.id : null;
+    const targetSource = hasIndex ? state.project.subscriptions[index] : null;
+    const sourceId = targetSource?.id;
+    const sourceUrl = targetSource?.url;
+    const originalNodes = subscriptionNodes(targetSource, resolvedClient);
     if (hasIndex && !sourceId) {
       throw Error(tr("订阅不存在", "Subscription not found"));
     }
@@ -1085,14 +1131,9 @@ export function createSubscriptionController({
         clearClientManualText(resolvedClient);
       } else {
         const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
-        if (!s) return;
+        if (!s) return false;
         if (s.url) rememberSubCache?.(s);
-        if (s.liveNodesByClient) {
-          delete s.liveNodesByClient[resolvedClient];
-          if (!Object.keys(s.liveNodesByClient).length) delete s.liveNodesByClient;
-        }
-        (s.nodesByClient ??= {})[resolvedClient] = markRaw([]);
-        (s.nodeCounts ??= {})[resolvedClient] = 0;
+        setEditedSubscriptionNodes(s, resolvedClient, []);
         s.warnings = [];
         targetConfig.nodes = mergeSubscriptionNodes(
           state.project.subscriptions,
@@ -1131,7 +1172,7 @@ export function createSubscriptionController({
         },
         base,
       );
-      if (state.project !== project || state.project.backend !== base) return;
+      if (state.project !== project || state.project.backend !== base) return false;
     }
 
     const currentTarget = state.project.clients[resolvedClient];
@@ -1147,17 +1188,12 @@ export function createSubscriptionController({
       clearClientManualText(resolvedClient);
     } else {
       const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
-      if (!s) return;
-      if (s.url) rememberSubCache?.(s);
-      if (s.liveNodesByClient) {
-        delete s.liveNodesByClient[resolvedClient];
-        if (!Object.keys(s.liveNodesByClient).length) delete s.liveNodesByClient;
+      if (!s) return false;
+      if (sourceUrl !== s.url || subscriptionNodes(s, resolvedClient) !== originalNodes) {
+        throw Error(tr("订阅节点已变化，请重新打开节点文件。", "Subscription nodes changed. Reopen the node file."));
       }
-      (s.nodesByClient ??= {})[resolvedClient] = tagNodesWithSub(
-        d.nodes,
-        s.id,
-      );
-      (s.nodeCounts ??= {})[resolvedClient] = d.nodes.length;
+      if (s.url) rememberSubCache?.(s);
+      setEditedSubscriptionNodes(s, resolvedClient, d.nodes);
       s.warnings = d.warnings || [];
       currentTarget.nodes = mergeSubscriptionNodes(
         state.project.subscriptions,

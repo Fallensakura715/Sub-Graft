@@ -6,8 +6,10 @@ import {
   isObjectConfig,
   sharedSectionSubkeys,
 } from "../section-meta.js";
-import { parseIni, parseIniWithComments, validateConf } from "./ini.js";
+import { parseIniWithComments, validateConf } from "./ini.js";
+import { dialerOf } from "./node-links.js";
 import { parseJsonc, stringifyJsonWithComments } from "./jsonc.js";
+import { cacheConflict, missingOutboundField, singboxVersion } from "../model/singbox-capabilities.js";
 import { commentOutLines, stringifyYamlWithComments } from "./comments.js";
 
 export const fullConfigSections = new Set(["subscriptions", "settings", "preview"]);
@@ -94,14 +96,86 @@ export function assertClashProxyDns(config, locale, full = true) {
   }
 }
 
+export function assertSingboxCapabilities(config, locale = getLocale()) {
+  const conflict = cacheConflict(config.dns);
+  if (conflict) throw sectionError("dns", tx(
+    "sing-box " + singboxVersion + " DNS 乐观缓存 optimistic 不能与 " + conflict + " 同时启用",
+    "sing-box " + singboxVersion + " DNS optimistic conflicts with " + conflict, locale,
+  ));
+  for (const out of Array.isArray(config.outbounds) ? config.outbounds : []) {
+    const field = missingOutboundField(out);
+    if (field) {
+      const requirement = field === "tls.enabled" ? "tls.enabled: true" : field;
+      throw sectionError("groups", tx(
+        "出站 " + (out.tag || out.type) + "（" + out.type + "）需要 " + requirement,
+        "Outbound " + (out.tag || out.type) + " (" + out.type + ") requires " + requirement, locale,
+      ));
+    }
+  }
+}
+
+export function assertDialerTargets(client, config, locale = getLocale()) {
+  const list = (key) => Array.isArray(config[key]) ? config[key] : [];
+  const clash = client === "clash";
+  const items = clash ? list("proxies")
+    : client === "xray" ? list("outbounds")
+    : [...list("outbounds"), ...list("endpoints")];
+  const targets = new Set();
+  const duplicates = new Set();
+  const edges = new Map();
+  for (const node of items) {
+    const name = clash ? node?.name : node?.tag;
+    if (targets.has(name)) duplicates.add(name);
+    targets.add(name);
+    const ref = dialerOf(client, node);
+    if (ref) edges.set(name, ref);
+  }
+  if (!edges.size) return;
+  if (clash) {
+    for (const name of ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL"]) targets.add(name);
+    for (const group of list("proxy-groups")) targets.add(group?.name);
+  }
+  const key = clash ? "dialer-proxy" : client === "xray" ? "dialerProxy" : "detour";
+  for (const [name, ref] of edges) {
+    const repeated = duplicates.has(name) ? name : ref;
+    if (duplicates.has(repeated)) throw sectionError("groups", tx(
+      key + " 存在同名拨号节点：" + repeated,
+      key + " has an ambiguous dialer node: " + repeated, locale,
+    ));
+    if (!targets.has(ref)) throw sectionError("groups", tx(
+      key + " 引用了不存在的拨号目标：" + ref,
+      key + " references a missing dialer: " + ref, locale,
+    ));
+  }
+  // Overrides and edited previews can introduce cycles after mergeNodes.
+  // Remove completed paths so long or overlapping chains are linear.
+  for (const start of edges.keys()) {
+    const path = new Set();
+    for (let name = start; edges.has(name); name = edges.get(name)) {
+      if (path.has(name)) throw sectionError("groups", tx(
+        key + " 拨号引用存在循环：" + name,
+        key + " has a circular dialer reference: " + name, locale,
+      ));
+      path.add(name);
+    }
+    for (const name of path) edges.delete(name);
+  }
+}
+
+function parseCheckedConfig(client, text, locale, full) {
+  if (!isObjectConfig(client)) return validateConf(text, locale);
+  const parsed = client === "clash" ? YAML.parse(text) : parseJsonc(text, locale);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw Error(tx("完整配置的顶层必须是对象", "Top-level config must be an object", locale));
+  if (client === "clash") assertClashProxyDns(parsed, locale, full);
+  if (client === "singbox") assertSingboxCapabilities(parsed, locale);
+  if (full) assertDialerTargets(client, parsed, locale);
+  return parsed;
+}
+
 export function validateConfigText(client, text, locale = getLocale(), section = "preview") {
   try {
-    if (isObjectConfig(client)) {
-      const parsed = client === "clash" ? YAML.parse(text) : parseJsonc(text, locale);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-        throw Error(tx("完整配置的顶层必须是对象", "Top-level config must be an object", locale));
-      if (client === "clash") assertClashProxyDns(parsed, locale, fullConfigSections.has(section));
-    } else validateConf(text, locale);
+    parseCheckedConfig(client, text, locale, fullConfigSections.has(section));
     return { errors: [] };
   } catch (error) {
     return { errors: [error.message] };
@@ -109,14 +183,12 @@ export function validateConfigText(client, text, locale = getLocale(), section =
 }
 
 export function parseConfigSection(client, section, text, locale = getLocale()) {
-  const errors = validateConfigText(client, text, locale, section).errors;
-  if (errors.length) throw sectionError(section, errors[0]);
-  const parsed =
-    client === "clash"
-      ? YAML.parse(text)
-      : isObjectConfig(client)
-        ? parseJsonc(text, locale)
-        : parseIni(text, locale);
+  let parsed;
+  try {
+    parsed = parseCheckedConfig(client, text, locale, fullConfigSections.has(section));
+  } catch (error) {
+    throw sectionError(section, error.message);
+  }
   if (!fullConfigSections.has(section)) {
     for (const key of Object.keys(parsed)) {
       if (!configSectionHasKey(client, section, key))

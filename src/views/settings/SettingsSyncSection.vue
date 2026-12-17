@@ -36,7 +36,7 @@ watch(
 );
 
 async function syncByToken() {
-  if (!hasBackend.value || !syncToken.value || syncingToken.value || store.syncing.value) return;
+  if (!hasBackend.value || !syncToken.value || syncingToken.value || store.syncing.value || store.state.registryDirty) return;
   syncingToken.value = true;
   try {
     await store.claimPublication(syncToken.value);
@@ -109,12 +109,12 @@ async function syncByToken() {
       <UiButton
         type="submit"
         variant="primary"
-        :disabled="!hasBackend || !syncToken || syncingToken || store.syncing.value"
+        :disabled="!hasBackend || !syncToken || syncingToken || store.syncing.value || store.state.registryDirty"
       >
         {{ syncingToken ? t("正在同步", "Syncing...") : t("使用令牌并同步配置", "Use Token & Sync") }}
       </UiButton>
     </form>
-    <p v-if="hasBackend && syncToken && syncToken === savedToken" class="mt-2 text-xs text-muted">
+    <p v-if="!store.state.registryDirty && hasBackend && syncToken && syncToken === savedToken" class="mt-2 text-xs text-muted">
       {{ savedTokenClient ? (isEn ? `A legacy management token for ${CLIENTS[savedTokenClient].name} is saved on this device.` : `本机已保存 ${CLIENTS[savedTokenClient].name} 的旧版管理令牌`) : t("本机已保存配置管理令牌", "A management token is saved on this device.") }}
     </p>
   </section>

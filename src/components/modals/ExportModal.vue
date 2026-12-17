@@ -1,9 +1,10 @@
 <script setup>
-import { computed, markRaw, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { turnstileUnavailableText } from "@/utils/api.js";
 import { storageOptions as getStorageOptions } from "@/utils/storage.js";
+import RegistryWarning from "@/components/subgraft/RegistryWarning.vue";
 import StorageFields from "@/components/subgraft/StorageFields.vue";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -77,6 +78,7 @@ function publish() {
           replaceBinding.value || storage.value !== existingStorage.value) {
         await store.publishConfig(binding, challenge.value, { asNew: asNew.value });
       }
+      if (store.state.registryDirty) return;
       if (!pullUrl.value) await store.manage("rotate");
       store.closeModal();
     } catch (err) {
@@ -103,29 +105,7 @@ async function rotateManagementToken() {
 async function exportKind(mode) {
   try {
     store.closeModal();
-    const edited =
-      mode === "full" &&
-      store.state.page === "preview" &&
-      store.state.previewDraft &&
-      (store.state.previewVerified ||
-        store.state.previewDraft !== store.state.compileResult?.text);
-    if (edited) {
-      const result = store.validatePreviewExport(store.state.previewDraft);
-      store.state.compileResult = markRaw({
-        ...result,
-        mode: "full",
-        client: store.state.project.client,
-        ...(result.errors.length ? {} : { text: store.state.previewDraft }),
-      });
-      store.state.previewVerified = result.errors.length
-        ? ""
-        : store.state.previewDraft;
-    } else {
-      await store.generatePreview(mode);
-    }
-    if (store.state.compileResult?.text && !store.state.compileResult.errors?.length) {
-      store.downloadConfig();
-    }
+    await store.exportPreview(mode);
   } catch (err) {
     store.toast(err.message);
   }
@@ -134,6 +114,7 @@ async function exportKind(mode) {
 
 <template>
   <UiModal open :title="manage ? t('管理发布', 'Manage Publication') : actionLabel" @close="store.closeModal()">
+    <RegistryWarning v-if="store.state.registryDirty" />
     <UiSelect v-if="manage && publishedClients.length" :model-value="store.state.project.client"
       :options="publishedClients" client-picker :aria-label="t('已发布客户端', 'Published clients')" :disabled="busy || store.syncing.value"
       @change="id => store.switchClient(id)" />
@@ -177,11 +158,11 @@ async function exportKind(mode) {
         </div>
         <div class="flex flex-wrap gap-2">
           <UiButton size="sm" @click="perform(copyManagementToken)">{{ t("复制令牌", "Copy Token") }}</UiButton>
-          <UiButton size="sm" :disabled="busy || store.syncing.value" @click="confirmTokenRotation = !confirmTokenRotation">{{ t("刷新令牌", "Rotate Token") }}</UiButton>
+          <UiButton size="sm" :disabled="busy || store.syncing.value || store.state.registryDirty" @click="confirmTokenRotation = !confirmTokenRotation">{{ t("刷新令牌", "Rotate Token") }}</UiButton>
         </div>
         <div v-if="confirmTokenRotation" class="flex flex-wrap items-center gap-2">
           <p class="text-xs text-muted">{{ hasActivePublication ? t("旧管理令牌和当前客户端的旧订阅链接将失效。", "The old management token and this client's old subscription link will be invalidated.") : t("旧管理令牌将失效。", "The old management token will be invalidated.") }}</p>
-          <UiButton size="sm" variant="danger-tint" :disabled="busy || store.syncing.value" @click="perform(rotateManagementToken)">{{ t("确认刷新", "Confirm Rotation") }}</UiButton>
+          <UiButton size="sm" variant="danger-tint" :disabled="busy || store.syncing.value || store.state.registryDirty" @click="perform(rotateManagementToken)">{{ t("确认刷新", "Confirm Rotation") }}</UiButton>
         </div>
       </section>
     </template>
@@ -207,7 +188,7 @@ async function exportKind(mode) {
       <template v-else>
         <UiButton @click="exportKind('template')">{{ t("下载基础模板", "Download Template") }}</UiButton>
         <UiButton @click="exportKind('full')">{{ t("下载完整配置", "Download Full Config") }}</UiButton>
-        <UiButton variant="primary" :disabled="busy || !info || storageUnavailable || (needsChallenge && !challenge)" @click="publish">
+        <UiButton variant="primary" :disabled="busy || store.state.registryDirty || !info || storageUnavailable || (needsChallenge && !challenge)" @click="publish">
           {{ actionLabel }}
         </UiButton>
       </template>

@@ -100,7 +100,7 @@ function prefetchModalKind(kind) {
       ref="clientGridRef"
       role="group"
       :aria-label="t('目标客户端', 'Target client')"
-      class="relative isolate grid grid-cols-6 gap-2 max-[1050px]:grid-cols-3 max-md:grid-cols-3 max-[420px]:grid-cols-2"
+      class="relative isolate grid grid-cols-2 gap-2 min-[26.25rem]:grid-cols-3 min-[65.625rem]:grid-cols-6"
     >
       <span
         aria-hidden="true"
@@ -120,7 +120,7 @@ function prefetchModalKind(kind) {
         type="button"
         :aria-pressed="activeUiClient === id"
         :class="[
-          'relative inline-flex h-13 min-w-0 items-center justify-start rounded-lg border px-3 py-2 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 ease-subgraft active:scale-[0.985] max-[420px]:h-12 max-[420px]:px-2.5',
+          'relative inline-flex h-13 min-w-0 items-center justify-start rounded-lg border px-3 py-2 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 ease-subgraft active:scale-[0.985] max-[26.25rem]:h-12 max-[26.25rem]:px-2.5',
           activeUiClient === id
             ? 'border-transparent bg-transparent font-semibold text-accent-ink'
             : 'border-line/70 bg-surface font-medium text-ink shadow-card hover:border-line-control hover:bg-hover/40 dark:border-white/[0.06]',
@@ -129,7 +129,7 @@ function prefetchModalKind(kind) {
         @focusin="prefetchClient(id)"
         @click="store.switchUiClient(id)"
       >
-        <span class="relative z-20 flex min-w-0 items-center gap-2.5 max-[420px]:gap-2">
+        <span class="relative z-20 flex min-w-0 items-center gap-2.5 max-[26.25rem]:gap-2">
           <ClientLogo
             :client="id"
             size="lg"
@@ -138,7 +138,7 @@ function prefetchModalKind(kind) {
               activeUiClient === id ? 'scale-105' : '',
             ]"
           />
-          <span class="truncate">{{ id === 'singbox' && client === 'singbox-lx' ? 'sing-box-lx' : option.name }}</span>
+          <span class="leading-tight wrap-anywhere">{{ id === 'singbox' && client === 'singbox-lx' ? 'sing-box-lx' : option.name }}</span>
         </span>
       </button>
     </div>
@@ -227,7 +227,7 @@ function prefetchModalKind(kind) {
               class="subgraft-menu-item justify-start"
               @pointerenter="prefetchSettings"
               @focusin="prefetchSettings"
-              @click="close(); store.navigate('settings')"
+              @click="close(); store.navigate('settings', null, 'backend-settings')"
             >
               {{ t("管理后端", "Manage Backends") }}
             </button>
@@ -302,7 +302,7 @@ function prefetchModalKind(kind) {
                   class="subgraft-menu-item justify-start"
                   @pointerenter="prefetchSettings"
                   @focusin="prefetchSettings"
-                  @click="close(); store.navigate('settings')"
+                  @click="close(); store.navigate('settings', null, 'template-settings')"
                 >
                   {{ t("管理模板", "Manage Templates") }}
                 </button>

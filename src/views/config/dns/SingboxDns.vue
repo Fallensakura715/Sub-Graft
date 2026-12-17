@@ -1,4 +1,5 @@
 <script setup>
+import { blockedCacheFields } from "@/shared/model/singbox-capabilities.js";
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
@@ -13,6 +14,9 @@ import SingboxDnsRulesTab from "./SingboxDnsRulesTab.vue";
 const store = useSubGraft();
 const { t } = useI18n();
 const d = computed(() => store.cfg.value.dns);
+
+const blocked = computed(() => store.state.project.client === "singbox" ? blockedCacheFields(d.value) : []);
+const cacheHelp = computed(() => t("请先关闭乐观缓存。", "Turn off optimistic caching first."));
 
 const activeTab = computed({
   get: () => store.currentTab("singbox-dns", "general"),
@@ -96,6 +100,8 @@ const serverTags = computed(() => activeDnsServerTags(store.cfg.value));
           :label="t('禁用 DNS 缓存 · disable_cache', 'Disable DNS Cache')"
           :model-value="Boolean(d.cache)"
           invert
+          :disabled="blocked.includes('cache')"
+          :help="blocked.includes('cache') ? cacheHelp : ''"
           @update:model-value="d.cache = $event; store.save({ markCustom: true })"
         />
         <UiToggleRow
@@ -106,11 +112,15 @@ const serverTags = computed(() => activeDnsServerTags(store.cfg.value));
         <UiToggleRow
           :label="t('乐观缓存 · optimistic', 'Optimistic Caching')"
           :model-value="Boolean(d.optimistic)"
+          :disabled="blocked.includes('optimistic')"
+          :help="blocked.includes('optimistic') ? t('乐观缓存需要启用 DNS 缓存并允许缓存过期。', 'Optimistic caching requires DNS caching and expiration.') : ''"
           @update:model-value="d.optimistic = $event; store.save({ markCustom: true })"
         />
         <UiToggleRow
           :label="t('禁用缓存过期 · disable_expire', 'Disable Cache Expiration')"
           :model-value="Boolean(d.disableExpire)"
+          :disabled="blocked.includes('disableExpire')"
+          :help="blocked.includes('disableExpire') ? cacheHelp : ''"
           @update:model-value="d.disableExpire = $event; store.save({ markCustom: true })"
         />
       </UiPanel>

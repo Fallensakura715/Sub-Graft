@@ -1,3 +1,6 @@
+import { validateIosSections } from "../compiler/validate-ios.js";
+import { generalOwner, sharesGeneral } from "../compiler/ios-general.js";
+import { clearSharedGeneral, saveSharedGeneral, saveSharedHost } from "./ios-general.js";
 import YAML from "yaml";
 import { getLocale } from "../i18n.js";
 import { excludesSubscriptionNodes, isEntryEnabled, isSingboxClient, isSingboxLx, usesRemoteSubscriptions } from "../model.js";
@@ -17,7 +20,7 @@ import { canonicalEqual, iniSectionLookup } from "./helpers.js";
 import { prepareClashProviderSync, syncClash } from "./clash.js";
 import { syncSingbox } from "./singbox.js";
 import { syncXray } from "./xray.js";
-import { syncIni } from "./ini.js";
+import { normalizeQxRemoteFilter, syncIni } from "./ini.js";
 
 const OBJECT_SECTIONS = ["general", "dns", "inbounds", "panel", "groups", "rules"];
 const INI_SECTIONS = ["general", "dns", "groups", "rules", "mitm"];
@@ -272,6 +275,8 @@ function normalizeSectionForCompare(client, sec, value) {
       const low = k.toLowerCase();
       if ((low === "rule" || low === "filter_local") && Array.isArray(v)) {
         out[k] = v.map(normalizeCommaSpacingLine);
+      } else if (client === "quantumultx" && low === "filter_remote" && Array.isArray(v)) {
+        out[k] = v.map(normalizeQxRemoteFilter);
       } else {
         out[k] = v;
       }
@@ -299,6 +304,14 @@ function xrayBaselineBalancers(parsed, next) {
   }).config?.routing?.balancers;
 }
 
+/**
+ * On failure no edits are applied; callers get the original config, never
+ * a partially updated copy. A shared INI section may own several overrides.
+ * @typedef {{ errors: [string], config: object, exactMatch: false } |
+ *   { errors: [], config: object, exactMatch: boolean, overridesHandled?: boolean,
+ *     changedSections?: string[], warnings?: string[] }} SectionSyncResult
+ */
+/** @returns {SectionSyncResult} */
 export function syncSectionToConfig(
   client,
   section,
@@ -309,8 +322,12 @@ export function syncSectionToConfig(
 ) {
   const locale = options.locale ?? getLocale();
   let parsed;
+  const warnings = [];
   try {
     parsed = parseConfigSection(client, section, text, locale);
+    if (!isObjectConfig(client)) {
+      validateIosSections(client, parsed, (_, message) => warnings.push(message), locale);
+    }
   } catch (error) {
     return { errors: [error.message], config: currentConfig, exactMatch: false };
   }
@@ -323,20 +340,21 @@ export function syncSectionToConfig(
     ? prepareClashProviderSync(next, effectiveRemote, options.baselineText, text)
     : undefined;
 
+  const shared = sharesGeneral(client) && (section === "general" || section === "dns");
+  let baselineParsed = null;
+  if ((shared || fullConfigSections.has(section)) && typeof options.baselineText === "string" && options.baselineText.trim()) {
+    try {
+      baselineParsed = parseConfigSection(client, section, options.baselineText, locale);
+    } catch {
+      // An absent or invalid previous draft is not evidence of a deletion.
+    }
+  }
+
   if (fullConfigSections.has(section)) {
     const fullOverrideKeys = Object.keys(next.sectionOverrides || {}).filter((key) =>
       fullConfigSections.has(key),
     );
     const hasFullOverride = fullOverrideKeys.length > 0;
-
-    let baselineParsed = null;
-    if (typeof options.baselineText === "string" && options.baselineText.trim()) {
-      try {
-        baselineParsed = parseConfigSection(client, section, options.baselineText, locale);
-      } catch {
-        baselineParsed = null;
-      }
-    }
 
     const sections = isObjectConfig(client) ? OBJECT_SECTIONS : INI_SECTIONS;
     const changedSections =
@@ -352,7 +370,7 @@ export function syncSectionToConfig(
         : [...sections];
 
     if (!changedSections.length) {
-      return { errors: [], config: next, exactMatch: true, changedSections: [] };
+      return { errors: [], config: next, exactMatch: true, changedSections: [], ...(warnings.length && { warnings }) };
     }
 
     if (hasFullOverride && next.sectionOverrides) {
@@ -374,7 +392,7 @@ export function syncSectionToConfig(
             .map((g) => g.name)
         : [],
     );
-    const groupOptions = { extraNodeNames, baselineGroupNames, mode: explicitMode, clashProviders };
+    const groupOptions = { extraNodeNames, baselineGroupNames, mode: explicitMode, clashProviders, skipSharedDns: changedSections.includes("dns") };
     const compiledBalancers = client === "xray" ? xrayBaselineBalancers(parsed, next) : undefined;
 
     for (const sec of changedSections) {
@@ -398,9 +416,13 @@ export function syncSectionToConfig(
     }
 
     let allExact = true;
-    const hasSharedIniGeneral = client === "loon" || client === "shadowrocket";
+    const hasSharedIniGeneral = sharesGeneral(client);
     for (const sec of changedSections) {
       const parsedSlice = sliceParsedSection(client, parsed, sec);
+      if (hasSharedIniGeneral && sec === "general") {
+        if (!saveSharedGeneral(next, client, parsedSlice, compiled, baselineParsed, currentConfig.sectionOverrides)) allExact = false;
+        continue;
+      }
       let secExact = false;
       if (compiled && !compiled.errors.length) {
         const extracted = extractConfigSection(compiled, client, sec);
@@ -423,25 +445,11 @@ export function syncSectionToConfig(
         if (next.sectionOverrides) delete next.sectionOverrides[sec];
         continue;
       }
-      allExact = false;
-      // Avoid writing shared [General] into both general and dns overrides for Loon / Shadowrocket.
       if (hasSharedIniGeneral && sec === "dns" && changedSections.includes("general")) {
-        const hostOnly = {};
-        for (const [k, v] of Object.entries(parsedSlice)) {
-          if (k.toLowerCase() !== "general") hostOnly[k] = v;
-        }
-        const compiledHost = {};
-        if (compiled && !compiled.errors.length) {
-          for (const [k, v] of Object.entries(parseIni(extractConfigSection(compiled, client, "dns").text || ""))) {
-            if (k.toLowerCase() !== "general") compiledHost[k] = v;
-          }
-        }
-        if (canonicalEqual(compiledHost, hostOnly)) continue;
-        if (Object.keys(hostOnly).length) {
-          (next.sectionOverrides ??= {})[sec] = serializeSectionSlice(client, hostOnly);
-        }
+        if (!saveSharedHost(next, parsedSlice, compiled)) allExact = false;
         continue;
       }
+      allExact = false;
       const sliceForOverride =
         sec === "groups" && extraNodeNames.size
           ? normalizeGroupsForCompare(client, parsedSlice, extraNodeNames, new Set())
@@ -451,22 +459,51 @@ export function syncSectionToConfig(
       }
     }
 
-    return { errors: [], config: next, exactMatch: allExact, changedSections };
+    return { errors: [], config: next, exactMatch: allExact, changedSections, ...(warnings.length && { warnings }) };
   }
 
   if (next.sectionOverrides) delete next.sectionOverrides[section];
 
+  // Older projects could store the whole shared section on the DNS page.
+  // A [Host]-only paste must not drop that replacement when clearing DNS.
+  const priorDnsGeneral = shared && section === "dns"
+    ? iniSectionLookup(parseIni(currentConfig.sectionOverrides?.dns || ""), "General")
+    : null;
+  if (priorDnsGeneral && !iniSectionLookup(parsed, "General")) parsed.General = priorDnsGeneral;
+  const general = shared ? iniSectionLookup(parsed, "General") : null;
+  const syncGeneral = shared && (section === "general" || general !== null);
+  if (syncGeneral) {
+    clearSharedGeneral(next);
+    if (section === "dns") {
+      // A DNS-only paste must not reset the other page's unrelated fields.
+      if (general.some((line) => generalOwner(client, line) === "general")) {
+        syncIni(client, "general", parsed, next, [], { skipSharedDns: true });
+      } else {
+        baselineParsed = null;
+        // A pasted subset of DNS keys should not discard custom General
+        // directives saved on the other page.
+        if (general.length && general.every((line) => generalOwner(client, line) === "dns")) {
+          const previous = priorDnsGeneral ||
+            iniSectionLookup(parseIni(currentConfig.sectionOverrides?.general || ""), "General") || [];
+          for (const line of previous) {
+            if (generalOwner(client, line) !== "dns") general.push(line);
+          }
+        }
+      }
+    }
+  }
   const compiledBalancers = client === "xray" ? xrayBaselineBalancers(parsed, next) : undefined;
   syncOneSection(client, section, parsed, next, effectiveRemote, { mode: explicitMode, clashProviders }, compiledBalancers);
 
   let exactMatch = false;
+  let compiled;
   try {
     const probe = structuredClone(next);
     if (!probe.templateId) probe.templateId = "custom";
     const mode =
       explicitMode || (probe.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, probe) ? "full" : "template");
-    const compiled = compile(probe, client, { mode, remoteSubscriptions: effectiveRemote, locale });
-    if (!compiled.errors.length) {
+    compiled = compile(probe, client, { mode, remoteSubscriptions: effectiveRemote, locale });
+    if (!shared && !compiled.errors.length) {
       const extracted = extractConfigSection(compiled, client, section);
       if (isObjectConfig(client)) {
         exactMatch = canonicalEqual(
@@ -485,5 +522,17 @@ export function syncSectionToConfig(
     exactMatch = false;
   }
 
-  return { errors: [], config: next, exactMatch };
+  if (shared) {
+    exactMatch = true;
+    if (syncGeneral) {
+      const generalSlice = section === "dns" ? parseIni(currentConfig.sectionOverrides?.general || "") : parsed;
+      exactMatch = saveSharedGeneral(next, client, parsed, compiled, baselineParsed, currentConfig.sectionOverrides, generalSlice);
+    }
+    if (section === "dns" && !saveSharedHost(next, parsed, compiled)) exactMatch = false;
+  }
+  return {
+    errors: [], config: next, exactMatch,
+    ...(shared && { overridesHandled: true }),
+    ...(warnings.length && { warnings }),
+  };
 }

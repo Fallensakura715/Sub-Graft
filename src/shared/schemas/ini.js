@@ -1,4 +1,12 @@
+import { loonFields, qxFields } from "../model/ios-fields.js";
 import { array, boolean, choice, either, fields, integer, list, object, string } from "./types.js";
+
+const generalFields = (entries) => Object.fromEntries(Object.values(entries).map((field) => [
+  field.key,
+  field.kind === "choice"
+    ? choice(...field.values)
+    : { ...integer, minimum: field.min, maximum: field.max },
+]));
 
 const endpoints = list;
 const repeat = { ...list, ini: "repeat" };
@@ -23,7 +31,7 @@ const loonRemote = fields(
 );
 const qxRemote = fields(
   ["tag force-policy via-interface resource-tag-regex server-tag-regex img-url", string],
-  ["enabled opt-parser insert udp-relay fast-open", boolean],
+  ["enabled opt-parser insert inserted-resource udp-relay fast-open", boolean],
   ["update-interval", integer],
 );
 const srRemote = fields(
@@ -42,6 +50,11 @@ const lineOptions = {
   group: fields(["url policy-regex-filter icon img-url resource-tag-regex server-tag-regex", string],
     ["interval tolerance timeout check-interval alive-checking select", integer], ["hidden", boolean]),
 };
+lineOptions.qxGroup = { ...lineOptions.group, "alive-checking": boolean };
+lineOptions.qxNode = {
+  ...lineOptions.node,
+  "tls-verification": { ...either(boolean, { ...string, format: "hostname" }), examples: ["true", "false", "example.com"] },
+};
 const settings = kind => ({ ...object(lineOptions[kind]), additionalProperties: string });
 const record = (style, properties, required) => ({
   ...array(either({ ...object(properties), required }, string)), ini: "rows", rowStyle: style,
@@ -53,7 +66,7 @@ const groupRows = (quantumultx = false, options = settings("group")) => record(q
 const proxyRows = (quantumultx = false) => record(quantumultx ? "server" : "proxy", {
   ...(quantumultx ? {} : { name: string }),
   type: quantumultx ? choice(...nodeTypes.split(" ")) : string,
-  address: string, ...(quantumultx ? {} : { port: integer }), arguments: list, options: settings("node"),
+  address: string, ...(quantumultx ? {} : { port: integer }), arguments: list, options: settings(quantumultx ? "qxNode" : "node"),
 }, quantumultx ? ["type", "address"] : ["name", "type", "address", "port"]);
 const resourceRows = (optionsKind = "remote") => record("resource", { url: string, arguments: list, options: settings(optionsKind) }, ["url"]);
 const loonFilterRows = record("filter", {
@@ -70,12 +83,10 @@ export const iniSchemas = {
     General: section({
       ...fields(["skip-proxy bypass-tun dns-server doh-server doq-server real-ip hijack-dns", endpoints],
         ["allow-udp-proxy allow-wifi-access disable-stun enable-dns-hijack sni-sniffing disconnect-on-policy-change", boolean],
-        ["wifi-access-http-port wifi-access-socket5-port test-timeout", integer],
+        ["test-timeout", integer],
         ["proxy-test-url internet-test-url resource-parser ssid-trigger geoip-url ipasn-url", string]),
       "ip-mode": choice("v4-only", "dual", "prefer-v4", "prefer-v6", "v6-only"),
-      "interface-mode": choice("auto", "wifi", "cellular"),
-      "domain-reject-mode": choice("DNS", "HTTP", "CLOSE"),
-      "dns-reject-mode": choice("LoopbackIP", "NXDOMAIN"),
+      ...generalFields(loonFields),
       "udp-fallback-mode": choice("REJECT", "DIRECT"),
       "ipv6-vif": choice("off", "auto", "always"),
     }),
@@ -89,15 +100,15 @@ export const iniSchemas = {
   quantumultx: object({
     general: section({
       ...fields(["profile_img_url resource_parser_url network_check_url server_check_url server_check_user_agent doh_user_agent geo_location_checker running_mode_trigger", string],
-        ["server_check_timeout", integer], ["icmp_auto_reply", boolean],
+        ["icmp_auto_reply", boolean],
         ["dns_exclusion_list ssid_suspended_list enhanced_compatibility_ssid_list udp_whitelist udp_drop_list excluded_routes", endpoints]),
       fallback_udp_policy: string,
       udp_policy_not_supported_behavior: choice("DIRECT", "REJECT"),
-      dns_reject_domain_behavior: choice("loopback", "nxdomain"),
+      ...generalFields(qxFields),
     }),
     dns: section(fields(["server doh-server doq-server address", repeat], ["no-system no-ipv6 prefer-doh3", flag],
       ["circumvent-ipv4-answer circumvent-ipv6-answer", endpoints])),
-    policy: groupRows(true), server_local: proxyRows(true), filter_local: ruleRows("quantumultx"),
+    policy: groupRows(true, settings("qxGroup")), server_local: proxyRows(true), filter_local: ruleRows("quantumultx"),
     server_remote: resourceRows("qxRemote"), filter_remote: resourceRows("qxRemote"), rewrite_remote: resourceRows("qxRemote"),
     ...rawSections(["rewrite_local", "task_local", "http_backend"]),
     mitm: section(fields(["hostname", endpoints], ["passphrase p12", string], ["skip_validating_cert", boolean])),

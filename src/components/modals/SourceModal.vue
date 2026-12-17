@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { SUBSCRIPTION_NAME_LIMIT } from "@/shared/model.js";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import UiModal from "@/components/ui/UiModal.vue";
@@ -31,6 +32,9 @@ const name = editableField("name");
 const url = editableField("url");
 const nameId = useId();
 const urlId = useId();
+const error = ref("");
+watch([name, url], () => { error.value = ""; });
+
 watch(
   () => name.value !== saved.value.name || url.value !== saved.value.url,
   (dirty) => { store.state.editorDirty = dirty; },
@@ -53,7 +57,7 @@ function submit() {
       void store.ensureSubscriptionNodes({ force: false, silent: true });
     }
   } catch (err) {
-    store.toast(err.message);
+    error.value = err.message;
   }
 }
 </script>
@@ -72,7 +76,7 @@ function submit() {
         :name="nameId"
         v-model="name"
         type="text"
-        maxlength="80"
+        :maxlength="SUBSCRIPTION_NAME_LIMIT"
         :placeholder="t('例如：我的日常订阅', 'e.g. Daily Subscription')"
         class="subgraft-input"
       />
@@ -92,6 +96,12 @@ function submit() {
         {{ t("正在同步已保存的订阅链接", "Syncing saved subscription link…") }}
       </span>
     </label>
+    <div v-if="error" role="alert" class="flex items-center gap-2 text-sm text-danger">
+      <span class="min-w-0 flex-1 wrap-anywhere">{{ error }}</span>
+      <UiButton size="sm" variant="ghost" @click="error = ''">
+        {{ t("关闭提示", "Dismiss notification") }}
+      </UiButton>
+    </div>
     <template #footer>
       <UiButton @click="store.closeModal()">{{ t("取消", "Cancel") }}</UiButton>
       <UiButton variant="primary" @click="submit">

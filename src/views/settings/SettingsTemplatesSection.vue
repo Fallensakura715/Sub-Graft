@@ -37,10 +37,10 @@ function deleteSavedTemplate(id) {
 </script>
 
 <template>
-  <section id="template-settings" class="subgraft-panel scroll-mt-4 p-5">
-    <div class="mb-4 flex items-center gap-2">
+  <section id="template-settings" class="subgraft-panel scroll-mt-4 p-5 max-md:scroll-mt-[calc(var(--subgraft-mobile-top-chrome-h)+1rem)]">
+    <div class="mb-4 flex flex-wrap items-center gap-2">
       <UiIcon name="layers" :size="16" class="text-muted" />
-      <h2 class="text-md font-semibold text-ink-strong">{{ t("配置列表", "Configurations") }}</h2>
+      <h2 tabindex="-1" class="text-md font-semibold text-ink-strong">{{ t("配置列表", "Configurations") }}</h2>
       <span class="flex-1" />
       <UiButton
         variant="soft-primary"

@@ -5,6 +5,7 @@ import UiSwitch from "./UiSwitch.vue";
 defineProps({
   label: { type: String, required: true },
   modelValue: { type: Boolean, default: false },
+  disabled: { type: Boolean, default: false },
   invert: { type: Boolean, default: false },
   help: { type: String, default: "" },
 });
@@ -23,6 +24,7 @@ const emit = defineEmits(["update:modelValue", "change"]);
     <UiSwitch
       :model-value="modelValue"
       :invert="invert"
+      :disabled="disabled"
       :label="label"
       @update:model-value="emit('update:modelValue', $event)"
       @change="emit('change', $event)"
