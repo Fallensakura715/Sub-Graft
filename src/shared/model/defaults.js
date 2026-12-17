@@ -1,3 +1,4 @@
+import { loonFields, qxFields } from "./ios-fields.js";
 import { tx } from "../i18n.js";
 import {
   BUILTIN_TEMPLATE_NAMES,
@@ -826,8 +827,8 @@ export function defaultClient(id) {
       ...base,
       general: {
         allowWifiAccess: false,
-        wifiHttpPort: 7222,
-        wifiSocksPort: 7221,
+        wifiHttpPort: loonFields.wifiHttpPort.defaultValue,
+        wifiSocksPort: loonFields.wifiSocksPort.defaultValue,
         allowUdpProxy: true,
         interfaceMode: "",
         sniSniffing: false,
@@ -872,7 +873,7 @@ export function defaultClient(id) {
         profileImgUrl: "",
         serverCheckUserAgent: "",
         dohUserAgent: "",
-        dnsRejectDomainBehavior: "loopback",
+        dnsRejectDomainBehavior: qxFields.dnsRejectDomainBehavior.defaultValue,
         udpPolicyNotSupportedBehavior: "",
         fallbackUdpPolicy: "",
         icmpAutoReply: false,
@@ -1153,6 +1154,22 @@ export function newProject() {
   };
 }
 
+// The caller owns the new preset; retain user data, not a reference to the old config.
+export function preservePresetState(key, c, old) {
+  c.nodes = old?.nodes || [];
+  c.nodeWarnings = old?.nodeWarnings || [];
+  if (supportsRemoteSubscriptions(key)) {
+    if (old?.inlineNodes === true) c.inlineNodes = true;
+    if (old?.remoteProviders && Object.keys(old.remoteProviders).length) {
+      c.remoteProviders = clone(old.remoteProviders);
+    }
+  }
+  if (supportsOptionalSubscriptionNodes(key) && typeof old?.excludeSubscriptionNodes === "boolean") {
+    c.excludeSubscriptionNodes = old.excludeSubscriptionNodes;
+  }
+  return c;
+}
+
 export function applyTemplate(project, id, presetConfig = null) {
   const key = project.client,
     old = project.clients[key];
@@ -1168,17 +1185,7 @@ export function applyTemplate(project, id, presetConfig = null) {
       : id === "routing"
         ? defaultRoutingPreset(key)
         : defaultClient(key);
-  c.nodes = old.nodes;
-  c.nodeWarnings = old.nodeWarnings;
-  if (supportsRemoteSubscriptions(key)) {
-    if (old?.inlineNodes === true) c.inlineNodes = true;
-    if (old?.remoteProviders && Object.keys(old.remoteProviders).length) {
-      c.remoteProviders = clone(old.remoteProviders);
-    }
-  }
-  if (supportsOptionalSubscriptionNodes(key) && typeof old?.excludeSubscriptionNodes === "boolean") {
-    c.excludeSubscriptionNodes = old.excludeSubscriptionNodes;
-  }
+  preservePresetState(key, c, old);
   c.templateId = id;
   c.templateName = custom?.name || t?.name || "自定义配置";
   project.clients[key] = c;

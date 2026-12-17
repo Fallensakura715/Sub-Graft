@@ -1,3 +1,4 @@
+import { withDialer } from "./compiler/node-links.js";
 import { getLocale, tx } from "./i18n.js";
 import { applyNodeOrder, isEntryEnabled, lines, XRAY_SERVER_INBOUND_PROTOCOLS } from "./model.js";
 import {
@@ -1506,57 +1507,45 @@ export function clashToXray(nodes, locale = getLocale()) {
     };
     if (!tag) unsupported("name");
     if (type === "wireguard") {
-      if (node["dialer-proxy"]) unsupported("dialer-proxy");
-      const firstPeer =
-        Array.isArray(node.peers) && node.peers[0] && typeof node.peers[0] === "object"
-          ? node.peers[0]
-          : null;
-      const wgAddress = String(address || firstPeer?.server || "").trim();
-      const wgPort =
-        Number.isInteger(port) && port >= 1 && port <= 65535
-          ? port
-          : Number(firstPeer?.port);
-      const pubKey = node["public-key"] || firstPeer?.["public-key"];
-      const psk =
-        node["pre-shared-key"] ||
-        node["preshared-key"] ||
-        firstPeer?.["pre-shared-key"] ||
-        firstPeer?.["preshared-key"];
-      const allowedIPs =
-        Array.isArray(node["allowed-ips"]) && node["allowed-ips"].length
-          ? [...node["allowed-ips"]]
-          : Array.isArray(firstPeer?.["allowed-ips"]) && firstPeer["allowed-ips"].length
-            ? [...firstPeer["allowed-ips"]]
-            : null;
-      const rawReserved = node.reserved ?? firstPeer?.reserved;
-      const reserved = normalizeWireguardReserved(rawReserved);
-      if (rawReserved !== undefined && rawReserved !== null && rawReserved !== "" && reserved === null) {
-        unsupported("reserved");
-      }
-      if (!node["private-key"] || !pubKey || !wgAddress || !Number.isInteger(wgPort) || wgPort < 1 || wgPort > 65535) {
-        unsupported("wireguard");
-      }
       const addrs = [node.ip, node.ipv6].filter(Boolean);
       if (!addrs.length) unsupported("wireguard-address");
-      const keepAlive = optInt(node.keepalive ?? firstPeer?.keepalive);
-      const peer = {
-        publicKey: pubKey,
-        endpoint: wgAddress.includes(":") && !wgAddress.startsWith("[") ? `[${wgAddress}]:${wgPort}` : `${wgAddress}:${wgPort}`,
-        ...(psk ? { preSharedKey: psk } : {}),
-        ...(allowedIPs ? { allowedIPs } : {}),
-        ...(keepAlive ? { keepAlive } : {}),
-      };
-      return {
+      if (!node["private-key"]) unsupported("wireguard");
+      // Mihomo uses top-level peer fields only when the peer list is empty.
+      // Never silently fall back from malformed or incomplete peer entries.
+      if (node.peers != null && !Array.isArray(node.peers)) unsupported("wireguard-peers");
+      const source = node.peers?.length ? node.peers : [node];
+      let reserved;
+      const peers = source.map((peer, index) => {
+        const host = String(peer?.server || "").trim();
+        const port = Number(peer?.port);
+        if (!host || !peer?.["public-key"] || !Number.isInteger(port) || port < 1 || port > 65535)
+          unsupported("wireguard-peer-" + (index + 1));
+        const bytes = normalizeWireguardReserved(peer.reserved);
+        if (bytes === null || (index && String(bytes) !== String(reserved))) unsupported("reserved");
+        reserved = bytes;
+        const psk = peer["pre-shared-key"] || peer["preshared-key"];
+        const allowedIPs = peer["allowed-ips"];
+        if (allowedIPs !== undefined && !Array.isArray(allowedIPs)) unsupported("allowed-ips");
+        const keepAlive = optInt(peer.keepalive ?? node.keepalive);
+        return {
+          publicKey: peer["public-key"],
+          endpoint: host.includes(":") && !host.startsWith("[") ? `[${host}]:${port}` : `${host}:${port}`,
+          ...(psk ? { preSharedKey: psk } : {}),
+          ...(allowedIPs ? { allowedIPs: [...allowedIPs] } : {}),
+          ...(keepAlive ? { keepAlive } : {}),
+        };
+      });
+      return withDialer("xray", {
         tag,
         protocol: "wireguard",
         settings: {
           secretKey: node["private-key"],
           address: addrs,
-          peers: [peer],
+          peers,
           ...(optInt(node.mtu) ? { mtu: optInt(node.mtu) } : {}),
           ...(reserved ? { reserved } : {}),
         },
-      };
+      }, node["dialer-proxy"]);
     }
 
     let hyHopPorts = null;
@@ -1573,7 +1562,7 @@ export function clashToXray(nodes, locale = getLocale()) {
     }
     const endpoint = { address, port };
     if (!address || !Number.isInteger(port) || port < 1 || port > 65535) unsupported("port");
-    for (const key of ["plugin", "smux", "dialer-proxy", "udp-over-tcp", "h2-opts", "http-opts"])
+    for (const key of ["plugin", "smux", "udp-over-tcp", "h2-opts", "http-opts"])
       if (node[key]) unsupported(key);
 
     const rawCertPin = node["tls-fingerprint"] ?? node.fingerprint;
@@ -1736,6 +1725,6 @@ export function clashToXray(nodes, locale = getLocale()) {
       stream.network = "xhttp";
       stream.xhttpSettings = clashXhttpToXray(node["xhttp-opts"]);
     } else if (!["tcp", "raw"].includes(network)) unsupported(network);
-    return { tag, protocol, settings, ...(Object.keys(stream).length ? { streamSettings: stream } : {}) };
+    return withDialer("xray", { tag, protocol, settings, ...(Object.keys(stream).length ? { streamSettings: stream } : {}) }, node["dialer-proxy"]);
   });
 }
