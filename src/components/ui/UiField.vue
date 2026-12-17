@@ -11,6 +11,8 @@ const props = defineProps({
   label: { type: String, required: true },
   modelValue: { type: [String, Number, Boolean], default: "" },
   type: { type: String, default: "text" }, // text | number | password | url
+  min: Number,
+  max: Number,
   area: { type: Boolean, default: false },
   autoGrow: { type: Boolean, default: false },
   mono: { type: Boolean, default: false },
@@ -219,6 +221,8 @@ function handleChoice(value) {
       :name="fieldId"
       :type="type"
       :value="modelValue ?? ''"
+      :min="min"
+      :max="max"
       :step="type === 'number' ? '1' : undefined"
       :placeholder="placeholder || undefined"
       :autocomplete="sensitive ? 'off' : undefined"

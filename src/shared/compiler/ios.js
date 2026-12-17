@@ -1,3 +1,4 @@
+import { inheritsQxPolicy, loonFields, qxFields } from "../model/ios-fields.js";
 import { getLocale, tx } from "../i18n.js";
 import {
   CLIENTS,
@@ -328,7 +329,8 @@ function buildIniRuleLines(r, client, q, policy, { disabled = false, locale = ge
       const url = line(f.url, "规则集地址", "Ruleset URL");
       const tag = line(f.tag || f.name || r.name || fileTag(f), "规则集标签", "Ruleset tag").replaceAll(",", "，");
       if (q) {
-        const parts = [url, "tag=" + tag, "force-policy=" + atom(target, "策略", "Policy")];
+        const parts = [url, "tag=" + tag];
+        if (!inheritsQxPolicy(client, r)) parts.push("force-policy=" + atom(target, "策略", "Policy"));
         if (f.imgUrl) parts.push("img-url=" + line(f.imgUrl, "图标地址", "Icon URL"));
         if (optInt(f.updateInterval) !== undefined) parts.push("update-interval=" + optInt(f.updateInterval));
         if (typeof f.optParser === "boolean") parts.push("opt-parser=" + f.optParser);
@@ -537,8 +539,8 @@ export function iniConfig(
     put("general", [
       "server_check_url = " +
         line(gen.serverCheckUrl || "https://www.gstatic.com/generate_204"),
-      optInt(gen.serverCheckTimeout) !== undefined
-        ? "server_check_timeout = " + optInt(gen.serverCheckTimeout)
+      String(gen.serverCheckTimeout ?? "").trim()
+        ? qxFields.serverCheckTimeout.key + " = " + line(gen.serverCheckTimeout)
         : null,
       gen.networkCheckUrl
         ? "network_check_url = " + line(gen.networkCheckUrl)
@@ -557,8 +559,8 @@ export function iniConfig(
       gen.runningModeTrigger
         ? "running_mode_trigger = " + line(gen.runningModeTrigger)
         : null,
-      gen.dnsRejectDomainBehavior && gen.dnsRejectDomainBehavior !== "loopback"
-        ? "dns_reject_domain_behavior = " + line(gen.dnsRejectDomainBehavior)
+      gen.dnsRejectDomainBehavior && gen.dnsRejectDomainBehavior !== qxFields.dnsRejectDomainBehavior.defaultValue
+        ? qxFields.dnsRejectDomainBehavior.key + " = " + line(gen.dnsRejectDomainBehavior)
         : null,
       gen.udpPolicyNotSupportedBehavior
         ? "udp_policy_not_supported_behavior = " +
@@ -645,25 +647,22 @@ export function iniConfig(
     if (client === "loon") {
       if (d.doh) general.push("doh-server = " + line(d.doh));
       if (d.doq) general.push("doq-server = " + line(d.doq));
-      if (gen.interfaceMode) general.push("interface-mode = " + line(gen.interfaceMode));
+      if (gen.interfaceMode) general.push(loonFields.interfaceMode.key + " = " + line(gen.interfaceMode));
       if (gen.sniSniffing) general.push("sni-sniffing = true");
       if (gen.disconnectOnPolicyChange)
         general.push("disconnect-on-policy-change = true");
       if (gen.domainRejectMode)
-        general.push("domain-reject-mode = " + line(gen.domainRejectMode));
+        general.push(loonFields.domainRejectMode.key + " = " + line(gen.domainRejectMode));
       if (gen.dnsRejectMode)
-        general.push("dns-reject-mode = " + line(gen.dnsRejectMode));
+        general.push(loonFields.dnsRejectMode.key + " = " + line(gen.dnsRejectMode));
       if (gen.udpFallbackMode)
         general.push("udp-fallback-mode = " + line(gen.udpFallbackMode));
       if (gen.allowUdpProxy === false) general.push("allow-udp-proxy = false");
       if (gen.allowWifiAccess) {
         general.push("allow-wifi-access = true");
-        if (optInt(gen.wifiHttpPort) !== undefined)
-          general.push("wifi-access-http-port = " + optInt(gen.wifiHttpPort));
-        if (optInt(gen.wifiSocksPort) !== undefined)
-          general.push(
-            "wifi-access-socket5-port = " + optInt(gen.wifiSocksPort),
-          );
+        for (const key of ["wifiHttpPort", "wifiSocksPort"]) {
+          if (String(gen[key] ?? "").trim()) general.push(loonFields[key].key + " = " + line(gen[key]));
+        }
       }
       if (gen.disableStun) general.push("disable-stun = true");
       if (gen.enableDnsHijack) general.push("enable-dns-hijack = true");

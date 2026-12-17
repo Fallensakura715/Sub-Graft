@@ -1,4 +1,5 @@
 <script setup>
+import { usesTlsForm } from "@/shared/model/singbox-capabilities.js";
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
@@ -307,9 +308,9 @@ function onGroupTypeChange(g, nextType) {
     if (nextType !== "hysteria2" && nextType !== "masque" && nextType !== "trusttunnel") {
       clearFields(g, SINGBOX_HYSTERIA2_FIELDS);
     }
-    if (nextType === "hysteria2" && !g.tlsEnabled) g.tlsEnabled = true;
     if (prevType === "masque") clearFields(g, SINGBOX_LX_MASQUE_FIELDS);
     if (prevType === "trusttunnel") clearFields(g, SINGBOX_LX_TRUSTTUNNEL_FIELDS);
+    if (usesTlsForm(nextType, isLx.value)) g.tlsEnabled = true;
     if (prevType === "impair") clearFields(g, SINGBOX_LX_IMPAIR_FIELDS);
     if (prevType === "wireguard") clearFields(g, SINGBOX_LX_WIREGUARD_FIELDS);
     if (nextType === "masque") {

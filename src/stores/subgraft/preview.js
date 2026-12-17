@@ -14,10 +14,10 @@ import {
   compile,
   compileSection,
   mergeNodes,
-  validateConfigText,
+  validateEditor,
 } from "../../shared/compiler.js";
 import { download } from "../../utils/backup.js";
-import { inlineNodeEntries } from "./subscriptions.js";
+import { inlineNodeEntries, subscriptionSnapshot } from "./subscriptions.js";
 
 const COMPILE_DEBOUNCE_MS = 120;
 const LARGE_COMPILE_DEBOUNCE_MS = 250;
@@ -96,7 +96,7 @@ export function createPreviewController({
       );
     } else {
       const entries = inlineNodeEntries(state.project.subscriptions, client, existingNodes, tr("手工节点", "Manual Nodes"));
-      config.nodes = mergeNodes(client, entries, reserved, { remoteProviders: config.remoteProviders });
+      config.nodes = mergeNodes(client, entries, reserved, config);
     }
     if (client === "xray" && Array.isArray(config.nodeOrder) && config.nodeOrder.length) {
       config.nodes = applyNodeOrder(config.nodes, config.nodeOrder);
@@ -104,12 +104,27 @@ export function createPreviewController({
     return { config, remoteSubscriptions };
   }
 
-  function compileLocal(client, rawConfig, { mode = "template", configText } = {}) {
-    const { config, remoteSubscriptions } = prepareCompileInput(client, rawConfig, mode);
+  // Compare what the editor actually compiled, not a global change counter:
+  // remote previews consume provider URLs and manual nodes, not fetched caches.
+  // Warnings are advisory and cannot change the text being edited.
+  function previewKey(client, mode, { config, remoteSubscriptions }) {
+    const { nodeWarnings, ...input } = config;
+    return JSON.stringify([state.project.publicationScope, client, mode, currentLocale(), input, remoteSubscriptions]);
+  }
+
+  function compileLocal(client, rawConfig, { mode = "template", configText, preview = false } = {}) {
+    const input = prepareCompileInput(client, rawConfig, mode);
+    const { config, remoteSubscriptions } = input;
     const loc = currentLocale();
     const result = compile(config, client, { mode, remoteSubscriptions, locale: loc });
+    if (preview) {
+      result.client = client;
+      result.mode = mode;
+      result.revision = state.configRevision;
+      result.inputKey = previewKey(client, mode, input);
+    }
     if (configText !== undefined) {
-      const checked = validateConfigText(client, String(configText), loc);
+      const checked = validateEditor({ client, scope: "preview", text: String(configText), locale: loc });
       result.errors = [...result.errors, ...checked.errors];
       result.errorDetails = [
         ...(result.errorDetails || []),
@@ -117,6 +132,14 @@ export function createPreviewController({
       ];
       if (!result.errors.length) {
         result.text = String(configText).trimEnd() + "\n";
+        if (client === "loon" || client === "quantumultx") {
+          // Manual edits can introduce or resolve compatibility warnings.
+          result.warningDetails = [
+            ...result.warningDetails.filter(({ section }) => section !== "general"),
+            ...(checked.warnings || []).map((message) => ({ section: "general", message })),
+          ];
+          result.warnings = result.warningDetails.map(({ message }) => message);
+        }
       }
     }
     return result;
@@ -198,7 +221,7 @@ export function createPreviewController({
         }
         sourceErrors = fetched.errors || [];
       }
-      const result = compileLocal(key, state.project.clients[key], { mode: resolvedMode });
+      const result = compileLocal(key, state.project.clients[key], { mode: resolvedMode, preview: true });
       if (sourceErrors.length && !result.errors.length) {
         result.warnings = [...(result.warnings || []), ...sourceErrors];
         result.warningDetails = [
@@ -213,7 +236,7 @@ export function createPreviewController({
       ) {
         return null;
       }
-      state.compileResult = markRaw({ ...result, mode: resolvedMode, client: key, remote: needsNodes });
+      state.compileResult = markRaw({ ...result, remote: needsNodes });
       state.previewDraft = result.text || "";
       state.previewEdited = false;
       state.previewVerified = "";
@@ -253,7 +276,7 @@ export function createPreviewController({
         throw Error(sourceErrors.join(tr("；", "; ")));
       }
     }
-    const result = compileLocal(key, state.project.clients[key], { mode: "full" });
+    const result = compileLocal(key, state.project.clients[key], { mode: "full", preview: true });
     if (sourceErrors.length && !result.errors.length) {
       result.warnings = [...(result.warnings || []), ...sourceErrors];
       result.warningDetails = [
@@ -301,18 +324,25 @@ export function createPreviewController({
         ? JSON.stringify(compiled.config, null, 2) + "\n"
         : compiled.text;
     const subs = state.project.subscriptions.filter((source) => source.url);
-    const info = embedsSubs && subs.length === 1 ? subs[0].info || null : null;
-    const sourceStats = subs
-      .filter((source) => source.updatedAt || source.info)
-      .map((source) => ({
+    const single = embedsSubs && subs.length === 1 ? subs[0] : null;
+    const metadata = single && (subscriptionSnapshot(single, client) || single);
+    const sourceStats = subs.flatMap((source) => {
+      const snapshot = subscriptionSnapshot(source, client);
+      const { info, updatedAt, snapshotRevision } = snapshot || source;
+      if (!updatedAt && !info && !snapshotRevision) return [];
+      return [{
         id: source.id,
-        info: source.info || null,
-        ...(source.updatedAt && { updatedAt: source.updatedAt }),
-        ...(source.nodeCounts?.[client] !== undefined && {
-          nodeCount: source.nodeCounts[client],
-        }),
-      }));
-    return { text, info, sourceStats };
+        info: info || null,
+        ...(updatedAt && { updatedAt }),
+        ...(snapshot && { snapshotRevision }),
+        ...(snapshot?.edited && { edited: true }),
+        ...(source.nodeCounts?.[client] !== undefined && { nodeCount: source.nodeCounts[client] }),
+      }];
+    });
+    return {
+      text, info: metadata?.info || null, sourceStats,
+      ...(metadata?.updateInterval && { updateInterval: metadata.updateInterval }),
+    };
   }
 
   function validatePreviewExport(text) {
@@ -331,11 +361,17 @@ export function createPreviewController({
     if (!preview?.text || (preview.client && preview.client !== key)) {
       throw Error(tr("请先生成配置预览", "Please generate a config preview first"));
     }
+    const revision = preview.revision ?? state.configRevision;
     const mode = preview.mode || "template";
     const text = nextText !== undefined ? String(nextText) : state.previewDraft;
     const { syncSectionToConfig } = await loadSectionSync();
-    if (key !== state.project.client) return null;
-    const { config: prepared, remoteSubscriptions } = prepareCompileInput(key, cfg.value, mode);
+    const input = key === state.project.client && prepareCompileInput(key, cfg.value, mode);
+    if (!input || (preview.inputKey
+      ? preview.inputKey !== previewKey(key, mode, input)
+      : revision !== state.configRevision)) {
+      throw Error(tr("配置已更改，请重新生成预览。", "Config changed. Please regenerate the preview."));
+    }
+    const { config: prepared, remoteSubscriptions } = input;
     const result = syncSectionToConfig(key, "preview", text, prepared, remoteSubscriptions, {
       baselineText: baselineText ?? preview.text,
       mode,
@@ -374,6 +410,8 @@ export function createPreviewController({
       warningDetails: [],
       mode,
       client: key,
+      revision: state.configRevision,
+      inputKey: previewKey(key, mode, prepareCompileInput(key, cfg.value, mode)),
     });
     state.compileResult = savedPreview;
     state.previewDraft = normalizedText;
@@ -460,6 +498,12 @@ export function createPreviewController({
     });
     if (result.errors?.length) return result;
     state.sectionBaseline = nextText;
+    if ((client === "loon" && (section === "general" || section === "dns")) ||
+        (client === "quantumultx" && (section === "general" || section === "dns"))) {
+      state.sectionPreviewResult = markRaw({
+        ...state.sectionPreviewResult, text: nextText, warnings: result.warnings || [],
+      });
+    }
     if (result.config && typeof result.config === "object") {
       const preservedNodes = cfg.value.nodes;
       state.project.clients[client] = { ...result.config, nodes: preservedNodes };
@@ -469,7 +513,7 @@ export function createPreviewController({
       if (current.sectionOverrides) {
         delete current.sectionOverrides[section];
       }
-    } else {
+    } else if (!result.overridesHandled) {
       (current.sectionOverrides ??= {})[section] = nextText;
     }
     if (shouldClose) {
@@ -487,8 +531,40 @@ export function createPreviewController({
     return result;
   }
 
+  function matchesPreview(mode) {
+    const preview = state.compileResult;
+    if (preview?.client !== state.project.client || preview.mode !== mode) return false;
+    if (preview.revision === state.configRevision) return true;
+    if (!preview.inputKey) return false;
+    const client = preview.client;
+    const input = prepareCompileInput(client, cfg.value, mode);
+    if (preview.inputKey !== previewKey(client, mode, input)) return false;
+    preview.revision = state.configRevision;
+    return true;
+  }
+
+  /** @param {"template"|"full"} mode */
+  async function exportPreview(mode) {
+    // A saved template has no providers, even when its text validates as a config.
+    const reuse = matchesPreview(mode) && state.previewDraft &&
+      state.previewDraft === state.previewVerified && state.previewDraft === state.compileResult.text;
+    if (reuse && mode === "full") {
+      const checked = validatePreviewExport(state.previewDraft);
+      if (checked.errors.length) {
+        state.compileResult = markRaw({ ...state.compileResult, ...checked, text: "" });
+        state.previewVerified = "";
+        return false;
+      }
+    }
+    if (!reuse && !(await generatePreview(mode))) return false;
+    if (!matchesPreview(mode) || state.compileResult.errors?.length) return false;
+    downloadConfig();
+    return true;
+  }
+
   function downloadConfig() {
     if (
+      !matchesPreview(state.compileResult?.mode) ||
       !state.compileResult?.text ||
       state.compileResult.errors?.length ||
       (state.previewDraft !== state.compileResult.text &&
@@ -511,6 +587,7 @@ export function createPreviewController({
 
   async function copyConfig() {
     if (
+      !matchesPreview(state.compileResult?.mode) ||
       !state.compileResult?.text ||
       state.compileResult.errors?.length ||
       (state.previewDraft !== state.compileResult.text &&
@@ -541,6 +618,7 @@ export function createPreviewController({
     savePreviewEdit,
     generateSectionPreview,
     applySectionEdit,
+    exportPreview,
     downloadConfig,
     copyConfig,
     dispose,

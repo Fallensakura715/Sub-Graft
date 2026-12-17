@@ -1,3 +1,4 @@
+import { usesTlsForm } from "../../shared/model/singbox-capabilities.js";
 import { markRaw, toRaw } from "vue";
 import { resolveLocale, tx } from "../../shared/i18n.js";
 import { isObjectConfig, isRemoteFragment } from "../../shared/section-meta.js";
@@ -32,7 +33,7 @@ import { newConfigFragment } from "../../utils/format-label.js";
 import { setPath, uniqueLabel } from "../../utils/object-path.js";
 import { newXrayProxyNode } from "../../utils/xray-node.js";
 import { saveNavState } from "./state.js";
-import { subscriptionNodes } from "./subscriptions.js";
+import { setEditedSubscriptionNodes, subscriptionNodes } from "./subscriptions.js";
 
 export function createConfigMutations({
   state,
@@ -125,12 +126,7 @@ export function createConfigMutations({
       } else {
         nextList.splice(matchIdx, 1);
       }
-      if (sub.liveNodesByClient && Object.hasOwn(sub.liveNodesByClient, "xray")) {
-        delete sub.liveNodesByClient.xray;
-        if (!Object.keys(sub.liveNodesByClient).length) delete sub.liveNodesByClient;
-      }
-      (sub.nodesByClient ??= {}).xray = markRaw(nextList);
-      (sub.nodeCounts ??= {}).xray = nextList.length;
+      setEditedSubscriptionNodes(sub, "xray", nextList);
     }
   }
 
@@ -782,7 +778,7 @@ export function createConfigMutations({
             filter: "",
             excludeFilter: "",
             members: [],
-            ...(resolvedType === "hysteria2" ? { tlsEnabled: true } : {}),
+            ...(usesTlsForm(resolvedType, state.project.client === "singbox-lx") ? { tlsEnabled: true } : {}),
             ...(resolvedType === "masque"
               ? { profile: "cloudflare", vhttp: "auto", serverPort: 443, mtu: 1280 }
               : {}),
@@ -1091,7 +1087,7 @@ export function createConfigMutations({
   function commitReorder(zone) {
     if (zone === "subscriptions") {
       syncSubscriptionNodes();
-      save({ immediatePersist: true });
+      save({ immediatePersist: true, preservePendingPreset: true });
       return;
     }
     if (zone === "inbound.entries") {
@@ -1313,7 +1309,7 @@ export function createConfigMutations({
     if (next) cfg.value.inlineNodes = true;
     else delete cfg.value.inlineNodes;
     state.previewEdited = false;
-    save({ immediatePersist: true });
+    save({ immediatePersist: true, preservePendingPreset: true });
   }
 
   function setExcludeSubscriptionNodes(enabled) {
@@ -1322,7 +1318,7 @@ export function createConfigMutations({
     if (cfg.value.excludeSubscriptionNodes === next) return;
     cfg.value.excludeSubscriptionNodes = next;
     state.previewEdited = false;
-    save({ immediatePersist: true });
+    save({ immediatePersist: true, preservePendingPreset: true });
   }
 
   function setRemoteProviderOption(subId, field, value, { typing = false } = {}) {

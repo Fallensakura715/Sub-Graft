@@ -79,6 +79,21 @@ export function saveNavState(state) {
   }
 }
 
+// Keep the v1 project shape readable by older clients. The pending set belongs
+// to this exact snapshot, never to a separate write or a guess based on rules.
+export function projectSnapshot(project, clients) {
+  return { ...project, hydration: { version: 1, pending: [...clients].sort() } };
+}
+
+export function pendingPresets(project, legacy = []) {
+  const metadata = project?.hydration;
+  const ids = metadata === undefined ? legacy : metadata?.version === 1 ? metadata.pending : null;
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || !Object.hasOwn(CLIENTS, id))) {
+    return new Set();
+  }
+  return new Set(ids);
+}
+
 function loadProjectState() {
   try {
     if (typeof localStorage === "undefined") {
@@ -90,28 +105,15 @@ function loadProjectState() {
     }
     const rawParsed = JSON.parse(raw);
     const project = validateProject(rawParsed);
-    const savedUnhydrated = JSON.parse(localStorage.getItem(UNHYDRATED_STORAGE_KEY) || "[]");
-    const unhydrated = new Set(
-      Array.isArray(savedUnhydrated)
-        ? savedUnhydrated.filter((id) => Object.hasOwn(CLIENTS, id))
-        : [],
-    );
+    let legacy;
+    if (rawParsed.hydration === undefined) {
+      try { legacy = JSON.parse(localStorage.getItem(UNHYDRATED_STORAGE_KEY) || "[]"); } catch {}
+    }
+    const unhydrated = pendingPresets(rawParsed, legacy);
     if (!rawParsed?.clients?.["singbox-lx"]) unhydrated.add("singbox-lx");
-    return { project, unhydrated };
+    return { project, unhydrated, storageBaseline: raw };
   } catch {
     return { project: newProject(), unhydrated: new Set(Object.keys(CLIENTS)) };
-  }
-}
-
-export function saveUnhydratedClients(clients) {
-  try {
-    if (typeof localStorage === "undefined") return;
-    if (!localStorage.getItem(STORAGE_KEY)) return;
-    const list = [...clients].filter((id) => Object.hasOwn(CLIENTS, id));
-    if (list.length) localStorage.setItem(UNHYDRATED_STORAGE_KEY, JSON.stringify(list));
-    else localStorage.removeItem(UNHYDRATED_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors in restricted environments
   }
 }
 
@@ -127,7 +129,7 @@ export const defaultPreferences = () => ({
 });
 
 export function createSubGraftState() {
-  const { project: initialProject, unhydrated: unhydratedClients } = loadProjectState();
+  const { project: initialProject, unhydrated: unhydratedClients, storageBaseline } = loadProjectState();
   initialProject.preferences ??= defaultPreferences();
   const savedNav = loadNavState();
   initialProject.client =
@@ -153,6 +155,7 @@ export function createSubGraftState() {
   const state = reactive({
     project: initialProject,
     appView: initialAppView,
+    settingsTarget: "",
     page: initialPage,
     lastSingboxVariant: isSingboxClient(initialProject.client)
       ? initialProject.client
@@ -198,6 +201,7 @@ export function createSubGraftState() {
     manualNodesText: "",
     manualNodesInputFormat: "uri",
     manualNodesTextByClient: {},
+    manualFormatsByClient: {},
     manualNodesErrorsByClient: {},
     manualNodesWarningsByClient: {},
     refreshingSourceIds: new Set(),
@@ -205,6 +209,7 @@ export function createSubGraftState() {
 
     // Monotonic revision bumped on committed config/source/template mutations
     configRevision: 0,
+    registryDirty: false,
 
     // Undo / Redo reactive indicators
     canUndo: false,
@@ -253,6 +258,7 @@ export function createSubGraftState() {
     t,
     navList,
     validationIssues,
+    storageBaseline,
     unhydratedClients,
   };
 }

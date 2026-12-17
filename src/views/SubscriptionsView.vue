@@ -10,7 +10,7 @@ const { t } = useI18n();
 
 <template>
   <div
-    class="flex flex-col gap-3 px-7 pt-5 pb-6 max-[1050px]:px-6 md:h-full max-md:min-h-full max-md:flex-none max-md:px-3.5 max-md:pt-1.5 max-md:pb-3"
+    class="flex min-h-full flex-none flex-col gap-3 px-7 pt-5 pb-6 max-[1050px]:px-6 max-md:px-3.5 max-md:pt-1.5 max-md:pb-3"
   >
     <h1 class="sr-only">{{ t("订阅转换", "Subscriptions") }}</h1>
 

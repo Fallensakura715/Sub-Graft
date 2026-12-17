@@ -8,6 +8,7 @@ import {
   excludesSubscriptionNodes,
   usesRemoteSubscriptions,
 } from "@/shared/model.js";
+import { saveNodeDraft } from "@/utils/node-draft.js";
 import { readUpload } from "@/utils/backup.js";
 import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -148,11 +149,17 @@ const modalTitle = computed(() => {
   return t(`${sourceName} · 节点文件`, `${sourceName} · Node File`);
 });
 
+let baselineSource = "";
+const viewedSource = computed(() => {
+  const source = props.index == null ? null : store.state.project.subscriptions[props.index];
+  return source ? JSON.stringify([source.id, source.url]) : "";
+});
+
 const nodeFile = computed(() => {
   if (props.mode !== "view") {
     return { mode: "inline", text: "", remoteCount: 0, localCount: 0 };
   }
-  return store.nodeFileContent(viewClient.value, { index: props.index });
+  return store.nodeFileContent(viewClient.value, { index: props.index, editing: true });
 });
 
 const manualSyncSummary = computed(() => {
@@ -223,13 +230,14 @@ const tabIndicator = useSlidingIndicator(
 
 const canCopy = computed(() => Boolean(text.value.trim()));
 const canExport = computed(() => {
-  if (props.mode !== "view") return false;
+  if (props.mode !== "view" || nodeFile.value.mergeError) return false;
   return nodeFile.value.mode === "inline" || nodeFile.value.mode === "manual"
     ? nodeFile.value.localCount > 0
     : Boolean(nodeFile.value.text.trim());
 });
 
 async function uploadFile() {
+  if (busy.value) return;
   const accept = IMPORT_ACCEPT[inputFormat.value] || ".yaml,.yml,.json,.conf,.txt";
   const content = await readUpload(accept);
   if (content !== null) text.value = content;
@@ -300,22 +308,14 @@ async function save({ closeAfter = false } = {}) {
   }
   busy.value = true;
   try {
-    await store.saveNodesFromEditor(text.value, props.index, {
-      closeModal: closeAfter,
-      mode: props.mode,
-      ...(props.mode === "import"
-        ? { inputFormat: inputFormat.value }
-        : { client: viewClient.value }),
+    const saved = await saveNodeDraft({
+      text, inputFormat, baseline, baselineFormat, viewClient, nodeFile,
+      index: props.index, mode: props.mode, commit: store.saveNodesFromEditor,
+      sourceChanged: baselineSource !== viewedSource.value,
     });
-    if (props.mode === "view") {
-      const synced = nodeFile.value.text;
-      text.value = synced;
-      baseline.value = synced;
-    } else {
-      baseline.value = text.value;
-      baselineFormat.value = inputFormat.value;
-    }
     modalRef.value?.dismissConfirm();
+    if (!saved) return false;
+    if (closeAfter) store.closeModal();
     return true;
   } catch (err) {
     modalRef.value?.dismissConfirm();
@@ -342,19 +342,9 @@ watch(
       active = false;
     });
     if (dirty.value) return;
-    if (payload.sharedText) {
-      text.value = payload.sharedText;
-      baseline.value = payload.sharedText;
-      inputFormat.value = payload.savedFormat;
-      baselineFormat.value = payload.savedFormat;
-      return;
-    }
     const draft = await store.getManualImportDraft(store.state.project.client);
     if (!active || dirty.value || busy.value) return;
-    const nextFormat =
-      draft.sourceClient && Object.hasOwn(CLIENTS, draft.sourceClient)
-        ? draft.sourceClient
-        : payload.savedFormat;
+    const nextFormat = draft.inputFormat;
     text.value = draft.text;
     baseline.value = draft.text;
     inputFormat.value = nextFormat;
@@ -365,13 +355,16 @@ watch(
 
 // Keep view modal editor synced with active viewClient node file
 watch(
-  () => (props.mode === "view" ? { client: viewClient.value, text: nodeFile.value.text } : null),
+  () => props.mode === "view"
+    ? { client: viewClient.value, text: nodeFile.value.text, source: viewedSource.value }
+    : null,
   (payload, previous) => {
     if (!payload || busy.value) return;
     const switchedClient = previous && payload.client !== previous.client;
     if (!switchedClient && dirty.value) return;
     text.value = payload.text;
     baseline.value = payload.text;
+    baselineSource = payload.source;
   },
   { immediate: true },
 );
@@ -552,6 +545,7 @@ onBeforeUnmount(() => {
           variant="ghost"
           size="sm"
           :title="t('从本地文件导入', 'Import from local file')"
+          :disabled="busy"
           @click="uploadFile"
         >
           <UiIcon name="upload" :size="14" />
@@ -762,6 +756,10 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
+      <p v-else-if="nodeFile.originalNames" class="flex-none text-xs text-muted">
+        {{ t("这里编辑原始节点名，导出和生成配置时才应用前后缀。", "Edit original node names here. Prefixes and suffixes apply on export and in generated configs.") }}
+      </p>
+
       <div
         v-if="!isRemoteMode && !hydrating && viewManualError"
         role="status"
@@ -773,11 +771,11 @@ onBeforeUnmount(() => {
       </div>
 
       <div
-        v-else-if="!isRemoteMode && !hydrating && viewManualWarnings.length"
+        v-else-if="!isRemoteMode && !hydrating && (nodeFile.mergeError || viewManualWarnings.length)"
         role="status"
         class="flex flex-none items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning"
       >
-        <span>{{ viewManualWarnings.join(" ") }}</span>
+        <span>{{ nodeFile.mergeError || viewManualWarnings.join(" ") }}</span>
       </div>
     </template>
 

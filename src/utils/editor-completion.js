@@ -1,3 +1,4 @@
+import { cacheChoices, hysteriaObfs, requiredTlsTypes, tlsEnabled } from "../shared/model/singbox-capabilities.js";
 import {
   configSchemas,
   editorRootSchema,
@@ -368,7 +369,24 @@ function jsonRoot(client, scope, section, data) {
   return schema;
 }
 
-function jsonCompletion(text, position, { client, scope, section }) {
+function singboxChoices(data, path, scope) {
+  if (path[0] === "dns") {
+    if (path.length === 2) return cacheChoices(data.dns, path[1]);
+    if (path.length === 3 && path[1] === "optimistic" && path[2] === "enabled")
+      return cacheChoices(data.dns, "optimistic");
+    return;
+  }
+  const start = path[0] === "outbounds" ? 2
+    : scope === "node-import" && Array.isArray(data) ? 1
+    : scope === "outbound" || scope === "node-import" ? 0 : -1;
+  if (start < 0 || path.length !== start + 2) return;
+  const type = at(data, path.slice(0, start))?.type;
+  if (path[start] === "tls" && path[start + 1] === tlsEnabled.key && requiredTlsTypes.includes(type))
+    return tlsEnabled.choices;
+  if (type === "hysteria2" && path[start] === "obfs" && path[start + 1] === "type") return hysteriaObfs;
+}
+
+function jsonCompletion(text, position, { client, scope, section, outboundType }) {
   const lineStart = position ? text.lastIndexOf("\n", position - 1) + 1 : 0;
   const lineEnd = lineEndAt(text, position);
   const inQuotes = isInsideJsonString(text, position, lineStart);
@@ -386,11 +404,13 @@ function jsonCompletion(text, position, { client, scope, section }) {
   const tail = isKey
     ? matches(/^[\w$./+-]*"?[ \t]*(?::[ \t]*)?/, lineAfter)
     : matches(inQuotes ? /^[\w$./+,-]*"?/ : /^[\w$./+-]*"?/, lineAfter);
+  if (client === "singbox" && scope === "outbound" && outboundType && data && !data.type) data.type = outboundType;
   const root = jsonRoot(client, scope, section, data);
   const path = isKey
     ? frame.path
     : [...frame.path, frame.isArray ? frame.arrayLength : frame.key];
-  const shape = schemaAt(client, path, data, root, true);
+  const allowed = client === "singbox" && !isKey && singboxChoices(data, path, scope);
+  const shape = allowed ? { enum: allowed } : schemaAt(client, path, data, root, true);
   const existing = at(data, path);
   const fields = isKey
     ? Object.keys(shape.properties || {}).filter(
@@ -843,7 +863,7 @@ function confCompletion(
   if (optionVal && !isRule && shape?.ini === "rows") {
     const optKey = optionVal[1].trim();
     const options = confRowOptions(shape, name);
-    const vals = values(options[optKey] || {});
+    const vals = options[optKey]?.examples ?? values(options[optKey] || {});
     if (vals.length) {
       return {
         start: position - optionVal[2].length,

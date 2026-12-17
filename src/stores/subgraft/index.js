@@ -25,6 +25,7 @@ export function createSubGraftStore() {
     t,
     navList,
     validationIssues,
+    storageBaseline,
     unhydratedClients,
   } = createSubGraftState();
 
@@ -79,6 +80,11 @@ export function createSubGraftStore() {
     toast,
     scheduleCompile: () => preview.scheduleCompile(),
     unhydratedClients,
+    storageBaseline,
+    onRestore: () => {
+      publication.recomputeSourceEdits();
+      void templates.hydrateInitialPreset();
+    },
     onClientEdited: (client) => templates?.markClientHydrated(client),
     onRepoReset: () => repository?.resetRepo(),
   });
@@ -106,6 +112,8 @@ export function createSubGraftStore() {
     closeModal: navigation.closeModal,
     unhydratedClients,
     replaceBaseline: persistence.replaceBaseline,
+    endEditGroup: persistence.endEditGroup,
+    savePrefs: persistence.savePrefs,
     rememberHydratedPreset: persistence.rememberHydratedPreset,
     scheduleCompile: () => preview.scheduleCompile(),
   });
@@ -125,6 +133,7 @@ export function createSubGraftStore() {
     ensureSubscriptionNodes: (opts) => subscriptions.ensureSubscriptionNodes(opts),
     hasUncachedSubscriptionSources: (client) => subscriptions.hasUncachedSubscriptionSources(client),
     replaceBaseline: persistence.replaceBaseline,
+    flushHistory: persistence.flushHistory,
     scheduleCompile: () => preview.scheduleCompile(),
     ...navigation,
   });
@@ -135,7 +144,8 @@ export function createSubGraftStore() {
     locale,
     t,
     api: localizedApi,
-    save: persistence.save,
+    // A subscription or node edit does not replace a pending client preset.
+    save: (opts) => persistence.save({ ...opts, preservePendingPreset: true }),
     rememberSubCache: persistence.rememberSubCache,
     toast,
     closeModal: navigation.closeModal,
@@ -181,6 +191,9 @@ export function createSubGraftStore() {
     save: persistence.save,
     toast,
     markAllHydrated: templates.markAllHydrated,
+    hydrateInitialPreset: templates.hydrateInitialPreset,
+    unhydratedClients,
+    onRestore: publication.recomputeSourceEdits,
     applyTheme: persistence.applyTheme,
     applyLocale: persistence.applyLocale,
     resetRepo: () => repository.resetRepo(),
@@ -221,6 +234,7 @@ export function createSubGraftStore() {
     savePreviewEdit: preview.savePreviewEdit,
     generateSectionPreview: preview.generateSectionPreview,
     applySectionEdit: preview.applySectionEdit,
+    exportPreview: preview.exportPreview,
     downloadConfig: preview.downloadConfig,
     copyConfig: preview.copyConfig,
     ...templates,

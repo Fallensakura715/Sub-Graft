@@ -1,3 +1,5 @@
+import { inheritsQxPolicy, isQxBuiltin } from "../model/ios-fields.js";
+import { validateIosProvider, validateIosSections, validatePublishedIos, validateShadowrocketFilter } from "./validate-ios.js";
 import YAML from "yaml";
 import { getLocale, tx } from "../i18n.js";
 import {
@@ -43,6 +45,7 @@ import {
   validateConfigText,
   validateRuleSourceUrl,
 } from "./shared.js";
+import { assertDialerTargets, assertSingboxCapabilities } from "./sections.js";
 
 const SINGBOX_VALID_ACTIONS = new Set(SINGBOX_ROUTE_ACTIONS.map(([a]) => a));
 const SINGBOX_VALID_DNS_ACTIONS = new Set([
@@ -418,29 +421,7 @@ function validateRemoteProviders(c, client, addError, locale = getLocale()) {
         }
       }
     } else if (client === "quantumultx" || client === "loon") {
-      if (client === "quantumultx" && opt.serverTagRegex) {
-        try {
-          compileNodeRegex(opt.serverTagRegex, locale);
-        } catch (err) {
-          addError("groups", tx(label + "：" + err.message, label + ": " + err.message, locale));
-        }
-      }
-      if (opt.extraParams) {
-        for (const raw of String(opt.extraParams).split(/\r?\n/)) {
-          const trimmed = raw.trim();
-          if (!trimmed) continue;
-          if (/^\[.*\]$/.test(trimmed) || !/^[^=,\r\n]+\s*=/.test(trimmed)) {
-            addError(
-              "groups",
-              tx(
-                label + " 额外参数格式须为 key=value：" + trimmed,
-                label + " extra parameter must use key=value format: " + trimmed,
-                locale,
-              ),
-            );
-          }
-        }
-      }
+      validateIosProvider(client, opt, label, addError, locale);
     }
   }
 }
@@ -786,7 +767,7 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
         }
         const obfsType = String(extraObj?.obfs?.type ?? g.obfsType ?? "").trim();
         const obfsPass = String(extraObj?.obfs?.password ?? g.obfsPassword ?? "");
-        if (obfsType === "salamander" && !obfsPass) {
+        if (isLx && obfsType === "salamander" && !obfsPass) {
           addWarning(
             "groups",
             tx(
@@ -805,27 +786,7 @@ function validateGroups(c, client, mode, { outboundNameSet, nodeNameSet, remoteS
       addError,
       locale,
     );
-    if (
-      client === "shadowrocket" &&
-      (String(g.filter || "").includes(",") ||
-        String(g.excludeFilter || "").includes(",") ||
-        (g.sourceMeta || []).some(
-          (m) => /^policy-regex-filter\s*=/i.test(String(m || "")) && String(m).includes(","),
-        ))
-    ) {
-      addError(
-        "groups",
-        tx(
-          "策略组 " +
-            g.name +
-            "：Shadowrocket 的 policy-regex-filter 不能包含逗号（请改用 \\x2C 转义）",
-          "Policy group \"" +
-            g.name +
-            "\": Shadowrocket policy-regex-filter cannot contain commas (escape with \\x2C instead)",
-          locale,
-        ),
-      );
-    }
+    if (client === "shadowrocket") validateShadowrocketFilter(g, addError, locale);
     if (mode === "full" && g.requireMembers && validFilters && !members(g, c, locale).length)
       addError(
         "groups",
@@ -1031,7 +992,7 @@ function validateRules(c, client, { outboundNameSet, rulePolicySet }, addError, 
             locale,
           ),
         );
-    } else if (!rulePolicySet.has(r.policy)) {
+    } else if (!inheritsQxPolicy(client, r) && !rulePolicySet.has(r.policy)) {
       addError(
         "rules",
         tx("规则「" + r.name + "」的策略不存在", "Rule \"" + r.name + "\" references a missing policy", locale),
@@ -1681,7 +1642,7 @@ export function validate(c, client, mode = "template", { remoteSubscriptions = [
     }
   }
   for (const file of sources(c)) {
-    if (!String(file.url || "").trim()) continue;
+    if (!String(file.url || "").trim() || isQxBuiltin(client, file.url)) continue;
     try {
       validateRuleSourceUrl(file.url, locale, policy);
     } catch (err) {
@@ -1797,6 +1758,7 @@ export function validateEditor({ client, scope, text, section = "", locale = get
       if (!trimmed) throw Error(tx("配置片段不能为空", "Config fragment cannot be empty", locale));
       if (isObjectConfig(client)) {
         const value = client === "clash" ? YAML.parse(trimmed) : parseJsonc(trimmed, locale);
+        if (client === "singbox" && scope === "outbound") assertSingboxCapabilities({ outbounds: [value] }, locale);
         if (!value || typeof value !== "object" || Array.isArray(value)) {
           throw Error(tx("配置片段必须是对象", "Config fragment must be an object", locale));
         }
@@ -1808,6 +1770,15 @@ export function validateEditor({ client, scope, text, section = "", locale = get
     }
   } else {
     errors = validateConfigText(client, String(text || ""), locale).errors;
+  }
+  if (!errors.length && !isObjectConfig(client) && (scope === "section-preview" || scope === "preview" || scope === "full")) {
+    const warnings = [];
+    try {
+      validateIosSections(client, validateConf(text, locale), (_, message) => warnings.push(message), locale);
+    } catch (error) {
+      errors.push(error.message);
+    }
+    if (warnings.length) return { errors, warnings };
   }
   return { errors };
 }
@@ -1826,21 +1797,6 @@ const PUBLISHED_TOP_KEYS = {
   ]),
   xray: new Set([
     "outbounds", "inbounds", "routing", "dns", "log", "policy", "stats", "api", "fakedns",
-  ]),
-};
-
-const PUBLISHED_INI_SECTIONS = {
-  quantumultx: new Set([
-    "general", "dns", "policy", "server_local", "server_remote",
-    "filter_local", "filter_remote", "rewrite_local", "rewrite_remote", "http_backend", "mitm",
-  ]),
-  loon: new Set([
-    "general", "proxy", "remote proxy", "remote filter", "proxy group",
-    "rule", "remote rule", "host", "rewrite", "remote rewrite", "mitm", "script", "remote script", "plugin",
-  ]),
-  shadowrocket: new Set([
-    "general", "proxy", "proxy group", "remote proxy", "rule", "remote rule",
-    "host", "url rewrite", "mitm", "module", "script", "plugin",
   ]),
 };
 
@@ -1952,7 +1908,7 @@ function assertCanonicalJsonKeys(node, canonicalMap, parentKey = "", locale = ge
   }
 }
 
-export function assertSingbox115Config(config, locale = getLocale()) {
+export function assertSingbox115Config(config, locale = getLocale(), isLx = false) {
   if (!config || typeof config !== "object") return;
   if (
     Array.isArray(config.inbounds) &&
@@ -1969,6 +1925,7 @@ export function assertSingbox115Config(config, locale = getLocale()) {
       ),
     );
   }
+  if (!isLx) assertSingboxCapabilities(config, locale);
   if (Array.isArray(config.outbounds)) {
     const removed = config.outbounds.find((item) =>
       SINGBOX_REMOVED_OUTBOUND_TYPES.has(item?.type),
@@ -2021,20 +1978,6 @@ function assertHttpUrl(value, label, policy = {}, locale = getLocale()) {
 
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
-function extractIniRemoteProxyUrl(rawLine) {
-  const trimmed = String(rawLine || "").trim();
-  const eq = trimmed.indexOf("=");
-  if (eq >= 0 && !URL_SCHEME_RE.test(trimmed)) {
-    return trimmed.slice(eq + 1).split(",")[0]?.trim() || "";
-  }
-  return trimmed.split(",")[0]?.trim() || "";
-}
-
-function extractScriptPathUrl(rawLine) {
-  const match = /(?:^|[\s,])script-path\s*=\s*(?:"([^"]+)"|([^,\s]+))/i.exec(String(rawLine || ""));
-  return (match?.[1] || match?.[2] || "").trim();
-}
-
 export function validatePublishedArtifact(client, text, policy = {}) {
   const locale = policy?.locale ?? getLocale();
   const remoteSubLabel = tx("远程订阅", "Remote subscription", locale);
@@ -2059,6 +2002,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
       throw Error(tx("Clash 配置缺少有效字段", "Clash config is missing valid fields", locale));
     }
     assertClashProxyDns(parsed, locale);
+    assertDialerTargets(client, parsed, locale);
     if (
       parsed["rule-providers"] &&
       typeof parsed["rule-providers"] === "object" &&
@@ -2124,6 +2068,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
         ),
       );
     }
+    assertDialerTargets(client, parsed, locale);
     assertCanonicalJsonKeys(parsed, CANONICAL_JSON_KEYS[client], "", locale);
     if (!Object.keys(parsed).some((key) => PUBLISHED_TOP_KEYS[client].has(key))) {
       throw Error(
@@ -2135,7 +2080,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
       );
     }
     if (isSingboxClient(client)) {
-      assertSingbox115Config(parsed, locale);
+      assertSingbox115Config(parsed, locale, isSingboxLx(client));
       if (Array.isArray(parsed.route?.rule_set)) {
         for (const entry of parsed.route.rule_set) {
           if (entry && typeof entry === "object" && entry.url !== undefined) {
@@ -2149,104 +2094,7 @@ export function validatePublishedArtifact(client, text, policy = {}) {
       }
     }
   } else {
-    const sections = validateConf(text, locale);
-    const allowed = PUBLISHED_INI_SECTIONS[client];
-    const entries = Object.entries(sections);
-    if (!entries.some(([name]) => allowed.has(name.toLowerCase()))) {
-      throw Error(
-        tx(
-          CLIENTS[client].name + " 配置缺少有效配置段",
-          CLIENTS[client].name + " config is missing valid sections",
-          locale,
-        ),
-      );
-    }
-    for (const [name, list] of entries) {
-      const lower = name.toLowerCase();
-      if (client === "quantumultx" && lower === "filter_remote") {
-        for (const rawLine of list) {
-          const url = rawLine.split(",")[0]?.trim();
-          if (url) validateRuleSourceUrl(url, locale, policy);
-        }
-      } else if (client === "loon" && lower === "remote rule") {
-        for (const rawLine of list) {
-          const url = rawLine.split(",")[0]?.trim();
-          if (url) validateRuleSourceUrl(url, locale, policy);
-        }
-      } else if (client === "shadowrocket" && lower === "rule") {
-        for (const rawLine of list) {
-          const parts = rawLine.split(",");
-          if (/^rule-set$/i.test(parts[0]?.trim() || "") && parts[1]?.trim()) {
-            validateRuleSourceUrl(parts[1].trim(), locale, policy);
-          }
-        }
-      } else if (client === "shadowrocket" && lower === "remote rule") {
-        for (const rawLine of list) {
-          const parts = rawLine.split(",");
-          const url = /^rule-set$/i.test(parts[0]?.trim() || "")
-            ? parts[1]?.trim()
-            : parts[0]?.trim();
-          if (url) validateRuleSourceUrl(url, locale, policy);
-        }
-      } else if (client === "quantumultx" && lower === "server_remote") {
-        for (const rawLine of list) {
-          const url = rawLine.split(",")[0]?.trim();
-          if (url) assertHttpUrl(url, remoteSubLabel, policy, locale);
-        }
-      } else if (
-        (client === "loon" || client === "shadowrocket") &&
-        lower === "remote proxy"
-      ) {
-        for (const rawLine of list) {
-          const url = extractIniRemoteProxyUrl(rawLine);
-          if (url) assertHttpUrl(url, remoteSubLabel, policy, locale);
-        }
-      } else if (client === "shadowrocket" && lower === "general") {
-        for (const rawLine of list) {
-          const match = /^update-url\s*=\s*(.+)$/i.exec(rawLine.trim());
-          const url = match?.[1]?.trim();
-          if (url) {
-            assertHttpUrl(url, remoteResLabel, policy, locale);
-          }
-        }
-      } else if (
-        client === "quantumultx" &&
-        (lower === "rewrite_remote" || lower === "http_backend")
-      ) {
-        for (const rawLine of list) {
-          const url = rawLine.split(",")[0]?.trim();
-          if (url && URL_SCHEME_RE.test(url)) {
-            assertHttpUrl(url, remoteResLabel, policy, locale);
-          }
-        }
-      } else if (
-        (client === "loon" && (lower === "script" || lower === "remote script")) ||
-        (client === "shadowrocket" && lower === "script")
-      ) {
-        for (const rawLine of list) {
-          const scriptPath = extractScriptPathUrl(rawLine);
-          if (scriptPath && URL_SCHEME_RE.test(scriptPath)) {
-            assertHttpUrl(scriptPath, remoteResLabel, policy, locale);
-          }
-          if (!scriptPath) {
-            const directUrl = extractIniRemoteProxyUrl(rawLine);
-            if (directUrl && URL_SCHEME_RE.test(directUrl)) {
-              assertHttpUrl(directUrl, remoteResLabel, policy, locale);
-            }
-          }
-        }
-      } else if (
-        (client === "loon" && (lower === "plugin" || lower === "remote rewrite")) ||
-        (client === "shadowrocket" && (lower === "module" || lower === "plugin"))
-      ) {
-        for (const rawLine of list) {
-          const url = extractIniRemoteProxyUrl(rawLine);
-          if (url && URL_SCHEME_RE.test(url)) {
-            assertHttpUrl(url, remoteResLabel, policy, locale);
-          }
-        }
-      }
-    }
+    validatePublishedIos(client, text, policy, locale, assertHttpUrl);
   }
   return {
     text: text.trimEnd() + "\n",

@@ -13,7 +13,7 @@ import {
   encodeBase64Json,
   parseBackupText,
 } from "../../utils/backup.js";
-import { defaultPreferences, saveNavState } from "./state.js";
+import { defaultPreferences, pendingPresets, projectSnapshot, saveNavState } from "./state.js";
 import { filterManualNodes, tagNodesWithSub } from "./subscriptions.js";
 
 const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
@@ -44,6 +44,9 @@ export function createBackupController({
   save,
   toast,
   markAllHydrated,
+  hydrateInitialPreset,
+  unhydratedClients,
+  onRestore,
   applyTheme,
   applyLocale,
   resetRepo,
@@ -55,7 +58,7 @@ export function createBackupController({
   function exportOrdinaryBackup() {
     download(
       "subgraft-project.json",
-      JSON.stringify(stripSecrets(state.project), null, 2),
+      JSON.stringify(projectSnapshot(stripSecrets(state.project), unhydratedClients), null, 2),
       "application/json",
     );
     toast(tr("普通项目备份已导出，敏感信息已排除。", "Standard project backup exported (sensitive data excluded)."));
@@ -97,11 +100,7 @@ export function createBackupController({
       clients: _ignoredClients,
       ...projectRest
     } = rawProject;
-    return {
-      ...clone(projectRest),
-      subscriptions,
-      clients,
-    };
+    return projectSnapshot({ ...clone(projectRest), subscriptions, clients }, unhydratedClients);
   }
 
   function createBase64Backup() {
@@ -160,15 +159,18 @@ export function createBackupController({
     const changedBackend = state.project.backend !== validated.backend;
     const changedRepo = state.repoId !== nextRepoId;
     markAllHydrated?.();
+    for (const id of pendingPresets(imported)) unhydratedClients.add(id);
     state.project = validated;
     if (isSingboxClient(validated.client)) state.lastSingboxVariant = validated.client;
-    state.editedSources.clear();
+    onRestore?.();
     state.expandedEntries.clear();
     state.pendingDnsServer = null;
     state.pendingMitmHost = false;
     state.pendingMitmHostIndex = null;
     state.manualNodesText = "";
+    state.manualNodesInputFormat = "uri";
     state.manualNodesTextByClient = {};
+    state.manualFormatsByClient = {};
     state.manualNodesErrorsByClient = {};
     state.manualNodesWarningsByClient = {};
     state.compileResult = null;
@@ -192,7 +194,8 @@ export function createBackupController({
     applyTheme?.();
     applyLocale?.();
     saveNavState(state);
-    save({ immediatePersist: true });
+    save({ immediatePersist: true, editedClient: null });
+    if (unhydratedClients.has(validated.client)) void hydrateInitialPreset(validated.client);
     toast(
       full
         ? tr(

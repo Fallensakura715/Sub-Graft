@@ -72,7 +72,7 @@ function prefetchModalKind(kind) {
 <template>
   <section
     aria-labelledby="source-heading"
-    class="flex min-h-0 flex-1 flex-col max-md:min-h-auto"
+    class="flex flex-auto flex-col"
   >
     <div class="mb-2 flex min-h-8 flex-wrap items-center justify-between gap-2">
       <h2
@@ -116,11 +116,13 @@ function prefetchModalKind(kind) {
       </Transition>
     </div>
 
-    <div class="relative flex min-h-32 flex-1 flex-col max-md:min-h-auto">
+    <!-- Wide screens give the list the remaining space, but never shrink
+         it below the empty state plus padding. Short frames scroll outside. -->
+    <div class="relative flex min-h-32 flex-auto flex-col md:h-0 md:min-h-36">
       <UiEntryList
         ref="listRef"
         data-drag-scroll
-        class="-mx-1 grid min-h-32 flex-1 gap-2.5 px-1 py-1 md:overflow-x-hidden md:overflow-y-auto md:overscroll-contain [grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))]"
+        class="-mx-1 grid min-h-32 flex-1 gap-2.5 px-1 py-1 md:overflow-x-hidden md:overflow-y-auto [grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))]"
         :class="sourceCards.length ? 'content-start' : ''"
       >
       <article

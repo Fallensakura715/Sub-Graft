@@ -84,6 +84,7 @@ const {
   restoreFocusOnEscape: true,
   disabled: () => props.disabled,
   onBeforeOpen: () => {
+    triggerRef.value?.focus({ preventScroll: true });
     activeIndex.value = Math.max(
       0,
       normalized.value.findIndex(([v]) => v === effective.value),
@@ -123,6 +124,10 @@ watch(visible, (isVisible) => {
 });
 
 function handleKeydown(event) {
+  if (event.key === "Tab") {
+    closeMenu(true);
+    return;
+  }
   if (!open.value || !visible.value) {
     if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
       event.preventDefault();
@@ -179,6 +184,7 @@ function handleKeydown(event) {
       ]"
       @click="toggleMenu"
       @keydown="handleKeydown"
+      @blur="closeMenu(true)"
     >
       <span
         :class="[
@@ -218,6 +224,7 @@ function handleKeydown(event) {
     <div
       v-if="open"
       ref="menuRef"
+      @mousedown.prevent
       popover="manual"
       :data-open="visible ? 'true' : 'false'"
       :data-placement="placement"
@@ -236,6 +243,7 @@ function handleKeydown(event) {
         :key="val"
         type="button"
         role="option"
+        tabindex="-1"
         :aria-selected="effective === val"
         :class="[
           'subgraft-menu-item',

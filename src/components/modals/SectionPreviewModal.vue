@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS } from "@/shared/model.js";
+import { clearSectionOverride } from "@/shared/compiler/ios-general.js";
 import CodeEditorModal from "@/components/modals/CodeEditorModal.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
@@ -89,9 +90,7 @@ async function refresh() {
 
 async function resetOverride() {
   editErrors.value = [];
-  if (store.cfg.value.sectionOverrides) {
-    delete store.cfg.value.sectionOverrides[store.state.previewSection];
-  }
+  clearSectionOverride(store.cfg.value.sectionOverrides, store.state.previewSection);
   store.save();
   await store.generateSectionPreview(store.state.previewSection);
   store.toast(t("已恢复表单配置。", "Restored form-generated config."));

@@ -1,3 +1,4 @@
+import { dialerOf, isClashProxy, withDialer } from '../shared/compiler/node-links.js';
 import YAML from 'yaml';
 import {
   CLIENTS,
@@ -458,6 +459,7 @@ function applySingboxTransport(proxy, transport, { tlsEnabled = Boolean(proxy.tl
 function singboxJsonToClash(decoded) {
   const nodes = parseNodes(decoded, 'singbox');
   const proxies = [];
+  const issues = new Set();
   for (const n of nodes) {
     const hyPorts = n.type === 'hysteria2' ? formatSingboxServerPorts(n.server_ports) : { ports: "", firstPort: null };
     let port = Number(n.server_port);
@@ -545,6 +547,11 @@ function singboxJsonToClash(decoded) {
       proxy = { name: n.tag, type: 'anytls', server: n.server, port, password: n.password, udp: true };
       applySingboxTls(proxy, n.tls, { useSni: true });
     } else if (n.type === 'socks') {
+      const version = String(n.version ?? '').toLowerCase() || '5';
+      if (version !== '5') {
+        issues.add(['4', '4a'].includes(version) ? '目标格式无法保留 SOCKS' + version + '，已跳过。' : '不支持该 SOCKS 版本，已跳过。');
+        continue;
+      }
       proxy = {
         name: n.tag,
         type: 'socks5',
@@ -565,9 +572,9 @@ function singboxJsonToClash(decoded) {
       };
       applySingboxTls(proxy, n.tls);
     }
-    if (proxy) proxies.push(proxy);
+    if (proxy) proxies.push(withDialer('clash', proxy, n.detour));
   }
-  return { proxies, sourceCount: nodes.length };
+  return { proxies, sourceCount: nodes.length, issues: [...issues] };
 }
 
 function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false } = {}) {
@@ -664,6 +671,7 @@ function applyXrayStream(proxy, stream, { useSni = false, allowHysteria = false 
 function xrayJsonToClash(decoded) {
   const nodes = parseNodes(decoded, 'xray');
   const proxies = [];
+  const issues = new Set();
   for (const n of nodes) {
     const proto = n.protocol;
     let proxy = null;
@@ -723,6 +731,20 @@ function xrayJsonToClash(decoded) {
         ...(u?.user ? { username: u.user, password: u.pass || '' } : {}),
         udp: true,
       };
+      const stream = n.streamSettings || {};
+      const security = String(stream.security || 'none').toLowerCase();
+      const header = (stream.rawSettings || stream.tcpSettings)?.header?.type;
+      if (!['none', 'tls'].includes(security) || !['raw', 'tcp'].includes(stream.method || stream.network || 'tcp') ||
+          stream.finalmask || (header && header !== 'none')) {
+        issues.add('SOCKS 传输或安全设置无法等价转换，已跳过。');
+        continue;
+      }
+      if (security === 'tls') {
+        applyXrayStream(proxy, { ...stream, security });
+        if (proxy.servername) proxy.sni = proxy.servername;
+        if (Object.keys(stream.tlsSettings || {}).some((key) => !['serverName', 'allowInsecure'].includes(key)))
+          issues.add('SOCKS 的其他 TLS 选项可能无法完整转换，请核对证书与握手设置。');
+      }
     } else if (proto === 'http') {
       const s = n.settings?.address ? n.settings : n.settings?.servers?.[0];
       const u = n.settings?.address ? n.settings : s?.users?.[0];
@@ -769,9 +791,9 @@ function xrayJsonToClash(decoded) {
       }
       if (!applyXrayStream(proxy, n.streamSettings, { useSni: true, allowHysteria: true })) continue;
     }
-    if (proxy) proxies.push(proxy);
+    if (proxy) proxies.push(withDialer('clash', proxy, dialerOf('xray', n)));
   }
-  return { proxies, sourceCount: nodes.length };
+  return { proxies, sourceCount: nodes.length, issues: [...issues] };
 }
 
 function normalizeHysteriaUriLines(text) {
@@ -1031,7 +1053,7 @@ function parseFastClashProxies(slice) {
     if (!parsed) {
       parsed = parseFlowProxyLine(item);
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !parsed.name || !parsed.type || !parsed.server) {
+    if (!isClashProxy(parsed)) {
       return null;
     }
     nodes.push(parsed);
@@ -1050,7 +1072,7 @@ function mayBeBareClashYaml(decoded) {
   const trimmed = decoded.trimStart();
   if (!trimmed || trimmed.startsWith('{')) return false;
   if (trimmed.startsWith('-')) return true;
-  return /(?:^|\n)\s*type\s*:/i.test(decoded) && /(?:^|\n)\s*server\s*:/i.test(decoded);
+  return /(?:^|\n)\s*type\s*:/i.test(decoded) && /(?:^|\n)\s*(?:server|peers)\s*:/i.test(decoded);
 }
 
 function parseClashWithSubStore(clashNodes, parse, fallbackYaml, canUseNdjson = true) {
@@ -1070,8 +1092,18 @@ function parseClashWithSubStore(clashNodes, parse, fallbackYaml, canUseNdjson = 
   return null;
 }
 
+function parseConverted({ proxies, sourceCount, issues }, parse) {
+  let parsed = null;
+  if (proxies.length) {
+    parsed = parseClashWithSubStore(proxies, parse, null);
+    if (!parsed?.length) parsed = parseClashWithSubStore(proxies, parse, YAML.stringify({ proxies }), false);
+  }
+  return { parsed, sourceCount, intermediate: proxies, issues };
+}
+
 function parseSubStoreInput(decoded, parse) {
   const hasUri = hasUriLines(decoded);
+  const mayBeJson = /^\s*(?:[\[{]|\/\/|\/\*)/.test(decoded);
   let directClashNodes = null;
   if (!hasUri) {
     const clashSlice = extractClashProxiesYaml(decoded);
@@ -1089,17 +1121,19 @@ function parseSubStoreInput(decoded, parse) {
           };
         }
       } catch {}
-    } else if (mayBeBareClashYaml(decoded)) {
-      // Wrap bare Clash proxy YAML arrays or single proxy objects under `proxies:`
-      // so Sub-Store does not misparse them with its line-based fallback parser.
+    } else if (mayBeBareClashYaml(decoded) || mayBeJson) {
+      // Native JSON must be classified before the line-based URI fallback:
+      // a skipped SOCKS4 node must never reappear as SOCKS5.
+      if (mayBeJson) {
+        for (const convert of [singboxJsonToClash, xrayJsonToClash]) {
+          try {
+            return parseConverted(convert(decoded), parse);
+          } catch {}
+        }
+      }
       try {
-        const yaml = YAML.parse(decoded);
-        const bare = Array.isArray(yaml)
-          ? yaml
-          : yaml && typeof yaml === 'object' && !yaml.proxies && yaml.name && yaml.type && yaml.server
-            ? [yaml]
-            : null;
-        if (bare?.length && bare.every((n) => n && typeof n === 'object' && n.name && n.type && n.server)) {
+        const bare = parseNodes(decoded, 'clash');
+        if (bare.length) {
           directClashNodes = bare;
           const canUseNdjson = !decoded.includes('short-id');
           const parsed = parseClashWithSubStore(
@@ -1119,18 +1153,6 @@ function parseSubStoreInput(decoded, parse) {
     const parsed = parse(normalizeHysteriaUriLines(decoded));
     if (parsed?.length) return { parsed, sourceCount: parsed.length, clashNodes: directClashNodes };
   } catch {}
-  if (!hasUri) {
-    for (const toClash of [singboxJsonToClash, xrayJsonToClash]) {
-      try {
-        const { proxies, sourceCount } = toClash(decoded);
-        if (proxies.length) {
-          const parsed = parseClashWithSubStore(proxies, parse, null, true)
-            || parse(YAML.stringify({ proxies }));
-          if (parsed?.length) return { parsed, sourceCount, clashNodes: null };
-        }
-      } catch {}
-    }
-  }
   return { parsed: null, sourceCount: directClashNodes?.length || 0, clashNodes: directClashNodes };
 }
 
@@ -1326,13 +1348,92 @@ function produceSingboxLxNodes(parsed, produce, singboxNodes = null) {
   return merged;
 }
 
-function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniFallback = true, sourceCount = parsed?.length || 0, skipDirectObjectParse = false, clashNodes = null, singboxNodes = null } = {}) {
+// Use endpoint identity only to disambiguate repeated labels. Sub-Store can
+// omit or reorder nodes, so neither array positions nor last-write-wins are safe.
+function conversionEndpoint(node) {
+  const peer = node.peers?.[0];
+  const server = node.server ?? node.settings?.address ?? peer?.server ?? peer?.address;
+  const port = node.port ?? node.server_port ?? node.settings?.port ?? peer?.port;
+  return JSON.stringify([server, Number(port)]);
+}
+
+function restoreConversionFields(nodes, client, intermediate, warnings, fromClash) {
+  const fields = new Map();
+  for (const proxy of intermediate || []) {
+    if (proxy['dialer-proxy'] || (proxy.type === 'socks5' && proxy.tls) ||
+        (proxy.type === 'wireguard' && proxy.peers?.length > 1)) fields.set(proxy.name, new Map());
+  }
+  if (!fields.size) return nodes;
+  // A real source node wins even if the target format could not represent it.
+  // Resolve the built-in against the active preset only when rendering sing-box.
+  const builtinDirect = fromClash && isSingboxClient(client) &&
+    !intermediate.some((proxy) => proxy.name === 'DIRECT');
+  // Include unmarked siblings too: they must not inherit another node's dialer.
+  for (const proxy of intermediate) {
+    const bucket = fields.get(proxy.name);
+    if (!bucket) continue;
+    const key = conversionEndpoint(proxy);
+    const prev = bucket.get(key);
+    if (prev === undefined) bucket.set(key, proxy);
+    else if (prev && JSON.stringify(prev) !== JSON.stringify(proxy)) bucket.set(key, null);
+  }
+  const changes = new Set();
+  const result = nodes.map((node) => {
+    const bucket = fields.get(node.tag || node.name);
+    if (!bucket) return node;
+    const original = bucket.size === 1 ? bucket.values().next().value : bucket.get(conversionEndpoint(node));
+    if (!original) {
+      changes.add('无法区分同名节点的拨号依赖、TLS 或多 peer 设置，已跳过。');
+      return null;
+    }
+    if (original.type === 'socks5' && original.tls) {
+      if (client === 'clash') {
+        const name = original.servername || original.sni;
+        node = { ...node, tls: true, ...(name ? { servername: name, sni: name } : {}) };
+        // Mihomo's SOCKS verifier uses the dial host, not a distinct SNI.
+        if (name && name !== original.server)
+          changes.add('SOCKS 已保留 TLS 和 servername，但 Mihomo 按 server 校验证书，独立 SNI 可能不生效。');
+      } else if (client !== 'xray') changes.add('目标客户端可能无法保留 SOCKS 的 TLS 或独立 SNI，请核对后再使用。');
+    }
+    if (original.type === 'wireguard' && original.peers?.length > 1 && client !== 'xray' &&
+        node.peers?.length !== original.peers.length) {
+      changes.add('目标格式无法完整保留 WireGuard 多个 peer，已跳过。');
+      return null;
+    }
+    const target = original['dialer-proxy'];
+    if (!target) return node;
+    if (!isObjectConfig(client)) changes.add('目标格式可能无法保留拨号依赖，请核对代理链。');
+    if (builtinDirect && target === 'DIRECT') node = { ...node, _clashDirect: true };
+    return withDialer(client, node, target);
+  }).filter(Boolean);
+  const known = new Set(result.map((node) => node.tag || node.name));
+  if ([...fields.keys()].some((name) => !known.has(name)))
+    changes.add('部分含拨号依赖、TLS 或多 peer 的节点未能按原名匹配，请核对转换结果。');
+  if (result.some((node) => {
+    const target = dialerOf(client, node);
+    return target && !known.has(target) && !(builtinDirect && target === 'DIRECT');
+  })) changes.add('拨号目标不在转换结果内，请核对外部引用。');
+  warnings.push(...changes);
+  return result;
+}
+
+function convertParsedForClient(decoded, client, parsed, produce, {
+  allowRawIniFallback = true,
+  sourceCount = parsed?.length || 0,
+  skipDirectObjectParse = false,
+  clashNodes = null,
+  singboxNodes = null,
+  intermediate = clashNodes || parsed,
+  fromClash = Boolean(clashNodes),
+  issues = [],
+} = {}) {
   const hasUri = hasUriLines(decoded);
   if (!skipDirectObjectParse && !hasUri && isObjectConfig(client)) {
     try {
       return { nodes: parseNodes(decoded, client), warnings: [] };
     } catch {}
   }
+  const warnings = [...issues];
   try {
     let produced;
     let strippedDynamicEch = 0;
@@ -1378,11 +1479,14 @@ function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniF
         }
       }
       if (!nodes.length) throw rejected;
+      if (rejected && produced.some((node) => node.type === 'wireguard' && node.peers?.length > 1))
+        warnings.push('请检查 WireGuard 各 peer 的地址、密钥及 reserved 是否可由 Xray 表示。');
     }
+    nodes = restoreConversionFields(nodes, client, intermediate, warnings, fromClash);
+    if (!nodes.length) throw Error();
     const baseCount = Math.max(parsed?.length || 0, sourceCount, produced.length);
     const skipped = baseCount - nodes.length;
     if (skipped < 0) throw Error();
-    const warnings = [];
     if (skipped) warnings.push(`已跳过 ${skipped} 个无法转换为 ${CLIENTS[client].name} 格式的节点。`);
     if (strippedDynamicEch) warnings.push(`Shadowrocket 配置行暂不支持动态 DNS ECH，已保留 ${strippedDynamicEch} 个节点并省略动态 ECH（如需 ECH 请提供 Base64 ECHConfigList）。`);
     return { nodes, warnings };
@@ -1392,6 +1496,7 @@ function convertParsedForClient(decoded, client, parsed, produce, { allowRawIniF
         return { nodes: parseNodes(decoded, client), warnings: [] };
       } catch {}
     }
+    if (warnings.length) throw Error('无法完整转换为 ' + CLIENTS[client].name + '：' + warnings.join(' '));
     const types =
       error?.message?.match(/未适配的 Xray 参数 ([\w.-]+)/)?.[1] ||
       error?.message?.match(/(?:Xray 暂不支持该节点配置|Unsupported Xray node configuration)[:：].*\(([^)]+)\)/)?.[1];
@@ -1417,33 +1522,22 @@ export async function parseUpstream(text, client, utilities = defaultUtilities) 
     } catch {}
   }
   const { parse, produce } = await utilities();
-  const { parsed, sourceCount, clashNodes } = parseSubStoreInput(decoded, parse);
-  return convertParsedForClient(decoded, client, parsed, produce, {
-    allowRawIniFallback: true,
-    sourceCount,
-    clashNodes,
-  });
+  const input = parseSubStoreInput(decoded, parse);
+  return convertParsedForClient(decoded, client, input.parsed, produce, input);
 }
 
 function parseByInputFormat(trimmed, inputFormat, parse) {
-  if (inputFormat === "auto") {
-    const decoded = decodeSubscription(trimmed);
-    const { parsed, sourceCount, clashNodes } = parseSubStoreInput(decoded, parse);
+  if (inputFormat === "auto" || inputFormat === "base64") {
+    const decoded = inputFormat === "auto" ? decodeSubscription(trimmed) : decodeStrictBase64(trimmed);
+    const { parsed, sourceCount, clashNodes, intermediate, issues } = parseSubStoreInput(decoded, parse);
+    // Native nodes (e.g. sing-box endpoints) need not have an equivalent Clash proxy.
+    if (inputFormat === "base64" && !sourceCount) throw Error("Base64 内容未解析到有效节点");
     return {
       decoded,
       parsed,
       sourceCount,
-      nativeByClient: clashNodes ? { clash: { nodes: clashNodes, warnings: [] } } : null,
-    };
-  }
-  if (inputFormat === "base64") {
-    const decoded = decodeStrictBase64(trimmed);
-    const { parsed, sourceCount, clashNodes } = parseSubStoreInput(decoded, parse);
-    if (!parsed?.length) throw Error("Base64 内容未解析到有效节点");
-    return {
-      decoded,
-      parsed,
-      sourceCount,
+      intermediate: intermediate ?? clashNodes ?? parsed,
+      issues,
       nativeByClient: clashNodes ? { clash: { nodes: clashNodes, warnings: [] } } : null,
     };
   }
@@ -1465,7 +1559,7 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
   })() : null;
   const nativeNodes = clashParsed ? clashParsed.nodes : parseNodes(trimmed, inputFormat);
   let parsed = null;
-  let sourceCount = nativeNodes.length;
+  const sourceCount = nativeNodes.length;
   if (inputFormat === "clash") {
     try {
       const canUseNdjson = Boolean(clashParsed?.fastJson) || !trimmed.includes("short-id");
@@ -1476,22 +1570,13 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
         canUseNdjson,
       );
     } catch {}
-  } else if (isSingboxClient(inputFormat)) {
-    try {
-      const converted = singboxJsonToClash(trimmed);
-      sourceCount = converted.sourceCount || nativeNodes.length;
-      if (converted.proxies.length) {
-        parsed = parse(YAML.stringify({ proxies: converted.proxies }));
-      }
-    } catch {}
-  } else if (inputFormat === "xray") {
-    try {
-      const converted = xrayJsonToClash(trimmed);
-      sourceCount = converted.sourceCount || nativeNodes.length;
-      if (converted.proxies.length) {
-        parsed = parse(YAML.stringify({ proxies: converted.proxies }));
-      }
-    } catch {}
+  } else if (isSingboxClient(inputFormat) || inputFormat === "xray") {
+    const convert = inputFormat === "xray" ? xrayJsonToClash : singboxJsonToClash;
+    return {
+      decoded: trimmed,
+      ...parseConverted(convert(trimmed), parse),
+      nativeByClient: { [inputFormat]: { nodes: nativeNodes, warnings: [] } },
+    };
   } else {
     const iniSection = inputFormat === "quantumultx" ? "[server_local]" : "[Proxy]";
     const extracted = iniSection + "\n" + nativeNodes.map((n) => n._native).join("\n");
@@ -1508,6 +1593,7 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
     decoded: trimmed,
     parsed: parsed?.length ? parsed : null,
     sourceCount,
+    intermediate: inputFormat === "clash" ? nativeNodes : parsed,
     nativeByClient: { [inputFormat]: { nodes: nativeNodes, warnings: [] } },
   };
 }
@@ -1523,7 +1609,7 @@ export async function parseUpstreamAll(
   const trimmed = String(text || "").trim();
   if (!trimmed) throw Error("节点内容不能为空");
   const { parse, produce } = await utilities();
-  const { decoded, parsed, sourceCount, nativeByClient } = parseByInputFormat(
+  const { decoded, parsed, sourceCount, nativeByClient, intermediate, issues } = parseByInputFormat(
     trimmed,
     inputFormat,
     parse,
@@ -1537,8 +1623,9 @@ export async function parseUpstreamAll(
     try {
       conversions[id] = convertParsedForClient(decoded, id, parsed, produce, {
         allowRawIniFallback: inputFormat === "auto" && (id === client || !throwOnPrimaryError),
-        sourceCount,
-        skipDirectObjectParse: inputFormat !== "auto" && inputFormat !== id,
+        sourceCount, intermediate, issues,
+        fromClash: Boolean(nativeByClient?.clash),
+        skipDirectObjectParse: !["auto", "base64"].includes(inputFormat) && inputFormat !== id,
         clashNodes: id === "xray" && !conversions.clash?.error ? conversions.clash?.nodes : null,
         singboxNodes:
           id === "singbox-lx" && !conversions.singbox?.error ? conversions.singbox?.nodes : null,
@@ -1608,7 +1695,7 @@ const SAFE_UPSTREAM_ERRORS = new Set([
   '上游响应编码不受支持',
 ]);
 
-function parseUpdateInterval(value) {
+export function parseUpdateInterval(value) {
   const raw = Array.isArray(value) ? value[0] : value;
   const text = String(raw ?? '').trim();
   if (!/^\d+$/.test(text)) return null;
@@ -1695,7 +1782,9 @@ export async function compilePublished(data, options, compileRequest, getSnapsho
   });
   const fetched = await mapSources(snapshots, options.concurrency, async ({ source, snapshot }) => {
     try {
-      const converted = await parseUpstream(snapshot.text, data.client, options.loadUtilities);
+      const converted = source.editedFromRevision && source.editedFromRevision === snapshot.version
+        ? { nodes: source.nodes, warnings: [] }
+        : await parseUpstream(snapshot.text, data.client, options.loadUtilities);
       return {
         ...source,
         ...converted,
@@ -1720,7 +1809,7 @@ export async function compilePublished(data, options, compileRequest, getSnapsho
       data.client,
       [{ id: SUBSCRIPTION_MANUAL_ID, name: '手工节点', nodes: manual }, ...fetched],
       ['DIRECT', 'REJECT', ...(data.config.groups || []).map(({ name }) => name)],
-      { remoteProviders: data.config.remoteProviders },
+      data.config,
     ),
   };
   const result = await compileRequest({ ...data, config, mode: 'full', sources: [] });

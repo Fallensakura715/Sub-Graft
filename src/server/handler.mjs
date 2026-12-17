@@ -6,6 +6,7 @@ import { sources, validateRuleSourceUrl } from '../shared/compiler/shared.js';
 import { listRepository } from './repositories.mjs';
 import { DEFAULT_LOCALE, parseAcceptLanguage } from '../shared/i18n.js';
 import { CLIENTS, usesRemoteSubscriptions } from '../shared/model/clients.js';
+import { isQxBuiltin } from '../shared/model/ios-fields.js';
 import { activeClientConfig } from '../shared/model/entries.js';
 import { translateServerPayload } from './i18n.mjs';
 import { parseUpstream, parseUpstreamAll, userinfoHeader } from './subscriptions.mjs';
@@ -62,8 +63,15 @@ async function compileRequest(data, locale = requestLocale.getStore() || DEFAULT
   if (!Object.hasOwn(CLIENTS, data.client)) throw Error('未知客户端');
   if (!data.config || typeof data.config !== 'object' || Array.isArray(data.config)) throw Error('缺少客户端配置');
   const active = activeClientConfig(data.config);
-  for (const file of sources(active)) validateRuleSourceUrl(file.url, locale, policy);
+  for (const file of sources(active)) {
+    if (!isQxBuiltin(data.client, file.url)) validateRuleSourceUrl(file.url, locale, policy);
+  }
   if (data.structuralOnly) {
+    // Inline publications can be created without an artifact. Check the
+    // effective iOS sections now, without fetching any subscription nodes.
+    if ((data.client === 'quantumultx' || data.client === 'loon') && data.config.inlineNodes && data.sources?.length) {
+      return compile(data.config, data.client, { mode: 'template', locale, policy });
+    }
     return validate(active, data.client, 'template', { locale, policy });
   }
   const mode = data.mode === 'full' ? 'full' : 'template';
@@ -220,7 +228,7 @@ export function createHandler(options) {
             const browser = req.headers['x-subgraft-browser'];
             const owner = createHash('sha256').update(validToken(browser) ? browser : ip).digest('hex');
             const result = await publications.publish(data, { management, owner, ip, browser });
-            return sendJson(result.readToken && !result.reused ? 201 : 200, {
+            return sendJson(result.version === 1 && !result.reused ? 201 : 200, {
               ...result, ...(result.readToken && { url: publicUrl + '/s/' + result.readToken }),
             });
           }

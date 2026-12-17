@@ -46,6 +46,14 @@ function normalizeBackendOrigin(value) {
   return url.origin;
 }
 
+// Match HTML maxlength and JS length without retaining half a surrogate pair.
+export const SUBSCRIPTION_NAME_LIMIT = 80;
+
+function subscriptionName(base, suffix = "") {
+  const prefix = base.slice(0, SUBSCRIPTION_NAME_LIMIT - suffix.length);
+  return prefix.replace(/[\uD800-\uDBFF]$/, "") + suffix;
+}
+
 export function validateProject(p) {
   if (
     !p ||
@@ -156,14 +164,10 @@ export function validateProject(p) {
   clean.subscriptions = ensureIds(p.subscriptions)
     .filter((source) => source && typeof source === "object")
     .map((source, index) => {
-      const base =
-        String(source.name || "")
-          .trim()
-          .normalize("NFC")
-          .slice(0, 74) || "订阅 " + (index + 1);
-      let name = base;
+      const base = String(source.name || "").trim().normalize("NFC") || "订阅 " + (index + 1);
+      let name = subscriptionName(base);
       for (let suffix = 2; usedSubscriptions.has(name.toLowerCase()); suffix++)
-        name = base + " " + suffix;
+        name = subscriptionName(base, " " + suffix);
       usedSubscriptions.add(name.toLowerCase());
       return { ...source, name };
     });
