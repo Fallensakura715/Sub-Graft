@@ -14,10 +14,9 @@ import {
   parseBackupText,
 } from "../../utils/backup.js";
 import { defaultPreferences, pendingPresets, projectSnapshot, saveNavState } from "./state.js";
-import { filterManualNodes, tagNodesWithSub } from "./subscriptions.js";
+import { MAX_IMPORTED_NODES, filterManualNodes, tagNodesWithSub } from "./subscriptions.js";
 
 const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
-const MAX_IMPORTED_NODES = 4000;
 
 function sanitizeNodeValue(value) {
   if (Array.isArray(value)) return value.map(sanitizeNodeValue);
@@ -167,12 +166,6 @@ export function createBackupController({
     state.pendingDnsServer = null;
     state.pendingMitmHost = false;
     state.pendingMitmHostIndex = null;
-    state.manualNodesText = "";
-    state.manualNodesInputFormat = "uri";
-    state.manualNodesTextByClient = {};
-    state.manualFormatsByClient = {};
-    state.manualNodesErrorsByClient = {};
-    state.manualNodesWarningsByClient = {};
     state.compileResult = null;
     state.previewDraft = "";
     state.previewVerified = "";

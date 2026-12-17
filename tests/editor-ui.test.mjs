@@ -488,7 +488,7 @@ test("SFC structural guards for #39, #61, #62, UiTabs keyboard nav, and UiField 
     new URL("../src/components/modals/NodesModal.vue", import.meta.url),
     "utf8",
   );
-  assert.match(nodesModal, /:inert="Boolean\(pendingSwitchClient\)"/);
+  assert.match(nodesModal, /:inert="Boolean\(pendingSwitch\)"/);
   assert.match(nodesModal, /switchDialogRef/);
 
   const ruleSourcesEditor = readFileSync(

@@ -1,3 +1,4 @@
+import ImportNodesModal from "./ImportNodesModal.vue";
 import SourceModal from "./SourceModal.vue";
 import BackendModal from "./BackendModal.vue";
 import BackendWelcomeModal from "./BackendWelcomeModal.vue";
@@ -10,6 +11,7 @@ import TemplatePickerModal from "./TemplatePickerModal.vue";
 import SaveTemplateModal from "./SaveTemplateModal.vue";
 
 export default {
+  "import-nodes": ImportNodesModal,
   source: SourceModal,
   backend: BackendModal,
   "backend-welcome": BackendWelcomeModal,

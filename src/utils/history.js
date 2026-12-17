@@ -7,12 +7,10 @@ export function createEditHistory(limit = 50) {
 
   // Serialize client slices separately: a sync can pin a changed client in
   // all 50 entries without parsing or copying every other client's nodes.
-  const clientFields = ["manualNodesTextByClient", "manualFormatsByClient", "manualNodesErrorsByClient", "manualNodesWarningsByClient"];
   const serialize = ({ project: { client, clients, subscriptions, ...project }, liveClientsBySub, unhydratedClients, ...rest }) => {
     const slices = {};
     for (const [id, config] of Object.entries(clients || {})) {
       const part = { config, pending: unhydratedClients?.includes(id) || undefined };
-      for (const key of clientFields) part[key] = rest[key]?.[id];
       // Edited source nodes and their snapshot provenance belong to this
       // client. A same-ID replacement URL must not inherit an older edit.
       for (const sub of subscriptions || []) {
@@ -25,7 +23,6 @@ export function createEditHistory(limit = 50) {
       const json = JSON.stringify(part);
       slices[id] = json === current?.slices[id] ? current.slices[id] : json;
     }
-    for (const key of clientFields) delete rest[key];
     return {
       client, slices,
       scope: JSON.stringify([project.publicationScope, project.backend, subscriptions?.map(({ id, name, url }) => [id, name, url])]),
@@ -44,7 +41,7 @@ export function createEditHistory(limit = 50) {
     if (liveClientsBySub) snapshot.liveClientsBySub = liveClientsBySub;
     const byId = new Map(subscriptions?.map((source) => [source.id, source]));
     for (const [id, json] of Object.entries(entry.slices)) {
-      const { config, pending, edits, ...fields } = JSON.parse(json);
+      const { config, pending, edits } = JSON.parse(json);
       (snapshot.project.clients ??= {})[id] = config;
       for (const edit of edits || []) {
         const sub = byId.get(edit.id);
@@ -56,7 +53,6 @@ export function createEditHistory(limit = 50) {
         }
       }
       if (pending) (snapshot.unhydratedClients ??= []).push(id);
-      for (const [key, value] of Object.entries(fields)) (snapshot[key] ??= {})[id] = value;
     }
     snapshot.project.client = entry.client;
     return snapshot;

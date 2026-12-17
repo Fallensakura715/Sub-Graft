@@ -42,7 +42,7 @@ function normalizeModalProps(kind, p = {}) {
       return { prefillUrl: p.prefillUrl };
     case "nodes":
       return {
-        mode: p.mode || "view",
+        manualOnly: p.manualOnly,
         index: p.index,
         initialClient: p.initialClient,
       };

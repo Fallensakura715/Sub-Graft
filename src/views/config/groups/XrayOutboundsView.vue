@@ -161,7 +161,7 @@ function deleteFinalRule(idx) {
         <UiButton
           variant="soft-primary"
           size="sm"
-          @click="store.openModal('nodes', t('导入节点', 'Import Nodes'), { mode: 'import' })"
+          @click="store.openModal('import-nodes', t('导入节点', 'Import Nodes'))"
         >
           <UiIcon name="plus" :size="14" />
           <span>{{ t('导入出站', 'Import Outbounds') }}</span>

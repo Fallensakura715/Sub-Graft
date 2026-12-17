@@ -6,14 +6,19 @@ import {
   SUBSCRIPTION_NAME_LIMIT,
   applyNodeOrder,
   excludesSubscriptionNodes,
+  hasSensitiveText,
+  isSingboxClient,
   nodeSubscriptionIds,
   uid,
   usesRemoteSubscriptions,
 } from "../../shared/model.js";
 import { clashNodeNameMode } from "../../shared/model/clash-node-names.js";
 import { formatNodeFile, mergeNodes, parseNodes } from "../../shared/compiler.js";
+import { manualNodeAdditions, singboxFileWriter } from "../../shared/compiler/nodes.js";
 import { resolveApiBase } from "../../utils/api.js";
 import { download } from "../../utils/backup.js";
+
+export const MAX_IMPORTED_NODES = 4000;
 
 function stripNodeMeta(node) {
   const raw = toRaw(node);
@@ -169,7 +174,7 @@ function replaceManualNodes(subs, clientKey, currentNodes, nextManualNodes, node
   return mergeSubscriptionNodes(
     rawSubs,
     clientKey,
-    [...tagNodesWithSub(nextManualNodes, SUBSCRIPTION_MANUAL_ID), ...preservedUncached],
+    [...tagNodesWithSub(nextManualNodes.map(stripNodeMeta), SUBSCRIPTION_MANUAL_ID), ...preservedUncached],
     { keepUncached: true, nodeOrder },
   );
 }
@@ -321,6 +326,7 @@ export function createSubscriptionController({
   t,
   api,
   save,
+  endEditGroup,
   rememberSubCache,
   toast,
   closeModal,
@@ -672,82 +678,6 @@ export function createSubscriptionController({
     );
   }
 
-  function clearClientManualText(client = state.project.client) {
-    delete state.manualNodesTextByClient[client];
-    delete state.manualFormatsByClient[client];
-    delete state.manualNodesErrorsByClient[client];
-    delete state.manualNodesWarningsByClient[client];
-    if (Object.keys(CLIENTS).every((id) => !manualNodes(id).length)) {
-      state.manualNodesText = "";
-      state.manualNodesErrorsByClient = {};
-      state.manualNodesWarningsByClient = {};
-    }
-  }
-
-  async function getManualImportDraft(client = state.project.client) {
-    const ownNodes = manualNodes(client);
-    const ownSavedText = state.manualNodesTextByClient?.[client] || "";
-    const ownError = state.manualNodesErrorsByClient?.[client] || "";
-    const ownWarnings = state.manualNodesWarningsByClient?.[client] || [];
-
-    if (ownSavedText && ownNodes.length) {
-      return {
-        text: ownSavedText,
-        inputFormat: state.manualFormatsByClient[client] || state.manualNodesInputFormat,
-        error: "",
-        warnings: ownWarnings,
-        sourceClient: "",
-        canSync: false,
-      };
-    }
-    if (ownNodes.length) {
-      return {
-        text: nodesText(ownNodes, client),
-        inputFormat: client,
-        error: "",
-        warnings: ownWarnings,
-        sourceClient: "",
-        canSync: false,
-      };
-    }
-    if (state.manualNodesText) {
-      return {
-        text: state.manualNodesText,
-        inputFormat: state.manualNodesInputFormat,
-        error: ownError,
-        warnings: [],
-        sourceClient: "",
-        canSync: !ownError,
-      };
-    }
-    for (const other of Object.keys(CLIENTS)) {
-      if (other === client) continue;
-      const otherNodes = manualNodes(other);
-      if (otherNodes.length) {
-        return {
-          text: nodesText(otherNodes, other),
-          inputFormat: other,
-          error: "",
-          warnings: [],
-          sourceClient: other,
-          canSync: true,
-        };
-      }
-    }
-    return {
-      text: "",
-      inputFormat: state.manualNodesInputFormat,
-      error: "",
-      warnings: [],
-      sourceClient: "",
-      canSync: false,
-    };
-  }
-
-  function nodesText(nodes, client) {
-    return formatNodeFile(client, { inlineNodes: true }, [], { nodes }).text;
-  }
-
   function mergedInlineNodes(client = state.project.client) {
     const config = state.project.clients[client];
     if (!config) return [];
@@ -759,11 +689,17 @@ export function createSubscriptionController({
       : merged;
   }
 
-  function nodeFileContent(client = state.project.client, { index, editing = false } = {}) {
+  function nodeFileContent(client = state.project.client, { index, editing = false, manualOnly = false } = {}) {
     if (!Object.hasOwn(CLIENTS, client)) throw Error(tr("未知客户端", "Unknown client"));
     const config = state.project.clients[client];
     const subs = state.project.subscriptions || [];
     const hasIndex = index !== undefined && index !== null;
+    if (manualOnly && !hasIndex) {
+      const nodes = manualNodes(client);
+      const inline = { ...config, inlineNodes: true, excludeSubscriptionNodes: false };
+      const file = formatNodeFile(client, inline, [], { nodes });
+      return { ...file, mode: "manual", text: nodes.length ? file.text : "" };
+    }
     if (usesRemoteSubscriptions(client, config)) {
       return formatNodeFile(client, config, subs, {
         index,
@@ -951,162 +887,108 @@ export function createSubscriptionController({
     }
   }
 
+  function checkManualLimit(count) {
+    if (count > MAX_IMPORTED_NODES) {
+      throw Error(tr(
+        `手动节点不能超过 ${MAX_IMPORTED_NODES} 个。`,
+        `Manual nodes cannot exceed ${MAX_IMPORTED_NODES}.`,
+      ));
+    }
+  }
+
+  async function importManualNodes(text, inputFormat = "uri") {
+    if (typeof text !== "string" || !text.trim()) {
+      throw Error(tr("请粘贴节点内容。", "Paste node contents first."));
+    }
+    const project = state.project;
+    const { client, backend, publicationScope } = project;
+    const result = await requestApi(
+      "/api/parse-nodes",
+      { client, text, inputFormat, allClients: true, compact: true },
+      backend,
+    );
+    if (state.project !== project || project.backend !== backend || project.publicationScope !== publicationScope) {
+      return false;
+    }
+
+    // Stage all outputs before mutating the project. Neither a skipped client
+    // nor a duplicate-only batch should dirty history or publication state.
+    const conversions = result.conversions ?? { [client]: result };
+    const updates = new Map();
+    let importedCount = 0;
+    let failure;
+    const clients = Object.keys(CLIENTS).map((id) => {
+      const config = project.clients[id];
+      const converted = conversions[id];
+      const warnings = Array.isArray(converted?.warnings)
+        ? converted.warnings.filter((w) => typeof w === "string" && w.length <= 512 &&
+          !w.includes("://") && !hasSensitiveText(w) && !w.includes(text.trim())).slice(0, 32)
+        : [];
+      const row = { id, added: 0, duplicates: 0, error: "", warnings };
+      if (!config || converted?.error || !Array.isArray(converted?.nodes) || !converted.nodes.length) {
+        row.error = converted?.error || tr("没有可转换的节点", "No compatible nodes");
+        return row;
+      }
+      try {
+        const manual = manualNodes(id);
+        const additions = manualNodeAdditions(id, toRaw(config), manual, converted.nodes);
+        if (additions.length) {
+          checkManualLimit(manual.length + additions.length);
+          const nodes = replaceManualNodes(
+            project.subscriptions, id, config.nodes, [...manual, ...additions], config.nodeOrder,
+          );
+          updates.set(id, { nodes, warnings });
+        }
+        importedCount = Math.max(importedCount, converted.nodes.length);
+        row.added = additions.length;
+        row.duplicates = converted.nodes.length - additions.length;
+      } catch (error) {
+        row.error = error.message;
+        failure ??= error;
+      }
+      return row;
+    });
+    if (!importedCount) throw failure || Error(tr("没有解析到有效节点。", "No valid nodes were parsed."));
+    if (updates.size) {
+      endEditGroup?.();
+      for (const [id, { nodes, warnings }] of updates) {
+        const config = project.clients[id];
+        config.nodes = nodes;
+        if (warnings.length) config.nodeWarnings = [...new Set([...(config.nodeWarnings || []), ...warnings])];
+        state.editedSources.add(id);
+      }
+      save({ immediatePersist: true });
+    }
+    const lineCount = inputFormat === "uri"
+      ? text.split(/\r?\n/).filter((line) => !/^\s*(?:$|#|;|\/\/)/.test(line)).length
+      : 0;
+    const parsedCount = Math.max(result.importedCount || 0, ...Object.keys(CLIENTS)
+      .map((id) => conversions[id]?.nodes?.length || 0));
+    const unrecognizedLines = Math.max(0, lineCount - parsedCount);
+    return { clients, importedCount, unrecognizedLines };
+  }
+
   async function saveNodesFromEditor(
     text,
     index,
-    { closeModal: shouldClose = true, mode, inputFormat, client: targetClient } = {},
+    { closeModal: shouldClose = true, manualOnly = false, inputFormat, client: targetClient } = {},
   ) {
     const project = state.project;
     const base = project.backend;
-    const activeClient = project.client;
     const hasIndex = index !== undefined && index !== null;
-    const effectiveMode = mode || (!hasIndex ? "import" : "view");
-    if (!hasIndex && effectiveMode === "import") {
-      if (!String(text || "").trim()) {
-        if (inputFormat) state.manualNodesInputFormat = inputFormat;
-        state.manualNodesText = "";
-        state.manualNodesTextByClient = {};
-        state.manualFormatsByClient = {};
-        state.manualNodesErrorsByClient = {};
-        state.manualNodesWarningsByClient = {};
-        for (const client of Object.keys(CLIENTS)) {
-          const config = state.project.clients[client];
-          if (!config) continue;
-          config.nodes = replaceManualNodes(state.project.subscriptions, client, config.nodes, [], config.nodeOrder);
-          if (!config.nodes.length) delete config.nodeOrder;
-          config.nodeWarnings = [];
-          state.editedSources.add(client);
-        }
-        if (shouldClose) closeModal();
-        save({ immediatePersist: true });
-        toast(tr("已清空手动导入节点。", "Cleared manually imported nodes."));
-        return;
-      }
-      const d = await requestApi(
-        "/api/parse-nodes",
-        {
-          client: activeClient,
-          text,
-          allClients: true,
-          ...(inputFormat ? { inputFormat } : {}),
-        },
-        base,
-      );
-      if (state.project !== project || state.project.backend !== base) return false;
-      const conversions =
-        d.conversions && typeof d.conversions === "object"
-          ? d.conversions
-          : { [activeClient]: d };
-      const convertible =
-        d.convertible ??
-        Object.entries(conversions).some(
-          ([client, res]) => client !== activeClient && Array.isArray(res?.nodes) && !res?.error,
-        );
-      state.manualNodesInputFormat = inputFormat || "uri";
-      state.manualNodesText = text;
-      const syncedClients = [];
-      const unsupportedClients = [];
-      for (const client of Object.keys(CLIENTS)) {
-        const config = state.project.clients[client];
-        if (!config) continue;
-        const converted = conversions[client];
-        if (Array.isArray(converted?.nodes) && !converted.error) {
-          config.nodes = replaceManualNodes(
-            state.project.subscriptions,
-            client,
-            config.nodes,
-            converted.nodes,
-            config.nodeOrder,
-          );
-          config.nodeWarnings = converted.warnings || [];
-          state.manualNodesTextByClient[client] = text;
-          state.manualFormatsByClient[client] = state.manualNodesInputFormat;
-          delete state.manualNodesErrorsByClient[client];
-          if (converted.warnings?.length) {
-            state.manualNodesWarningsByClient[client] = [...converted.warnings];
-          } else {
-            delete state.manualNodesWarningsByClient[client];
-          }
-          state.editedSources.add(client);
-          syncedClients.push(client);
-        } else {
-          if (convertible) {
-            config.nodes = replaceManualNodes(
-              state.project.subscriptions,
-              client,
-              config.nodes,
-              [],
-              config.nodeOrder,
-            );
-            if (!config.nodes.length) delete config.nodeOrder;
-            delete state.manualNodesTextByClient[client];
-            delete state.manualFormatsByClient[client];
-            delete state.manualNodesWarningsByClient[client];
-            state.manualNodesErrorsByClient[client] =
-              converted?.error || tr("当前客户端暂不支持该节点协议", "This node protocol is not supported by the current client");
-            state.editedSources.add(client);
-            unsupportedClients.push(CLIENTS[client].name);
-          } else if (
-            converted?.error &&
-            !filterManualNodes(config.nodes, state.project.subscriptions).length
-          ) {
-            delete state.manualNodesTextByClient[client];
-            delete state.manualFormatsByClient[client];
-            delete state.manualNodesWarningsByClient[client];
-            state.manualNodesErrorsByClient[client] = converted.error;
-            unsupportedClients.push(CLIENTS[client].name);
-          }
-        }
-      }
-      if (shouldClose) closeModal();
-      save({ immediatePersist: true });
-      const importedCount =
-        d.importedCount ??
-        d.nodes?.length ??
-        (syncedClients.length ? conversions[syncedClients[0]]?.nodes?.length || 0 : 0);
-      const warningText = (d.warnings || []).join(" ");
-      const warningSuffix = warningText ? (currentLocale() === "en" ? " " + warningText : warningText) : "";
-      if (syncedClients.length > 1) {
-        const suffix = unsupportedClients.length
-          ? tr(`（${unsupportedClients.join("、")} 暂不支持）`, ` (unsupported on ${unsupportedClients.join(", ")})`)
-          : "";
-        toast(
-          tr(
-            `已导入 ${importedCount} 个节点并同步到多端${suffix}。`,
-            `Imported ${importedCount} node(s) and synced across clients${suffix}.`,
-          ) + warningSuffix,
-        );
-      } else if (syncedClients.length === 1) {
-        const onlyName = CLIENTS[syncedClients[0]].name;
-        const suffix = unsupportedClients.length
-          ? tr(`（仅 ${onlyName} 支持）`, ` (supported on ${onlyName} only)`)
-          : "";
-        toast(
-          tr(
-            `已保存 ${importedCount} 个节点${suffix}。`,
-            `Saved ${importedCount} node(s)${suffix}.`,
-          ) + warningSuffix,
-        );
-      } else {
-        toast(
-          tr(`已保存 ${importedCount} 个节点。`, `Saved ${importedCount} node(s).`) +
-            warningSuffix,
-        );
-      }
-      return;
-    }
-
-    const resolvedClient =
-      targetClient && Object.hasOwn(CLIENTS, targetClient) ? targetClient : activeClient;
-    const targetConfig = state.project.clients[resolvedClient];
-    if (usesRemoteSubscriptions(resolvedClient, targetConfig)) {
+    const resolvedClient = targetClient ?? project.client;
+    if (!Object.hasOwn(CLIENTS, resolvedClient)) throw Error(tr("未知客户端", "Unknown client"));
+    if (manualOnly && hasIndex) throw Error(tr("手动节点不能写入订阅。", "Manual nodes cannot be saved to a subscription."));
+    const targetConfig = project.clients[resolvedClient];
+    const editingManual = manualOnly && !hasIndex;
+    if (!editingManual && usesRemoteSubscriptions(resolvedClient, targetConfig)) {
       throw Error(tr("当前客户端处于远程订阅模式，节点文件为只读预览。", "This client uses remote subscriptions; its node file is read-only."));
     }
-    if (!hasIndex && hasEmbeddedSubscriptionNodes(resolvedClient)) {
+    if (!manualOnly && !hasIndex && hasEmbeddedSubscriptionNodes(resolvedClient)) {
       throw Error(
         tr(
-          "汇总节点文件包含订阅来源节点，为只读预览；请编辑单个订阅或使用「导入节点」修改手动节点。",
-          "The combined node file includes subscription nodes and is read-only. Edit an individual subscription or use Import Nodes to modify manual nodes.",
+          "汇总节点文件包含订阅来源节点，为只读预览；请编辑单个订阅或切换到「手动节点」。",
+          "The combined node file includes subscription nodes and is read-only. Edit an individual subscription or switch to Manual Nodes.",
         ),
       );
     }
@@ -1127,8 +1009,7 @@ export function createSubscriptionController({
           targetConfig.nodeOrder,
         );
         if (!targetConfig.nodes.length) delete targetConfig.nodeOrder;
-        targetConfig.nodeWarnings = [];
-        clearClientManualText(resolvedClient);
+        if (!editingManual) targetConfig.nodeWarnings = [];
       } else {
         const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
         if (!s) return false;
@@ -1145,24 +1026,26 @@ export function createSubscriptionController({
       }
       state.editedSources.add(resolvedClient);
       if (shouldClose) closeModal();
-      save({ immediatePersist: true });
+      save({ immediatePersist: true, editedClient: resolvedClient });
       toast(tr("已清空节点。", "Cleared nodes."));
       return;
     }
 
     // Prefer pure local native parsing for single-client view edits (0 network requests)
     let d = null;
-    if (!inputFormat) {
+    if (!inputFormat || editingManual) {
       try {
         const parsed = parseNodes(text, resolvedClient);
         if (Array.isArray(parsed) && parsed.length) {
           d = { nodes: parsed, warnings: [] };
         }
-      } catch {
+      } catch (error) {
+        if (editingManual) throw error;
         // Fall back to backend /api/parse-nodes when input is URI list, Base64, or cross-format
       }
     }
     if (!d) {
+      const before = targetConfig.nodes;
       d = await requestApi(
         "/api/parse-nodes",
         {
@@ -1173,10 +1056,29 @@ export function createSubscriptionController({
         base,
       );
       if (state.project !== project || state.project.backend !== base) return false;
+      if (!hasIndex && (project.clients[resolvedClient] !== targetConfig || targetConfig.nodes !== before ||
+        usesRemoteSubscriptions(resolvedClient, targetConfig) || hasEmbeddedSubscriptionNodes(resolvedClient))) {
+        throw Error(tr("节点已变化，请重新打开节点文件。", "Nodes changed. Reopen the node file."));
+      }
     }
 
     const currentTarget = state.project.clients[resolvedClient];
     if (!hasIndex) {
+      checkManualLimit(d.nodes.length);
+      // A converted Clash DIRECT is displayed as this preset's direct tag.
+      // Keep the symbolic binding when an edit did not change that detour.
+      if (isSingboxClient(resolvedClient)) {
+        const previous = manualNodes(resolvedClient);
+        const write = singboxFileWriter(currentTarget, previous);
+        const automatic = new Map(previous.filter((n) => n._clashDirect)
+          .map((n) => [n.tag, write(n).detour]));
+        for (const node of d.nodes) {
+          if (node.detour && node.detour === automatic.get(node.tag)) {
+            node.detour = "DIRECT";
+            node._clashDirect = true;
+          }
+        }
+      }
       currentTarget.nodes = replaceManualNodes(
         state.project.subscriptions,
         resolvedClient,
@@ -1184,8 +1086,7 @@ export function createSubscriptionController({
         d.nodes,
         currentTarget.nodeOrder,
       );
-      currentTarget.nodeWarnings = d.warnings || [];
-      clearClientManualText(resolvedClient);
+      if (!editingManual) currentTarget.nodeWarnings = d.warnings || [];
     } else {
       const s = state.project.subscriptions.find((sub) => sub.id === sourceId);
       if (!s) return false;
@@ -1204,15 +1105,15 @@ export function createSubscriptionController({
     }
     state.editedSources.add(resolvedClient);
     if (shouldClose) closeModal();
-    save({ immediatePersist: true });
+    save({ immediatePersist: true, editedClient: resolvedClient });
     const warningText = (d.warnings || []).join(" ");
     const warningSuffix = warningText ? (currentLocale() === "en" ? " " + warningText : warningText) : "";
     toast(tr(`已保存 ${d.nodes.length} 个节点。`, `Saved ${d.nodes.length} node(s).`) + warningSuffix);
   }
 
-  async function exportNodes(index, targetClient = state.project.client) {
+  async function exportNodes(index, targetClient = state.project.client, { manualOnly = false } = {}) {
     const client = Object.hasOwn(CLIENTS, targetClient) ? targetClient : state.project.client;
-    const file = nodeFileContent(client, { index });
+    const file = nodeFileContent(client, { index, manualOnly });
     if (!file.text.trim() || (file.mode === "inline" && !file.localCount)) {
       throw Error(tr("尚无节点或远程订阅，请先添加订阅或导入节点文件。", "No nodes or remote subscriptions yet. Add a subscription or import a node file first."));
     }
@@ -1245,9 +1146,7 @@ export function createSubscriptionController({
     hasEmbeddedSubscriptionNodes,
     ensureSubscriptionNodes,
     manualNodes,
-    getManualImportDraft,
-    clearClientManualText,
-    nodesText,
+    importManualNodes,
     nodeFileContent,
     refreshSources,
     saveSource,

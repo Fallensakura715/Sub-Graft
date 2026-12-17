@@ -45,7 +45,6 @@ export function createConfigMutations({
   toast,
   openRulePicker,
   syncSubscriptionNodes,
-  clearClientManualText,
   rememberSubCache,
 }) {
   const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
@@ -854,7 +853,6 @@ export function createConfigMutations({
     if (hasSubNodes || (Array.isArray(cfg.value.nodeOrder) && cfg.value.nodeOrder.length)) {
       syncXrayNodeOrder();
     }
-    clearClientManualText?.("xray");
     state.editedSources.add("xray");
     save({ markCustom: true });
     return node;
@@ -899,7 +897,6 @@ export function createConfigMutations({
       syncXrayNodeOrder();
     }
     syncSubscriptionXrayNode(rawPrev, next);
-    clearClientManualText?.("xray");
     state.editedSources.add("xray");
     if (typingGroup && saveTyping) {
       saveTyping(typingGroup, { markCustom });
@@ -929,7 +926,6 @@ export function createConfigMutations({
     }
     syncSubscriptionXrayNode(rawRemoved, null);
     shiftAddPositionAfterDelete("nodes", index);
-    clearClientManualText?.("xray");
     state.editedSources.add("xray");
     save({ markCustom: true });
   }
@@ -1203,7 +1199,6 @@ export function createConfigMutations({
       reorder(cfg.value.nodes, from, to);
       if (state.project.client === "xray") {
         syncXrayNodeOrder();
-        clearClientManualText?.("xray");
         state.editedSources.add("xray");
       }
       if (commit) commitReorder(zone);

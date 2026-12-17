@@ -104,7 +104,11 @@ for (const [width, height] of [[844, 390], [1024, 600]]) {
 test("plain text import lets Tab and Shift+Tab leave without editing", async (t) => {
   const page = await workspace(t, 375, 667);
   await button(page, "导入节点").click();
-  const editor = page.getByRole("textbox", { name: "纯文本节点编辑器" });
+  const editor = page.getByRole("textbox", { name: "节点内容" });
+  const submit = button(page.getByRole("dialog"), "导入节点");
+  await page.locator('dialog[open][data-open="true"]').waitFor();
+  await hittable(submit);
+  assert.ok(await submit.isDisabled());
   await editor.fill("  synthetic fixture");
   for (const key of ["Tab", "Shift+Tab"]) {
     await editor.focus();
@@ -112,6 +116,79 @@ test("plain text import lets Tab and Shift+Tab leave without editing", async (t)
     assert.ok(await editor.evaluate((el) => el !== document.activeElement));
     assert.equal(await editor.inputValue(), "  synthetic fixture");
   }
+});
+
+test("a file and pasted links append in native node files; editing the manual view is client-local", async (t) => {
+  const page = await workspace(t, 1280, 800);
+  await addClashSource(page);
+  await page.getByText("1 个节点", { exact: true }).waitFor();
+  const formats = [];
+  await page.route(origin + "/api/parse-nodes", (route) => {
+    formats.push(route.request().postDataJSON().inputFormat);
+    return route.continue();
+  });
+  const dialog = page.getByRole("dialog");
+  const content = dialog.getByRole("textbox", { name: "节点内容" });
+  const submit = button(dialog, "导入节点");
+  const more = button(dialog, "继续导入");
+  const view = button(dialog, "查看节点文件");
+  const ss = "ss://YWVzLTEyOC1nY206cGFzcw@198.51.100.2:443#HongKong";
+
+  await button(page, "导入节点").click();
+  await dialog.getByRole("combobox", { name: /来源格式/ }).click();
+  await page.getByRole("option", { name: /Clash/ }).click();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(dialog, "选择文件").click()]);
+  await chooser.setFiles({
+    name: "nodes.yaml", mimeType: "text/yaml",
+    buffer: Buffer.from("proxies:\n  - {name: Tokyo, type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: demo}"),
+  });
+  await submit.click();
+  await more.waitFor();
+  assert.equal(await dialog.getByRole("listitem").filter({ hasText: /新增 1/ }).count(), 7);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  await button(page, "导入节点").click();
+  assert.equal(await content.inputValue(), "");
+  await content.fill("invalid");
+  await submit.click();
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(await content.inputValue(), "invalid");
+  await content.fill(ss);
+  await content.press("Control+Enter");
+  await more.click();
+  assert.equal(await content.inputValue(), "");
+  await content.fill(ss);
+  await submit.click();
+  await more.waitFor();
+  assert.equal(await dialog.getByRole("listitem").filter({ hasText: /重复 1/ }).count(), 7);
+  await more.click();
+  await content.fill("tuic://11111111-1111-4111-8111-111111111111:demo@198.51.100.3:443?sni=example.org#Singapore");
+  await submit.click();
+  await view.waitFor();
+  assert.equal(await dialog.getByRole("listitem").filter({ hasText: /已跳过/ }).count(), 3);
+  await view.click();
+
+  const manual = dialog.getByRole("radio", { name: "手动节点" });
+  const all = dialog.getByRole("radio", { name: "全部节点" });
+  assert.ok(await manual.isChecked());
+  const editor = dialog.getByRole("textbox");
+  const file = await download(page, "导出");
+  assert.deepEqual(file, parse(await editor.inputValue()));
+  assert.deepEqual(Object.keys(file), ["proxies"]);
+  assert.deepEqual(file.proxies.map((n) => n.name), ["Tokyo", "HongKong", "Singapore"]);
+  await editor.fill((await editor.inputValue()).replace("Tokyo", "Tokyo-Clash"));
+  await all.click();
+  await button(page.getByRole("alertdialog"), "保存并切换").click();
+  await dialog.getByRole("radio", { name: "全部节点", checked: true }).waitFor();
+  assert.ok(!(await editor.isEditable()));
+  const combined = parse(await editor.inputValue());
+  assert.equal(combined["proxy-providers"].北岸.url, "https://nodes.example.invalid/fixture");
+  assert.equal(combined.proxies[0].name, "Tokyo-Clash");
+  await manual.click();
+  await dialog.getByRole("tab", { name: /^Xray/ }).click();
+  assert.deepEqual(JSON.parse(await editor.inputValue()).outbounds.map((n) => n.tag), ["Tokyo", "HongKong"]);
+  assert.deepEqual(formats, ["clash", "uri", "uri", "uri", "uri"]);
 });
 
 test("combobox keeps focus, commits with Enter and closes on Tab or blur", async (t) => {

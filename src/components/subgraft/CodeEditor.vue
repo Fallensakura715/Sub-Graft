@@ -41,6 +41,7 @@ function countLines(text) {
 
 const props = defineProps({
   modelValue: { type: String, default: "" },
+  client: { type: String, default: "" },
   format: { type: String, default: "yaml" }, // yaml | json | conf | text
   scope: { type: String, default: "fragment" }, // preview | section-preview | rule | dns-rule | fragment | node-import
   section: { type: String, default: "" },
@@ -55,6 +56,7 @@ const emit = defineEmits(["update:modelValue", "typing", "save"]);
 
 const store = useSubGraft();
 const { t, locale, isEn } = useI18n();
+const editorClient = computed(() => props.client || store.state.project.client);
 const editorId = useId();
 const tabHintId = useId();
 const tabMovesFocus = ref(false);
@@ -359,9 +361,8 @@ function scheduleCheck(text) {
   validationTimer = setTimeout(() => {
     if (seq !== validationSeq) return;
     try {
-      const client = store.state.project.client;
       const result = validateEditor({
-        client,
+        client: editorClient.value,
         scope: props.scope,
         text,
         section: props.scope === "section-preview"
@@ -559,7 +560,7 @@ async function openCompletions(explicit = false, expectedSeq) {
     format: props.format,
     scope: props.scope === "outbound-extra" ? "outbound" : props.scope,
     outboundType: props.outboundType,
-    client: store.state.project.client,
+    client: editorClient.value,
     section:
       props.scope === "section-preview"
         ? props.section || store.state.previewSection
@@ -869,7 +870,7 @@ watch(
 );
 
 watch(
-  [() => props.format, () => props.scope, () => props.section],
+  [editorClient, () => props.format, () => props.scope, () => props.section],
   () => {
     cancelCompletions();
     clearDiagnostics("idle");

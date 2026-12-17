@@ -344,6 +344,53 @@ test("A08: an omitted or empty peer list uses the top-level WireGuard endpoint, 
   }
 });
 
+test("manual QX conversion keeps credentials intact and skips unsupported quoting", async (t) => {
+  const app = createServer({ sqlitePath: ":memory:" });
+  await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
+  t.after(() => app[Symbol.asyncDispose]());
+  const quoted = 'shadowsocks=198.51.100.2:443,method=aes-128-gcm,password="a,tag=foo",udp-relay=true,tag=Quoted';
+  const simple = 'shadowsocks=198.51.100.3:443,method=aes-128-gcm,password=plain,udp-relay=true,tag=Simple';
+  const quotesOnly = quoted.replace("a,tag=foo", "abc").replace("tag=Quoted", "tag=QuotesOnly");
+  async function conversions(lines, inputFormat = "quantumultx") {
+    const raw = "[server_local]\n" + lines.join("\n");
+    const response = await fetch("http://127.0.0.1:" + app.address().port + "/api/parse-nodes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept-Language": "en-US" },
+      body: JSON.stringify({
+        client: "clash", inputFormat, allClients: true,
+        text: inputFormat === "base64" ? Buffer.from(raw).toString("base64") : raw,
+      }),
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).conversions;
+  }
+  const mixed = await conversions([quoted, simple]);
+  assert.deepEqual(mixed.quantumultx.nodes, [
+    { name: "Quoted", _native: quoted },
+    { name: "Simple", _native: simple },
+  ]);
+  assert.deepEqual(await conversions([quoted, simple], "base64"), mixed);
+  for (const [id, output] of Object.entries(mixed)) {
+    if (id === "quantumultx") continue;
+    assert.deepEqual(output.nodes.map((node) => node.name ?? node.tag), ["Simple"], id);
+    assert.match(output.warnings.join(" "), /quoted passwords/i, id);
+  }
+  const nativeOnly = await conversions([quoted]);
+  assert.deepEqual(nativeOnly.quantumultx.nodes, [{ name: "Quoted", _native: quoted }]);
+  assert.match(nativeOnly.clash.error, /quoted passwords/i);
+  assert.equal(nativeOnly.clash.nodes, undefined);
+  assert.deepEqual((await conversions([quotesOnly])).quantumultx.nodes, [{ name: "QuotesOnly", _native: quotesOnly }]);
+  const nativeClash = [
+    { name: "Quoted", type: "ss", server: "198.51.100.2", port: 443, cipher: "aes-128-gcm", password: "a,tag=foo" },
+    { name: "Simple", type: "ss", server: "198.51.100.3", port: 443, cipher: "aes-128-gcm", password: "plain" },
+  ];
+  const outgoing = (await parseUpstreamAll(YAML.stringify({ proxies: nativeClash }), "clash", undefined,
+    { inputFormat: "clash" })).conversions;
+  assert.deepEqual(outgoing.clash.nodes, nativeClash);
+  assert.deepEqual(outgoing.quantumultx.nodes.map((node) => node.name), ["Simple"]);
+  assert.match(outgoing.quantumultx.warnings.join(" "), /逗号/);
+});
+
 test("A06: Clash DIRECT follows the sing-box preset through import, node export and published refresh", async (t) => {
   const leaf = { name: "leaf", server: "node.example", port: 80, type: "http", "dialer-proxy": "DIRECT" };
   const text = YAML.stringify({ proxies: [leaf] });
@@ -358,7 +405,7 @@ test("A06: Clash DIRECT follows the sing-box preset through import, node export 
     for (const mode of ["simple", "routing"]) {
       store.state.project.client = client;
       store.state.project.clients[client] = createPreset(client, mode);
-      await store.saveNodesFromEditor(text, undefined, { mode: "import", inputFormat: "clash" });
+      await store.importManualNodes(text, "clash");
       const preview = await store.generatePreview("full", false);
       assert.deepEqual(preview.errors, []);
       const direct = preview.config.outbounds.find((o) => o.type === "direct").tag;
@@ -369,6 +416,13 @@ test("A06: Clash DIRECT follows the sing-box preset through import, node export 
       };
       verify(preview.config);
       verify(JSON.parse(store.nodeFileContent(client).text));
+      const manual = JSON.parse(store.nodeFileContent(client, { manualOnly: true, editing: true }).text);
+      verify(manual);
+      manual.outbounds[0].server_port = 81;
+      await store.saveNodesFromEditor(JSON.stringify(manual), undefined, { mode: "view", client, manualOnly: true });
+      assert.equal(store.manualNodes(client)[0]._clashDirect, true);
+      assert.equal(store.manualNodes(client)[0].server_port, 81);
+      verify(JSON.parse(store.nodeFileContent(client, { manualOnly: true }).text));
       const published = await fetch(origin + "/api/publish", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ client, config: createPreset(client, mode),

@@ -24,6 +24,8 @@ import {
   validateProject,
 } from "../src/shared/model.js";
 import { createPreset } from "../src/server/presets.mjs";
+import { createServer } from "../src/server/server.mjs";
+import { parseNodes } from "../src/shared/compiler.js";
 
 test("concurrent forced backend checks share one request but a later check is fresh", async (t) => {
   const store = createSubGraftStore();
@@ -457,7 +459,7 @@ test("reloading a linked project restores source data and keeps the update butto
 
   const afterImport = createSubGraftStore();
   t.after(() => afterImport.dispose());
-  await afterImport.saveNodesFromEditor(replacementNode._native);
+  await afterImport.importManualNodes(replacementNode._native, "loon");
   assert.equal(afterImport.state.project.subscriptions[0].url, "");
   await afterImport.syncPublication();
   assert.equal(afterImport.state.project.subscriptions[0].url, draft.sources[0].url);
@@ -1053,7 +1055,7 @@ test("inbounds precedes groups without TUN prefix, Ctrl+S save keeps modal open,
   }
 });
 
-test("savePrefs preserves compileResult without undo steps, full preview stays on preview page, and in-place node save preserves _subIds", async (t) => {
+test("savePrefs preserves compileResult without undo steps, full preview stays on preview page, and manual import preserves _subIds", async (t) => {
   const store = createSubGraftStore();
   try {
     store.state.appView = "config";
@@ -1087,9 +1089,9 @@ test("savePrefs preserves compileResult without undo steps, full preview stays o
     assert.equal(store.state.appView, "config");
     assert.equal(store.state.page, "preview");
 
-    // In-place node editor save keeps modal open and tags manual nodes with _subIds
-    store.openModal("nodes", "导入节点");
-    await store.saveNodesFromEditor("proxies: []", undefined, { closeModal: false });
+    // The import result stays open and imported nodes carry manual ownership.
+    store.openModal("import-nodes", "导入节点");
+    await store.importManualNodes("ss://YWVzLTEyOC1nY206cHc@198.51.100.1:443#Manual-1", "uri");
     assert.equal(store.state.modal.open, true);
     assert.equal(store.cfg.value.nodes.length, 1);
     assert.deepEqual(store.cfg.value.nodes[0]._subIds, ["__manual__"]);
@@ -1269,7 +1271,7 @@ test("local editing compiles full configs with zero network calls, supports setI
   assert.equal(sourceCalls, 1);
 });
 
-test("manual node import remembers input text, syncs to all clients without leaking to storage, and auto-joins groups selecting all nodes", async (t) => {
+test("manual imports append alongside subscription nodes without storing the clipboard, and join groups selecting all nodes", async (t) => {
   const saved = new Map();
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
@@ -1345,11 +1347,10 @@ test("manual node import remembers input text, syncs to all clients without leak
     throw Error("Unexpected network request: " + url);
   });
 
-  // 1. Import on Clash -> syncs to all 6 clients and remembers editor text without leaking to localStorage
-  await store.saveNodesFromEditor(manualUri, undefined, { mode: "import" });
+  await store.importManualNodes(manualUri, "uri");
   assert.equal(requests[0].allClients, true);
+  assert.ok(!JSON.stringify(store.state).includes(manualUri));
   for (const client of Object.keys(store.state.project.clients)) {
-    assert.equal(store.state.manualNodesTextByClient[client], manualUri, client);
     assert.deepEqual(store.manualNodes(client).map((n) => n.name || n.tag), ["Manual-VPS"], client);
     assert.deepEqual(
       store.state.project.clients[client].nodes.map((n) => n.name || n.tag),
@@ -1360,7 +1361,7 @@ test("manual node import remembers input text, syncs to all clients without leak
   assert.equal((saved.get("subgraft-v1") || "").includes("198.51.100.99"), false);
   assert.equal((saved.get("subgraft-v1") || "").includes("Manual-VPS"), false);
 
-  // 2. Policy groups selecting all nodes (SUBSCRIPTION_ALL_ID) automatically include Manual-VPS on every client
+  // Policy groups selecting all nodes (SUBSCRIPTION_ALL_ID) automatically include Manual-VPS on every client
   const clashPreview = await store.generatePreview("full", false);
   assert.deepEqual(clashPreview.errors, []);
   assert.match(clashPreview.text, /name: Manual-VPS/);
@@ -1374,122 +1375,157 @@ test("manual node import remembers input text, syncs to all clients without leak
   assert.ok(sbProxyGroup);
   assert.ok(sbProxyGroup.outbounds.includes("Sub-HK"));
 
-  // 3. Importing a sing-box-only JSON updates singbox without wiping Clash's manual nodes
-  await store.saveNodesFromEditor('{"outbounds":[]}', undefined, { mode: "import" });
-  assert.deepEqual(store.manualNodes("singbox").map((n) => n.tag), ["SB-Only"]);
+  // A native-only batch appends on compatible clients without touching the rest.
+  await store.importManualNodes('{"outbounds":[{"type":"shadowsocks","tag":"SB-Only"}]}', "singbox");
+  assert.deepEqual(store.manualNodes("singbox").map((n) => n.tag), ["Manual-VPS", "SB-Only"]);
   assert.deepEqual(store.manualNodes("clash").map((n) => n.name), ["Manual-VPS"]);
 
-  // 4. Undo restores previous manualNodesTextByClient and nodes
   assert.equal(store.undo(), true);
-  assert.equal(store.state.manualNodesTextByClient.singbox, manualUri);
-  assert.deepEqual(store.manualNodes("singbox").map((n) => n.tag), ["Manual-VPS"]);
-
-  // 5. Clearing text removes manual nodes across all clients while keeping subscription nodes
-  await store.saveNodesFromEditor("   ", undefined, { mode: "import" });
-  for (const client of Object.keys(store.state.project.clients)) {
-    assert.equal(store.manualNodes(client).length, 0, client);
-    assert.equal(store.state.manualNodesTextByClient[client], undefined, client);
-    assert.deepEqual(store.state.project.clients[client].nodes.map((n) => n.name || n.tag), ["Sub-HK"], client);
+  await assert.rejects(store.importManualNodes("   ", "uri"));
+  assert.equal(requests.length, 2, "blank imports must not call the parser");
+  for (const client of Object.keys(CLIENTS)) {
+    assert.deepEqual(store.state.project.clients[client].nodes.map((n) => n.name || n.tag), ["Manual-VPS", "Sub-HK"], client);
   }
+  assert.equal(store.redo(), true, "blank import must not destroy the redo stack");
+  assert.deepEqual(store.manualNodes("singbox").map((n) => n.tag), ["Manual-VPS", "SB-Only"]);
 });
 
-test("imported manual nodes remain visible in other clients' import modal even for unsupported protocols or single-client restores", async (t) => {
-  const saved = new Map();
-  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (k) => (saved.has(k) ? saved.get(k) : null),
-      setItem: (k, v) => saved.set(k, String(v)),
-      removeItem: (k) => saved.delete(k),
-    },
-  });
-  t.after(() => {
-    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
-    else delete globalThis.localStorage;
-  });
-
+async function importStore(t) {
+  const app = createServer({ sqlitePath: ":memory:" });
+  await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
+  t.after(() => app[Symbol.asyncDispose]());
   const store = createSubGraftStore();
   t.after(() => store.dispose());
+  store.state.project.backend = "http://127.0.0.1:" + app.address().port;
+  return store;
+}
 
-  const tuicUri = "tuic://11111111-1111-4111-8111-111111111111:secret@198.51.100.55:443?sni=example.com#TUIC-Node";
-  const wgJson = JSON.stringify({ outbounds: [{ type: "wireguard", tag: "WG-Only", server: "198.51.100.66", server_port: 51820 }] });
-
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url === "/api/parse-nodes") {
-      const body = JSON.parse(init.body);
-      if (body.text === tuicUri) {
-        return Response.json({
-          nodes: [{ name: "TUIC-Node", type: "tuic", server: "198.51.100.55", port: 443 }],
-          warnings: [],
-          convertible: true,
-          conversions: {
-            clash: { nodes: [{ name: "TUIC-Node", type: "tuic", server: "198.51.100.55", port: 443 }], warnings: [] },
-            singbox: { nodes: [{ tag: "TUIC-Node", type: "tuic", server: "198.51.100.55", server_port: 443 }], warnings: [] },
-            shadowrocket: { nodes: [{ name: "TUIC-Node", _native: "TUIC-Node=tuic,198.51.100.55,443" }], warnings: [] },
-            xray: { error: "Xray 暂不支持参数或协议 tuic" },
-            loon: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
-            quantumultx: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
-          },
-        });
-      }
-      if (body.text === wgJson) {
-        return Response.json({
-          nodes: [{ tag: "WG-Only", type: "wireguard", server: "198.51.100.66", server_port: 51820 }],
-          warnings: [],
-          convertible: false,
-          conversions: {
-            singbox: { nodes: [{ tag: "WG-Only", type: "wireguard", server: "198.51.100.66", server_port: 51820 }], warnings: [] },
-            clash: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
-            xray: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
-            loon: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
-            quantumultx: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
-            shadowrocket: { error: "无法解析订阅节点，或来源含目标客户端不支持的协议" },
-          },
-        });
-      }
-    }
-    throw Error("Unexpected network request: " + url);
-  });
-
-  // 1. Import TUIC in Clash -> unsupported clients (Xray, Loon, QX) still display imported text + reason
-  await store.saveNodesFromEditor(tuicUri, undefined, { mode: "import" });
-  assert.equal(store.state.manualNodesText, tuicUri);
-  for (const supported of ["clash", "singbox", "shadowrocket"]) {
-    const draft = await store.getManualImportDraft(supported);
-    assert.equal(draft.text, tuicUri, supported);
-    assert.equal(draft.error, "", supported);
+test("Clash YAML then links append to native client files; unsupported, duplicate and invalid batches are non-destructive", async (t) => {
+  const store = await importStore(t);
+  const yaml = "proxies:\n  - {name: Tokyo, type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: demo}";
+  const ss = "ss://YWVzLTEyOC1nY206cGFzcw@198.51.100.2:443#HongKong";
+  const tuic = "tuic://11111111-1111-4111-8111-111111111111:demo@198.51.100.3:443?sni=example.org#Singapore";
+  await store.importManualNodes(yaml, "clash");
+  store.switchClient("xray");
+  await store.importManualNodes(ss, "uri");
+  const files = () => Object.fromEntries(Object.keys(CLIENTS).map((id) => [
+    id, store.nodeFileContent(id, { manualOnly: true }).text,
+  ]));
+  const before = files();
+  store.cfg.value.logLevel = "debug";
+  store.saveTyping("logLevel");
+  const result = await store.importManualNodes(tuic, "uri");
+  const after = files();
+  assert.equal(result.importedCount, 1);
+  assert.equal(result.clients.length, Object.keys(CLIENTS).length);
+  for (const id of Object.keys(CLIENTS)) {
+    const supported = ["clash", "singbox", "singbox-lx", "shadowrocket"].includes(id);
+    const row = result.clients.find((c) => c.id === id);
+    assert.equal(row.added, supported ? 1 : 0, id);
+    assert.equal(Boolean(row.error), !supported, id);
+    if (!supported) assert.equal(after[id], before[id], id);
+    const names = parseNodes(after[id], id).map((n) => n.name || n.tag);
+    assert.deepEqual(names, supported ? ["Tokyo", "HongKong", "Singapore"] : ["Tokyo", "HongKong"], id);
+    assert.doesNotMatch(after[id], /ss:\/\/|tuic:\/\/|_subId/);
   }
-  for (const unsupported of ["xray", "loon", "quantumultx"]) {
-    const draft = await store.getManualImportDraft(unsupported);
-    assert.equal(draft.text, tuicUri, unsupported);
-    assert.ok(draft.error, unsupported);
-  }
-  assert.equal((saved.get("subgraft-v1") || "").includes("198.51.100.55"), false);
-
-  // 2. Clear and import unconvertible sing-box-only JSON -> other empty clients still see it with incompatibility error
-  await store.saveNodesFromEditor("", undefined, { mode: "import" });
-  store.switchClient("singbox");
-  await store.saveNodesFromEditor(wgJson, undefined, { mode: "import" });
-  const clashDraft = await store.getManualImportDraft("clash");
-  assert.equal(clashDraft.text, wgJson);
-  assert.ok(clashDraft.error);
-
-  // 3. Undo restores cleared state cleanly
+  const repeated = await store.importManualNodes(ss + "\ninvalid-line", "uri");
+  assert.equal(repeated.unrecognizedLines, 1);
+  assert.ok(repeated.clients.every((c) => c.added === 0 && c.duplicates === 1));
+  await assert.rejects(store.importManualNodes("not a node", "uri"));
+  assert.deepEqual(files(), after);
   assert.equal(store.undo(), true);
-  assert.equal(store.state.manualNodesText, "");
-  assert.equal((await store.getManualImportDraft("clash")).text, "");
-
-  // 4. Restored manual nodes on a single client (with empty manualNodesText) still surface in other clients' import draft
-  store.state.project.clients.clash.nodes = [
-    { name: "Restored-HK", type: "ss", server: "198.51.100.77", port: 443, cipher: "aes-128-gcm", password: "pw", _subIds: [SUBSCRIPTION_MANUAL_ID] },
-  ];
-  const loonFallback = await store.getManualImportDraft("loon");
-  assert.match(loonFallback.text, /Restored-HK/);
-  assert.equal(loonFallback.sourceClient, "clash");
-  assert.equal(loonFallback.canSync, true);
+  assert.deepEqual(files(), before);
+  assert.equal(store.cfg.value.logLevel, "debug", "undo only the batch, not the preceding edit");
+  assert.equal(store.redo(), true);
+  assert.deepEqual(files(), after);
 });
 
+test("same-name additions keep the original and bind incoming dialers to the new target only once", async (t) => {
+  const store = await importStore(t);
+  const relay = { name: "Relay", type: "ss", server: "one.example", port: 443, cipher: "aes-128-gcm", password: "demo" };
+  const add = (...proxies) => store.importManualNodes(JSON.stringify({ proxies }), "clash");
+  const second = { ...relay, server: "two.example" };
+  const leaf = { ...relay, name: "Leaf", server: "leaf.example", "dialer-proxy": "Relay" };
+  await add(relay, leaf);
+  await add(leaf, second);
+  const snapshot = JSON.stringify(store.state.project.clients);
+  await add(leaf, second);
+  assert.equal(JSON.stringify(store.state.project.clients), snapshot);
+  for (const id of ["clash", "singbox", "singbox-lx", "xray", "shadowrocket"]) {
+    const native = parseNodes(store.nodeFileContent(id, { manualOnly: true }).text, id);
+    const label = (n) => n.tag || n.name;
+    const address = (n) => n.server || n.settings?.address || n._native.split(",")[1];
+    const target = (n) => n["dialer-proxy"] || n.detour || n.streamSettings?.sockopt?.dialerProxy ||
+      n._native?.match(/underlying-proxy=([^,]+)/)?.[1];
+    const [old, first, ...incoming] = native;
+    const next = incoming.find((n) => address(n) === second.server);
+    const dependent = incoming.find((n) => address(n) === leaf.server);
+    assert.equal(native.length, 4, id);
+    assert.equal(address(old), relay.server, id);
+    assert.equal(label(old), "Relay", id);
+    assert.equal(target(first), label(old), id);
+    assert.notEqual(label(next), label(old), id);
+    assert.notEqual(label(first), label(dependent), id);
+    assert.equal(target(dependent), label(next), id);
+  }
+});
+
+test("a sing-box-lx chain follows its renamed incoming hop on import and retry", async (t) => {
+  const store = await importStore(t);
+  const ss = (tag, port) => ({
+    tag, type: "shadowsocks", server: "one.example", server_port: port, method: "aes-128-gcm", password: "demo",
+  });
+  const add = (...outbounds) => store.importManualNodes(JSON.stringify({ outbounds }), "singbox-lx");
+  const batch = [{ tag: "Chain", type: "chain", outbounds: ["A", "Z"] }, ss("A", 444), ss("Z", 445)];
+  await add(ss("A", 443));
+  await add(...batch);
+  const file = () => store.nodeFileContent("singbox-lx", { manualOnly: true }).text;
+  const before = file();
+  const native = parseNodes(before, "singbox-lx");
+  const hop = native.find((n) => n.server_port === 444);
+  assert.notEqual(hop.tag, "A");
+  assert.deepEqual(native.find((n) => n.tag === "Chain").outbounds, [hop.tag, "Z"]);
+  const retry = (await add(...batch)).clients.find((c) => c.id === "singbox-lx");
+  assert.equal(retry.added, 0);
+  assert.equal(retry.duplicates, 3);
+  assert.equal(file(), before);
+});
+
+test("Quantumult X collisions rename only the tag, never quoted credentials", async (t) => {
+  const store = await importStore(t);
+  const add = (port) => store.importManualNodes(
+    '[server_local]\nshadowsocks=one.example:' + port + ',method=aes-128-gcm,password="a,tag=foo",udp-relay=true,tag=A',
+    "quantumultx",
+  );
+  await add(443);
+  await add(444);
+  await add(444);
+  const nodes = store.manualNodes("quantumultx");
+  assert.equal(nodes.length, 2);
+  assert.equal(nodes[0].name, "A");
+  assert.notEqual(nodes[1].name, "A");
+  for (const node of nodes) {
+    assert.ok(node._native.includes('password="a,tag=foo"'));
+    assert.ok(node._native.endsWith("tag=" + node.name));
+  }
+});
+
+test("a late manual import cannot modify a different backend or a replacement project", async (t) => {
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+  let gate;
+  t.mock.method(globalThis, "fetch", () => gate.promise);
+  for (const replaceProject of [false, true]) {
+    gate = Promise.withResolvers();
+    const pending = store.importManualNodes("ss://fixture", "uri");
+    if (replaceProject) store.state.project = { ...newProject(), backend: store.state.project.backend };
+    else store.state.project.backend = "https://backend.example";
+    gate.resolve(Response.json({ conversions: { clash: { nodes: [{ name: "late", type: "ss", server: "late.example" }] } } }));
+    assert.equal(await pending, false);
+    assert.equal(store.manualNodes("clash").length, 0);
+    assert.equal(store.state.canUndo, false);
+  }
+});
 
 test("publishConfig compiles final artifact in browser for remote and inline modes and nodeFileContent reflects inline vs remote per client", async (t) => {
   const saved = new Map();
@@ -1595,7 +1631,7 @@ test("publishConfig compiles final artifact in browser for remote and inline mod
   assert.doesNotMatch(mhInline.text, /proxy-providers:/);
 });
 
-test("saveNodesFromEditor sends explicit inputFormat, succeeds across compatible clients when active client is unsupported, and preserves inputFormat in undo/redo", async (t) => {
+test("manual import sends explicit inputFormat and supports undo/redo even if the active client is unsupported", async (t) => {
   const store = createSubGraftStore();
   t.after(() => store.dispose());
   store.switchClient("xray");
@@ -1624,28 +1660,23 @@ test("saveNodesFromEditor sends explicit inputFormat, succeeds across compatible
   });
 
   const tuicUri = "tuic://11111111-1111-4111-8111-111111111111:pw@198.51.100.55:443#TUIC-1";
-  await store.saveNodesFromEditor(tuicUri, undefined, { mode: "import", inputFormat: "uri" });
+  const result = await store.importManualNodes(tuicUri, "uri");
   assert.equal(lastPayload.inputFormat, "uri");
-  assert.equal(store.state.manualNodesInputFormat, "uri");
   assert.equal(store.manualNodes("clash").length, 1);
   assert.equal(store.manualNodes("singbox").length, 1);
   assert.equal(store.manualNodes("xray").length, 0);
-  assert.match(store.state.manualNodesErrorsByClient.xray, /tuic/);
+  assert.match(result.clients.find((c) => c.id === "xray").error, /tuic/);
 
   // Inline client view shows imported node even while main page stays on xray
   assert.match(store.nodeFileContent("singbox").text, /TUIC-1/);
   // Remote client view (Clash default) shows manual node in proxies section
   assert.match(store.nodeFileContent("clash").text, /TUIC-1/);
 
-  // Undo/Redo preserves manualNodesInputFormat
-  await store.saveNodesFromEditor("", undefined, { mode: "import", inputFormat: "base64" });
-  assert.equal(store.state.manualNodesInputFormat, "base64");
   assert.equal(store.undo(), true);
-  assert.equal(store.state.manualNodesInputFormat, "uri");
-  assert.equal(store.manualNodes("clash").length, 1);
-  assert.equal(store.redo(), true);
-  assert.equal(store.state.manualNodesInputFormat, "base64");
   assert.equal(store.manualNodes("clash").length, 0);
+  assert.equal(store.redo(), true);
+  assert.equal(store.manualNodes("clash").length, 1);
+  assert.equal(store.manualNodes("xray").length, 0);
 
   // Plain-text editor helpers handle format="text" cleanly
   const { tokenizeCode } = await import("../src/utils/editor-highlight.js");
@@ -1776,10 +1807,7 @@ test("parse-nodes and rules route to custom backend, view-mode native edits pars
   });
 
   // 1. import mode sends /api/parse-nodes to custom backend
-  await store.saveNodesFromEditor("ss://YWVzLTEyOC1nY206cHc=@198.51.100.1:443#Remote-Parsed", undefined, {
-    mode: "import",
-    inputFormat: "uri",
-  });
+  await store.importManualNodes("ss://YWVzLTEyOC1nY206cHc=@198.51.100.1:443#Remote-Parsed", "uri");
   assert.equal(calls.at(-1).url, customBackend + "/api/parse-nodes");
   assert.equal(store.manualNodes("singbox").length, 1);
 
