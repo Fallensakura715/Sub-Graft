@@ -21,6 +21,7 @@ tests
 api
 README.md
 AGENTS.md
+docs
 vercel.mjs
 vercel.json
 workers*.js
