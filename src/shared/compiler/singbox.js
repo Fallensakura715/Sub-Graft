@@ -1,4 +1,6 @@
+import { cacheOptions, tlsEnabled, usesTlsForm } from "../model/singbox-capabilities.js";
 import { getLocale, tx } from "../i18n.js";
+import { singboxNodeWriter } from "./node-links.js";
 import {
   lines,
   splitLines,
@@ -757,13 +759,17 @@ function buildSingboxOutbound(g, baseObj = {}, { c, outboundRef, dnsRef, locale 
     }
     const bbr = String(g.bbrProfile || "").trim();
     if (bbr) obj.bbr_profile = bbr;
+  }
+  if (usesTlsForm(g.type, isLx)) {
     const tlsSni = String(g.tlsServerName || "").trim();
     const tlsAlpn = lines(g.tlsAlpn);
     const hasTlsFields =
-      g.tlsEnabled === true || Boolean(tlsSni) || Boolean(g.tlsInsecure) || tlsAlpn.length > 0;
+      (isLx ? g.tlsEnabled === true : g[tlsEnabled.form] !== undefined) ||
+      Boolean(tlsSni) || Boolean(g.tlsInsecure) || tlsAlpn.length > 0;
     if (hasTlsFields) {
       obj.tls = {
-        enabled: g.tlsEnabled !== false,
+        ...obj.tls,
+        [tlsEnabled.key]: isLx ? g.tlsEnabled !== false : g[tlsEnabled.form] === true,
         ...(tlsSni ? { server_name: tlsSni } : {}),
         ...(g.tlsInsecure ? { insecure: true } : {}),
         ...(tlsAlpn.length ? { alpn: tlsAlpn } : {}),
@@ -1172,9 +1178,7 @@ export function singboxConfig(
       ...(d.strategy ? { strategy: d.strategy } : {}),
       ...(d.timeout ? { timeout: d.timeout } : {}),
       reverse_mapping: d.reverse,
-      disable_cache: !d.cache,
-      ...(d.disableExpire ? { disable_expire: true } : {}),
-      ...(d.optimistic ? { optimistic: true } : {}),
+      ...cacheOptions(d),
       ...(optInt(d.cacheCapacity) !== undefined
         ? { cache_capacity: optInt(d.cacheCapacity) }
         : {}),
@@ -1277,9 +1281,10 @@ export function singboxConfig(
     ...builtGroups.map((o) => o.tag),
     ...builtEndpoints.map((ep) => ep?.tag).filter(Boolean),
   ]);
+  const writeNode = singboxNodeWriter(c.nodes, builtGroups, builtEndpoints);
   for (const n of c.nodes) {
     const endpoint = isSingboxEndpointNode(n);
-    const { _native, _subId, _subIds, _singboxEndpoint, ...item } = n;
+    const item = writeNode(n);
     item.tag = item.tag || item.name;
     if (!item.tag || knownTags.has(item.tag)) continue;
     if (endpoint || SINGBOX_ENDPOINT_TYPES.has(item.type)) {
