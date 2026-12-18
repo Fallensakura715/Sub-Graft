@@ -139,12 +139,13 @@ watch(open, async (expanded, _, onCleanup) => {
         <!-- Target policy stays visible while the summary truncates. -->
         <span
           v-if="targetBadge && !sourceHref"
+          :title="targetBadge"
           :class="[
-            'ml-1 inline-grid flex-none auto-rows-[1lh] place-items-center rounded-md bg-badge-bg px-2 py-0.5 text-center text-xs leading-snug font-medium whitespace-nowrap text-badge-ink transition-opacity duration-150',
+            'ml-1 inline-grid max-w-[42%] flex-none auto-rows-[1lh] place-items-center rounded-md bg-badge-bg px-2 py-0.5 text-center text-xs leading-snug font-medium whitespace-nowrap text-badge-ink transition-opacity duration-150',
             disabled ? 'opacity-50' : '',
           ]"
         >
-          <span class="subgraft-badge-label">{{ targetBadge }}</span>
+          <span class="subgraft-badge-label max-w-full truncate">{{ targetBadge }}</span>
         </span>
       </button>
 

@@ -3285,6 +3285,7 @@ test("all add actions create collapsed entries by default; online rulesets, cust
   const listener = store.addInboundItem("listeners", "mixed", 0);
   assert.equal(store.isExpanded(store.entryKey("listeners", listener.id)), false);
   store.addDnsPolicy(0);
+  assert.equal(store.cfg.value.dns.policies[0].servers, "");
   assert.equal(store.isExpanded(store.entryKey("dns.policies", store.cfg.value.dns.policies[0].id)), false);
   const ext = store.addNativeExtension("rules", "rules: []", "ext");
   assert.equal(store.isExpanded(store.entryKey("extensions:rules", ext.id)), false);

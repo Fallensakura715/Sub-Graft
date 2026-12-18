@@ -71,4 +71,63 @@ test("Clash DNS validation keeps the editor section boundary without relaxing fu
   const doc = { dns, "rule-providers": { corp: { type: "inline", behavior: "domain", payload: ["corp.example"] } } };
   assert.equal(errors("preview", doc), "");
   validatePublishedArtifact("clash", YAML.stringify(doc), { locale: "en" });
+  doc["rule-providers"].corp.behavior = "ipcidr";
+  assert.match(errors("preview", doc), /ipcidr.*corp/);
+  dns["proxy-server-nameserver"].push(null, "9.9.9.9");
+  assert.match(errors("section-preview", { dns }, "dns"), /Entry 2.*proxy-server-nameserver/);
+});
+
+const policyKey = "proxy-server-nameserver-policy";
+const ai = "Category-AI-!CN";
+function clashDnsStore(t, domains) {
+  const store = createSubGraftStore();
+  t.after(() => store.dispose());
+  store.state.project.clients.clash = createPreset("clash", "simple");
+  store.cfg.value.dns.proxyPolicies = domains.map((domains, i) => ({ id: String(i), domains, servers: "1.1.1.1" }));
+  return store;
+}
+
+test("Clash DNS edits keep hidden sources and multiline cards through re-enabling and reordering", async (t) => {
+  const domains = ["RULE-SET:" + ai, "a.example\nb.example", "c.example"];
+  const store = clashDnsStore(t, domains);
+  store.toggleRuleSource(ai, false);
+  const section = YAML.parse((await store.generateSectionPreview("dns")).text);
+  const url = "https://doh.example/dns-query?routes=one,two";
+  section.dns[policyKey]["c.example"] = url;
+  store.state.sectionDraft = YAML.stringify(section);
+  assert.equal((await store.applySectionEdit()).exactMatch, true);
+  store.toggleRuleSource(ai, true);
+  assert.deepEqual(store.cfg.value.dns.proxyPolicies.map((p) => p.domains), domains);
+  const doc = YAML.parse((await store.generatePreview("template", false)).text);
+  const policies = doc.dns[policyKey];
+  assert.deepEqual(policies["c.example"], [url]);
+  doc.dns[policyKey] = { "c.example": policies["c.example"], ...policies };
+  assert.deepEqual((await store.savePreviewEdit(YAML.stringify(doc))).errors, []);
+  const rebuilt = await store.generateSectionPreview("dns");
+  assert.deepEqual(Object.keys(rebuilt.config.dns[policyKey]), ["c.example", "RULE-SET:" + ai, "a.example", "b.example"]);
+  store.updateRuleSource(ai, { tag: "NewAI" });
+  assert.equal(store.cfg.value.dns.proxyPolicies[1].domains, "RULE-SET:NewAI");
+  store.deleteRuleSource("NewAI");
+  assert.equal(store.cfg.value.dns.proxyPolicies.length, 2);
+});
+
+test("Clash DNS section rejects missing providers and keeps the hidden part of an edited or deleted match", async (t) => {
+  for (const remove of [false, true]) {
+    const store = clashDnsStore(t, ["rule-set:" + ai + ",GeoSite-CN"]);
+    store.toggleRuleSource(ai, false);
+    const { text } = await store.generateSectionPreview("dns");
+    const section = YAML.parse(text);
+    store.state.sectionDraft = YAML.stringify({ dns: { ...section.dns, [policyKey]: { "rule-set:Missing": "1.1.1.1" } } });
+    assert.match((await store.applySectionEdit()).errors.join(" "), /Missing/);
+    if (remove) delete section.dns[policyKey]["rule-set:GeoSite-CN"];
+    else section.dns[policyKey]["rule-set:GeoSite-CN"] = "9.9.9.9";
+    store.state.sectionDraft = YAML.stringify(section);
+    assert.equal((await store.applySectionEdit()).exactMatch, true);
+    store.toggleRuleSource(ai, true);
+    const rebuilt = await store.generateSectionPreview("dns");
+    assert.deepEqual(rebuilt.config.dns[policyKey], {
+      ["rule-set:" + ai]: ["1.1.1.1"],
+      ...(!remove && { "rule-set:GeoSite-CN": ["9.9.9.9"] }),
+    });
+  }
 });

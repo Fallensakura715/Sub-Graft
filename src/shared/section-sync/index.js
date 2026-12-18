@@ -260,13 +260,12 @@ function normalizeSectionForCompare(client, sec, value) {
   if (client === "clash" && sec === "dns") {
     const key = "proxy-server-nameserver-policy";
     const policies = value.dns?.[key];
-    if (policies && typeof policies === "object" && !Array.isArray(policies)) {
-      const normalized = Object.fromEntries(
-        Object.entries(policies).map(([domain, servers]) =>
-          [domain, typeof servers === "string" ? [servers] : servers],
-        ),
+    if (value.dns && Object.hasOwn(value.dns, key)) {
+      // Mihomo evaluates these keys in YAML order. canonicalEqual sorts object keys.
+      const normalized = Object.entries(policies ?? {}).map(([domain, servers]) =>
+        [domain, typeof servers === "string" ? [servers] : servers],
       );
-      return { ...value, dns: { ...value.dns, [key]: normalized } };
+      return { ...value, dns: { ...value.dns, [key]: normalized.length ? normalized : undefined } };
     }
   }
   if (!isObjectConfig(client) && sec === "rules") {
@@ -357,15 +356,16 @@ export function syncSectionToConfig(
     const hasFullOverride = fullOverrideKeys.length > 0;
 
     const sections = isObjectConfig(client) ? OBJECT_SECTIONS : INI_SECTIONS;
+    const comparableSlice = (doc, sec) => {
+      const slice = sliceParsedSection(client, doc, sec);
+      return client === "clash" && sec === "dns" ? normalizeSectionForCompare(client, sec, slice) : slice;
+    };
     const changedSections =
       !hasFullOverride && baselineParsed
         ? sections.filter(
             (sec) =>
               (sec === "groups" && clashProviders?.prefixEdited) ||
-              !canonicalEqual(
-                sliceParsedSection(client, parsed, sec),
-                sliceParsedSection(client, baselineParsed, sec),
-              ),
+              !canonicalEqual(comparableSlice(parsed, sec), comparableSlice(baselineParsed, sec)),
           )
         : [...sections];
 
@@ -503,6 +503,11 @@ export function syncSectionToConfig(
     const mode =
       explicitMode || (probe.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, probe) ? "full" : "template");
     compiled = compile(probe, client, { mode, remoteSubscriptions: effectiveRemote, locale });
+    if (client === "clash" && section === "dns") {
+      // Only the complete configuration can resolve the policy's rule providers.
+      const errors = compiled.errorDetails.filter((e) => e.section === "dns").map((e) => e.message);
+      if (errors.length) return { errors, config: currentConfig, exactMatch: false };
+    }
     if (!shared && !compiled.errors.length) {
       const extracted = extractConfigSection(compiled, client, section);
       if (isObjectConfig(client)) {
