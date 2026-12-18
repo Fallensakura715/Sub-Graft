@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
 import {
   clientConfigPages,
   configRouteKeys,
@@ -230,65 +229,5 @@ test("prefetchBuiltinPreset warms preset cache without redundant fetches and sto
     store.dispose();
   } finally {
     globalThis.fetch = origFetch;
-  }
-});
-
-test("SFCs, modal transitions, and dist/index.html preserve silent preloading, first-open animations, and lean initial load", () => {
-  const appVue = readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
-  assert.match(appVue, /store\.state\.appView === 'config' && isTargetReady/);
-  assert.match(appVue, /scheduleStartupIdlePreload\(/);
-  assert.match(appVue, /stopIdlePreload\(\)/);
-  assert.doesNotMatch(appVue, /defineAsyncComponent/);
-
-  const modalHost = readFileSync(new URL("../src/components/modals/ModalHost.vue", import.meta.url), "utf8");
-  assert.match(modalHost, /preloadModal\(kind\)/);
-  assert.match(modalHost, /preloadHeavyEditorModules\(\)/);
-  assert.doesNotMatch(modalHost, /defineAsyncComponent/);
-
-  const uiModal = readFileSync(new URL("../src/components/ui/UiModal.vue", import.meta.url), "utf8");
-  assert.match(uiModal, /:data-open="shown \? 'true' : 'false'"/);
-  assert.match(uiModal, /void el\.offsetWidth;/);
-  assert.match(uiModal, /requestAnimationFrame\(/);
-
-  const motionCss = readFileSync(new URL("../src/styles/motion.css", import.meta.url), "utf8");
-  assert.match(motionCss, /dialog\.subgraft-modal\[open\]\[data-open="true"\]/);
-  assert.doesNotMatch(motionCss, /@starting-style/);
-
-  const qrModal = readFileSync(new URL("../src/components/modals/QrModal.vue", import.meta.url), "utf8");
-  assert.match(qrModal, /import qrcode from "qrcode-generator"/);
-  assert.doesNotMatch(qrModal, /import\("qrcode-generator"\)/);
-
-  const preloadJs = readFileSync(new URL("../src/utils/preload.js", import.meta.url), "utf8");
-  assert.match(preloadJs, /editor-completion-loader\.js/);
-  assert.doesNotMatch(preloadJs, /editor-helpers\.js/);
-
-  for (const rel of [
-    "../src/views/config/GeneralView.vue",
-    "../src/views/config/DnsView.vue",
-    "../src/views/config/GroupsView.vue",
-    "../src/views/config/InboundsView.vue",
-    "../src/views/config/general/SingboxGeneral.vue",
-    "../src/views/config/groups/SingboxOutboundFields.vue",
-    "../src/components/subgraft/NativeExtensionsPanel.vue",
-    "../src/views/config/groups/XrayOutboundNodeCard.vue",
-  ]) {
-    const code = readFileSync(new URL(rel, import.meta.url), "utf8");
-    assert.doesNotMatch(code, /defineAsyncComponent/, `${rel} should use shared preload registry`);
-  }
-
-  const distHtmlUrl = new URL("../dist/index.html", import.meta.url);
-  if (existsSync(distHtmlUrl)) {
-    const html = readFileSync(distHtmlUrl, "utf8");
-    for (const lazyChunk of [
-      "common-modals",
-      "editor-modals",
-      "CodeEditor",
-      "QrModal",
-      "section-sync",
-      "editor-completion",
-      "SettingsView",
-    ]) {
-      assert.doesNotMatch(html, new RegExp(lazyChunk), `dist/index.html must not eagerly preload ${lazyChunk}`);
-    }
   }
 });

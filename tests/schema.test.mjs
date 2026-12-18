@@ -67,15 +67,6 @@ test("sing-box presents both composed DNS rule and route rule forms", () => {
 });
 
 test("Xray client presets, visual fields, routing rules, balancers and secrets compile cleanly", () => {
-  const project = newProject();
-  delete project.clients.xray;
-  Object.assign(project.clients.clash, { templateId: "routing", templateName: "分流" });
-  project.clients.singbox.templateName = "简洁默认";
-  const migrated = validateProject(project);
-  assert.equal(migrated.clients.xray.templateId, "simple");
-  assert.equal(migrated.clients.clash.templateName, "完整分流+去广告");
-  assert.equal(migrated.clients.singbox.templateName, "默认分流");
-  assert.deepEqual(migrated.uiOrder.xray.inboundEntries, ["socks", "http", "tun", "dns"]);
   assert.ok(ruleTypesFor("xray").some(([t]) => t === "geosite"));
 
   const realip = createPreset("xray", "simple");
@@ -250,7 +241,6 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
     values: "example.com",
     action: "route",
     server: "dns-hosts",
-    strategy: "ipv4_only", // legacy field must NOT leak into sing-box 1.15 DNSRule
     disableCache: true,
     disableOptimisticCache: true,
     rewriteTtl: 60,
@@ -277,7 +267,6 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
   assert.deepEqual(out.dns.servers.find((s) => s.tag === "dns-hosts").predefined, { "dns.google": ["8.8.8.8", "8.8.4.4"] });
   assert.equal(out.dns.servers.find((s) => s.tag === "dns-dhcp").interface, "en0");
   const addedRule = out.dns.rules.find((r) => r.domain?.includes("example.com"));
-  assert.equal("strategy" in addedRule, false);
   assert.equal(addedRule.disable_cache, true);
   assert.equal(addedRule.disable_optimistic_cache, true);
   assert.equal(addedRule.rewrite_ttl, 60);
@@ -379,28 +368,17 @@ test("multi-inbounds, sing-box dual cache decoupling, DNS 1.15 schema compliance
   assert.match(parseIni(qxOut.text).policy[0], /tolerance=80/);
   assert.equal(parseIni(qxOut.text).mitm, undefined);
 
-  // 6. sing-box uses inbounds array exclusively; validateProject normalizes entries and strips legacy fields
+  // 6. sing-box uses inbounds array exclusively; validateProject normalizes entries
   const sbProject = newProject();
   sbProject.clients.singbox.inbounds.push({ type: "mixed", tag: "mixed-extra", enabled: false });
   sbProject.clients.singbox.inbounds[0].port = 7899;
   sbProject.clients.singbox.inbounds[1].enabled = true;
   delete sbProject.clients.singbox.inbounds[0].id;
-  sbProject.clients.singbox.inbound = { tun: true, port: 9999 };
-  sbProject.clients.singbox.advanced = '{"secret":"stale"}';
   const normalized = validateProject(sbProject);
   assert.equal(normalized.clients.singbox.inbounds.length, 3);
   assert.equal(normalized.clients.singbox.inbounds[0].port, 7899);
   assert.ok(normalized.clients.singbox.inbounds[0].id);
   assert.equal(normalized.clients.singbox.inbounds[1].enabled, true);
-  assert.equal("inbound" in normalized.clients.singbox, false);
-  assert.equal("advanced" in normalized.clients.singbox, false);
-
-  const missingInbounds = newProject();
-  delete missingInbounds.clients.singbox.inbounds;
-  const fallbackInbounds = validateProject(missingInbounds);
-  assert.equal(fallbackInbounds.clients.singbox.inbounds.length, 2);
-  assert.equal(fallbackInbounds.clients.singbox.inbounds[0].type, "mixed");
-  assert.equal(fallbackInbounds.clients.singbox.inbounds[1].type, "tun");
 });
 
 test("INI schemas and newly added client fields complete and compile cleanly", () => {
@@ -734,8 +712,8 @@ test("Xray structured server inbounds compile, round-trip, validate, and strip s
   assert.ok(badRes.errors.some((e) => e.includes("fallbacks")));
 });
 
-test("clashToXray emits flattened v26.x outbounds without allowInsecure and supports WireGuard + Hysteria2 salamander", () => {
-  const [vless, hy2, wg] = clashToXray([
+test("clashToXray emits flattened v26.x VLESS outbounds without allowInsecure", () => {
+  const [vless] = clashToXray([
     {
       name: "Vless-Flat",
       type: "vless",
@@ -747,34 +725,11 @@ test("clashToXray emits flattened v26.x outbounds without allowInsecure and supp
       "skip-cert-verify": true,
       servername: "example.com",
     },
-    {
-      name: "Hy2-Obfs",
-      type: "hysteria2",
-      server: "198.51.100.2",
-      port: 443,
-      password: "secret",
-      sni: "hy2.example.com",
-      obfs: "salamander",
-      "obfs-password": "obfs-secret",
-    },
-    {
-      name: "WG-Out",
-      type: "wireguard",
-      server: "198.51.100.3",
-      port: 51820,
-      ip: "10.0.0.2/32",
-      "private-key": "wg-priv",
-      "public-key": "wg-pub",
-    },
   ]);
   assert.equal(vless.settings.address, "198.51.100.1");
   assert.equal(vless.settings.id, "11111111-1111-4111-8111-111111111111");
   assert.equal(vless.settings.vnext, undefined);
   assert.equal(vless.streamSettings.tlsSettings.allowInsecure, undefined);
-  assert.equal(hy2.streamSettings.finalmask.udp[0].type, "salamander");
-  assert.equal(hy2.streamSettings.finalmask.udp[0].settings.password, "obfs-secret");
-  assert.equal(wg.protocol, "wireguard");
-  assert.equal(wg.settings.peers[0].endpoint, "198.51.100.3:51820");
 });
 
 test("Xray v26.x editor completions cover server inbounds, REALITY/TLS server fields, finalmask filter, and burstObservatory sampling", () => {

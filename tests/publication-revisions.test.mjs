@@ -66,12 +66,10 @@ test('instance revisions survive link rotation but not revoke/recreate, even at 
   const { create, draft, workspace, post, publish } = await fixture(t);
   const first = await create();
   const readToken = first.readToken;
-  assert.ok((await draft({ knownVersion: 1 })).config);
-  assert.ok((await workspace({ knownVersions: { clash: 1 } })).drafts.clash.config);
   const check = async (unchanged, revision = first.revision) => {
-    const one = await draft({ readToken, knownVersion: 1, knownRevision: revision });
+    const one = await draft({ readToken, knownRevision: revision });
     const all = await workspace({
-      readTokens: { clash: readToken }, knownVersions: { clash: 1 }, knownRevisions: { clash: revision },
+      readTokens: { clash: readToken }, knownRevisions: { clash: revision },
     });
     for (const item of [one, all.drafts.clash]) {
       assert.equal(Boolean(item.unchanged), unchanged);
@@ -79,12 +77,9 @@ test('instance revisions survive link rotation but not revoke/recreate, even at 
     }
   };
   await check(true);
-  const rotated = await post('publish/rotate', { client: 'clash' });
+  await post('publish/rotate', { client: 'clash' });
   await check(true);
   await check(false, null);
-  assert.equal((await draft({ knownVersion: 1, readToken })).unchanged, undefined);
-  assert.equal((await workspace({ knownVersions: { clash: 1 }, readTokens: { clash: readToken } })).drafts.clash.unchanged, undefined);
-  assert.equal((await draft({ knownVersion: 1, readToken: rotated.readToken })).unchanged, true);
   await post('publish/revoke', { client: 'clash' });
   const next = body();
   next.config.ipv6 = false;

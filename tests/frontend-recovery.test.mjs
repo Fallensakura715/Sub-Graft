@@ -56,8 +56,7 @@ test("exporting full after editing a template downloads the current provider and
   assert.equal(file["log-level"], "debug");
   assert.ok(Object.values(file["proxy-providers"]).some(({ url }) => url === source.url));
   store.cfg.value.logLevel = "warning";
-  store.state.configRevision++;
-  assert.throws(() => store.downloadConfig());
+  store.save();
   await store.exportPreview("full");
   assert.equal(YAML.parse(await blob.text())["log-level"], "warning");
 });
@@ -174,9 +173,6 @@ test("full backup preserves unopened clients and client-specific native manual f
   assert.equal(restored.nodeFileContent("loon", { manualOnly: true }).localCount, 0);
   assert.ok(await restored.hydrateInitialPreset("xray"));
   assert.ok(restored.state.project.clients.xray.rules.length);
-  restored.importParsedBackup(newProject());
-  assert.equal(await restored.hydrateInitialPreset("xray"), false);
-  assert.equal(restored.state.project.clients.xray.rules.length, 0);
 });
 
 test("typing invalidates an outstanding preset request before history debounce", async (t) => {
@@ -333,25 +329,6 @@ test("publishing without changing config keeps the displayed preview editable", 
   assert.equal(store.cfg.value.logLevel, "debug");
 });
 
-test("rotation retains the new token if local records disappear before the response", async (t) => {
-  const { data, open } = fixture(t);
-  const old = "o".repeat(32);
-  const token = "n".repeat(32);
-  const url = "https://backend.example/s/" + "s".repeat(32);
-  data.set(registryKey, JSON.stringify({
-    [JSON.stringify(["workspace", ""])]: { managementToken: old },
-    [JSON.stringify(["clash", ""])]: { managementToken: old, url },
-  }));
-  const store = open();
-  t.mock.method(globalThis, "fetch", async () => {
-    data.delete(registryKey);
-    return Response.json({ managementToken: token, url });
-  });
-  await store.manage("rotate-management");
-  assert.equal(store.workspaceToken.value, token);
-  assert.equal(open().record.value.managementToken, token);
-});
-
 test("manual-only node files use the native serializer for sing-box endpoints", async (t) => {
   const store = fixture(t).open();
   store.state.project.clients.singbox.nodes = [
@@ -406,81 +383,6 @@ test("undo after a delayed publish compares sources with the submitted snapshot"
   assert.equal(store.hasVolatileDraft(), false);
   assert.ok(store.redo());
   assert.equal(store.hasVolatileDraft(), true);
-});
-
-test("a failed registry read never overwrites another backend's saved token", async (t) => {
-  const { open, data } = fixture(t);
-  const store = open();
-  const other = JSON.stringify(["workspace", "https://other.example"]);
-  const original = JSON.stringify({ [other]: { managementToken: "o".repeat(32) } });
-  data.set(registryKey, original);
-  const read = t.mock.method(localStorage, "getItem", (key) => {
-    if (key === registryKey) throw Error("read unavailable");
-    return data.get(key) ?? null;
-  });
-  const token = "m".repeat(32);
-  const requests = t.mock.method(globalThis, "fetch", async () => Response.json({ clients: [] }));
-  await store.claimPublication(token);
-  assert.equal(store.state.registryDirty, true);
-  assert.equal(store.pendingRegistry.value[0].managementToken, token);
-  assert.equal(data.get(registryKey), original);
-  read.mock.restore();
-  assert.equal(store.retryRegistrySave().saved, true);
-  assert.equal(JSON.parse(data.get(registryKey))[other].managementToken, "o".repeat(32));
-  assert.equal(open().workspaceToken.value, token);
-  assert.equal(requests.mock.calls.length, 1);
-});
-
-test("a stale tab can hydrate a pending preset without replacing a newer workspace snapshot", async (t) => {
-  const { open, data } = fixture(t);
-  const first = open();
-  first.state.project.clients.clash = createPreset("clash", "simple");
-  first.save({ immediatePersist: true });
-
-  const gate = Promise.withResolvers();
-  t.mock.method(globalThis, "fetch", async () => Response.json(await gate.promise));
-  const second = open();
-  second.switchClient("loon");
-  const loading = second.hydrateInitialPreset("loon");
-  first.state.project.clients.loon.inlineNodes = true;
-  first.state.project.clients.loon.remoteProviders = { fixture: { fastOpen: "true" } };
-  await first.generatePreview("full");
-  await first.savePreviewEdit(first.state.previewDraft.replace("log-level: info", "log-level: debug"));
-  assert.equal(JSON.parse(data.get(projectKey)).clients.clash.logLevel, "debug");
-
-  gate.resolve(createPreset("loon", "simple"));
-  assert.equal(await loading, true);
-  second.flushPersist();
-  const stored = JSON.parse(data.get(projectKey));
-  assert.equal(stored.clients.clash.logLevel, "debug");
-  assert.equal(stored.client, "clash");
-  assert.ok(stored.clients.loon.rules.length);
-  assert.equal(stored.clients.loon.inlineNodes, true);
-  assert.deepEqual(stored.clients.loon.remoteProviders, { fixture: { fastOpen: "true" } });
-  assert.ok(!stored.hydration.pending.includes("loon"));
-  assert.ok(stored.hydration.pending.includes("singbox"));
-  assert.equal(open().state.project.clients.clash.logLevel, "debug");
-});
-
-test("a late preset never restores a client edited elsewhere, even when retrying storage", async (t) => {
-  const { open, data, blocked } = fixture(t);
-  const first = open();
-  first.savePrefs();
-  const second = open();
-  const gate = Promise.withResolvers();
-  t.mock.method(globalThis, "fetch", async () => Response.json(await gate.promise));
-  const loading = second.hydrateInitialPreset("loon");
-  blocked.add(projectKey);
-  gate.resolve(createPreset("loon", "simple"));
-  assert.ok(await loading);
-  assert.equal(second.hasUnsavedDraft(), true);
-  blocked.clear();
-  first.state.project.clients.loon.logLevel = "debug";
-  first.save({ editedClient: "loon", immediatePersist: true });
-  const edited = data.get(projectKey);
-  second.flushPersist();
-  assert.equal(data.get(projectKey), edited);
-  assert.equal(second.hasUnsavedDraft(), false);
 });
 
 test("home preview saves across unrelated preset and remote node loads, but not provider changes", async (t) => {

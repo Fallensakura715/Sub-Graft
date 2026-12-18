@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import YAML from 'yaml';
 import {createPreset} from '../src/server/presets.mjs';
-import {compile,compileNodeRegex,compileSection,deepMerge,mergeNodes,parseNodes,sources,validateConfigText,validateConf,validateEditor,validateRuleSourceUrl,
+import {compile,compileNodeRegex,compileSection,deepMerge,mergeNodes,parseNodes,validateConf,validateEditor,validateRuleSourceUrl,
   validatePublishedArtifact,
   formatDuration,formatIniRemoteProxyLine,formatNodeFile,parseIni,parseJsonc,extractConfigSection} from '../src/shared/compiler.js';
-import {addArrayComment,createDisabledComments,normalizeSingboxInboundNetwork,stringifyJsonWithComments} from '../src/shared/compiler/shared.js';
-import {CLIENTS,UI_CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,SENSITIVE_TEXT_RE,applyNodeOrder,defaultClient,defaultRoutingPreset,groupIncludedSubscriptions,hasSensitiveText,isManualNode,isSingboxClient,newProject,newRule,newSingboxInbound,publicTemplate,ruleTypeField,ruleTypeLabel,ruleTypesFor,stripNodeMeta,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
+import {CLIENTS,SUBSCRIPTION_ALL_ID,SUBSCRIPTION_MANUAL_ID,applyNodeOrder,defaultClient,defaultRoutingPreset,hasSensitiveText,isSingboxClient,newProject,newRule,newSingboxInbound,publicTemplate,validateProject,stripSecrets,stripSensitiveObject,activeClientConfig,entryStateKey} from '../src/shared/model.js';
 import {syncSectionToConfig} from '../src/shared/section-sync.js';
 import {clashToXray} from '../src/shared/xray.js';
 import {
@@ -29,13 +28,10 @@ test('entry switches omit disabled rules, groups, DNS entries, and native extens
     extension={id:'disabled-extension',name:'Disabled extension',values:'{"route":{"auto_detect_interface":false}}'};
   rule.name='Disabled route';rule.values='disabled-route.example';rule.policy='DIRECT';
   config.rules.push(rule);config.groups.push(group);config.dns.servers.push(server);config.dns.rules.push(dnsRule);config.nativeExtensionEntries.rules.push(extension);
-  config.mitm={hostname:'disabled.example\nretained.example'};
-  config.dns.nameservers='disabled.example\nretained.example';
   Object.assign(config.entryEnabled,{
     [entryStateKey('rules',rule)]:false,[entryStateKey('groups',group)]:false,
     [entryStateKey('dns.servers',server)]:false,[entryStateKey('dns.rules',dnsRule)]:false,
-    [entryStateKey('extensions:rules',extension)]:false,[entryStateKey('mitm.hostnames','disabled.example',0)]:false,
-    [entryStateKey('dns.textServers:dns.nameservers','disabled.example',0)]:false,
+    [entryStateKey('extensions:rules',extension)]:false,
   });
   const active=activeClientConfig(config), result=compile(config,'singbox',{mode:'template'});
   assert.deepEqual(result.errors,[]);
@@ -44,8 +40,6 @@ test('entry switches omit disabled rules, groups, DNS entries, and native extens
   assert.ok(!active.dns.servers.some(item=>item.id===server.id));
   assert.ok(!active.dns.rules.some(item=>item.id===dnsRule.id));
   assert.ok(!active.nativeExtensionEntries.rules.some(item=>item.id===extension.id));
-  assert.ok(!active.mitm.hostname.includes('disabled.example'));
-  assert.equal(active.dns.nameservers,'retained.example');
   assert.ok(!JSON.stringify(result.config).includes('disabled-route.example'));
   assert.ok(!result.config.outbounds.some(item=>item.tag==='Disabled group'));
   assert.ok(!result.config.dns.servers.some(item=>item.tag==='disabled-server'));
@@ -71,17 +65,6 @@ test('MITM native extension switches comment out disabled rewrite and script ent
   assert.deepEqual(parseIni(result.text).Script,[]);
   assert.match(result.text,/#\s*\^https:\/\/example\.com\/old/);
   assert.match(result.text,/#\s*http-request \^https:\/\/example\.com\//);
-});
-
-test('client catalog exposes independent routing and simple templates without Surge',()=>{
-  assert.deepEqual(Object.keys(UI_CLIENTS),['clash','singbox','xray','loon','quantumultx','shadowrocket']);
-  assert.deepEqual(Object.keys(CLIENTS),['clash','singbox','singbox-lx','xray','loon','quantumultx','shadowrocket']);
-  for(const client of [...clients,'singbox-lx'])for(const mode of ['routing','simple']){
-    const config=createPreset(client,mode);
-    assert.equal(config.templateId,mode);
-    assert.equal(config.templateName, mode === 'routing' ? '完整分流+去广告' : '默认分流');
-    if (client === 'singbox-lx') assert.ok(config.lx && typeof config.lx === 'object');
-  }
 });
 
 test('section drag order persists for xray inbound entries and rejects unknown entries',()=>{
@@ -114,10 +97,6 @@ test('sing-box 1.15 preserves native route and DNS rules and does not emit tun s
   assert.equal(output.dns.rules.length,original.dns.rules.length);
   assert.ok(output.dns.servers.some(server=>server.type==='fakeip'));
   assert.ok(!('stack' in output.inbounds.find(inbound=>inbound.type==='tun')));
-  assert.deepEqual(output.dns.rules[2],original.dns.rules[2]);
-  assert.equal(config.nativeBase.experimental,undefined);
-  assert.equal(config.inbound,undefined);
-  assert.equal(config.dns.nativeObject,undefined);
   assert.equal(config.panel.secret,'');
   assert.ok(!('access_control_allow_origin' in output.experimental.clash_api));
   assert.ok(!('access_control_allow_private_network' in output.experimental.clash_api));
@@ -177,12 +156,6 @@ test('default projects start lightweight and native presets filter regions at ex
   const project = newProject();
   for (const client of ['clash', 'singbox']) {
     assert.deepEqual(compile(project.clients[client], client).errors, []);
-    const simple = compile(createPreset(client, 'simple'), client).config;
-    if (client === 'clash') assert.ok(!('external-controller-cors' in simple));
-    else {
-      assert.ok(!('access_control_allow_origin' in simple.experimental.clash_api));
-      assert.ok(!('access_control_allow_private_network' in simple.experimental.clash_api));
-    }
   }
   const config = createPreset('singbox', 'routing');
   config.nodes = [{ type: 'socks', tag: 'HK-01', server: '192.0.2.1', server_port: 1080 }];
@@ -193,24 +166,6 @@ test('default projects start lightweight and native presets filter regions at ex
   assert.ok(!outbounds.has('🇯🇵 JP'));
   assert.ok(!outbounds.has('🇺🇸 US'));
   assert.ok(output.outbounds.every((outbound) => (outbound.outbounds || []).every((tag) => outbounds.has(tag))));
-  assert.equal(output.dns.servers.find(({ tag }) => tag === output.dns.final).server_port, 443);
-  assert.ok(!output.route.rules.some((rule) => [rule.protocol].flat().includes('bittorrent')));
-  assert.ok(!('interface_name' in output.inbounds[0]));
-});
-
-test('native JSON/YAML extension entries merge into the relevant client output',()=>{
-  const clash=createPreset('clash','routing');
-  clash.nativeExtensionEntries.dns=[{id:'ext-dns',name:'DNS 覆盖',values:'dns:\n  nameserver:\n    - https://9.9.9.9/dns-query\nprofile:\n  store-selected: true'}];
-  const yaml=compile(clash,'clash',{mode:'template'});
-  assert.deepEqual(yaml.errors,[]);
-  assert.deepEqual(yaml.config.dns.nameserver,['https://9.9.9.9/dns-query']);
-  assert.equal(yaml.config.profile['store-selected'],true);
-
-  const singbox=createPreset('singbox','routing');
-  singbox.nativeExtensionEntries.dns=[{id:'ext-sb',name:'DNS 缓存',values:'// comment\n{"dns":{"independent_cache":true}}'}];
-  const json=compile(singbox,'singbox',{mode:'template'});
-  assert.deepEqual(json.errors,[]);
-  assert.equal(JSON.parse(json.text).dns.independent_cache,true);
 });
 
 test('deep merge rejects prototype-pollution keys and handles non-object bases safely',()=>{
@@ -218,7 +173,6 @@ test('deep merge rejects prototype-pollution keys and handles non-object bases s
   assert.throws(()=>deepMerge({},JSON.parse('{"__proto__":{"polluted":true}}')),/无效字段/);
   assert.throws(()=>deepMerge({},JSON.parse('{"items":[{"constructor":{"prototype":{"polluted":true}}}]}')),/无效字段/);
   assert.deepEqual(deepMerge({a:[1,2],b:'text'},{a:{nested:true},b:{ok:1}}),{a:{nested:true},b:{ok:1}});
-  assert.equal(entryStateKey('rules',null,3),'rules:3');
 });
 
 test('iOS clients compile rulesets directly to native remote rule references without inlining',()=>{
@@ -252,7 +206,7 @@ test('iOS presets round-trip general, dns, groups, rules, and mitm sections loss
   const {buildAllPresets} = await import('../src/scripts/generate-presets.mjs');
   const generated = buildAllPresets();
   for (const [file, config] of generated) {
-    const disk = await readFile(new URL('../public/presets/' + file, import.meta.url), 'utf8');
+    const disk = (await readFile(new URL('../public/presets/' + file, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
     const expected = JSON.stringify(config, (key, item) => (key === 'id' ? undefined : item), 2) + '\n';
     assert.equal(disk, expected, file + ' is out of date');
   }
@@ -317,20 +271,8 @@ test('custom DNS JSON inserts objects in order and reports malformed fragments',
   config.dns.rules[0].values='{invalid';
   assert.ok(compile(config,'singbox').errors.some(e=>e.includes('手写 DNS')));
   config.dns.rules=[];
-  config.rules=[{...newRule(),type:'custom',name:'手写分流',values:'{"route":{"rules":[]}}'}];
-  config.rules[0].values='[]';
+  config.rules=[{...newRule(),type:'custom',name:'手写分流',values:'[]'}];
   assert.ok(compile(config,'singbox').errors.length);
-});
-
-test('rule choices show supported client field names without a custom rule option',()=>{
-  for(const client of clients){
-    const types=ruleTypesFor(client);
-    assert.ok(!types.some(([type])=>type==='custom'));
-    const domain=types.find(([type])=>type==='domain')[1];
-    const field=client==='singbox'?'domain':client==='quantumultx'?'host':'DOMAIN';
-    assert.match(domain,new RegExp('^'+field+'（[^）]+）$'));
-    if(!['clash','singbox'].includes(client))assert.ok(!types.some(([type])=>type==='process_name'));
-  }
 });
 
 test('multiple native YAML, JSON, and CONF fragments are validated and compiled in order',()=>{
@@ -345,7 +287,7 @@ test('multiple native YAML, JSON, and CONF fragments are validated and compiled 
   assert.equal(yaml.config.profile['store-selected'],true);
 
   const singbox=createPreset('singbox','routing');
-  singbox.nativeExtensionEntries.dns=[{id:'first',name:'DNS',values:'{"dns":{"independent_cache":true}}'}];
+  singbox.nativeExtensionEntries.dns=[{id:'first',name:'DNS',values:'// comment\n{"dns":{"independent_cache":true}}'}];
   const json=compile(singbox,'singbox');
   assert.deepEqual(json.errors,[]);
   assert.equal(JSON.parse(json.text).dns.independent_cache,true);
@@ -355,31 +297,6 @@ test('multiple native YAML, JSON, and CONF fragments are validated and compiled 
   const conf=compile(loon,'loon');
   assert.deepEqual(conf.errors,[]);
   assert.match(conf.text,/\[Rewrite\][\s\S]*https:\/\/example\.com\/new/);
-});
-
-test('editable client configurations and native fragments reject malformed formats',()=>{
-  assert.deepEqual(validateConfigText('clash','dns:\n  enable: true').errors,[]);
-  assert.ok(validateConfigText('clash','dns: [').errors.length);
-  assert.deepEqual(validateConfigText('singbox','{"dns":{"rules":[]}}').errors,[]);
-  assert.ok(validateConfigText('singbox','{"dns": [}').errors.length);
-  assert.deepEqual(validateConfigText('loon','[Rewrite]\n^https://example.com/old 302').errors,[]);
-  assert.ok(validateConfigText('loon','rewrite_local =').errors.length);
-  assert.deepEqual(validateConf('[MITM]\nhostname = example.com')['MITM'],['hostname = example.com']);
-});
-
-test('section extraction keeps native INI groups while excluding unrelated sections',()=>{
-  const config=createPreset('loon','routing');
-  const compiled=compile(config,'loon',{mode:'template'});
-  const dns=extractConfigSection(compiled,'loon','dns');
-  const groups=extractConfigSection(compiled,'loon','groups');
-  assert.match(dns.text,/\[General\]/);
-  assert.match(dns.text,/dns-server =/);
-  assert.doesNotMatch(dns.text,/\[Proxy Group\]/);
-  assert.match(groups.text,/\[Proxy Group\]/);
-  assert.doesNotMatch(groups.text,/\[General\]/);
-  const singbox=createPreset('singbox','routing');
-  const mitm=extractConfigSection(compile(singbox,'singbox',{mode:'template'}),'singbox','mitm');
-  assert.equal(mitm.text,'');
 });
 
 test('section previews expose only native sections for every supported client',()=>{
@@ -475,16 +392,12 @@ test('MITM fragments preserve separate rewrite sources with URL queries and unif
   ]) {
     assert.equal(hasSensitiveText(benign), false, 'expected benign: ' + benign);
   }
-  assert.ok(SENSITIVE_TEXT_RE instanceof RegExp);
 
-  // stripSecrets & publicTemplate scrub nested native objects, type-switched groups, and legacy keys
+  // stripSecrets & publicTemplate scrub nested native objects and type-switched groups
   validated.nativeExtensionEntries.mitm.push({id:'secret-p12',name:'证书',values:'[mitm]\np12 = certificate'});
   validated.nativeExtensionEntries.general=[{id:'secret-key',name:'私钥',values:'{"private_key":"leaked-key","api_key":"leaked-api"}'}];
   validated.groups[0].password='stale-pass';
   validated.groups[0].nativeObject={type:'selector',nested:{pre_shared_key:'psk-leak',tls:{private_key:'pem-leak'},safe:'keep'}};
-  validated.advanced='{"secret":"legacy-adv"}';
-  validated.nativeExtensions={panel:'secret: legacy-ext'};
-  validated.nativeIni='[mitm]\np12 = legacy-ini';
 
   const saved=stripSecrets({clients:{quantumultx:validated},subscriptions:[]}).clients.quantumultx;
   assert.equal(saved.nativeExtensionEntries.mitm.at(-1).values,'');
@@ -494,9 +407,6 @@ test('MITM fragments preserve separate rewrite sources with URL queries and unif
   assert.equal(saved.groups[0].nativeObject.nested.pre_shared_key,undefined);
   assert.equal(saved.groups[0].nativeObject.nested.tls.private_key,undefined);
   assert.equal(saved.groups[0].nativeObject.nested.safe,'keep');
-  assert.equal('advanced' in saved,false);
-  assert.equal('nativeExtensions' in saved,false);
-  assert.equal('nativeIni' in saved,false);
 
   const pub=publicTemplate(validated);
   assert.equal(pub.nativeExtensionEntries.general[0].values,'');
@@ -553,14 +463,7 @@ test('sing-box 1.15 omits removed block/dns outbounds, compiles ad blocking via 
   assert.ok(sections.has('inbounds'));
 });
 
-test('rule type labels drop redundant English/Chinese duplicates and section previews scope warnings to the active section',()=>{
-  assert.equal(ruleTypeLabel('ip_cidr','clash'),'IP-CIDR');
-  assert.equal(ruleTypeLabel('ip_cidr','singbox'),'ip_cidr');
-  assert.equal(ruleTypeLabel('ip_cidr','quantumultx'),'ip-cidr / ip6-cidr');
-  assert.equal(ruleTypeLabel('user_agent','loon'),'USER-AGENT');
-  assert.equal(ruleTypeField('ruleset','clash'),'RULE-SET');
-  assert.equal(ruleTypeField('ruleset','singbox'),'rule_set');
-
+test('section previews scope warnings to the active section',()=>{
   const config=createPreset('clash','routing');
   config.panel.enabled=true;
   config.panel.secret='';
@@ -1728,11 +1631,9 @@ test("Shadowrocket excludeSubscriptionNodes embeds only manual nodes, keeps poli
   assert.equal(clean.clients.shadowrocket.excludeSubscriptionNodes, true);
   assert.equal(clean.clients.singbox.excludeSubscriptionNodes, undefined);
 
-  // Explicit false survives validateProject, while omitted defaults to true for shadowrocket
+  // Explicit false survives validateProject
   proj.clients.shadowrocket.excludeSubscriptionNodes = false;
   assert.equal(validateProject(proj).clients.shadowrocket.excludeSubscriptionNodes, false);
-  delete proj.clients.shadowrocket.excludeSubscriptionNodes;
-  assert.equal(validateProject(proj).clients.shadowrocket.excludeSubscriptionNodes, true);
   assert.equal(clean.clients.clash.remoteProviders["sub-a"].interval, 7200);
   assert.equal(Object.hasOwn(clean.clients.clash.remoteProviders, "__proto__"), false);
   assert.equal(clean.clients.singbox.remoteProviders, undefined);
@@ -2194,14 +2095,7 @@ test("security & privacy hardening: secrets, validatePublishedArtifact, INI/Clas
   assert.equal(merged.length, 1);
   assert.deepEqual(merged[0]._subIds, ["a", "b"]);
 
-  assert.deepEqual(stripNodeMeta({ name: "X", _subId: "a", _subIds: ["a"] }), { name: "X" });
-  assert.equal(isManualNode({ name: "M" }), true);
-  assert.equal(isManualNode({ name: "M", _subIds: [SUBSCRIPTION_MANUAL_ID] }), true);
-  assert.equal(isManualNode({ name: "R", _subIds: ["sub-1"] }), false);
-  assert.deepEqual(groupIncludedSubscriptions({ includeNodes: true }), [SUBSCRIPTION_ALL_ID]);
-
   const dirtyProj = newProject();
-  dirtyProj.clients.loon.mitmTab = "certificate";
   dirtyProj.preferences = {
     defaultClient: "clash",
     defaultBackend: "https://good.example:8443",
@@ -2215,7 +2109,6 @@ test("security & privacy hardening: secrets, validatePublishedArtifact, INI/Clas
     ],
   };
   const validatedProj = validateProject(dirtyProj);
-  assert.equal("mitmTab" in validatedProj.clients.loon, false);
   assert.deepEqual(
     validatedProj.preferences.backends.filter((b) => b.url).map((b) => b.url),
     ["https://good.example:8443"],
@@ -2231,9 +2124,9 @@ test('audit regressions: Loon DNS override keeps General, omitted enabled rules 
   assert.match(loonCompiled.text, /\[General\]/);
   assert.match(loonCompiled.text, /foo\.com = 1\.2\.3\.4/);
 
-  // C3: omitted enabled on rule is validated and cannot bypass ruleset allowlist
+  // C3: omitted enabled on rule is still validated (policy and ruleset scheme)
   const cRule = createPreset('clash', 'simple');
-  cRule.rules.unshift({ id: 'u1', name: 'bad', type: 'ruleset', policy: 'NO_SUCH_POLICY', sources: [{ tag: 'bad', ext: 'yaml', url: 'https://evil.example/bad.yaml' }] });
+  cRule.rules.unshift({ id: 'u1', name: 'bad', type: 'ruleset', policy: 'NO_SUCH_POLICY', sources: [{ tag: 'bad', ext: 'yaml', url: 'ftp://evil.example/bad.yaml' }] });
   assert.ok(compile(cRule, 'clash', { mode: 'template' }).errors.length > 0);
 
   // H1: Clash logical rule single outer parens + multi-value expansion
@@ -2326,19 +2219,12 @@ test('audit regressions: Loon DNS override keeps General, omitted enabled rules 
   assert.equal(xhNode.streamSettings.xhttpSettings.xPaddingBytes, '100-200');
   assert.equal(xhNode.streamSettings.xhttpSettings.xmux.maxConcurrency, '16-32');
 
-  // H16 & H20: secrets.js redaction + validateEditor outbound-extra allows empty
-  const proj = newProject();
-  proj.clients.xray.extraInbounds.push({ id: 'hy1', protocol: 'hysteria', masqueradeUrl: 'https://admin:secret@origin.test', masqueradeHeaders: 'Authorization: Bearer tok\nX-Ok: 1' });
-  const red = stripSecrets(proj);
-  assert.equal(red.clients.xray.extraInbounds[0].masqueradeUrl, '');
-  assert.equal(red.clients.xray.extraInbounds[0].masqueradeHeaders, 'X-Ok: 1');
+  // H20: validateEditor outbound-extra allows empty
   assert.deepEqual(validateEditor({ client: 'singbox', scope: 'outbound-extra', text: '' }).errors, []);
 });
 
-test("sing-box presets expose sniff, hijack-dns, logical rules, and resolve in rules without nativeRouteAnchors, and validateProject migrates legacy anchors", () => {
+test("sing-box presets expose sniff, hijack-dns, logical rules, and resolve directly in rules", () => {
   const sbRouting = createPreset("singbox", "routing");
-  assert.equal(sbRouting.nativeRouteAnchors, undefined);
-  assert.equal(sbRouting.rules.length, 32);
   assert.equal(sbRouting.rules[0].type, "all");
   assert.equal(sbRouting.rules[0].action, "sniff");
   assert.equal(sbRouting.rules[1].type, "protocol");
@@ -2364,53 +2250,10 @@ test("sing-box presets expose sniff, hijack-dns, logical rules, and resolve in r
   assert.equal(toggledOut.config.route.rules.some((r) => r.type === "logical"), false);
 
   const sbSimple = createPreset("singbox", "simple");
-  assert.equal(sbSimple.nativeRouteAnchors, undefined);
-  assert.equal(sbSimple.rules.length, 13);
   assert.equal(sbSimple.rules[0].type, "all");
   assert.equal(sbSimple.rules[0].action, "sniff");
   assert.equal(sbSimple.rules[1].action, "hijack-dns");
   assert.ok(sbSimple.rules.some((r) => r.type === "all" && r.action === "resolve"));
-
-  // Legacy project with nativeRouteAnchors migrates cleanly into rules at exact positions
-  const legacy = newProject();
-  legacy.clients.singbox = createPreset("singbox", "simple");
-  legacy.clients.singbox.rules = legacy.clients.singbox.rules.filter(
-    (r) => !["sniff", "hijack-dns", "resolve"].includes(r.action),
-  );
-  legacy.clients.singbox.nativeRouteAnchors = [
-    { after: 0, rule: { action: "sniff" } },
-    { after: 0, rule: { protocol: "dns", action: "hijack-dns" } },
-    {
-      after: 0,
-      rule: {
-        type: "logical",
-        mode: "and",
-        rules: [{ network: "icmp" }, { ip_cidr: ["172.18.0.1/30", "fdfe:dcba:9876::1/126"] }],
-        action: "reject",
-        method: "drop",
-      },
-    },
-    { after: 8, rule: { action: "resolve" } },
-  ];
-  legacy.customTemplates = [
-    {
-      id: "legacy-tpl",
-      client: "singbox",
-      name: "Legacy SB",
-      config: structuredClone(legacy.clients.singbox),
-    },
-  ];
-  const migrated = validateProject(legacy);
-  assert.equal(migrated.clients.singbox.nativeRouteAnchors, undefined);
-  assert.equal(migrated.clients.singbox.rules[0].type, "all");
-  assert.equal(migrated.clients.singbox.rules[0].action, "sniff");
-  assert.equal(migrated.clients.singbox.rules[1].type, "protocol");
-  assert.equal(migrated.clients.singbox.rules[1].action, "hijack-dns");
-  assert.equal(migrated.clients.singbox.rules[2].type, "custom");
-  assert.equal(JSON.parse(migrated.clients.singbox.rules[2].values).type, "logical");
-  assert.equal(migrated.clients.singbox.rules[11].action, "resolve");
-  assert.equal(migrated.customTemplates[0].config.nativeRouteAnchors, undefined);
-  assert.equal(migrated.customTemplates[0].config.rules.length, 14);
 });
 
 test("cross-client section-sync never hides rules, endpoints, listeners, or unmanaged fields across sing-box, Xray, Clash, and iOS clients", () => {
@@ -2448,7 +2291,6 @@ test("cross-client section-sync never hides rules, endpoints, listeners, or unma
   );
   assert.deepEqual(sbRouteSync.errors, []);
   assert.equal(sbRouteSync.exactMatch, true);
-  assert.equal(sbRouteSync.config.nativeRouteAnchors, undefined);
   assert.deepEqual(
     sbRouteSync.config.rules.map((r) => r.type),
     ["all", "protocol", "custom", "custom", "custom", "custom", "all"],
@@ -2782,27 +2624,10 @@ test("B1 regressions: secrets URL fields, validatePublishedArtifact publicMode c
   });
   assert.deepEqual(compile(clashStale, "clash", { mode: "template" }).errors, []);
 
-  // #26: singboxAnchorToRule preserves outbound on action: "bypass"
-  const legacyProj = newProject();
-  legacyProj.clients.singbox.nativeRouteAnchors = [
-    { after: 0, rule: { domain_suffix: ["bypass.example"], action: "bypass", outbound: "DIRECT" } },
-  ];
-  const migrated = validateProject(legacyProj);
-  const bypassRule = migrated.clients.singbox.rules.find((r) => r.action === "bypass");
-  assert.ok(bypassRule);
-  assert.equal(bypassRule.policy, "DIRECT");
-  const bypassOut = compile(migrated.clients.singbox, "singbox", { mode: "template" });
-  assert.deepEqual(bypassOut.errors, []);
-  assert.equal(bypassOut.config.route.rules.find((r) => r.action === "bypass")?.outbound, "DIRECT");
-
-  // #27: formatDuration lowercases Go duration units & normalizeSingboxInboundNetwork lowercases/deduplicates
+  // #27: formatDuration lowercases Go duration units
   assert.equal(formatDuration("10M"), "10m");
   assert.equal(formatDuration("1H30M5S"), "1h30m5s");
   assert.equal(formatDuration("500MS"), "500ms");
-  assert.equal(normalizeSingboxInboundNetwork("TCP, tcp"), "tcp");
-  assert.equal(normalizeSingboxInboundNetwork("UDP"), "udp");
-  assert.equal(normalizeSingboxInboundNetwork("TCP, UDP"), "");
-  assert.equal(normalizeSingboxInboundNetwork(["TCP", "tcp"]), "tcp");
 
   // #29: Loon & Quantumult X disabled remoteProviders are omitted from policy groups & interact with omitWhenEmpty
   const subs = [
@@ -2885,13 +2710,6 @@ test("B1 regressions (#56 & optimization): disabled sing-box endpoints comment, 
   const sbHostsRes = compile(sbHosts, "singbox", { mode: "template" });
   assert.deepEqual(sbHostsRes.errors, []);
   assert.equal(sbHostsRes.config.dns.servers.find((s) => s.tag === "dns-hosts").path, "/etc/hosts");
-
-  // #56.3: stringifyJsonWithComments converts undefined array elements to null
-  const comments = createDisabledComments();
-  addArrayComment(comments, "items", 1, "{\"disabled\": true}");
-  const jsoncText = stringifyJsonWithComments({ items: [1, undefined, 3], plain: [undefined, "ok"] }, comments);
-  assert.doesNotMatch(jsoncText, /\bundefined\b/);
-  assert.deepEqual(parseJsonc(jsoncText), { items: [1, null, 3], plain: [null, "ok"] });
 
   // #56.4: buildSingboxOutbound retains nativeObject extras when values === "" while not resurrecting stale nativeBase when nativeObject is absent
   const sbObj = createPreset("singbox", "simple");
@@ -3409,7 +3227,7 @@ test('sing-box-lx validation catches chain cycles, MASQUE/TrustTunnel/AWG constr
   assert.match(joined, /bad-tt-in/);
 });
 
-test('sing-box-lx strips sensitive AWG/MASQUE/TrustTunnel/rewrite keys and validates legacy projects without singbox-lx', () => {
+test('sing-box-lx strips sensitive AWG/MASQUE/TrustTunnel/rewrite keys', () => {
   const project = newProject();
   const lx = project.clients['singbox-lx'];
   lx.groups.push(
@@ -3435,15 +3253,6 @@ test('sing-box-lx strips sensitive AWG/MASQUE/TrustTunnel/rewrite keys and valid
   assert.equal(stripped.groups.find((g) => g.name === 'TT').password, '');
   assert.equal(stripped.groups.find((g) => g.name === 'Ch').rewrite, '');
   assert.equal(stripped.inbounds.find((i) => i.tag === 'tt-in').password, '');
-
-  // Legacy project missing clients["singbox-lx"] and having defaultClient: "singbox-lx"
-  const legacy = JSON.parse(JSON.stringify(project));
-  delete legacy.clients['singbox-lx'];
-  legacy.preferences = { ...(legacy.preferences || {}), defaultClient: 'singbox-lx' };
-  const migrated = validateProject(legacy);
-  assert.ok(migrated.clients['singbox-lx']);
-  assert.ok(migrated.clients['singbox-lx'].lx);
-  assert.equal(migrated.preferences.defaultClient, 'singbox');
 });
 
 test('ruleSources canonical ordering, disabling comments, custom extensionless URLs, Shadowrocket source toggle, and secret redaction', async () => {

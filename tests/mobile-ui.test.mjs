@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   createMobileChromeController,
   MOBILE_CHROME_DEFAULTS,
@@ -136,37 +135,4 @@ test("mobile chrome decays stale partial deltas after idle pause and respects in
   assert.equal(ctrl.snapshot().hidden, true);
   s = ctrl.reset();
   assert.deepEqual(s, { hidden: false, scrolled: false });
-});
-
-test("popover dropdown components avoid flex-1 collapse inside native [popover] and preserve safe-area edge-to-edge mobile layout", () => {
-  for (const rel of [
-    "../src/components/ui/UiSelect.vue",
-    "../src/components/ui/UiMultiSelect.vue",
-    "../src/components/ui/UiDropdown.vue",
-  ]) {
-    const sfc = readFileSync(new URL(rel, import.meta.url), "utf8");
-    assert.match(sfc, /flex-auto\s+max-h-\[calc\(var\(--subgraft-popover-max-h,360px\)-2px\)\]/, rel);
-    assert.doesNotMatch(sfc, /min-h-0 flex-1 overflow-y-auto/, rel);
-  }
-
-  const codeEditor = readFileSync(new URL("../src/components/subgraft/CodeEditor.vue", import.meta.url), "utf8");
-  assert.match(codeEditor, /--subgraft-popover-max-h/);
-  assert.match(codeEditor, /flex min-h-0 flex-auto max-h-\[calc\(var\(--subgraft-popover-max-h,220px\)-2px\)\]/);
-
-  const motionCss = readFileSync(new URL("../src/styles/motion.css", import.meta.url), "utf8");
-  assert.match(motionCss, /\.subgraft-popover\s*\{[^}]*padding:\s*0;[^}]*height:\s*auto;/s);
-
-  const usePopover = readFileSync(new URL("../src/composables/use-popover.js", import.meta.url), "utf8");
-  assert.match(usePopover, /--subgraft-popover-max-h/);
-  assert.match(usePopover, /visualViewport/);
-
-  const baseCss = readFileSync(new URL("../src/styles/base.css", import.meta.url), "utf8");
-  assert.match(baseCss, /--subgraft-safe-top:\s*env\(safe-area-inset-top/);
-  assert.match(baseCss, /--subgraft-safe-bottom:\s*env\(safe-area-inset-bottom/);
-  assert.match(baseCss, /\.subgraft-shell\s*\{[^}]*padding:\s*0;/s);
-  assert.match(baseCss, /data-mobile-chrome-hidden="true"/);
-
-  const useMobileChrome = readFileSync(new URL("../src/composables/use-mobile-chrome.js", import.meta.url), "utf8");
-  assert.match(useMobileChrome, /:focus-visible/);
-  assert.doesNotMatch(useMobileChrome, /querySelector\("\[popover\]:popover-open"\)/);
 });

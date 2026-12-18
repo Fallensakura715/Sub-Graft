@@ -4,7 +4,6 @@ import YAML from "yaml";
 import { createPreset } from "../src/server/presets.mjs";
 import { compilePublished } from "../src/server/subscriptions.mjs";
 import { compile, compileSection, formatNodeFile, mergeNodes } from "../src/shared/compiler.js";
-import { newProject, stripSecrets, validateProject } from "../src/shared/model.js";
 import { syncSectionToConfig } from "../src/shared/section-sync.js";
 import { createSubGraftStore } from "../src/stores/index.js";
 
@@ -101,13 +100,12 @@ test("Clash YAML import preserves a suffix without inventing a prefix and suppor
   assert.deepEqual(providers(formatNodeFile("clash", cleared.config, sources).text).北岸.override, { udp: true });
 });
 
-test("Clash saved projects preserve legacy suffix-only output and clearing a fixed prefix restores automatic naming", (t) => {
-  const project = newProject();
-  project.clients.clash.remoteProviders = { a: { overrideSuffix: "!" }, b: { overridePrefix: "B " } };
-  const restored = validateProject(stripSecrets(project)).clients.clash;
-  const store = workspace(t, restored.remoteProviders);
+test("Clash clearing a fixed prefix restores automatic naming and switching off deletes an empty provider record", (t) => {
+  const store = workspace(t, {
+    a: { nodeNameMode: "all", overrideSuffix: "!" },
+    b: { nodeNameMode: "all", overridePrefix: "B " },
+  });
   const output = () => providers(store.nodeFileContent("clash").text);
-  assert.deepEqual(output().北岸.override, { "additional-suffix": "!" });
   assert.deepEqual(output().南岸.override, { "additional-prefix": "B " });
   store.setRemoteProviderOption("b", "overridePrefix", "");
   assert.deepEqual(output().南岸.override, { "additional-prefix": "[南岸]" });

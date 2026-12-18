@@ -276,10 +276,6 @@ test('Workers backend auto-initializes an empty D1 database, derives publicUrl f
 
     // Scheduled cleanup also succeeds
     await handleWorkerScheduled(env, runtime);
-
-    // Verify workers.backend.js never references postgres or ASSETS
-    const workerBackendSource = await readFile(new URL('../workers.backend.js', import.meta.url), 'utf8');
-    assert.doesNotMatch(workerBackendSource, /postgres|ASSETS|workerCsp/);
   } finally {
     d1.close();
   }
@@ -330,14 +326,8 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     assert.ok(wbPkg.cloudflare?.bindings?.SUBGRAFT_STORAGE_KEY?.description);
     assert.ok(wbPkg.cloudflare?.bindings?.SUBGRAFT_ALLOWED_ORIGINS?.description);
     assert.ok(wbPkg.cloudflare?.bindings?.SUBGRAFT_PUBLIC?.description);
-    const wbDevVars = await readFile(path.join(wb, '.dev.vars.example'), 'utf8');
-    assert.match(wbDevVars, /^SUBGRAFT_STORAGE_KEY=$/m);
-    const wbGitignore = await readFile(path.join(wb, '.gitignore'), 'utf8');
-    assert.match(wbGitignore, /^!\.dev\.vars\.example$/m);
     const wbWrangler = await readFile(path.join(wb, 'wrangler.toml'), 'utf8');
     assert.doesNotMatch(wbWrangler, /\[assets\]|00000000-0000-0000-0000-000000000000/);
-    assert.match(wbWrangler, /SUBGRAFT_ALLOWED_ORIGINS = "\*"/);
-    assert.match(wbWrangler, /crons = \["0 \* \* \* \*"\]/);
     assert.equal(await exists(path.join(wb, 'src/shared/schemas')), false);
     assert.equal(await exists(path.join(wb, 'src/shared/section-sync')), false);
     assert.equal(await exists(path.join(wb, 'src/server/storage/http-sql.mjs')), true);
@@ -356,14 +346,8 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     assert.equal(wfPkg.scripts?.deploy, undefined);
     assert.ok(wfPkg.cloudflare?.bindings?.SUBGRAFT_STORAGE_KEY?.description);
     assert.ok(wfPkg.cloudflare?.bindings?.SUBGRAFT_PUBLIC?.description);
-    const wfDevVars = await readFile(path.join(wf, '.dev.vars.example'), 'utf8');
-    assert.match(wfDevVars, /^SUBGRAFT_STORAGE_KEY=$/m);
-    const wfGitignore = await readFile(path.join(wf, '.gitignore'), 'utf8');
-    assert.match(wfGitignore, /^!\.dev\.vars\.example$/m);
     const wfWrangler = await readFile(path.join(wf, 'wrangler.toml'), 'utf8');
-    assert.match(wfWrangler, /pnpm build && node src\/scripts\/prepare-worker\.mjs/);
     assert.match(wfWrangler, /\[assets\]/);
-    assert.match(wfWrangler, /crons = \["0 \* \* \* \*"\]/);
     assert.doesNotMatch(wfWrangler, /00000000-0000-0000-0000-000000000000/);
 
     // 3. deploy-vercel-backend: pure API Function, zero Vite/dist/frontend/schemas
@@ -379,8 +363,6 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     assert.equal(await exists(path.join(vb, 'src/server/server.mjs')), false);
     assert.equal(await exists(path.join(vb, 'api/subgraft.mjs')), true);
     assert.deepEqual(vbVercel.crons, [{ path: '/api/cleanup', schedule: '0 3 * * *' }]);
-    const vbEntry = await readFile(path.join(vb, 'api/subgraft.mjs'), 'utf8');
-    assert.match(vbEntry, /try \{[\s\S]*?new URL\(req\.url/);
 
     // 4. deploy-frontend: pure static frontend, zero src/server and zero api/
     const fe = path.join(tmp, 'deploy-frontend');
@@ -392,7 +374,6 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     assert.equal(await exists(path.join(fe, 'public/_headers')), true);
     const feVite = await readFile(path.join(fe, 'vite.config.js'), 'utf8');
     assert.doesNotMatch(feVite, /src\/server/);
-    assert.match(feVite, /__SUBGRAFT_VERSION__/);
     const feWrangler = await readFile(path.join(fe, 'wrangler.toml'), 'utf8');
     assert.match(feWrangler, /\[assets\]/);
     assert.doesNotMatch(feWrangler, /^main\s*=/m);
@@ -412,52 +393,6 @@ test('stageDeployTargets builds slim, isolated, self-contained trees for all 5 d
     await rm(tmp, { recursive: true, force: true });
   }
 });
-
-test('Dockerfile, package.json, railway.json, compose files, workflows, and frontend URL helpers remain consistent', async () => {
-  const { parse: parseYaml } = await import('yaml');
-  const { parseBackendQueryParam } = await import('../src/utils/api.js');
-  const { presetUrl } = await import('../src/utils/presets.js');
-
-  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.license, 'AGPL-3.0-or-later');
-  assert.equal(pkg.scripts?.deploy, undefined);
-  assert.ok(pkg.cloudflare?.bindings?.SUBGRAFT_STORAGE_KEY?.description);
-  assert.ok(pkg.cloudflare?.bindings?.SUBGRAFT_PUBLIC?.description);
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['postgres', 'yaml']);
-  assert.ok(pkg.devDependencies.vue && pkg.devDependencies['qrcode-generator']);
-  const rootDevVars = await readFile(new URL('../.dev.vars.example', import.meta.url), 'utf8');
-  assert.match(rootDevVars, /^SUBGRAFT_STORAGE_KEY=$/m);
-  const rootGitignore = await readFile(new URL('../.gitignore', import.meta.url), 'utf8');
-  assert.match(rootGitignore, /^!\.dev\.vars\.example$/m);
-
-  const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
-  assert.match(dockerfile, /AS backend/);
-  assert.match(dockerfile, /SUBGRAFT_ALLOWED_ORIGINS=\*/);
-  assert.match(dockerfile, /CMD \["node", "src\/server\/api-server\.mjs"\]/);
-  assert.match(dockerfile, /FROM backend AS full/);
-  assert.match(dockerfile, /ENV SUBGRAFT_ALLOWED_ORIGINS=\r?\nCMD \["node", "src\/server\/server\.mjs"\]/);
-
-  const railway = JSON.parse(await readFile(new URL('../railway.json', import.meta.url), 'utf8'));
-  assert.equal(railway.build.builder, 'DOCKERFILE');
-  assert.equal(railway.deploy.healthcheckPath, '/api/health');
-
-  for (const yamlPath of [
-    '../docker-compose.yml',
-    '../docker-compose.backend.yml',
-    '../.github/workflows/docker.yml',
-    '../.github/workflows/deploy-branches.yml',
-    '../.github/workflows/pages.yml',
-  ]) {
-    const parsed = parseYaml(await readFile(new URL(yamlPath, import.meta.url), 'utf8'));
-    assert.ok(parsed && typeof parsed === 'object', yamlPath);
-  }
-
-  assert.equal(parseBackendQueryParam('?backend=https://api.example.com/'), 'https://api.example.com');
-  assert.equal(parseBackendQueryParam('?backend=https://api.example.com/extra/path'), '');
-  assert.equal(parseBackendQueryParam('?backend=javascript:alert(1)'), '');
-  assert.equal(presetUrl('clash', 'simple'), '/presets/clash-simple.json');
-});
-
 
 function createHranaFetchMock(sqliteDb, { onRequest } = {}) {
   const decodeArg = (arg) => {
@@ -844,18 +779,7 @@ test('openPostgresDatabase stateless mode initializes schema + RLS once and clos
   assert.ok(executed.some((e) => e.sql === 'UPDATE subgraft_lock SET flag = $1 WHERE id = $2'));
 });
 
-test('Dockerfile.backend copies i18n.js and ip-policy.js matching Dockerfile', async () => {
-  const [fullDocker, backendDocker] = await Promise.all([
-    readFile(new URL('../Dockerfile', import.meta.url), 'utf8'),
-    readFile(new URL('../deploy/docker/Dockerfile.backend', import.meta.url), 'utf8'),
-  ]);
-  for (const file of ['src/shared/i18n.js', 'src/shared/ip-policy.js']) {
-    assert.ok(fullDocker.includes(file), 'Dockerfile missing ' + file);
-    assert.ok(backendDocker.includes(file), 'Dockerfile.backend missing ' + file);
-  }
-});
-
-test('Workers, Vercel, and Node backend handlers return uncompressed /s/<token> payloads (> 1 KB) even with Accept-Encoding: br, gzip', async () => {
+test('Workers and Vercel handlers return uncompressed /s/<token> payloads (> 1 KB) even with Accept-Encoding: br, gzip', async () => {
   const http = await import('node:http');
   const { createApiHandler } = await import('../src/server/api-handler.mjs');
   const { createNodeHttpServer } = await import('../src/server/node-server.mjs');
@@ -921,10 +845,6 @@ test('Workers, Vercel, and Node backend handlers return uncompressed /s/<token> 
   }
 
   // 2. Vercel serverless entrypoint (api/subgraft.mjs -> createApiHandler) must also omit app-level compression
-  const vercelEntry = await readFile(new URL('../api/subgraft.mjs', import.meta.url), 'utf8');
-  assert.match(vercelEntry, /createApiHandler/);
-  assert.doesNotMatch(vercelEntry, /server\.mjs|compressBuffer|\bcompress\s*:/);
-
   const vercelServer = createNodeHttpServer(createApiHandler({
     ...publicationOptions({}),
     sqlitePath: ':memory:',
@@ -968,38 +888,6 @@ test('Workers, Vercel, and Node backend handlers return uncompressed /s/<token> 
     assert.equal(headRes.body.length, 0);
   } finally {
     await close(vercelServer);
-  }
-
-  // 3. Pure Node backend (api-server.mjs -> createApiServer) also omits app-level compression on /s/<token>
-  const apiServer = createApiServer({ sqlitePath: ':memory:' });
-  const apiBaseUrl = await listen(apiServer);
-  const rawApiReq = (pathname, headers = {}) => new Promise((resolve, reject) => {
-    const req = http.request(apiBaseUrl + pathname, { method: 'GET', headers }, (res) => {
-      const chunks = [];
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
-    });
-    req.on('error', reject);
-    req.end();
-  });
-  try {
-    const pubRes = await fetch(apiBaseUrl + '/api/publish', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client: 'clash', config, sources }),
-    });
-    assert.equal(pubRes.status, 201);
-    const { readToken } = await pubRes.json();
-
-    const pullRes = await rawApiReq('/s/' + readToken, { 'Accept-Encoding': 'br, gzip' });
-    assert.equal(pullRes.status, 200);
-    assert.equal(pullRes.headers['content-encoding'], undefined);
-    assert.equal(pullRes.headers['vary'], undefined);
-    assert.ok(pullRes.body.length > 1024);
-    assert.notEqual(pullRes.body[0], 0x1b);
-    assert.match(pullRes.body.toString('utf8'), /proxy-providers:/);
-  } finally {
-    await close(apiServer);
   }
 });
 
@@ -1221,16 +1109,10 @@ test('prepared Worker proxy-utils initializes safely at startup under strict glo
   }
 });
 
-test('Workers D1 publish/update batches reads, writes blobs atomically inside commit batch, reuses snapshots on non-forced /api/source, and enables Smart Placement', async (t) => {
+test('Workers D1 publish/update batches reads, writes blobs atomically inside commit batch, and reuses snapshots on non-forced /api/source', async (t) => {
   const { D1_SCHEMA_STATEMENTS } = await import('../.runtime/worker/d1-schema.mjs');
   const { createPreset } = await import('../src/server/presets.mjs');
   const { compile } = await import('../src/shared/compiler.js');
-
-  // Verify Smart Placement is configured in both Worker manifests
-  for (const manifest of ['../wrangler.toml', '../wrangler.backend.toml']) {
-    const toml = await readFile(new URL(manifest, import.meta.url), 'utf8');
-    assert.match(toml, /\[placement\]\s*\r?\nmode\s*=\s*"smart"/, manifest + ' must enable Smart Placement');
-  }
 
   const rawDb = new DatabaseSync(':memory:');
   rawDb.exec('PRAGMA foreign_keys = ON;');

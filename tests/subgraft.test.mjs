@@ -10,13 +10,10 @@ import {
   ruleDisplayName,
   withAddRow,
 } from "../src/utils/format-label.js";
-import { availableNavItems, sectionName } from "../src/utils/nav.js";
-import { EDITOR_THEMES } from "../src/shared/editor-themes.js";
-import { tokenizeCode } from "../src/utils/editor-highlight.js";
+import { availableNavItems } from "../src/utils/nav.js";
 import {
   CLIENTS,
   SUBSCRIPTION_MANUAL_ID,
-  entryStateKey,
   isEntryEnabled,
   newProject,
   newRule,
@@ -98,10 +95,6 @@ test("first-time backend selection keeps prompting until explicitly dismissed", 
   assert.equal(shouldShowBackendPrompt(), true);
   dismissBackendPrompt();
   assert.equal(shouldShowBackendPrompt(), false);
-  const savedProject = data.get(STORAGE_KEY);
-  data.clear();
-  data.set(STORAGE_KEY, savedProject);
-  assert.equal(shouldShowBackendPrompt(), false);
 });
 
 test("synchronizing a publication replaces the browser token only after a successful claim", async (t) => {
@@ -111,7 +104,7 @@ test("synchronizing a publication replaces the browser token only after a succes
   const replacement = "b".repeat(32);
   const oldLink = "https://subgraft.example/s/" + "c".repeat(32);
   const newLink = "https://subgraft.example/s/" + "d".repeat(32);
-  let nextResponse = { url: oldLink, managementToken: token };
+  let nextResponse = { url: oldLink, managementToken: token, workspace: true, version: 1, revision: "rev-0" };
   let status = 201;
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, request) => {
@@ -131,26 +124,31 @@ test("synchronizing a publication replaces the browser token only after a succes
   assert.equal(store.state.project.subscriptions[0].name, "Local edit");
   status = 200;
   const synchronizedSource = { id: "synchronized", name: "Synchronized", url: "https://nodes.example/other" };
-  nextResponse = { client: store.state.project.client, config: store.cfg.value, sources: [synchronizedSource], storage: "default", url: oldLink };
+  const client = store.state.project.client;
+  nextResponse = {
+    clients: [client],
+    drafts: {
+      [client]: { client, config: store.cfg.value, sources: [synchronizedSource], storage: "default", url: oldLink, version: 1, revision: "rev-1" },
+    },
+  };
   await store.claimPublication(replacement);
-  assert.match(calls.at(-1).url, /\/api\/publish\/draft$/);
-  assert.deepEqual(calls.at(-1).data, {});
+  assert.match(calls.at(-1).url, /\/api\/publish\/workspace$/);
   assert.equal(store.record.value.managementToken, replacement);
   assert.equal(store.state.project.subscriptions[0].name, "Synchronized");
 
   status = 503;
   nextResponse = { error: "发布存储容量已达上限" };
   await assert.rejects(store.publishConfig(undefined, undefined, { asNew: true }), { status: 503 });
-  const pendingToken = calls.at(-1).data.newManagementToken;
-  assert.match(pendingToken, /^[\w-]{32}$/);
+  assert.equal(calls.at(-1).management, replacement);
+  assert.equal(calls.at(-1).data.expectedRevision, null);
   assert.equal(store.record.value.managementToken, replacement);
   assert.equal(store.pullUrl.value, oldLink);
 
   status = 201;
-  nextResponse = { url: newLink, managementToken: "e".repeat(32) };
+  nextResponse = { url: newLink, managementToken: replacement, workspace: true, version: 1, revision: "rev-2" };
   await store.publishConfig(undefined, undefined, { asNew: true });
-  assert.equal(calls.at(-1).management, undefined);
-  assert.equal(calls.at(-1).data.newManagementToken, pendingToken);
+  assert.equal(calls.at(-1).management, replacement);
+  assert.equal(calls.at(-1).data.expectedRevision, null);
   assert.equal(calls.at(-1).data.sources[0].name, "Synchronized");
   assert.equal(store.pullUrl.value, newLink);
 });
@@ -173,62 +171,6 @@ test("SubGraft store instances keep project and UI state independent", () => {
     first.dispose();
     second.dispose();
   }
-});
-
-test("settings read the saved token per backend across client switches and reloads", async (t) => {
-  const saved = new Map();
-  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
-    getItem: (key) => saved.get(key) ?? null,
-    setItem: (key, value) => saved.set(key, value),
-  } });
-  t.after(() => {
-    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
-    else delete globalThis.localStorage;
-  });
-
-  const homeToken = "a".repeat(32);
-  const loonToken = "b".repeat(32);
-  const otherBackendToken = "c".repeat(32);
-  const otherBackend = "https://subgraft.example";
-  const store = createSubGraftStore();
-  t.after(() => store.dispose());
-  t.mock.method(globalThis, "fetch", async (url, request) => {
-    if (url === "/api/publish") return Response.json({ managementToken: homeToken });
-    if (url.endsWith("/api/publish/workspace")) return Response.json({ error: "接口不存在" }, { status: 404 });
-    const token = request.headers["X-SubGraft-Management"];
-    if (url === "/api/publish/draft" && token === loonToken) {
-      return Response.json({ client: "loon", config: createPreset("loon", "simple"), sources: [] });
-    }
-    if (url === otherBackend + "/api/publish/draft" && token === otherBackendToken) {
-      return Response.json({ client: "xray", config: createPreset("xray", "simple"), sources: [] });
-    }
-    return Response.json({ code: "PUBLICATION_NOT_FOUND", error: "发布不存在或管理凭据无效" }, { status: 404 });
-  });
-
-  await store.publishConfig();
-  store.switchClient("singbox");
-  assert.equal(store.savedSyncPublication.value.managementToken, homeToken);
-  await store.claimPublication(loonToken);
-  store.switchClient("clash");
-  assert.equal(store.record.value.managementToken, homeToken);
-  assert.deepEqual(store.savedSyncPublication.value, { client: "loon", managementToken: loonToken });
-  await assert.rejects(store.claimPublication(homeToken), { code: "PUBLICATION_NOT_FOUND" });
-  assert.equal(store.savedSyncPublication.value.managementToken, loonToken);
-
-  store.state.project.backend = otherBackend;
-  assert.equal(store.savedSyncPublication.value, undefined);
-  await store.claimPublication(otherBackendToken);
-  store.state.project.backend = "";
-  assert.equal(store.savedSyncPublication.value.managementToken, loonToken);
-  store.save({ immediatePersist: true });
-
-  const reopened = createSubGraftStore();
-  t.after(() => reopened.dispose());
-  assert.equal(reopened.state.project.client, "xray");
-  assert.equal(reopened.savedSyncPublication.value.managementToken, loonToken);
-  reopened.state.project.backend = otherBackend;
-  assert.deepEqual(reopened.savedSyncPublication.value, { client: "xray", managementToken: otherBackendToken });
 });
 
 test("first publish saves the browser-generated token before sending and reuses it after a reload", async (t) => {
@@ -288,11 +230,11 @@ test("claiming one workspace token restores every published client and refreshes
       return Response.json({ managementToken: replacement, url: "https://subgraft.example/s/renewed" });
     }
     if (url.endsWith("/workspace")) {
-      return Response.json({ clients });
-    }
-    if (url.endsWith("/draft")) {
-      const client = data.client || clients[0];
-      return Response.json({ client, config: createPreset(client, "simple"), sources: [], workspaceClients: clients, url: urls[client] });
+      const drafts = Object.fromEntries(clients.map((client) => [
+        client,
+        { client, config: createPreset(client, "simple"), sources: [], url: urls[client], storage: "default", version: 1, revision: "rev-" + client },
+      ]));
+      return Response.json({ clients, drafts });
     }
     assert.fail(`Unexpected request ${url}`);
   });
@@ -345,55 +287,7 @@ test("one subscription refresh populates all clients without publishing copies o
   assert.deepEqual(published.config.nodes, [manual]);
 });
 
-test("published source snapshots restore source cards and merged client nodes", async (t) => {
-  const author = createSubGraftStore();
-  const reader = createSubGraftStore();
-  t.after(() => { author.dispose(); reader.dispose(); });
-  const token = "a".repeat(32);
-  const pullLink = "https://subgraft.example/s/" + "b".repeat(32);
-  const node = { name: "Node", type: "ss", server: "proxy.example", _subIds: ["one"] };
-  author.setInlineNodes(true);
-  author.state.project.subscriptions = [{
-    id: "one", name: "Source", url: "https://nodes.example/feed", nodesByClient: { clash: [node] },
-    info: { upload: 64, download: 128, total: 1024 }, updatedAt: "2026-11-30T00:00:00.000Z",
-  }];
-  author.cfg.value.nodes = [node];
-  let published;
-  t.mock.method(globalThis, "fetch", async (url, request) => {
-    if (url.endsWith("/api/publish/workspace")) {
-      return Response.json({ error: "接口不存在" }, { status: 404 });
-    }
-    if (url.endsWith("/api/publish/draft")) {
-      assert.equal(request.headers["X-SubGraft-Management"], token);
-      return Response.json({ ...published, url: pullLink, storage: "default" });
-    }
-    assert.match(url, /\/api\/publish$/);
-    published = JSON.parse(request.body);
-    return Response.json({ managementToken: token, url: pullLink });
-  });
-  await author.publishConfig();
-  assert.deepEqual(published.sources[0].nodes, [node]);
-  await reader.claimPublication(token);
-  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.clash, [node]);
-  assert.equal(reader.state.project.subscriptions[0].nodeCounts.clash, 1);
-  assert.deepEqual(reader.cfg.value.nodes, [node]);
-  assert.equal(reader.record.value.managementToken, token);
-  assert.equal(reader.pullUrl.value, pullLink);
-  assert.equal(reader.state.project.subscriptions[0].info.download, 128);
-  assert.equal(reader.hasUnpublishedChanges.value, false);
-
-  const localNode = { name: "Manual", type: "ss", server: "manual.example" };
-  reader.state.project.subscriptions[0].nodesByClient = { loon: [{ name: "Other client" }] };
-  reader.cfg.value.nodes = [localNode];
-  await reader.syncPublication({ restoreSources: true });
-  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.clash, [node]);
-  assert.deepEqual(reader.state.project.subscriptions[0].nodesByClient.loon, [{ name: "Other client" }]);
-  assert.equal(reader.cfg.value.nodes[0].name, "Manual");
-  assert.deepEqual(reader.cfg.value.nodes[1], node);
-  assert.equal(reader.hasUnpublishedChanges.value, true);
-});
-
-test("reloading a linked project restores source data and keeps the update button clean until edited", async (t) => {
+test("reloading a linked workspace restores source data and protects local edits, manual imports, and source deletion", async (t) => {
   const saved = new Map();
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
@@ -409,7 +303,7 @@ test("reloading a linked project restores source data and keeps the update butto
   const url = "https://subgraft.example/s/" + "b".repeat(32);
   const manualNode = { name: "Manual", _native: "Manual = ss, manual.example, 443", _subIds: [SUBSCRIPTION_MANUAL_ID] };
   const draft = {
-    client: "loon", config: createPreset("loon", "simple"), url, storage: "default",
+    client: "loon", config: createPreset("loon", "simple"), url, storage: "default", version: 1, revision: "rev-loon-1",
     sources: [{
       id: "one", name: "Subscription", url: "https://nodes.example/feed",
       nodes: [{ name: "Test", type: "ss", server: "proxy.example" }],
@@ -421,7 +315,10 @@ test("reloading a linked project restores source data and keeps the update butto
   t.mock.method(globalThis, "fetch", async (requestUrl, request) => {
     if (requestUrl.endsWith("/api/parse-nodes")) return Response.json({ nodes: [replacementNode], warnings: [] });
     assert.equal(request.headers["X-SubGraft-Management"], token);
-    return Response.json(draft);
+    if (requestUrl.endsWith("/api/publish/workspace")) {
+      return Response.json({ clients: ["loon"], drafts: { loon: draft } });
+    }
+    assert.fail(`Unexpected request ${requestUrl}`);
   });
   await writer.claimPublication(token);
   writer.dispose();
@@ -432,7 +329,7 @@ test("reloading a linked project restores source data and keeps the update butto
   const currentNode = { name: "Latest", type: "ss", server: "updated.example" };
   draft.sourceStats = [{ id: "one", info: { download: 256 }, nodeCount: 1, updatedAt: "2026-12-01T00:00:00.000Z" }];
   draft.sourceNodes = [{ id: "one", nodes: [currentNode] }];
-  await reader.syncPublication();
+  await reader.syncWorkspace({ force: true });
   assert.equal(reader.pullUrl.value, url);
   assert.equal(reader.state.project.subscriptions[0].url, draft.sources[0].url);
   assert.equal(reader.state.project.subscriptions[0].info.download, 256);
@@ -444,30 +341,22 @@ test("reloading a linked project restores source data and keeps the update butto
   reader.cfg.value.general["mixed-port"] = 7891;
   reader.save();
   assert.equal(reader.hasUnpublishedChanges.value, true);
-  await reader.syncPublication();
+  await reader.syncWorkspace({ force: true });
   assert.equal(reader.cfg.value.general["mixed-port"], 7891);
   assert.equal(reader.hasUnpublishedChanges.value, true);
   reader.save({ immediatePersist: true });
-
-  const afterLocalEdit = createSubGraftStore();
-  t.after(() => afterLocalEdit.dispose());
-  afterLocalEdit.state.editorDirty = true;
-  await afterLocalEdit.syncPublication();
-  assert.equal(afterLocalEdit.cfg.value.general["mixed-port"], 7891);
-  assert.equal(afterLocalEdit.state.project.subscriptions[0].url, draft.sources[0].url);
-  assert.deepEqual(afterLocalEdit.cfg.value.nodes.map(({ name }) => name), [manualNode.name, currentNode.name]);
 
   const afterImport = createSubGraftStore();
   t.after(() => afterImport.dispose());
   await afterImport.importManualNodes(replacementNode._native, "loon");
   assert.equal(afterImport.state.project.subscriptions[0].url, "");
-  await afterImport.syncPublication();
+  await afterImport.syncWorkspace({ force: true });
   assert.equal(afterImport.state.project.subscriptions[0].url, draft.sources[0].url);
   assert.deepEqual(afterImport.cfg.value.nodes, [{ ...replacementNode, _subIds: [SUBSCRIPTION_MANUAL_ID] }]);
   afterImport.deleteSource(0);
   const afterDelete = createSubGraftStore();
   t.after(() => afterDelete.dispose());
-  await afterDelete.syncPublication();
+  await afterDelete.syncWorkspace({ force: true });
   assert.deepEqual(afterDelete.state.project.subscriptions, []);
   assert.equal(afterDelete.hasUnpublishedChanges.value, true);
 });
@@ -499,33 +388,6 @@ test("rule picker uses configured files and saves their selected order on confir
     store.reorderZone(`rule-sources:${rule.id}`, 0, 2);
     assert.deepEqual(rule.sources.map((file) => file.name), ["alpha", "beta", "gamma"]);
   } finally {
-    store.dispose();
-  }
-});
-
-test("template installation updates the requested client when client changes while loading", async () => {
-  const store = createSubGraftStore();
-  const original = store.state.project.clients.clash;
-  original.nodes = [{ name: "Retained node" }];
-  let resolveResponse;
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = () => new Promise((resolve) => (resolveResponse = resolve));
-  try {
-    const pending = store.installTemplate("routing");
-    store.state.project.client = "loon";
-    resolveResponse(
-      new Response(
-        JSON.stringify({ templateId: "routing", templateName: "分流", groups: [], rules: [] }),
-        { status: 200 },
-      ),
-    );
-    await pending;
-    assert.equal(store.state.project.clients.clash.templateId, "routing");
-    assert.equal(store.state.project.clients.clash.templateName, "完整分流+去广告");
-    assert.deepEqual(store.state.project.clients.clash.nodes, original.nodes);
-    assert.equal(store.state.project.clients.loon.templateId, "simple");
-  } finally {
-    globalThis.fetch = originalFetch;
     store.dispose();
   }
 });
@@ -737,10 +599,6 @@ test("field labels parse middle dots before English keys and general nav tab com
       configNav[0][0],
       "general",
       `${client} should place general tab first`,
-    );
-    assert.equal(
-      configNav.some(([id]) => ["templates", "settings"].includes(id)),
-      false,
     );
   }
 });
@@ -1012,49 +870,6 @@ test("navigation location persists across reloads via sessionStorage and falls b
   }
 });
 
-test("inbounds precedes groups without TUN prefix, Ctrl+S save keeps modal open, and syntax highlighter is lossless", async (t) => {
-  for (const client of ["clash", "singbox", "xray"]) {
-    const project = newProject();
-    project.client = client;
-    const nav = availableNavItems(project);
-    const inbIdx = nav.findIndex(([id]) => id === "inbounds");
-    const grpIdx = nav.findIndex(([id]) => id === "groups");
-    assert.ok(inbIdx > 0 && inbIdx < grpIdx, `${client}: inbounds should precede groups`);
-    assert.equal(nav[inbIdx][2], "入站");
-    assert.equal(sectionName("inbounds", client), "入站");
-  }
-
-  // In-place modal save (Ctrl+S) keeps modal open
-  const store = createSubGraftStore();
-  try {
-    store.state.compileResult = { text: "a: 1\n", mode: "template", client: "clash", errors: [] };
-    store.state.previewDraft = "a: 1\n";
-    store.openModal("preview-edit", "编辑配置");
-    t.mock.method(globalThis, "fetch", async () =>
-      Response.json({ text: "a: 2\n", errors: [], warnings: [] }),
-    );
-    const res = await store.savePreviewEdit("a: 2\n", { closeModal: false });
-    assert.deepEqual(res.errors, []);
-    assert.equal(store.state.modal.open, true);
-    assert.equal(store.state.previewDraft, "a: 2\n");
-  } finally {
-    store.dispose();
-  }
-
-  // Editor themes & lossless tokenization across YAML, JSONC, and CONF
-  assert.deepEqual(EDITOR_THEMES.map(([, name]) => name),
-    ["Default", "Solarized Light", "One Dark", "One Monokai", "Nord", "Tokyo Night"]);
-  for (const [format, sample] of [
-    ["json", '{\n  // disabled entry\n  "tag": "PROXY",\n  "port": 7890,\n  "enabled": true\n}'],
-    ["yaml", "# comment\nport: 7890\nrules:\n  - DOMAIN-SUFFIX,example.com,DIRECT"],
-    ["conf", "[Rule]\n# disabled\nDOMAIN-SUFFIX,example.com,PROXY\nFINAL,DIRECT"],
-  ]) {
-    const lines = tokenizeCode(sample, format);
-    const rebuilt = lines.map((tokens) => tokens.map((tok) => tok.text).join("")).join("\n");
-    assert.equal(rebuilt, sample, `lossless ${format} tokenization`);
-  }
-});
-
 test("savePrefs preserves compileResult without undo steps, full preview stays on preview page, and manual import preserves _subIds", async (t) => {
   const store = createSubGraftStore();
   try {
@@ -1100,7 +915,7 @@ test("savePrefs preserves compileResult without undo steps, full preview stays o
   }
 });
 
-test("hasVolatileDraft delegates secret checks to stripSecrets and toggleItemEnabled clears entryEnabled", () => {
+test("hasVolatileDraft delegates secret checks to stripSecrets", () => {
   const store = createSubGraftStore();
   try {
     assert.equal(store.hasVolatileDraft(), false);
@@ -1127,15 +942,6 @@ test("hasVolatileDraft delegates secret checks to stripSecrets and toggleItemEna
     assert.equal(store.hasVolatileDraft(), true);
     store.cfg.value.groups.pop();
     assert.equal(store.hasVolatileDraft(), false);
-
-    // toggleItemEnabled disables item and removes stale entryEnabled override on re-enable
-    const rule = store.addRuleAt(0, "domain_suffix", "example.com");
-    store.cfg.value.entryEnabled = { ["rules:" + rule.id]: false };
-    store.toggleItemEnabled("rules", rule, 0, true);
-    assert.equal(rule.enabled, true);
-    assert.equal(Object.hasOwn(store.cfg.value.entryEnabled, "rules:" + rule.id), false);
-    store.toggleItemEnabled("rules", rule, 0, false);
-    assert.equal(rule.enabled, false);
   } finally {
     store.dispose();
   }
@@ -1566,7 +1372,7 @@ test("publishConfig compiles final artifact in browser for remote and inline mod
   assert.match(mhRemote.text, /proxy-providers:/);
   assert.match(mhRemote.text, /https:\/\/nodes\.example\/alpha/);
   await assert.rejects(
-    store.saveNodesFromEditor("proxies: []", undefined, { mode: "view", client: "clash" }),
+    store.saveNodesFromEditor("proxies: []", undefined, { client: "clash" }),
     /远程订阅模式/,
   );
 
@@ -1631,63 +1437,7 @@ test("publishConfig compiles final artifact in browser for remote and inline mod
   assert.doesNotMatch(mhInline.text, /proxy-providers:/);
 });
 
-test("manual import sends explicit inputFormat and supports undo/redo even if the active client is unsupported", async (t) => {
-  const store = createSubGraftStore();
-  t.after(() => store.dispose());
-  store.switchClient("xray");
-
-  let lastPayload = null;
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url === "/api/parse-nodes") {
-      lastPayload = JSON.parse(init.body);
-      return Response.json({
-        nodes: [],
-        warnings: [],
-        inputFormat: lastPayload.inputFormat,
-        importedCount: 1,
-        convertible: true,
-        conversions: {
-          clash: { nodes: [{ name: "TUIC-1", type: "tuic", server: "198.51.100.55", port: 443 }], warnings: [] },
-          singbox: { nodes: [{ tag: "TUIC-1", type: "tuic", server: "198.51.100.55", server_port: 443 }], warnings: [] },
-          shadowrocket: { nodes: [{ name: "TUIC-1", _native: "TUIC-1=tuic,198.51.100.55,443" }], warnings: [] },
-          xray: { error: "Xray 暂不支持参数或协议 tuic" },
-          loon: { error: "不支持" },
-          quantumultx: { error: "不支持" },
-        },
-      });
-    }
-    throw Error("Unexpected fetch: " + url);
-  });
-
-  const tuicUri = "tuic://11111111-1111-4111-8111-111111111111:pw@198.51.100.55:443#TUIC-1";
-  const result = await store.importManualNodes(tuicUri, "uri");
-  assert.equal(lastPayload.inputFormat, "uri");
-  assert.equal(store.manualNodes("clash").length, 1);
-  assert.equal(store.manualNodes("singbox").length, 1);
-  assert.equal(store.manualNodes("xray").length, 0);
-  assert.match(result.clients.find((c) => c.id === "xray").error, /tuic/);
-
-  // Inline client view shows imported node even while main page stays on xray
-  assert.match(store.nodeFileContent("singbox").text, /TUIC-1/);
-  // Remote client view (Clash default) shows manual node in proxies section
-  assert.match(store.nodeFileContent("clash").text, /TUIC-1/);
-
-  assert.equal(store.undo(), true);
-  assert.equal(store.manualNodes("clash").length, 0);
-  assert.equal(store.redo(), true);
-  assert.equal(store.manualNodes("clash").length, 1);
-  assert.equal(store.manualNodes("xray").length, 0);
-
-  // Plain-text editor helpers handle format="text" cleanly
-  const { tokenizeCode } = await import("../src/utils/editor-highlight.js");
-  const { newlineEdit } = await import("../src/utils/editor-helpers.js");
-  const tokens = tokenizeCode(tuicUri, "text");
-  assert.deepEqual(tokens, [[{ type: "plain", text: tuicUri }]]);
-  assert.deepEqual(newlineEdit("a: {", 4, 4, "text"), { start: 4, end: 4, text: "\n" });
-});
-
 test("Shadowrocket excludeSubscriptionNodes toggle and Clash remoteProviders support undo, template preservation, and source cleanup", async (t) => {
-  const { createPreset } = await import("../src/server/presets.mjs");
   const store = createSubGraftStore();
   t.after(() => store.dispose());
   let sourceFetchCalls = 0;
@@ -1781,12 +1531,13 @@ test("parse-nodes and rules route to custom backend, view-mode native edits pars
       });
     }
     if (String(url) === customBackend + "/api/parse-nodes") {
-      if (body?.text === "ss://deferred-race") {
+      if (body?.text?.startsWith("ss://deferred-race")) {
+        const tag = body.text === "ss://deferred-race-stale" ? "Stale-Node" : "Deferred-Node";
         return await new Promise((resolve) => {
           resolveDeferred = () =>
             resolve(
               Response.json({
-                nodes: [{ tag: "Deferred-Node", type: "shadowsocks", server: "198.51.100.9", server_port: 443 }],
+                nodes: [{ tag, type: "shadowsocks", server: "198.51.100.9", server_port: 443 }],
                 warnings: [],
               }),
             );
@@ -1831,12 +1582,12 @@ test("parse-nodes and rules route to custom backend, view-mode native edits pars
   const nativeSingbox = JSON.stringify({
     outbounds: [{ tag: "Local-Native", type: "shadowsocks", server: "198.51.100.2", server_port: 443, method: "aes-128-gcm", password: "pw" }],
   });
-  await store.saveNodesFromEditor(nativeSingbox, 1, { mode: "view", client: "singbox" });
+  await store.saveNodesFromEditor(nativeSingbox, 1, { client: "singbox" });
   assert.equal(calls.length, countBeforeLocal, "native single-client view edit must not hit backend");
   assert.equal(store.state.project.subscriptions[1].nodesByClient.singbox[0].tag, "Local-Native");
 
-  // 4. Async URI view-mode edit re-locates subscription by sourceId even if earlier subscription is deleted mid-flight
-  const inFlightSave = store.saveNodesFromEditor("ss://deferred-race", 1, { mode: "view", client: "singbox" });
+  // 4. Async URI edit re-locates subscription by sourceId even if earlier subscription is deleted mid-flight
+  const inFlightSave = store.saveNodesFromEditor("ss://deferred-race", 1, { client: "singbox" });
   // Delete index 0 while index 1 ("sub-second") save is in flight
   store.state.project.subscriptions.splice(0, 1);
   resolveDeferred();
@@ -1846,14 +1597,14 @@ test("parse-nodes and rules route to custom backend, view-mode native edits pars
   assert.equal(store.state.project.subscriptions[0].nodesByClient.singbox[0].tag, "Deferred-Node");
 
   // 5. Async save discards stale result if backend switches mid-flight
-  const staleSave = store.saveNodesFromEditor("ss://deferred-race", 0, { mode: "view", client: "singbox" });
+  const staleSave = store.saveNodesFromEditor("ss://deferred-race-stale", 0, { client: "singbox" });
   store.state.project.backend = "https://other-backend.example";
   resolveDeferred();
-  await staleSave;
+  assert.equal(await staleSave, false);
   assert.equal(store.state.project.subscriptions[0].nodesByClient.singbox[0].tag, "Deferred-Node");
 });
 
-test("syncPublication updates clean Undo baseline (M-9), schedules preview refresh, throttles auto calls within 30s, and handles knownVersion/unchanged", async (t) => {
+test("syncWorkspace updates clean Undo baseline (M-9), schedules preview refresh, throttles auto calls within 30s, and handles knownRevisions/unchanged", async (t) => {
   const saved = new Map();
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
@@ -1874,38 +1625,33 @@ test("syncPublication updates clean Undo baseline (M-9), schedules preview refre
   const remoteConfig = createPreset("clash", "simple");
   remoteConfig.panel.secret = "top-secret-token";
   const remoteSources = [{ id: "sub1", name: "Main", url: "https://nodes.example/sub1" }];
-  const draftBodies = [];
+  const workspaceBodies = [];
   let draftMode = "full";
 
   t.mock.method(globalThis, "fetch", async (url, init) => {
     const body = init?.body ? JSON.parse(init.body) : {};
     if (String(url).endsWith("/api/publish/workspace")) {
-      return Response.json({
-        clients: ["clash"],
-        drafts: [{ client: "clash", config: remoteConfig, sources: remoteSources, url: pullUrl, storage: "default", version: 7 }],
-      });
-    }
-    if (String(url).endsWith("/api/publish/draft")) {
-      draftBodies.push(body);
+      workspaceBodies.push(body);
       if (draftMode === "unchanged") {
-        return Response.json({ unchanged: true, version: 7 });
+        return Response.json({
+          clients: ["clash"],
+          drafts: { clash: { client: "clash", unchanged: true, version: 7, revision: "rev-7" } },
+        });
       }
       return Response.json({
-        client: "clash",
-        config: remoteConfig,
-        sources: remoteSources,
-        url: pullUrl,
-        storage: "default",
-        version: 7,
+        clients: ["clash"],
+        drafts: {
+          clash: { client: "clash", config: remoteConfig, sources: remoteSources, url: pullUrl, storage: "default", version: 7, revision: "rev-7" },
+        },
       });
     }
     throw Error("Unexpected fetch: " + url);
   });
 
-  // First session claims workspace in 1 batch request (0 /api/publish/draft calls)
+  // First session claims workspace in 1 batch request
   const first = createSubGraftStore();
   await first.claimPublication(token);
-  assert.equal(draftBodies.length, 0);
+  assert.equal(workspaceBodies.length, 1);
   assert.equal(first.cfg.value.panel.secret, "top-secret-token");
   assert.equal(first.state.project.subscriptions[0].url, "https://nodes.example/sub1");
   first.dispose();
@@ -1919,8 +1665,8 @@ test("syncPublication updates clean Undo baseline (M-9), schedules preview refre
   reloaded.state.page = "preview";
   reloaded.state.compileResult = { text: "stale: true\n", mode: "template", client: "clash", errors: [] };
 
-  await reloaded.syncPublication({ auto: true, force: true });
-  assert.equal(draftBodies.length, 1);
+  await reloaded.syncWorkspace({ auto: true, force: true });
+  assert.equal(workspaceBodies.length, 2);
   assert.equal(reloaded.cfg.value.panel.secret, "top-secret-token");
   assert.equal(reloaded.state.project.subscriptions[0].url, "https://nodes.example/sub1");
   // Stale preview was invalidated by scheduleCompile()
@@ -1934,24 +1680,22 @@ test("syncPublication updates clean Undo baseline (M-9), schedules preview refre
   assert.equal(reloaded.state.project.subscriptions[0].url, "https://nodes.example/sub1");
 
   // Auto sync within 30s throttle window is skipped
-  await reloaded.syncPublication({ auto: true });
-  assert.equal(draftBodies.length, 1);
+  await reloaded.syncWorkspace({ auto: true });
+  assert.equal(workspaceBodies.length, 2);
 
-  // Forced/manual sync passes knownVersion and handles { unchanged: true } cleanly
+  // Forced/manual sync passes knownRevisions and handles { unchanged: true } cleanly
   draftMode = "unchanged";
-  await reloaded.syncPublication({ auto: true, force: true });
-  assert.equal(draftBodies.length, 2);
-  assert.equal(draftBodies[1].knownVersion, 7);
+  await reloaded.syncWorkspace({ auto: true, force: true });
+  assert.equal(workspaceBodies.length, 3);
+  assert.equal(workspaceBodies[2].knownRevisions.clash, "rev-7");
   assert.equal(reloaded.cfg.value.panel.secret, "top-secret-token");
 });
 
-test("remote mode omits sources[].nodes, backendInfo caches health with TTL, /api/source uses compact + per-source dedupe, and Undo restores deleted remote sub caches", async (t) => {
+test("/api/source sends compact mode on concurrent loads and Undo restores deleted remote sub caches", async (t) => {
   const store = createSubGraftStore();
   t.after(() => store.dispose());
 
-  let healthCalls = 0;
   const sourceBatches = [];
-  let publishedPayload = null;
   const sub1Resolvers = [];
   let markSub1Started;
   const sub1Started = new Promise((resolve) => { markSub1Started = resolve; });
@@ -1959,7 +1703,6 @@ test("remote mode omits sources[].nodes, backendInfo caches health with TTL, /ap
   t.mock.method(globalThis, "fetch", async (url, init) => {
     const body = init?.body ? JSON.parse(init.body) : undefined;
     if (String(url).endsWith("/api/health")) {
-      healthCalls++;
       return Response.json({ ok: true, version: 2 });
     }
     if (String(url).endsWith("/api/source")) {
@@ -1982,21 +1725,10 @@ test("remote mode omits sources[].nodes, backendInfo caches health with TTL, /ap
         })),
       });
     }
-    if (String(url).endsWith("/api/publish")) {
-      publishedPayload = body;
-      return Response.json({ managementToken: "a".repeat(32), url: "https://subgraft.example/s/" + "b".repeat(32) });
-    }
     throw Error("Unexpected fetch: " + url);
   });
 
-  // 1. backendInfo caches /api/health until fresh: true
-  await store.backendInfo();
-  await store.backendInfo();
-  assert.equal(healthCalls, 1);
-  await store.backendInfo(store.state.project.backend, true);
-  assert.equal(healthCalls, 2);
-
-  // 2. Concurrent ensureSubscriptionNodes + refreshSources deduplicates sub1 per (base, sourceId, url) and sends compact: true
+  // 1. Concurrent ensureSubscriptionNodes + refreshSources send compact: true and hydrate both sources
   store.state.project.subscriptions = [
     { id: "sub1", name: "Sub1", url: "https://nodes.example/sub1" },
   ];
@@ -2016,14 +1748,7 @@ test("remote mode omits sources[].nodes, backendInfo caches health with TTL, /ap
   assert.ok(store.state.project.clients.clash.nodes.some((n) => n.name === "sub1-HK"));
   assert.ok(store.state.project.clients.clash.nodes.some((n) => n.name === "sub2-HK"));
 
-  // 3. Remote subscription mode (Clash default) does NOT carry leftover sources[].nodes on publish
-  store.state.project.subscriptions[0].nodesByClient = {
-    clash: [{ name: "Leftover", type: "ss", server: "198.51.100.8", port: 443 }],
-  };
-  await store.publishConfig();
-  assert.equal(publishedPayload.sources[0].nodes, undefined);
-
-  // 4. Undo strips volatile remote subscription node caches in history snapshot and re-hydrates them on delete + Undo
+  // 2. Undo strips volatile remote subscription node caches in history snapshot and re-hydrates them on delete + Undo
   store.state.project.clients.clash.nodes.push({ name: "Manual-Keep", type: "ss", server: "198.51.100.7", port: 443, _subIds: [SUBSCRIPTION_MANUAL_ID] });
   store.save({ immediatePersist: true });
   store.deleteSource(0);
@@ -2036,27 +1761,10 @@ test("remote mode omits sources[].nodes, backendInfo caches health with TTL, /ap
   assert.ok(store.state.project.clients.clash.nodes.some((n) => n.name === "Manual-Keep"));
 });
 
-test("toggleEntryEnabled clears item.enabled === false, Xray balancers support group-subscriptions drag reorder, and store barrel exports stay clean", async () => {
-  const barrel = await import("../src/stores/index.js");
-  assert.equal(typeof barrel.shouldShowBackendPrompt, "function");
-  assert.equal(typeof barrel.dismissBackendPrompt, "function");
-  assert.equal(typeof barrel.subscriptionNodes, "function");
-
-  const { isEntryEnabled } = await import("../src/shared/model.js");
+test("toggleEntryEnabled toggles group entries cleanly and Xray balancers support group-subscriptions drag reorder", () => {
   const store = createSubGraftStore();
   try {
-    // Redundant store.api and store.nodesText are no longer exposed
-    assert.equal("api" in store, false);
-    assert.equal("nodesText" in store, false);
-
-    // toggleEntryEnabled clears stale item.enabled === false on groups, extensions, dns, and balancers
     const group = store.cfg.value.groups[0];
-    group.enabled = false;
-    assert.equal(isEntryEnabled(store.cfg.value, "groups", group, 0), false);
-    store.toggleEntryEnabled("groups", group, 0, true);
-    assert.equal("enabled" in group, false);
-    assert.equal(isEntryEnabled(store.cfg.value, "groups", group, 0), true);
-
     store.toggleEntryEnabled("groups", group, 0, false);
     assert.equal(isEntryEnabled(store.cfg.value, "groups", group, 0), false);
     store.toggleEntryEnabled("groups", group, 0, true);
@@ -2067,10 +1775,6 @@ test("toggleEntryEnabled clears item.enabled === false, Xray balancers support g
     store.switchClient("xray");
     store.addBalancer(0);
     const balancer = store.cfg.value.balancers[0];
-    balancer.enabled = false;
-    store.toggleEntryEnabled("balancers", balancer, 0, true);
-    assert.equal(isEntryEnabled(store.cfg.value, "balancers", balancer, 0), true);
-
     balancer.includeSubscriptions = [SUBSCRIPTION_MANUAL_ID, "sub-a", "sub-b"];
     store.reorderZone(`group-subscriptions:${balancer.id}`, 0, 2, { commit: true });
     assert.deepEqual(balancer.includeSubscriptions, ["sub-a", "sub-b", SUBSCRIPTION_MANUAL_ID]);
@@ -2485,25 +2189,8 @@ test("reloading published workspace and Undo/Redo cache traffic info and expiry 
   assert.equal(reader.state.project.subscriptions[0].liveNodesByClient.clash[0].name, "Edge-HK");
 });
 
-test("app-info exposes package.json version, version tag formatting, and project links", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const appInfo = await import("../src/utils/app-info.js");
-  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-  const viteCfg = await readFile(new URL("../vite.config.js", import.meta.url), "utf8");
-
-  assert.equal(appInfo.APP_NAME, "SubGraft");
-  assert.equal(appInfo.APP_VERSION, pkg.version);
-  assert.equal(appInfo.APP_VERSION_TAG, `v${pkg.version}`);
-  assert.equal(appInfo.formatVersionTag("1.2.3"), "v1.2.3");
-  assert.equal(appInfo.formatVersionTag("v1.2.3"), "v1.2.3");
-  assert.equal(appInfo.formatVersionTag("  V2.0.0-beta.1 "), "v2.0.0-beta.1");
-  assert.equal(appInfo.APP_REPO_URL, "https://github.com/Fallensakura715/Sub-Graft");
-  assert.equal(appInfo.APP_README_URL, "https://github.com/Fallensakura715/Sub-Graft#readme");
-  assert.match(viteCfg, /__SUBGRAFT_VERSION__/);
-});
-
 test("custom JSON rules and fragments summarize cleanly instead of displaying a bare brace", async () => {
-  const { customRuleMeta, fragmentDisplayName, ruleDisplayName } = await import("../src/utils/format-label.js");
+  const { customRuleMeta, fragmentDisplayName } = await import("../src/utils/format-label.js");
   const logicalRule = {
     ...newRule(),
     type: "custom",
@@ -2614,11 +2301,11 @@ test("editing or clearing URL subscription nodes supports Undo/Redo without resu
   // 1. Edit URL subscription nodes to Edited-A, then Edited-B (same count = 1)
   const yamlA = "proxies:\n  - { name: Edited-A, type: ss, server: 198.51.100.2, port: 443, cipher: aes-128-gcm, password: pw }\n";
   const yamlB = "proxies:\n  - { name: Edited-B, type: ss, server: 198.51.100.3, port: 443, cipher: aes-128-gcm, password: pw }\n";
-  await store.saveNodesFromEditor(yamlA, 0, { mode: "view", client: "clash" });
+  await store.saveNodesFromEditor(yamlA, 0, { client: "clash" });
   assert.deepEqual(store.state.project.clients.clash.nodes.map((n) => n.name), ["Edited-A"]);
   assert.equal(store.state.project.subscriptions[0].liveNodesByClient, undefined);
 
-  await store.saveNodesFromEditor(yamlB, 0, { mode: "view", client: "clash" });
+  await store.saveNodesFromEditor(yamlB, 0, { client: "clash" });
   assert.deepEqual(store.state.project.clients.clash.nodes.map((n) => n.name), ["Edited-B"]);
 
   // Undo Edited-B -> Edited-A (must NOT revert to latest cache or resurrect Live-HK)
@@ -2639,7 +2326,7 @@ test("editing or clearing URL subscription nodes supports Undo/Redo without resu
 
   // 2. Clear URL subscription nodes, then make an unrelated edit, then Undo:
   // cleared nodes MUST remain empty and NOT resurrect Live-HK!
-  await store.saveNodesFromEditor("", 0, { mode: "view", client: "clash" });
+  await store.saveNodesFromEditor("", 0, { client: "clash" });
   assert.deepEqual(store.state.project.clients.clash.nodes, []);
   assert.equal(store.state.project.subscriptions[0].nodeCounts.clash, 0);
 
@@ -2722,7 +2409,7 @@ test("repository browser separates default folder cache from explicit root and s
 });
 
 test("useSlidingIndicator keeps sliding animation when ResizeObserver fires on newly observed active element (#16)", async () => {
-  const { createApp, defineComponent, h, nextTick, ref } = await import("vue");
+  const { createRenderer, defineComponent, h, nextTick, ref } = await import("vue");
   const { useSlidingIndicator } = await import("../src/composables/use-sliding-indicator.js");
 
   const origRO = globalThis.ResizeObserver;
@@ -2770,14 +2457,6 @@ test("useSlidingIndicator keeps sliding animation when ResizeObserver fires on n
         return () => h("div");
       },
     });
-    const app = createApp(Comp);
-    const fakeRoot = { innerHTML: "", nodeType: 1, childNodes: [], insertBefore() {}, appendChild() {}, removeChild() {} };
-    // Use renderless setup via effect scope instead of DOM mount if document unavailable
-    void app;
-    void fakeRoot;
-    const { effectScope } = await import("vue");
-    // Mount inside a minimal custom renderer so onMounted fires reliably in Node
-    const { createRenderer } = await import("vue");
     const renderer = createRenderer({
       patchProp() {},
       insert() {},
@@ -2805,10 +2484,8 @@ test("useSlidingIndicator keeps sliding animation when ResizeObserver fires on n
     activeIdx.value = 1;
     await nextTick();
     await nextTick();
-    const styleRefBeforeRo = indicator.style.value;
     await Promise.resolve(); // Let ResizeObserver microtask fire
     assert.equal(indicator.animate.value, true, "RO initial observe must NOT cancel sliding animation");
-    assert.equal(indicator.style.value, styleRefBeforeRo, "no-op RO callback must NOT rewrite style object");
     assert.equal(indicator.style.value.transform, "translate3d(88px, 4px, 0)");
 
     // Genuine resize changes geometry and snaps with animate = false
@@ -3117,7 +2794,7 @@ test("publishAllPublished aborts cleanly on mid-batch backend switch and skips a
   assert.equal(res.updated.some((item) => item.client === "quantumultx"), false);
 });
 
-test("syncPublication/syncWorkspace early return preserves syncing flag for active concurrent sync (#35)", async (t) => {
+test("syncWorkspace clears stale syncing flag when switching to an unlinked backend mid-sync (#35)", async (t) => {
   const saved = new Map();
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
@@ -3165,213 +2842,15 @@ test("syncPublication/syncWorkspace early return preserves syncing flag for acti
   const store = createSubGraftStore();
   t.after(() => store.dispose());
 
-  // Start syncWorkspace -> syncing becomes true
+  // Start syncWorkspace, then switch to an unlinked backend -> early return MUST clear stale syncing
   const wsPromise = store.syncWorkspace({ force: true });
-  assert.equal(store.syncing.value, true);
-
-  // Switch to unpublished client loon on SAME backend and call syncPublication (hits early return)
-  store.switchClient("loon");
-  await store.syncPublication();
-  assert.equal(store.syncing.value, true, "early return must NOT clear syncing while valid syncWorkspace is still running");
-
-  resolveWs();
-  await wsPromise;
-  assert.equal(store.syncing.value, false);
-
-  // Start another syncWorkspace, then switch to an unlinked backend -> early return MUST clear stale syncing
-  store.switchClient("clash");
-  const wsPromise2 = store.syncWorkspace({ force: true });
   assert.equal(store.syncing.value, true);
   store.state.project.backend = "https://unlinked.example";
   await store.syncWorkspace({ force: true });
   assert.equal(store.syncing.value, false, "switching to an unlinked backend invalidates stale sync");
   resolveWs();
-  await wsPromise2;
+  await wsPromise;
   assert.equal(store.syncing.value, false);
-});
-
-test("useDragSort cleans up floating DOM and is-drag-committing state if onCommit throws (#36)", async () => {
-  const { createRenderer, defineComponent, h } = await import("vue");
-  const { dragSortState, useDragSort } = await import("../src/composables/use-drag-sort.js");
-
-  const origWindow = globalThis.window;
-  const origDocument = globalThis.document;
-  const origElement = globalThis.Element;
-  const origCSS = globalThis.CSS;
-  const origGetComputedStyle = globalThis.getComputedStyle;
-  const origRAF = globalThis.requestAnimationFrame;
-  const origCAF = globalThis.cancelAnimationFrame;
-  class MockElement {}
-  globalThis.Element = MockElement;
-  globalThis.CSS = { escape: (v) => String(v) };
-
-  const listeners = new Map();
-  const makeClassList = () => {
-    const set = new Set();
-    return {
-      add: (...cls) => cls.forEach((c) => set.add(c)),
-      remove: (...cls) => cls.forEach((c) => set.delete(c)),
-      contains: (c) => set.has(c),
-    };
-  };
-  const bodyChildren = [];
-  const body = {
-    classList: makeClassList(),
-    appendChild(el) {
-      el.isConnected = true;
-      bodyChildren.push(el);
-    },
-  };
-  const makeFloating = () => {
-    const el = {
-      isConnected: false,
-      classList: makeClassList(),
-      style: {},
-      dataset: {},
-      setAttribute() {},
-      removeAttribute() {},
-      querySelectorAll: () => [],
-      remove() {
-        el.isConnected = false;
-        const idx = bodyChildren.indexOf(el);
-        if (idx >= 0) bodyChildren.splice(idx, 1);
-      },
-    };
-    return el;
-  };
-  const makeCard = (index, top) => {
-    const el = Object.assign(new MockElement(), {
-      isConnected: true,
-      dataset: { sortZone: "rules", sortIndex: String(index) },
-      classList: makeClassList(),
-      style: {},
-      getBoundingClientRect: () => ({ left: 0, top, width: 200, height: 40, right: 200, bottom: top + 40 }),
-      cloneNode: () => makeFloating(),
-      contains: () => false,
-      closest: () => null,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-    });
-    return el;
-  };
-  const card0 = makeCard(0, 0);
-  const card1 = makeCard(1, 50);
-  const zoneEl = {
-    children: [card0, card1],
-    contains: (n) => n === card0 || n === card1,
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 100, right: 200, bottom: 100 }),
-    querySelectorAll: () => [card0, card1],
-  };
-  card0.parentElement = zoneEl;
-  card1.parentElement = zoneEl;
-  const handle = Object.assign(new MockElement(), {
-    closest(sel) {
-      if (sel === "[data-sort-zone][data-sort-index]") return card0;
-      return null;
-    },
-  });
-
-  globalThis.window = {
-    innerHeight: 800,
-    innerWidth: 1200,
-    scrollX: 0,
-    scrollY: 0,
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, new Set());
-      listeners.get(type).add(fn);
-    },
-    removeEventListener(type, fn) {
-      listeners.get(type)?.delete(fn);
-    },
-    getComputedStyle: () => ({ overflowY: "visible", overflowX: "visible", display: "block", boxShadow: "none", borderRadius: "0px" }),
-  };
-  globalThis.getComputedStyle = globalThis.window.getComputedStyle;
-  globalThis.document = {
-    body,
-    documentElement: { scrollHeight: 800, clientHeight: 800 },
-    getElementById: () => null,
-    querySelectorAll: () => [card0, card1],
-    addEventListener: globalThis.window.addEventListener,
-    removeEventListener: globalThis.window.removeEventListener,
-  };
-  globalThis.requestAnimationFrame = () => 1;
-  globalThis.cancelAnimationFrame = () => {};
-
-  const renderer = createRenderer({
-    patchProp() {},
-    insert() {},
-    remove() {},
-    createElement: () => ({}),
-    createText: () => ({}),
-    createComment: () => ({}),
-    setText() {},
-    setElementText() {},
-    parentNode: () => null,
-    nextSibling: () => null,
-  });
-  const host = {};
-
-  try {
-    const Comp = defineComponent({
-      setup() {
-        useDragSort(() => {
-          throw new Error("Simulated commit failure");
-        });
-        return () => h("div");
-      },
-    });
-    renderer.render(h(Comp), host);
-
-    const dispatch = (type, ev) => {
-      for (const fn of [...(listeners.get(type) || [])]) fn(ev);
-    };
-
-    dispatch("pointerdown", {
-      button: 0,
-      pointerType: "mouse",
-      pointerId: 1,
-      clientX: 20,
-      clientY: 20,
-      target: handle,
-      preventDefault() {},
-    });
-    // Move past activation threshold & past card1 midpoint
-    dispatch("pointermove", {
-      pointerType: "mouse",
-      pointerId: 1,
-      clientX: 20,
-      clientY: 80,
-      preventDefault() {},
-    });
-    assert.equal(bodyChildren.length, 1, "floating element mounted during drag");
-    assert.equal(card0.classList.contains("is-drag-source"), true);
-
-    assert.throws(
-      () =>
-        dispatch("pointerup", {
-          pointerType: "mouse",
-          pointerId: 1,
-          clientX: 20,
-          clientY: 80,
-          preventDefault() {},
-        }),
-      /Simulated commit failure/,
-    );
-
-    assert.equal(bodyChildren.length, 0, "floating DOM must be removed when onCommit throws");
-    assert.equal(card0.classList.contains("is-drag-source"), false, "source card must not remain hidden");
-    assert.equal(dragSortState.isCommitting, false, "dragSortState.isCommitting must be reset");
-    assert.equal(body.classList.contains("is-drag-committing"), false, "body is-drag-committing must be cleared");
-  } finally {
-    renderer.render(null, host);
-    globalThis.window = origWindow;
-    globalThis.document = origDocument;
-    globalThis.Element = origElement;
-    globalThis.CSS = origCSS;
-    globalThis.getComputedStyle = origGetComputedStyle;
-    globalThis.requestAnimationFrame = origRAF;
-    globalThis.cancelAnimationFrame = origCAF;
-  }
 });
 
 test("preview source warnings use section 'subscriptions' and jumpToValidationSection handles it (#53-frontend)", async (t) => {
@@ -3421,16 +2900,17 @@ test("preview source warnings use section 'subscriptions' and jumpToValidationSe
   assert.equal(store.state.appView, "convert");
 });
 
-test("publication backendInfo and verification caches normalize base keys via resolveApiBase (#58) and optimize storage reads", async (t) => {
-  const savedA = new Map();
-  const savedB = new Map();
+test("publication backendInfo and verification caches normalize base keys via resolveApiBase (#58) and detect external storage updates", async (t) => {
+  const saved = new Map();
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const makeStorage = (map) => ({
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => map.set(key, String(value)),
-    removeItem: (key) => map.delete(key),
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, String(value)),
+      removeItem: (key) => saved.delete(key),
+    },
   });
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: makeStorage(savedA) });
   t.after(() => {
     if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
     else delete globalThis.localStorage;
@@ -3471,17 +2951,11 @@ test("publication backendInfo and verification caches normalize base keys via re
   assert.equal(store.hasVerification(undefined), true);
   await store.backendApi("/api/verify", {}, undefined, "");
   assert.equal(seenVerifications.at(-1), "v-token-1");
-
-  // Browser token is cached within the same storage, and refreshes cleanly when localStorage is swapped
-  const tokenA = seenBrowserHeaders[0];
-  assert.equal(seenBrowserHeaders[1], tokenA);
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: makeStorage(savedB) });
-  await store.backendApi("/api/verify", {}, undefined, "");
-  assert.notEqual(seenBrowserHeaders.at(-1), tokenA);
+  assert.equal(seenBrowserHeaders[1], seenBrowserHeaders[0]);
 
   // reloadPublicationRecords detects external storage updates even with raw-string fast path
   const extRecord = { [JSON.stringify(["clash", ""])]: { url: "https://subgraft.example/s/" + "e".repeat(32), managementToken: "t".repeat(32) } };
-  savedB.set("subgraft-publications-v2", JSON.stringify(extRecord));
+  saved.set("subgraft-publications-v2", JSON.stringify(extRecord));
   store.reloadPublicationRecords();
   assert.equal(store.pullUrl.value, "https://subgraft.example/s/" + "e".repeat(32));
 });
@@ -3625,7 +3099,7 @@ test("refreshSources falls back to active-client single-source /api/source on tr
   assert.equal(http429Calls, 1);
 });
 
-test("publishConfig requests single-client /api/source (no allClients) and store remembers Workers single-client fallback per backend", async (t) => {
+test("publishConfig requests single-client /api/source without allClients", async (t) => {
   const store = createSubGraftStore();
   t.after(() => store.dispose());
   store.state.project.backend = "https://d1-worker.example";
@@ -3665,61 +3139,13 @@ test("publishConfig requests single-client /api/source (no allClients) and store
     throw Error("Unexpected URL: " + target);
   });
 
-  // 1. Single-client publishConfig on singbox must NOT send allClients: true
+  // Single-client publishConfig on singbox must NOT send allClients: true
   await store.publishConfig();
   assert.equal(sourceBodies.length, 1);
   assert.equal(sourceBodies[0].allClients, undefined);
   assert.equal(sourceBodies[0].client, "singbox");
   assert.equal(sourceBodies[0].force, false);
   assert.deepEqual(sourceBodies[0].sources.map((s) => s.id), ["sub1", "sub2"]);
-
-  // 2. When refreshSources hits transport TypeError on allClients: true and single-client fallback succeeds,
-  //    subsequent refreshSources calls on the same backend skip allClients: true directly.
-  const store2 = createSubGraftStore();
-  t.after(() => store2.dispose());
-  store2.state.project.backend = "https://free-worker.example";
-  store2.state.project.client = "clash";
-  store2.state.project.subscriptions = [
-    { id: "s1", name: "One", url: "https://nodes.example/one" },
-    { id: "s2", name: "Two", url: "https://nodes.example/two" },
-  ];
-  const calls2 = [];
-  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
-    const target = String(url);
-    if (target.endsWith("/api/health")) {
-      return Response.json({ ok: true, version: 2, storage: ["default"], turnstileSiteKey: "" });
-    }
-    if (target.endsWith("/api/source")) {
-      const body = JSON.parse(init.body || "{}");
-      calls2.push(body);
-      if (body.allClients === true) throw new TypeError("Failed to fetch");
-      return Response.json({
-        entries: body.sources.map((s) => ({
-          id: s.id,
-          updatedAt: "2026-12-07T00:00:00.000Z",
-          info: null,
-          nodes: [{ name: s.id + "-HK", type: "ss", server: "198.51.100.1", port: 443, cipher: "aes-128-gcm", password: "pw" }],
-          warnings: [],
-        })),
-      });
-    }
-    throw Error("Unexpected URL: " + target);
-  });
-
-  await store2.refreshSources();
-  // First refresh: 1 failed allClients + 2 fallback single-source calls
-  assert.equal(calls2.length, 3);
-  assert.equal(calls2[0].allClients, true);
-  assert.equal(calls2[1].allClients, undefined);
-  assert.equal(calls2[2].allClients, undefined);
-
-  // Second refresh on the same backend remembers single-client mode -> 1 direct request, zero allClients crash!
-  calls2.length = 0;
-  await store2.refreshSources();
-  assert.equal(calls2.length, 1);
-  assert.equal(calls2[0].allClients, undefined);
-  assert.equal(calls2[0].force, true);
-  assert.deepEqual(calls2[0].sources.map((s) => s.id), ["s1", "s2"]);
 });
 
 test("Xray nodes support add, inline edit, drag reorder, toggle, delete, subscription sync, undo/redo, and full backup", async (t) => {

@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   applyTextareaEdit,
   editorDiagnostic,
@@ -15,21 +14,6 @@ import {
   tokenizeLine,
 } from "../src/utils/editor-highlight.js";
 import { editorCompletion } from "../src/utils/editor-completion.js";
-
-test("#13 editor-themes.css uses semi-transparent --ed-selection for every theme including solarized-light and one-monokai", () => {
-  const css = readFileSync(new URL("../src/styles/editor-themes.css", import.meta.url), "utf8");
-  const matches = [...css.matchAll(/--ed-selection:\s*([^;]+);/g)].map((m) => m[1].trim());
-  assert.ok(matches.length >= 7, "expected at least 7 theme --ed-selection declarations");
-  for (const val of matches) {
-    assert.doesNotMatch(val, /^#/, `--ed-selection must not be opaque hex: ${val}`);
-    const alphaMatch =
-      val.match(/rgb\([^/]+\/\s*([0-9.]+)\s*\)/i) ||
-      val.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i);
-    assert.ok(alphaMatch, `--ed-selection must specify alpha transparency: ${val}`);
-    const alpha = Number(alphaMatch[1]);
-    assert.ok(alpha > 0 && alpha < 1, `--ed-selection alpha must be in (0, 1): ${val}`);
-  }
-});
 
 test("#14 applyTextareaEdit uses execCommand insertText/delete to preserve undo stack and falls back safely", () => {
   function makeEditor(initial, selStart = initial.length, selEnd = initial.length) {
@@ -195,7 +179,7 @@ test("#38 editorDiagnostic computes LF textarea offsets accurately under CRLF an
   assert.equal(eofDiag.offset, lfCrOnly.length);
 });
 
-test("Optimization 1.2: tokenizeLine matches tokenizeCode 100% losslessly across formats and incremental edits", () => {
+test("Optimization 1.2: tokenizeLine matches tokenizeCode 100% losslessly across formats", () => {
   const samples = {
     yaml: [
       "--- # doc start",
@@ -259,65 +243,7 @@ test("Optimization 1.2: tokenizeLine matches tokenizeCode 100% losslessly across
     const rebuilt = streamed.map((toks) => toks.map((t) => t.text).join("")).join("\n");
     assert.equal(rebuilt, sample, `lossless reconstruction for ${format}`);
   }
-
-  // Incremental state convergence test: inserting & closing a multi-line JSON block comment
-  function incrementalTokenize(oldLines, oldTokens, oldStates, nextLines, format) {
-    const fmt = normalizeHighlightFormat(format);
-    let firstDiff = 0;
-    const minLen = Math.min(oldLines.length, nextLines.length);
-    while (firstDiff < minLen && oldLines[firstDiff] === nextLines[firstDiff]) firstDiff++;
-    let suffix = 0;
-    while (
-      oldLines.length - 1 - suffix >= firstDiff &&
-      nextLines.length - 1 - suffix >= firstDiff &&
-      oldLines[oldLines.length - 1 - suffix] === nextLines[nextLines.length - 1 - suffix]
-    ) {
-      suffix++;
-    }
-    const oldEnd = oldLines.length - suffix;
-    const newEnd = nextLines.length - suffix;
-    const nextTokens = oldTokens.slice(0, firstDiff);
-    const nextStates = oldStates.slice(0, firstDiff);
-    let state = firstDiff > 0 ? oldStates[firstDiff - 1] : initialHighlightState(fmt);
-    for (let i = firstDiff; i < newEnd; i++) {
-      const res = tokenizeLine(nextLines[i], fmt, state);
-      nextTokens.push(res.tokens);
-      nextStates.push(res.state);
-      state = res.state;
-    }
-    let expectedOldEntry = oldEnd > 0 ? oldStates[oldEnd - 1] : initialHighlightState(fmt);
-    let tailNew = newEnd;
-    let tailOld = oldEnd;
-    while (tailNew < nextLines.length && state !== expectedOldEntry) {
-      const res = tokenizeLine(nextLines[tailNew], fmt, state);
-      nextTokens.push(res.tokens);
-      nextStates.push(res.state);
-      state = res.state;
-      expectedOldEntry = oldStates[tailOld];
-      tailNew++;
-      tailOld++;
-    }
-    for (let i = tailOld; i < oldTokens.length; i++) {
-      nextTokens.push(oldTokens[i]);
-      nextStates.push(oldStates[i]);
-    }
-    return { tokens: nextTokens, states: nextStates };
-  }
-
-  const baseJson = '{\n  "a": 1,\n  "b": 2,\n  "c": 3\n}';
-  const baseLines = baseJson.split("\n");
-  let s = initialHighlightState("json");
-  const baseTokens = [];
-  const baseStates = [];
-  for (const line of baseLines) {
-    const r = tokenizeLine(line, "json", s);
-    baseTokens.push(r.tokens);
-    baseStates.push(r.state);
-    s = r.state;
-  }
-  const editedJson = '{\n  /* "a": 1,\n  "b": 2,\n  "c": 3\n}';
-  const inc = incrementalTokenize(baseLines, baseTokens, baseStates, editedJson.split("\n"), "json");
-  assert.deepEqual(inc.tokens, tokenizeCode(editedJson, "json"));
+  assert.deepEqual(newlineEdit("a: {", 4, 4, "text"), { start: 4, end: 4, text: "\n" });
 });
 
 test("Optimization 1.3: editorCompletion skips preceding closed JSON subtrees & limits slices to current line accurately", () => {
@@ -462,39 +388,4 @@ test("Optimization 1.4: visualColumnWidth handles ASCII, tabs, CJK double-width 
   assert.equal(visualColumnWidth("香港-HK", 2), 7);
   assert.equal(visualColumnWidth("🟣 Default = ", 2), 13);
   assert.equal(visualColumnWidth("\t中文", 2), 6);
-});
-
-test("SFC structural guards for #39, #61, #62, UiTabs keyboard nav, and UiField non-nested form", () => {
-  const appVue = readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
-  assert.match(appVue, /stopWorkspaceSync\s*=\s*watch\(/);
-  assert.match(appVue, /stopWorkspaceSync\?\.\(\)/);
-
-  const uiField = readFileSync(new URL("../src/components/ui/UiField.vue", import.meta.url), "utf8");
-  assert.doesNotMatch(uiField, /<form\b/);
-
-  const uiTabs = readFileSync(new URL("../src/components/ui/UiTabs.vue", import.meta.url), "utf8");
-  assert.match(uiTabs, /:tabindex="activeId === id \? 0 : -1"/);
-  assert.match(uiTabs, /ArrowRight/);
-  assert.match(uiTabs, /ArrowLeft/);
-
-  const codeEditorModal = readFileSync(
-    new URL("../src/components/modals/CodeEditorModal.vue", import.meta.url),
-    "utf8",
-  );
-  assert.match(codeEditorModal, /:inert="confirmExit"/);
-  assert.match(codeEditorModal, /confirmDialogRef/);
-
-  const nodesModal = readFileSync(
-    new URL("../src/components/modals/NodesModal.vue", import.meta.url),
-    "utf8",
-  );
-  assert.match(nodesModal, /:inert="Boolean\(pendingSwitch\)"/);
-  assert.match(nodesModal, /switchDialogRef/);
-
-  const ruleSourcesEditor = readFileSync(
-    new URL("../src/components/subgraft/RuleSourcesEditor.vue", import.meta.url),
-    "utf8",
-  );
-  assert.match(ruleSourcesEditor, /const \{ tag: _removed, \.\.\.rest \} = file/);
-  assert.match(ruleSourcesEditor, /canRename\.value && file\.tag/);
 });

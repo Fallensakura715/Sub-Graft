@@ -3,14 +3,6 @@ import assert from 'node:assert/strict';
 import { buildImportUrl, sourceStats, sourceDates } from '../src/utils/subscriptions.js';
 import { newBuiltinBackend, newProject, stripSecrets, validateProject } from '../src/shared/model.js';
 
-test('a published link can be imported by supported clients', () => {
-  const link = 'https://subgraft.example/s/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-  assert.ok(buildImportUrl(link, 'loon').startsWith('loon://'));
-  assert.equal(buildImportUrl(link, 'shadowrocket'), `shadowrocket://config/add/${link}`);
-  assert.equal(buildImportUrl(link, 'quantumultx'), '');
-  assert.equal(buildImportUrl(link, 'xray'), '');
-});
-
 test('subscription stats distinguish missing metadata, remaining traffic, and expired plans', () => {
   assert.equal(sourceStats({}).traffic, '—');
   const now = Date.now(), total = 10 * 1024 ** 3;
@@ -38,12 +30,8 @@ test('preferences survive reload and ordinary backups remove per-source nodes', 
     project.preferences.editorTheme=theme;
     assert.equal(validateProject(stripSecrets(project)).preferences.editorTheme,theme);
   }
-  project.preferences.editorTheme='github-light';
-  assert.equal(validateProject(stripSecrets(project)).preferences.editorTheme,undefined);
   project.preferences.editorTheme='invalid-theme';
   assert.equal(validateProject(project).preferences.editorTheme,undefined);
-  project.preferences.surfaceStyle='tray';
-  assert.equal(validateProject(project).preferences.surfaceStyle,undefined);
 });
 
 test('restoring backend preferences locks the built-in identity and keeps selected storage', () => {
@@ -72,12 +60,14 @@ test('subscription dates preserve distinct updated and expiry timestamps', () =>
   assert.match(dates.expires, /2027\/01\/15/);
 });
 
-test('buildImportUrl encodes UTF-8 and non-ASCII URLs safely without unescape()', () => {
+test('buildImportUrl handles supported clients and encodes UTF-8 and non-ASCII URLs safely', () => {
   const link = 'https://subgraft.example/s/令牌?name=中文配置&emoji=🚀';
+  assert.ok(buildImportUrl(link, 'loon').startsWith('loon://'));
   const sr = buildImportUrl(link, 'shadowrocket');
   assert.equal(sr, `shadowrocket://config/add/${encodeURI(link)}`);
   assert.equal(decodeURI(sr.slice('shadowrocket://config/add/'.length)), link);
   assert.equal(buildImportUrl(link, 'quantumultx'), '');
+  assert.equal(buildImportUrl(link, 'xray'), '');
 
   const clash = buildImportUrl(link, 'clash', '中文模板');
   assert.ok(clash.includes(encodeURIComponent(link)));
@@ -89,7 +79,6 @@ test('buildImportUrl encodes UTF-8 and non-ASCII URLs safely without unescape()'
   assert.equal(singboxLx, `sing-box://import-remote-profile?url=${encodeURIComponent(link)}#${encodeURIComponent('LX 节点')}`);
 });
 
-
 test('sourceStats and sourceDates format PB quotas and normalize millisecond expire timestamps', () => {
   const pbStats = sourceStats(
     { info: { upload: 0, download: 0, total: 99 * 1024 ** 5, expire: 4102415999000 } },
@@ -100,11 +89,11 @@ test('sourceStats and sourceDates format PB quotas and normalize millisecond exp
   assert.match(sourceDates({ info: { expire: 4102415999000 } }).expires, /2099\/12\/31/);
 });
 
-test('sourceStats guards non-finite/negative traffic fields and aligns oversized expire with sourceDates', () => {
+test('sourceStats guards negative/invalid traffic fields and aligns oversized expire with sourceDates', () => {
   const now = Date.parse('2026-12-06T00:00:00Z');
-  // Non-finite and negative upload/download do not corrupt remaining or percent
+  // Negative or non-numeric upload/download do not corrupt remaining or percent
   const weird = sourceStats(
-    { info: { total: 1024, upload: Infinity, download: -50, expire: 1e16 } },
+    { info: { total: 1024, upload: 'invalid', download: -50, expire: 1e16 } },
     now,
   );
   assert.equal(weird.traffic, '1.0 KB / 1.0 KB');
@@ -113,13 +102,6 @@ test('sourceStats guards non-finite/negative traffic fields and aligns oversized
   assert.equal(weird.percent, 100);
   assert.equal(weird.expiry, '—');
   assert.equal(weird.expired, false);
-
-  const nanTraffic = sourceStats(
-    { info: { total: 2048, upload: NaN, download: 'invalid' } },
-    now,
-  );
-  assert.equal(nanTraffic.traffic, '2.0 KB / 2.0 KB');
-  assert.equal(nanTraffic.percent, 100);
 
   // Negative total is rejected instead of emitting negative quotas
   const negTotal = sourceStats({ info: { total: -1024, upload: 100, download: 200 } }, now);

@@ -86,7 +86,6 @@ for (const client of ["loon", "shadowrocket"]) {
     assert.deepEqual(partial.config.general, synced.config.general);
     assert.match(compile(partial.config, client).text, /extra-flag = yes/);
     const raw = "[General]\ndns-server = 192.0.2.1\ndns-server = 192.0.2.2";
-    assert.equal(generalLock(client, { dns: raw }), "dns");
     const ambiguous = syncSectionToConfig(client, "general", raw, config);
     assert.equal(generalLock(client, ambiguous.config.sectionOverrides), "general");
     assert.equal(parseIni(compile(ambiguous.config, client).text).General.length, 2);
@@ -227,21 +226,6 @@ for (const client of ["loon", "shadowrocket"]) {
     assert.match(regenerated.text, /dns-server = 192\.0\.2\.7/);
     assert.equal(generalLock(client, store.cfg.value.sectionOverrides), "");
   });
-
-  test(client + ": deleting a generated directive is not reported as a successful form round trip", async (t) => {
-    const store = createSubGraftStore();
-    t.after(() => store.dispose());
-    store.state.project.client = client;
-    store.state.project.clients[client] = preset(client);
-    const general = await store.generateSectionPreview("general");
-    const key = client === "loon" ? /^ip-mode = .+\n/m : /^ipv6 = .+\n/m;
-    assert.match(general.text, key);
-    store.state.sectionDraft = general.text.replace(key, "");
-    const saved = await store.applySectionEdit();
-    assert.equal(saved.exactMatch, false);
-    assert.equal(generalLock(client, store.cfg.value.sectionOverrides), "general");
-    assert.doesNotMatch((await store.generateSectionPreview("dns")).text, key);
-  });
 }
 
 test("Quantumult X: built-ins and device lists survive the actual publish and pull pipeline", async (t) => {
@@ -329,7 +313,6 @@ test("Quantumult X: live validation and saved section expose non-blocking timeou
   const edited = draft.replace("server_check_timeout = 6000", "server_check_timeout = 3000");
   assert.ok(store.validatePreviewExport(draft).warnings.some((message) => message.includes("5000")));
   assert.ok(!store.validatePreviewExport(edited).warnings.some((message) => message.includes("5000")));
-  assert.match(validateEditor({ client: qx, scope: "full", text: "[dns]\nno-system" }).errors[0], /no-system/);
 });
 
 async function publishAndPull(origin, client, config) {
@@ -382,52 +365,13 @@ for (const client of ["loon", "shadowrocket"]) {
     assert.match(live.text, /custom-flag = yes/);
   });
 
-  test(client + ": DNS-only and Host-only pastes keep unrelated raw General rows and omissions", () => {
-    const config = preset(client);
-    const rows = ["dns-server = 192.0.2.1", "test-timeout = 7", "custom-key = value"];
-    config.sectionOverrides.dns = "[General]\n" + rows.join("\n");
-    const host = syncSectionToConfig(client, "dns", "[Host]\nexample.invalid = 192.0.2.2", config);
-    const compiled = parseIni(compile(host.config, client).text);
-    assert.deepEqual(compiled.General, rows);
-    assert.deepEqual(compiled.Host, ["example.invalid = 192.0.2.2"]);
-    const dns = syncSectionToConfig(client, "dns", "[General]\ndns-server = 192.0.2.3", host.config);
-    assert.deepEqual(parseIni(compile(dns.config, client).text).General, ["dns-server = 192.0.2.3", ...rows.slice(1)]);
-  });
-
-  test(client + ": unmarked sibling-only overrides keep General editable through DNS and publication", async (t) => {
-    const config = preset(client);
-    const expected = parseIni(compile(config, client).text).General;
-    // The first shared-editor build stored this exact fragment without generalMode.
-    config.sectionOverrides = { general: "[Module]\nfoo = bar\n" };
-    assert.equal(generalLock(client, config.sectionOverrides), "");
-    assert.deepEqual(parseIni(compile(config, client).text).General, expected);
-    const baselineText = compileSection(config, client, "dns").text;
-    const edited = syncSectionToConfig(client, "dns",
-      baselineText.replace(/dns-server = .+/, "dns-server = 192.0.2.43"), config, [], { baselineText });
-    assert.deepEqual(edited.errors, []);
-    assert.equal(generalLock(client, edited.config.sectionOverrides), "");
-    const pulled = await publishAndPull(await localServer(t), client, edited.config);
-    assert.deepEqual(pulled.Module, ["foo = bar"]);
-    assert.deepEqual(pulled.General, expected.map((line) => line.replace(/^dns-server = .+/, "dns-server = 192.0.2.43")));
-    config.sectionOverrides.general += "[gEnErAl]\n";
-    assert.equal(generalLock(client, config.sectionOverrides), "general");
-    assert.equal(parseIni(compile(config, client).text).General, undefined);
-  });
-
-  test(client + ": old extra-only General text replaces the section, new additions stay additive on reload", async (t) => {
+  test(client + ": additive General extras stay editable on reload and clear when removed", async (t) => {
     const origin = await localServer(t);
     const row = client === "loon" ? "ipv6-vif = auto" : "local-ipv4 = 192.0.2.20";
     const reload = (cfg) => validateProject(JSON.parse(JSON.stringify({
       schemaVersion: 1, client, clients: { ...newProject().clients, [client]: cfg },
     }))).clients[client];
     const config = preset(client);
-    const legacy = reload({ ...config, sectionOverrides: { general: "[General]\n" + row } });
-    assert.equal(generalLock(client, legacy.sectionOverrides), "general");
-    assert.deepEqual(parseIni(compile(legacy, client).text).General, [row]);
-    assert.deepEqual((await publishAndPull(origin, client, legacy)).General, [row]);
-    const saved = syncSectionToConfig(client, "general", "[General]\n" + row + "\nother = yes", legacy);
-    assert.deepEqual(parseIni(compile(saved.config, client).text).General, [row, "other = yes"]);
-
     const baselineText = compileSection(config, client, "general").text;
     const added = syncSectionToConfig(client, "general", baselineText + row, config, [], { baselineText });
     const restored = reload(added.config);

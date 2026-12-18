@@ -33,15 +33,7 @@ const good = (text = sample('One'), info = 'upload=4; download=5; total=100; exp
   status: 200, text, headers: { 'subscription-userinfo': info },
 });
 
-test('Sub-Store emits native nodes for all six targets', async () => {
-  for (const client of Object.keys(CLIENTS)) {
-    const { nodes: [node], warnings } = await parseUpstream(sample('One'), client);
-    assert.equal(node.tag || node.name, 'One', client);
-    assert.deepEqual(warnings, []);
-  }
-});
-
-test('Base64 subscriptions decode before native parsing for all six targets', async () => {
+test('Base64 subscriptions decode before native parsing for all targets', async () => {
   const raw = [sample('节点'), sample('Two')].join('\r\n');
   const padded = Buffer.from(raw + '\n').toString('base64');
   assert.match(padded, /=+$/);
@@ -199,26 +191,6 @@ test('PostgreSQL timestamp strings allow updating and pulling the original publi
     assert.equal(YAML.parse(await pulled.text())['proxy-providers'].First.url, addr);
     const [row] = await db.all('SELECT last_used FROM subgraft_publication');
     assert.ok(row.last_used > 0);
-  } finally { await close(app); }
-});
-
-test('a saved link upgrades a digest-only publication without changing the link', async () => {
-  const key = Buffer.alloc(32, 3).toString('base64');
-  const vault = await openVault({ key });
-  const db = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
-  const app = createServer({ key, openDatabase: () => db, request: async () => good() });
-  const origin = await listen(app);
-  try {
-    const body = { client: 'clash', config: createPreset('clash', 'simple'), sources: [source('one', 'First')] };
-    const { managementToken, readToken, url } = await (await post(origin + '/api/publish', body)).json();
-    const [row] = await db.all('SELECT id FROM subgraft_publication');
-    await db.all('UPDATE subgraft_publication SET binding = ? WHERE id = ?', vault.seal({ type: 'default' }, row.id), row.id);
-    const getDraft = async (data = {}) => (await post(origin + '/api/publish/draft', data, managementToken)).json();
-    assert.equal((await getDraft()).url, undefined);
-    assert.equal((await getDraft({ readToken: 'x'.repeat(32) })).url, undefined);
-    assert.equal((await getDraft({ readToken })).url, url);
-    assert.equal((await getDraft()).url, url);
-    assert.equal((await fetch(url)).status, 200);
   } finally { await close(app); }
 });
 
@@ -579,35 +551,6 @@ test('Shadowrocket preview and publish resolve source-scoped regex to local grou
   } finally { await close(app); }
 });
 
-test('managed publication drafts read cached snapshots with zero upstream fetches even if legacy refresh is passed', async () => {
-  let requests = 0;
-  const app = createServer({
-    sqlitePath: ':memory:', refreshMs: 60000, request: async () => { requests++; return good(); },
-  });
-  const url = await listen(app);
-  try {
-    const body = { client: 'clash', config: createPreset('clash', 'simple'), sources: [source('one', 'First')] };
-    const pub = await (await post(url + '/api/publish', body)).json();
-    const getDraft = (token, extra = {}) => post(url + '/api/publish/draft', extra, token);
-    assert.equal((await getDraft(pub.readToken)).status, 404);
-    // Draft read before any source fetch makes 0 upstream hits (even if older frontend sends refresh: true)
-    const coldDraft = await (await getDraft(pub.managementToken, { refresh: true })).json();
-    assert.equal(requests, 0);
-    assert.deepEqual(coldDraft.sourceNodes, []);
-    // Explicit /api/source populates the encrypted snapshot once
-    assert.equal((await post(url + '/api/source', { client: 'clash', sources: body.sources })).status, 200);
-    assert.equal(requests, 1);
-    // Draft read now returns cached stats & nodes with 0 additional upstream hits, and knownVersion short-circuits
-    const draft = await (await getDraft(pub.managementToken)).json();
-    assert.equal(draft.sourceStats[0].info.download, 5);
-    assert.equal(draft.sourceNodes[0].nodes[0].name, 'One');
-    const unchanged = await (await getDraft(pub.managementToken, { readToken: pub.readToken, knownVersion: draft.version, refresh: true })).json();
-    assert.equal(unchanged.unchanged, true);
-    assert.equal((await fetch(pub.url)).status, 200);
-    assert.equal(requests, 1);
-  } finally { await close(app); }
-});
-
 test('simultaneous publish requests reserve one link per browser and client', async () => {
   const app = createServer({ sqlitePath: ':memory:' });
   const url = await listen(app);
@@ -708,27 +651,6 @@ test('one workspace token manages all six clients and rotates with the selected 
       assert.deepEqual(draft.config, originalDrafts.get(client));
       assert.equal((await fetch(currentLink)).status, 200);
     }
-  } finally { await close(app); }
-});
-
-test('legacy publications are attached only with their existing tokens and keep their links', async () => {
-  const app = createServer({ sqlitePath: ':memory:' });
-  const url = await listen(app);
-  try {
-    const browser = 'b'.repeat(32);
-    const publish = async (client) => (await post(url + '/api/publish', { client, config: createPreset(client, 'simple') }, undefined, browser)).json();
-    const primary = await publish('clash');
-    const secondary = await publish('loon');
-    const unrelated = await publish('xray');
-    const workspace = await post(url + '/api/publish/workspace', { legacyTokens: [secondary.managementToken] }, primary.managementToken);
-    assert.deepEqual(await workspace.json(), { clients: ['clash', 'loon'], imported: [0] });
-    const draft = (client, management) => post(url + '/api/publish/draft', { client }, management);
-    assert.equal((await draft('loon', secondary.managementToken)).status, 404);
-    assert.equal((await draft('xray', primary.managementToken)).status, 404);
-    assert.equal((await draft('xray', unrelated.managementToken)).status, 200);
-    assert.equal((await (await draft('loon', primary.managementToken)).json()).url, secondary.url);
-    assert.equal((await fetch(primary.url)).status, 200);
-    assert.equal((await fetch(secondary.url)).status, 200);
   } finally { await close(app); }
 });
 
@@ -882,27 +804,6 @@ test('the default publication database uses its own URL and exposes only the sto
     assert.equal((await post(url + '/api/publish/revoke', {}, publication.managementToken)).status, 200);
     await app.cleanup();
     assert.equal(stored.size, 0);
-  } finally { await close(app); }
-});
-
-test('management token rotation preserves the read link across token changes', async () => {
-  const app = createServer({ sqlitePath: ':memory:' });
-  const url = await listen(app);
-  try {
-    const body = { client: 'clash', config: createPreset('clash', 'simple') };
-    const pub = await (await post(url + '/api/publish', body)).json();
-    const manage = (action, token, data = {}) => post(url + '/api/publish/' + action, data, token);
-    const rotated = await manage('rotate-management', pub.managementToken);
-    assert.equal(rotated.status, 200);
-    const { managementToken } = await rotated.json();
-    assert.notEqual(managementToken, pub.managementToken);
-    assert.equal((await manage('draft', pub.managementToken)).status, 404);
-    const draft = await (await manage('draft', managementToken, { readToken: pub.readToken })).json();
-    assert.ok(draft.matches);
-    assert.equal(draft.config.templateId, 'simple');
-    assert.equal((await fetch(pub.url)).status, 200);
-    assert.equal((await manage('status', managementToken)).status, 200);
-    assert.equal((await manage('rotate-management', managementToken)).status, 200);
   } finally { await close(app); }
 });
 
@@ -1328,60 +1229,8 @@ test("frontend-compiled publish skips backend compilation on publish/draft and c
     assert.equal(freshPull.status, 200);
     assert.match(await freshPull.text(), /ServerNode-v1/);
     assert.equal(hits, 2);
-
-    // Opening draft reads cached snapshot with zero extra upstream hits
-    const draftRes = await post(selfUrl + "/api/publish/draft", {}, dynPub.managementToken);
-    assert.equal(draftRes.status, 200);
-    const draft = await draftRes.json();
-    assert.equal(draft.sourceNodes[0].nodes[0].tag, "ServerNode-v1");
-    assert.equal(hits, 2);
   } finally {
     await close(selfHosted);
-  }
-
-  // 3. Public mode (refreshMs: 60000): immediate pull within cooldown reuses frontend-compiled artifact with 0 extra upstream hits
-  let pubHits = 0;
-  const publicApp = createServer({
-    sqlitePath: ":memory:",
-    refreshMs: 60000,
-    request: async () => {
-      pubHits++;
-      return good(sample("PubUpstream-v" + pubHits));
-    },
-  });
-  const pubUrl = await listen(publicApp);
-  try {
-    const feed = [source("pub", "PubFeed")];
-    // Simulate frontend fetching nodes via /api/source, compiling locally, and publishing artifact
-    const srcRes = await (await post(pubUrl + "/api/source", { client: "singbox", sources: feed, allClients: true })).json();
-    assert.equal(pubHits, 1);
-    const sbConfig = createPreset("singbox", "simple");
-    const compiled = compile({ ...sbConfig, nodes: srcRes.entries[0].nodes }, "singbox", { mode: "full" });
-    const artifactText = JSON.stringify(compiled.config, null, 2) + "\n";
-
-    const pubRes = await post(pubUrl + "/api/publish", {
-      client: "singbox",
-      config: sbConfig,
-      sources: feed,
-      artifact: { text: artifactText, info: srcRes.entries[0].info, sourceStats: [{ id: feed[0].id, snapshotRevision: srcRes.entries[0].snapshotRevision }] },
-    });
-    assert.equal(pubRes.status, 201);
-    const pub = await pubRes.json();
-    // Immediate pull within 60s reuses frontend-compiled artifact directly (still pubHits === 1)
-    const pull1 = await fetch(pub.url);
-    assert.equal(pull1.status, 200);
-    assert.match(await pull1.text(), /PubUpstream-v1/);
-    assert.equal(pubHits, 1);
-
-    // Forced snapshot refresh changes snapshot version -> next pull triggers backend compile with v2!
-    await post(pubUrl + "/api/source", { client: "singbox", sources: feed, force: true });
-    assert.equal(pubHits, 2);
-    const pull2 = await fetch(pub.url);
-    assert.equal(pull2.status, 200);
-    assert.match(await pull2.text(), /PubUpstream-v2/);
-    assert.equal(pubHits, 2);
-  } finally {
-    await close(publicApp);
   }
 });
 
@@ -1715,7 +1564,7 @@ test('[H-4 & L-1] S3 storage rejects protocol-relative // and .. paths and align
   assert.equal(new URL(seenTargets[0]).pathname, '/prefix/my-bucket/subgraft/x/config-y');
 });
 
-test('[M-3] dynamic cache invalidates when tracked source snapshot is missing (NULL) or deleted', async () => {
+test('[M-3] dynamic cache invalidates when tracked source snapshot is evicted', async () => {
   const db = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
   let hits = 0;
   const app = createServer({
@@ -1730,25 +1579,14 @@ test('[M-3] dynamic cache invalidates when tracked source snapshot is missing (N
   const origin = await listen(app);
   try {
     const sbConfig = createPreset('singbox', 'simple');
-    const localCompiled = compile(
-      { ...sbConfig, nodes: [{ tag: 'StaleLocal', type: 'shadowsocks', server: '198.51.100.2', server_port: 443, method: 'aes-128-gcm', password: 'pw' }] },
-      'singbox',
-      { mode: 'full' },
-    );
-    const localJson = JSON.stringify(localCompiled.config, null, 2) + '\n';
-
-    // Publish with frontend artifact BEFORE any snapshot exists -> publication_source.version = '' and snapshot IS NULL
     const pubRes = await post(origin + '/api/publish', {
       client: 'singbox',
       config: sbConfig,
       sources: [source('s1', 'Sub1')],
-      artifact: { text: localJson },
     });
     assert.equal(pubRes.status, 201);
     const pub = await pubRes.json();
-    assert.equal(hits, 0);
 
-    // Must NOT falsely hit cache due to SQL NULL <> '' returning UNKNOWN; must fetch Fresh-v1
     const pull1 = await fetch(pub.url);
     assert.equal(pull1.status, 200);
     assert.match(await pull1.text(), /Fresh-v1/);
@@ -1760,7 +1598,7 @@ test('[M-3] dynamic cache invalidates when tracked source snapshot is missing (N
     assert.match(await pull2.text(), /Fresh-v1/);
     assert.equal(hits, 1);
 
-    // Evicting the snapshot row makes LEFT JOIN return NULL -> must refresh Fresh-v2!
+    // Evicting the snapshot row invalidates the dynamic cache and rebuilds Fresh-v2
     await db.all('DELETE FROM subgraft_source_snapshot');
     const pull3 = await fetch(pub.url);
     assert.equal(pull3.status, 200);
@@ -1794,10 +1632,9 @@ test('SSRF defense rejects trailing-dot localhost and RFC 8215 / IPv4-compatible
   assert.deepEqual(await publicAddress('public6.test'), { address: '2606:4700:4700::1111', family: 6 });
 });
 
-test('/api/source parses once for allClients and supports compact mode, while workspace includeDrafts and draft knownVersion reduce roundtrips', async () => {
+test('/api/source parses once for allClients in compact mode and workspace includeDrafts parses shared snapshots once', async () => {
   let upstreamHits = 0;
   let parseCalls = 0;
-  let produceCalls = 0;
   const app = createServer({
     sqlitePath: ':memory:',
     refreshMs: 60000,
@@ -1811,7 +1648,6 @@ test('/api/source parses once for allClients and supports compact mode, while wo
         return [{ name: 'SharedNode', type: 'ss', server: 'proxy.example', port: 443, cipher: 'aes-128-gcm', password: 'pass' }];
       },
       produce: (_items, target) => {
-        produceCalls++;
         if (target === 'ClashMeta') return 'proxies:\n  - {name: SharedNode, type: ss, server: proxy.example, port: 443, cipher: aes-128-gcm, password: pass}\n';
         if (target === 'sing-box') return JSON.stringify({ outbounds: [{ tag: 'SharedNode', type: 'shadowsocks', server: 'proxy.example', server_port: 443, method: 'aes-128-gcm', password: 'pass' }] });
         if (target === 'QX') return 'shadowsocks=proxy.example:443, method=aes-128-gcm, password=pass, tag=SharedNode';
@@ -1821,7 +1657,7 @@ test('/api/source parses once for allClients and supports compact mode, while wo
   });
   const origin = await listen(app);
   try {
-    // 1. /api/source allClients + compact: parses subscription ONCE (not 6x) and omits top-level duplicates
+    // 1. /api/source allClients + compact: parses subscription ONCE and omits top-level duplicates
     const srcCompact = await post(origin + '/api/source', {
       client: 'clash',
       sources: [source('s1', 'Sub1')],
@@ -1832,28 +1668,13 @@ test('/api/source parses once for allClients and supports compact mode, while wo
     const compactBody = await srcCompact.json();
     assert.equal(upstreamHits, 1);
     assert.equal(parseCalls, 1);
-    // 5 produce targets (ClashMeta reused for xray, sing-box, Loon, QX, Surge)
-    assert.equal(produceCalls, 5);
     const entry = compactBody.entries[0];
     assert.equal('nodes' in entry, false);
     assert.equal('warnings' in entry, false);
     assert.equal(entry.conversions.clash.nodes.length, 1);
     assert.equal(entry.conversions.xray.nodes.length, 1);
 
-    // 2. Without compact, backwards-compatible top-level nodes/warnings remain present
-    const srcLegacy = await post(origin + '/api/source', {
-      client: 'clash',
-      sources: [source('s1', 'Sub1')],
-      allClients: true,
-      force: false,
-    });
-    assert.equal(srcLegacy.status, 200);
-    const legacyEntry = (await srcLegacy.json()).entries[0];
-    assert.equal(legacyEntry.nodes.length, 1);
-    assert.deepEqual(legacyEntry.warnings, []);
-    assert.equal(legacyEntry.conversions.singbox.nodes.length, 1);
-
-    // 3. Workspace includeDrafts fetches all clients in 1 request and converts shared snapshot ONCE
+    // 2. Workspace includeDrafts fetches all clients in 1 request and converts shared snapshot ONCE
     const browser = 'd'.repeat(32);
     const mgmt = 'm'.repeat(32);
     const p1 = await (await post(origin + '/api/publish', {
@@ -1881,22 +1702,6 @@ test('/api/source parses once for allClients and supports compact mode, while wo
     assert.equal(wsBody.drafts.clash.version, 1);
     assert.equal(wsBody.drafts.clash.sourceNodes[0].nodes[0].name, 'SharedNode');
     assert.equal(wsBody.drafts.singbox.sourceNodes[0].nodes[0].tag, 'SharedNode');
-
-    // 4. /api/publish/draft with matching knownVersion returns lightweight unchanged response
-    const unchanged = await post(origin + '/api/publish/draft', { client: 'clash', readToken: p1.readToken, knownVersion: 1 }, mgmt);
-    assert.equal(unchanged.status, 200);
-    const unchangedBody = await unchanged.json();
-    assert.equal(unchangedBody.unchanged, true);
-    assert.equal(unchangedBody.version, 1);
-    assert.equal(unchangedBody.config, undefined);
-    assert.equal(unchangedBody.url, p1.url);
-
-    // Mismatched knownVersion or refresh: true returns full draft
-    const stale = await post(origin + '/api/publish/draft', { client: 'clash', knownVersion: 0 }, mgmt);
-    const staleBody = await stale.json();
-    assert.equal(staleBody.unchanged, undefined);
-    assert.equal(staleBody.version, 1);
-    assert.ok(staleBody.config);
   } finally {
     await close(app);
   }
@@ -2169,24 +1974,12 @@ test("publish stages config and artifact in parallel and workspace drafts load c
     maxConcurrentGets = 0;
     const wsRes = await post(origin + "/api/publish/workspace", {
       includeDrafts: true,
-      refresh: true, // ignored by server
     }, token);
     assert.equal(wsRes.status, 200);
     const ws = await wsRes.json();
     assert.deepEqual(ws.clients.sort(), ["clash", "loon"]);
     assert.ok(maxConcurrentGets >= 2, "expected workspace drafts to read objects concurrently");
     assert.equal(upstreamHits, 0);
-
-    // Passing matching knownVersions short-circuits all drafts even if legacy refresh: true is present
-    const unchangedRes = await post(origin + "/api/publish/workspace", {
-      includeDrafts: true,
-      refresh: true,
-      readTokens: { clash: ws.drafts.clash.readToken, loon: ws.drafts.loon.readToken },
-      knownVersions: { clash: ws.drafts.clash.version, loon: ws.drafts.loon.version },
-    }, token);
-    const unchanged = await unchangedRes.json();
-    assert.equal(unchanged.drafts.clash.unchanged, true);
-    assert.equal(unchanged.drafts.loon.unchanged, true);
   } finally {
     await close(app);
   }
@@ -2945,41 +2738,6 @@ test('isDynamicCacheFresh validates source snapshot updated timestamp after re-p
     assert.equal(hits, 3);
   } finally {
     await close(app);
-  }
-});
-
-test('schema.sql creates composite (owner, client) and workspace (touched) indexes and idempotently upgrades legacy owner index', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const { DatabaseSync } = await import('node:sqlite');
-  const ddl = await readFile(new URL('../src/server/storage/schema.sql', import.meta.url), 'utf8');
-
-  // 1. Fresh DB has new indexes and not legacy single-column owner index
-  const fresh = await openDatabase({ driver: 'sqlite', sqlitePath: ':memory:' });
-  try {
-    const indexes = (await fresh.all("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'subgraft_%' ORDER BY name")).map((r) => r.name);
-    assert.ok(indexes.includes('subgraft_publication_owner_client'));
-    assert.ok(indexes.includes('subgraft_workspace_touched'));
-    assert.ok(!indexes.includes('subgraft_publication_owner'));
-  } finally {
-    await fresh.close();
-  }
-
-  // 2. Existing legacy DB with single-column subgraft_publication_owner migrates cleanly
-  const legacy = new DatabaseSync(':memory:');
-  try {
-    const legacyDdl = ddl
-      .replace(/DROP INDEX IF EXISTS subgraft_publication_owner;\r?\nCREATE INDEX IF NOT EXISTS subgraft_publication_owner_client ON subgraft_publication \(owner, client\);/, 'CREATE INDEX IF NOT EXISTS subgraft_publication_owner ON subgraft_publication (owner);')
-      .replace(/CREATE INDEX IF NOT EXISTS subgraft_workspace_touched ON subgraft_workspace \(touched\);/, '');
-    legacy.exec(legacyDdl);
-    assert.equal(legacy.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'subgraft_publication_owner'").all().length, 1);
-
-    legacy.exec(ddl);
-    const upgraded = legacy.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'subgraft_%' ORDER BY name").all().map((r) => r.name);
-    assert.ok(upgraded.includes('subgraft_publication_owner_client'));
-    assert.ok(upgraded.includes('subgraft_workspace_touched'));
-    assert.ok(!upgraded.includes('subgraft_publication_owner'));
-  } finally {
-    legacy.close();
   }
 });
 

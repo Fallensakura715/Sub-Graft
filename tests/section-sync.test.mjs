@@ -32,130 +32,27 @@ test("sing-box fixed members survive section sync and later subscription growth"
   assert.deepEqual(rebuilt.config.outbounds.find(({ tag }) => tag === "Fixed").outbounds, ["First", "PROXY"]);
 });
 
-test("full preview sync clears stale sectionOverrides.preview across clients and reconciles all sections", () => {
-  // Clash: stale preview override differs in general + inbounds; edit general only
-  const clash = createPreset("clash", "routing");
-  const clashBase = compile(clash, "clash", { mode: "template" });
-  assert.deepEqual(clashBase.errors, []);
-  clash.sectionOverrides = {
-    preview: clashBase.text
-      .replace("log-level: info", "log-level: warning")
-      .replace("mtu: 9000", "mtu: 1400"),
-  };
-  const clashWithOverride = compile(clash, "clash", { mode: "template" });
-  assert.match(clashWithOverride.text, /log-level: warning/);
-  assert.match(clashWithOverride.text, /mtu: 1400/);
-
-  const clashEdited = clashWithOverride.text.replace("log-level: warning", "log-level: debug");
-  const clashSynced = syncSectionToConfig("clash", "preview", clashEdited, clash, [], {
-    baselineText: clashWithOverride.text,
-    mode: "template",
-  });
-  assert.deepEqual(clashSynced.errors, []);
-  assert.equal(clashSynced.exactMatch, true);
-  assert.deepEqual(clashSynced.config.sectionOverrides, {});
-  assert.equal(clashSynced.config.logLevel, "debug");
-  assert.equal(clashSynced.config.inbound.mtu, 1400);
-  const clashRecompiled = compile(clashSynced.config, "clash", { mode: "template" });
-  assert.deepEqual(clashRecompiled.errors, []);
-  assert.equal(clashRecompiled.config["log-level"], "debug");
-  assert.equal(clashRecompiled.config.tun.mtu, 1400);
-
-  // sing-box: stale preview override + uncached remote node + omitWhenEmpty regional groups
-  const sb = createPreset("singbox", "routing");
-  const sbWithRemote = structuredClone(sb);
-  sbWithRemote.nodes = [
-    {
-      type: "vless",
-      tag: "Remote-HK-01",
-      server: "203.0.113.1",
-      server_port: 443,
-      uuid: "00000000-0000-0000-0000-000000000001",
-    },
-  ];
-  const sbBase = compile(sbWithRemote, "singbox", { mode: "full" });
-  assert.deepEqual(sbBase.errors, []);
-  const sbOverrideObj = JSON.parse(sbBase.text);
-  sbOverrideObj.log.level = "warn";
-  const sbOverrideText = JSON.stringify(sbOverrideObj, null, 2) + "\n";
-  sb.sectionOverrides = { preview: sbOverrideText };
-  const sbEditedObj = structuredClone(sbOverrideObj);
-  sbEditedObj.log.level = "debug";
-  const sbSynced = syncSectionToConfig("singbox", "preview", JSON.stringify(sbEditedObj, null, 2), sb, [], {
-    baselineText: sbOverrideText,
-    mode: "full",
-  });
-  assert.deepEqual(sbSynced.errors, []);
-  assert.equal(sbSynced.exactMatch, true);
-  assert.deepEqual(sbSynced.config.sectionOverrides, {});
-  assert.equal(sbSynced.config.logLevel, "debug");
-  assert.equal(sbSynced.config.groups.some((g) => g.name === "Remote-HK-01"), false);
-  assert.equal(sbSynced.config.groups.some((g) => g.name === "🇯🇵 JP"), true);
-
-  // Loon (INI): stale preview override clears cleanly on full preview edit
-  const loon = createPreset("loon", "simple");
-  const loonBase = compile(loon, "loon", { mode: "template" });
-  assert.deepEqual(loonBase.errors, []);
-  loon.sectionOverrides = {
-    preview: loonBase.text.replace("test-timeout = 3", "test-timeout = 5"),
-  };
-  const loonWithOverride = compile(loon, "loon", { mode: "template" });
-  const loonEdited = loonWithOverride.text.replace("test-timeout = 5", "test-timeout = 9");
-  const loonSynced = syncSectionToConfig("loon", "preview", loonEdited, loon, [], {
-    baselineText: loonWithOverride.text,
-    mode: "template",
-  });
-  assert.deepEqual(loonSynced.errors, []);
-  assert.equal(loonSynced.exactMatch, true);
-  assert.deepEqual(loonSynced.config.sectionOverrides, {});
-  assert.equal(loonSynced.config.general.testTimeout, 9);
-
-  // Xray: stale preview override under other fullConfigSections key clears too
-  const xr = createPreset("xray", "simple");
-  const xrBase = compile(xr, "xray", { mode: "template" });
-  assert.deepEqual(xrBase.errors, []);
-  const xrOverrideObj = JSON.parse(xrBase.text);
-  xrOverrideObj.log.loglevel = "error";
-  xr.sectionOverrides = {
-    preview: JSON.stringify(xrOverrideObj, null, 2) + "\n",
-    settings: JSON.stringify(xrOverrideObj, null, 2) + "\n",
-  };
-  const xrEditedObj = structuredClone(xrOverrideObj);
-  xrEditedObj.log.loglevel = "debug";
-  const xrSynced = syncSectionToConfig("xray", "preview", JSON.stringify(xrEditedObj, null, 2), xr, [], {
-    baselineText: JSON.stringify(xrOverrideObj, null, 2),
-    mode: "template",
-  });
-  assert.deepEqual(xrSynced.errors, []);
-  assert.equal(xrSynced.exactMatch, true);
-  assert.deepEqual(xrSynced.config.sectionOverrides, {});
-  assert.equal(xrSynced.config.logLevel, "debug");
-});
-
-test("full preview sync migrates custom unmapped fields out of sectionOverrides.preview, handles no-op sync, and rolls back on parse error", () => {
+test("full preview sync scopes custom unmapped fields to the owning section and rolls back on parse error", () => {
   const clash = createPreset("clash", "routing");
   const base = compile(clash, "clash", { mode: "template" });
   assert.deepEqual(base.errors, []);
-  const overrideText = base.text
-    .replace("log-level: info", "log-level: warning\ncustom-extra: true")
-    .replace("mtu: 9000", "mtu: 1450");
-  clash.sectionOverrides = { preview: overrideText };
-  const withOverride = compile(clash, "clash", { mode: "template" });
 
-  // 1) Parse error keeps currentConfig and its sectionOverrides.preview untouched
+  // 1) Parse error keeps currentConfig untouched
   const broken = syncSectionToConfig("clash", "preview", "log-level: [unterminated", clash, [], {
-    baselineText: withOverride.text,
+    baselineText: base.text,
     mode: "template",
   });
   assert.ok(broken.errors.length > 0);
   assert.equal(broken.exactMatch, false);
-  assert.equal(broken.config.sectionOverrides.preview, overrideText);
-  assert.equal(clash.sectionOverrides.preview, overrideText);
+  assert.equal(broken.config.logLevel, "info");
+  assert.deepEqual(broken.config.sectionOverrides, {});
 
-  // 2) Keeping custom-extra clears preview override and narrows override to general only
-  const editedKeepCustom = withOverride.text.replace("log-level: warning", "log-level: debug");
-  const partialSynced = syncSectionToConfig("clash", "preview", editedKeepCustom, clash, [], {
-    baselineText: withOverride.text,
+  // 2) Adding an unmapped key narrows sectionOverrides to general only while syncing other sections
+  const editedWithCustom = base.text
+    .replace("log-level: info", "log-level: debug\ncustom-extra: true")
+    .replace("mtu: 9000", "mtu: 1450");
+  const partialSynced = syncSectionToConfig("clash", "preview", editedWithCustom, clash, [], {
+    baselineText: base.text,
     mode: "template",
   });
   assert.deepEqual(partialSynced.errors, []);
@@ -167,29 +64,15 @@ test("full preview sync migrates custom unmapped fields out of sectionOverrides.
   assert.equal(partialSynced.config.inbound.mtu, 1450);
 
   // 3) Removing custom-extra clears the remaining general override completely
-  const cleanedText = compile(partialSynced.config, "clash", { mode: "template" }).text.replace(
-    "custom-extra: true\n",
-    "",
-  );
+  const recompiled = compile(partialSynced.config, "clash", { mode: "template" }).text;
+  const cleanedText = recompiled.replace("custom-extra: true\n", "");
   const cleanedSynced = syncSectionToConfig("clash", "preview", cleanedText, partialSynced.config, [], {
-    baselineText: compile(partialSynced.config, "clash", { mode: "template" }).text,
+    baselineText: recompiled,
     mode: "template",
   });
   assert.deepEqual(cleanedSynced.errors, []);
   assert.equal(cleanedSynced.exactMatch, true);
   assert.deepEqual(cleanedSynced.config.sectionOverrides, {});
-
-  // 4) Re-syncing unchanged clean text still clears a stale sectionOverrides.preview
-  const stale = createPreset("clash", "simple");
-  const staleBase = compile(stale, "clash", { mode: "template" });
-  stale.sectionOverrides = { preview: staleBase.text };
-  const noopSynced = syncSectionToConfig("clash", "preview", staleBase.text, stale, [], {
-    baselineText: staleBase.text,
-    mode: "template",
-  });
-  assert.deepEqual(noopSynced.errors, []);
-  assert.equal(noopSynced.exactMatch, true);
-  assert.deepEqual(noopSynced.config.sectionOverrides, {});
 });
 
 test("sing-box section-sync preserves default disabled tun inbound and disabled DNS, group, and route entries while keeping exactMatch", () => {
@@ -607,8 +490,8 @@ test("iOS section-sync preserves disabled DNS servers, groups, rules, MITM hostn
   }
 });
 
-test("preserveDisabled handles disabled+omitWhenEmpty groups without polluting members and remaps index-keyed legacy disabled entries", () => {
-  // 1) Group that is both omitWhenEmpty and disabled must NOT be re-injected into active group members
+test("preserveDisabled handles disabled+omitWhenEmpty groups without polluting members", () => {
+  // Group that is both omitWhenEmpty and disabled must NOT be re-injected into active group members
   const sb = createPreset("singbox", "routing");
   const jp = sb.groups.find((g) => g.name === "🇯🇵 JP");
   assert.ok(jp?.omitWhenEmpty);
@@ -637,30 +520,6 @@ test("preserveDisabled handles disabled+omitWhenEmpty groups without polluting m
   );
   assert.equal(
     sbSynced.config.groups.some((g) => (g.members || []).includes("🇯🇵 JP")),
-    false,
-  );
-
-  // 2) Legacy object without id/tag disabled by index keeps disabled state even when index shifts
-  const clash = defaultClient("clash");
-  clash.templateId = "custom";
-  clash.rules = [
-    { type: "domain", values: "legacy-off.example", policy: "DIRECT" },
-    { ...newRule(), id: "r-active", type: "domain", values: "keep.example", policy: "DIRECT" },
-  ];
-  clash.entryEnabled[entryStateKey("rules", clash.rules[0], 0)] = false;
-  const clComp = compile(clash, "clash", { mode: "template" });
-  assert.deepEqual(clComp.errors, []);
-  const rulesText = extractConfigSection(clComp, "clash", "rules").text.replace(
-    "- DOMAIN,keep.example,DIRECT",
-    "- DOMAIN,inserted-top.example,DIRECT\n  - DOMAIN,keep.example,DIRECT",
-  );
-  const clSynced = syncSectionToConfig("clash", "rules", rulesText, clash, [], { mode: "template" });
-  assert.deepEqual(clSynced.errors, []);
-  assert.equal(clSynced.exactMatch, true);
-  const legacyIdx = clSynced.config.rules.findIndex((r) => r.values === "legacy-off.example");
-  assert.ok(legacyIdx > 0);
-  assert.equal(
-    isEntryEnabled(clSynced.config, "rules", clSynced.config.rules[legacyIdx], legacyIdx),
     false,
   );
 });

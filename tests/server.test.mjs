@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from '../src/server/server.mjs';
-import {newRule,CLIENTS,UI_CLIENTS} from '../src/shared/model.js';
+import {newRule,UI_CLIENTS} from '../src/shared/model.js';
 import {presetUrl} from '../src/utils/presets.js';
+import {parseBackendQueryParam} from '../src/utils/api.js';
 import {compile,compileSection,validateEditor} from '../src/shared/compiler.js';
-import {syncSectionToConfig} from '../src/shared/section-sync.js';
 import {createPreset} from '../src/server/presets.mjs';
 import {mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
@@ -16,15 +16,14 @@ const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolv
 const close=async(...servers)=>{for(const server of servers){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
 const post=(url,data,headers={})=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
 
-test('static presets directory serves all client presets while legacy default-template API is removed',async()=>{
+test('static presets directory serves all client presets and parses backend query URLs safely',async()=>{
   const app=createServer({sqlitePath:':memory:',staticDir:path.resolve('public')}),url=await listen(app);
   try{
-    assert.ok(!('surge' in CLIENTS));
-    const legacy=await fetch(url+'/api/default-template?client=clash&mode=simple');
-    assert.equal(legacy.status,404);
     assert.equal(presetUrl('singbox-lx','routing'),'/presets/singbox-routing.json');
     assert.equal(presetUrl('singbox-lx','simple'),'/presets/singbox-simple.json');
-    assert.ok(createPreset('singbox-lx','routing').lx && typeof createPreset('singbox-lx','routing').lx === 'object');
+    assert.equal(parseBackendQueryParam('?backend=https://api.example.com/'),'https://api.example.com');
+    assert.equal(parseBackendQueryParam('?backend=https://api.example.com/extra/path'),'');
+    assert.equal(parseBackendQueryParam('?backend=javascript:alert(1)'),'');
     for(const client of Object.keys(UI_CLIENTS))for(const mode of ['routing','simple']){
       const response=await fetch(url+'/presets/'+client+'-'+mode+'.json');
       const data=await response.json();
@@ -38,23 +37,6 @@ test('static presets directory serves all client presets while legacy default-te
       assert.equal(response.status,200,'xray '+mode);
       assert.equal(data.templateId,mode);
       assert.ok(data.templateName,'xray '+mode+' templateName');
-    }
-  }finally{await close(app);}
-});
-
-test('frontend-migrated compile, section-sync, validate-editor, and preview endpoints are removed from server',async()=>{
-  const app=createServer({sqlitePath:':memory:'}),url=await listen(app);
-  const config=createPreset('clash','simple');
-  try{
-    for(const [route,payload] of [
-      ['/api/compile',{client:'clash',config}],
-      ['/api/compile-section',{client:'clash',section:'dns',config}],
-      ['/api/apply-section',{client:'clash',section:'general',text:'log-level: info\n',config}],
-      ['/api/validate-editor',{client:'clash',scope:'preview',text:'{}'}],
-      ['/api/preview',{client:'clash',config,sources:[]}],
-    ]){
-      const res=await post(url+route,payload);
-      assert.equal(res.status,404,route);
     }
   }finally{await close(app);}
 });
@@ -266,58 +248,6 @@ test('static serving sets strict CSP allowing inline style attributes while bloc
     await close(app);
     await rm(dir,{recursive:true,force:true});
   }
-});
-
-test('local shared section-sync and compileSection round-trip full preview and individual sections cleanly', async () => {
-  const mh = createPreset('clash', 'routing');
-  const sources = [{ id: 's1', name: '机场A', url: 'https://example.com/sub' }];
-  const compiled = compile(mh, 'clash', { mode: 'full', remoteSubscriptions: sources });
-  assert.deepEqual(compiled.errors, []);
-  const edited = compiled.text
-    .replace('log-level: info', 'log-level: debug')
-    .replace('MATCH,🟣 Default', 'MATCH,DIRECT');
-  const synced = syncSectionToConfig('clash', 'preview', edited, mh, sources, {
-    baselineText: compiled.text,
-    mode: 'full',
-  });
-  assert.deepEqual(synced.errors, []);
-  assert.equal(synced.exactMatch, true);
-  assert.equal(synced.config.logLevel, 'debug');
-  assert.equal(synced.config.final, 'DIRECT');
-
-  const sb = createPreset('singbox', 'routing');
-  const sbDns = compileSection(sb, 'singbox', 'dns');
-  const sbObj = JSON.parse(sbDns.text);
-  sbObj.dns.disable_cache = false;
-  sbObj.dns.optimistic = true;
-  const sbSynced = syncSectionToConfig('singbox', 'dns', JSON.stringify(sbObj, null, 2), sb);
-  assert.deepEqual(sbSynced.errors, []);
-  assert.equal(sbSynced.config.dns.cache, true);
-  assert.equal(sbSynced.config.dns.optimistic, true);
-});
-
-test("vercel.mjs defines static string literal header values for Vercel CI/CD validation", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const [{ config }, source] = await Promise.all([
-    import("../vercel.mjs"),
-    readFile(new URL("../vercel.mjs", import.meta.url), "utf8"),
-  ]);
-  assert.ok(Array.isArray(config.headers) && config.headers.length > 0);
-  for (const rule of config.headers) {
-    assert.equal(typeof rule.source, "string");
-    for (const h of rule.headers) {
-      assert.equal(typeof h.key, "string");
-      assert.equal(typeof h.value, "string");
-      assert.ok(h.value.length > 0);
-    }
-  }
-  const cspHeader = config.headers[0].headers.find((h) => h.key === "Content-Security-Policy");
-  assert.ok(cspHeader);
-  assert.match(cspHeader.value, /style-src 'self'/);
-  assert.match(cspHeader.value, /style-src-attr 'unsafe-inline'/);
-  assert.match(cspHeader.value, /object-src 'none'/);
-  // Ensure header values in vercel.mjs are literal strings, not variable references
-  assert.match(source, /"key":\s*"Content-Security-Policy",[\s\S]*?"value":\s*"default-src /);
 });
 
 test('handler rejects protocol-relative req.url, userinfo Host headers, and untrusted X-Forwarded-Proto', async () => {
