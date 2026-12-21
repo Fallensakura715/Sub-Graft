@@ -3,10 +3,11 @@ import { tx } from "../i18n.js";
 import { clashNodeNameMode } from "../model/clash-node-names.js";
 import {
   CLASH_DNS_POLICY_FIELDS, CLASH_LISTENER_TYPES, SUBSCRIPTION_ALL_ID, SUBSCRIPTION_MANUAL_ID,
-  activeClientConfig, extractUrlExtension, fileTag, uid, newClashListener, newRule, lines, ruleTypesFor, withoutRemoteNodes,
+  clashRuleSetTags, extractUrlExtension, fileTag, isEntryEnabled, mapClashRuleSetTags, ruleSourceState,
+  uid, newClashListener, newRule, lines, splitLines, ruleTypesFor, withoutRemoteNodes,
 } from "../model.js";
 import { FORBIDDEN_KEYS, groupIncludedSubscriptions, groupSources, parseDurationSeconds, ruleMap } from "../compiler/shared.js";
-import { clashDnsPolicyMap, clashDnsRuleSetTags, clashExcludeFilter, clashSubscriptions } from "../compiler/clash.js";
+import { clashDnsRuleSetTags, clashExcludeFilter, clashSubscriptions } from "../compiler/clash.js";
 import {
   boolVal,
   canonicalEqual,
@@ -226,6 +227,54 @@ function buildClashProviderSource(tag, raw, existing) {
   };
 }
 
+// YAML flattens cards into ordered matches and omits disabled sources. Only
+// regroup adjacent matches from the same card that still share a resolver.
+function syncDnsPolicies(c, key, entries, disabledTags) {
+  const owners = new Map();
+  const cards = (c.dns[key] || []).map((item, index) => {
+    if (!isEntryEnabled(c, "dns." + key, item, index)) return { item, disabled: true };
+    const visible = disabledTags.size
+      ? mapClashRuleSetTags(item.domains, (tag) => disabledTags.has(tag) ? "" : tag)
+      : item.domains;
+    if (!visible && item.domains) return { item, disabled: true };
+    const card = { item, visible: splitLines(visible) };
+    for (const domain of card.visible) owners.set(domain, card);
+    if (visible !== item.domains) {
+      card.hidden = splitLines(item.domains)
+        .map((line) => {
+          const tags = clashRuleSetTags(line)?.filter((tag) => disabledTags.has(tag));
+          return tags?.length ? line.slice(0, "rule-set:".length) + tags.join(",") : "";
+        })
+        .filter(Boolean).join("\n");
+    }
+    return card;
+  });
+
+  const groups = [];
+  for (const [domain, value] of entries) {
+    const card = owners.get(domain);
+    const servers = listStr(value);
+    const last = groups.at(-1);
+    if (card && last?.card === card && last.servers === servers) last.domains.push(domain);
+    else groups.push({ card, domains: [domain], servers });
+  }
+  const next = groups.map(({ card, domains, servers }) => {
+    const original = card && !card.used ? card.item : null;
+    if (card) card.used = true;
+    if (original && canonicalEqual(domains, card.visible) && splitLines(original.servers).join("\n") === servers) {
+      card.hidden = "";
+      return original;
+    }
+    return { ...original, id: original?.id || uid(), domains: domains.join("\n"), servers };
+  });
+  // A changed or deleted visible mapping must not change the hidden tags' DNS.
+  cards.forEach(({ item, disabled, hidden, used }, index) => {
+    if (disabled) next.splice(index, 0, item);
+    else if (hidden) next.splice(index, 0, { ...item, id: used ? uid() : item.id, domains: hidden });
+  });
+  return next;
+}
+
 export function syncClash(section, parsed, c, subscriptions = [], options = {}) {
   const g = (c.general ??= {});
   const d = (c.dns ??= {});
@@ -338,29 +387,11 @@ export function syncClash(section, parsed, c, subscriptions = [], options = {}) 
         d.fallbackIpcidr = "";
         d.fallbackDomain = "";
       }
+      const { explicitDisabledTags } = ruleSourceState(c);
       for (const [key, yamlKey] of CLASH_DNS_POLICY_FIELDS) {
         const policies = dns[yamlKey];
         const entries = policies && typeof policies === "object" ? Object.entries(policies) : [];
-        // Preserve grouped matches and hidden rule-set tags when only other DNS fields changed.
-        if (key === "proxyPolicies" && d[key]?.length) {
-          const active = activeClientConfig({
-            dns: { [key]: d[key] }, ruleSources: c.ruleSources, entryEnabled: c.entryEnabled,
-          });
-          if (canonicalEqual(entries, Object.entries(clashDnsPolicyMap(active.dns[key])))) continue;
-        }
-        const policyMatcher = createEntryMatcher(c, "dns." + key, d[key] || []);
-        const nextPolicies = entries.map(([dom, srv], idx) => {
-          const matched = policyMatcher.take((p) => p.domains === dom) || policyMatcher.takeActiveAt(idx);
-          return policyMatcher.track(
-            {
-              id: matched?.item?.id || uid(),
-              domains: dom,
-              servers: listStr(srv),
-            },
-            matched,
-          );
-        });
-        d[key] = policyMatcher.preserveDisabled(nextPolicies);
+        d[key] = syncDnsPolicies(c, key, entries, explicitDisabledTags);
       }
     }
     if ("hosts" in parsed) d.hosts = hostsStr(parsed.hosts);

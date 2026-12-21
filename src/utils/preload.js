@@ -103,6 +103,7 @@ function createBundleModalEntry(bundle, kind) {
 }
 
 const COMMON_MODAL_KINDS = [
+  "import-nodes",
   "source",
   "backend",
   "backend-welcome",

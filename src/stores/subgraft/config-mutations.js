@@ -17,13 +17,13 @@ import {
   fileTag,
   isSingboxClient,
   lines,
+  mapClashRuleSetTags,
   newClashListener,
   newRule,
   newSingboxInbound,
   newXrayExtraInbound,
   nodeSubscriptionIds,
   reorder,
-  splitLines,
   supportsOptionalSubscriptionNodes,
   supportsRemoteSubscriptions,
   uid,
@@ -45,7 +45,6 @@ export function createConfigMutations({
   toast,
   openRulePicker,
   syncSubscriptionNodes,
-  clearClientManualText,
   rememberSubCache,
 }) {
   const currentLocale = () => locale?.value ?? resolveLocale(state?.project?.preferences?.locale);
@@ -426,23 +425,7 @@ export function createConfigMutations({
   }
 
   function replaceClashRuleSetTags(rawText, prevTag, nextTag) {
-    if (typeof rawText !== "string" || !rawText.includes("rule-set:")) return rawText;
-    const out = [];
-    for (const item of splitLines(rawText)) {
-      if (!item.startsWith("rule-set:")) {
-        out.push(item);
-        continue;
-      }
-      const tags = item
-        .slice("rule-set:".length)
-        .split(",")
-        .map((tag) => tag.replace(/^rule-set:/, "").trim())
-        .filter(Boolean)
-        .map((tag) => (tag === prevTag ? nextTag : tag))
-        .filter(Boolean);
-      if (tags.length) out.push("rule-set:" + [...new Set(tags)].join(","));
-    }
-    return out.join("\n");
+    return mapClashRuleSetTags(rawText, (tag) => tag === prevTag ? nextTag : tag);
   }
 
   function updateRuleSource(id, patch = {}, { typingGroup } = {}) {
@@ -643,8 +626,8 @@ export function createConfigMutations({
           if (!Array.isArray(cfg.value.dns?.[key])) continue;
           cfg.value.dns[key] = cfg.value.dns[key]
             .map((pol) => {
-              if (typeof pol.domains !== "string" || !pol.domains.includes("rule-set:")) return pol;
               const nextDomains = replaceClashRuleSetTags(pol.domains, prevTag, "");
+              if (nextDomains === pol.domains) return pol;
               return nextDomains ? { ...pol, domains: nextDomains } : null;
             })
             .filter(Boolean);
@@ -854,7 +837,6 @@ export function createConfigMutations({
     if (hasSubNodes || (Array.isArray(cfg.value.nodeOrder) && cfg.value.nodeOrder.length)) {
       syncXrayNodeOrder();
     }
-    clearClientManualText?.("xray");
     state.editedSources.add("xray");
     save({ markCustom: true });
     return node;
@@ -899,7 +881,6 @@ export function createConfigMutations({
       syncXrayNodeOrder();
     }
     syncSubscriptionXrayNode(rawPrev, next);
-    clearClientManualText?.("xray");
     state.editedSources.add("xray");
     if (typingGroup && saveTyping) {
       saveTyping(typingGroup, { markCustom });
@@ -929,7 +910,6 @@ export function createConfigMutations({
     }
     syncSubscriptionXrayNode(rawRemoved, null);
     shiftAddPositionAfterDelete("nodes", index);
-    clearClientManualText?.("xray");
     state.editedSources.add("xray");
     save({ markCustom: true });
   }
@@ -997,7 +977,7 @@ export function createConfigMutations({
   }
 
   function addDnsPolicy(index = 0, key = "policies") {
-    const policy = { id: uid(), domains: "", servers: "223.5.5.5" };
+    const policy = { id: uid(), domains: "", servers: "" };
     const policies = (cfg.value.dns[key] ??= []);
     const pos = Math.max(0, Math.min(index, policies.length));
     policies.splice(pos, 0, policy);
@@ -1203,7 +1183,6 @@ export function createConfigMutations({
       reorder(cfg.value.nodes, from, to);
       if (state.project.client === "xray") {
         syncXrayNodeOrder();
-        clearClientManualText?.("xray");
         state.editedSources.add("xray");
       }
       if (commit) commitReorder(zone);

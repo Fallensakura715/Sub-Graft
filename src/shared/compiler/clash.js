@@ -3,6 +3,7 @@ import { getLocale, tx } from "../i18n.js";
 import { clashNodeNameAffixes, clashNodeNameMode } from "../model/clash-node-names.js";
 import {
   CLASH_DNS_POLICY_FIELDS,
+  clashRuleSetTags,
   lines,
   splitLines,
   fileTag,
@@ -420,7 +421,7 @@ function buildClashRuleProvider(f) {
 export function clashDnsPolicyMap(policies) {
   return Object.fromEntries(
     policies.flatMap((r) =>
-      splitLines(r.domains).map((domain) => [domain, lines(r.servers)]),
+      splitLines(r.domains).map((domain) => [domain, splitLines(r.servers)]),
     ),
   );
 }
@@ -433,14 +434,7 @@ export function clashDnsRuleSetTags(d) {
         (d[key] || []).flatMap((r) => splitLines(r.domains)),
       ),
     ]
-      .filter((name) => name.startsWith("rule-set:"))
-      .flatMap((name) =>
-        name
-          .slice("rule-set:".length)
-          .split(",")
-          .map((tag) => tag.replace(/^rule-set:/, "").trim())
-          .filter(Boolean),
-      ),
+      .flatMap((name) => clashRuleSetTags(name) || []).filter(Boolean),
   );
 }
 
@@ -872,9 +866,8 @@ function collectClashDisabledComments(
     const orphanPolicies = [];
     for (const [idx, pol] of (raw.dns?.[key] || []).entries()) {
       if (isEntryEnabled(raw, "dns." + key, pol, idx)) continue;
-      const doms = splitLines(pol.domains);
-      if (!doms.length) continue;
-      const entry = Object.fromEntries(doms.map((d) => [d, lines(pol.servers)]));
+      const entry = clashDnsPolicyMap([pol]);
+      if (!Object.keys(entry).length) continue;
       const block = YAML.stringify(entry, { lineWidth: 0 }).trimEnd();
       if (out.dns?.[yamlKey]) addMapComment(comments, "dns." + yamlKey, block);
       else orphanPolicies.push(block);

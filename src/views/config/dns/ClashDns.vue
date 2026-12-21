@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
-import { isEntryEnabled } from "@/shared/model.js";
+import { activeClientConfig, isEntryEnabled, splitLines } from "@/shared/model.js";
 import { ruleDisplayName, withAddRow } from "@/utils/format-label.js";
 import UiTabs from "@/components/ui/UiTabs.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
@@ -64,11 +64,20 @@ const policyEntries = computed(() =>
     return {
       ...entry,
       displayName: ruleDisplayName(item, "clash", policyKind.value, locale.value),
-      targetBadge: item.servers ? item.servers.split(/\r?\n/)[0] : "",
+      preview: splitLines(item.domains).slice(1).join(", "),
+      targetBadge: splitLines(item.servers)[0] || "",
       enabled: isEntryEnabled(c.value, policyKind.value, item, entry.idx),
     };
   }),
 );
+
+const missingProxyResolver = computed(() => {
+  if (!d.value.proxyPolicies?.length) return false;
+  const { proxyPolicies, proxyNameservers } = d.value;
+  const { entryEnabled, ruleSources } = c.value;
+  const { dns } = activeClientConfig({ dns: { proxyPolicies, proxyNameservers }, entryEnabled, ruleSources });
+  return dns.proxyPolicies.length > 0 && !dns.proxyNameservers;
+});
 
 const resolverGroups = computed(() => [
   ["nameservers", t("上游解析器", "Upstream Resolvers"), "nameserver", t("常规域名", "General domains")],
@@ -133,6 +142,9 @@ const resolverCounts = computed(() =>
               <small class="ml-auto text-xs text-muted">{{ purpose }}</small>
             </header>
             <DnsTextServerList :path="`dns.${key}`" :label="title" />
+            <p v-if="key === 'proxyNameservers' && missingProxyResolver" role="alert" class="mt-2 text-xs text-danger">
+              {{ t('使用节点解析策略时，请至少启用一个节点解析器。', 'Enable at least one proxy server resolver to use proxy DNS policies.') }}
+            </p>
           </section>
         </div>
 
@@ -161,7 +173,7 @@ const resolverCounts = computed(() =>
                 :kind="policyKind"
                 :item-id="entry.item.id"
                 :name="entry.displayName"
-                :preview="entry.item.domains"
+                :preview="entry.preview"
                 :target-badge="entry.targetBadge"
                 :disabled="!entry.enabled"
                 :sort-zone="policyKind"
