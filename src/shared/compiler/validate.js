@@ -1074,7 +1074,7 @@ function validateClashProxyPolicies(dns, addError, locale) {
   const seen = new Set();
   for (const policy of dns.proxyPolicies) {
     const domains = splitLines(policy.domains);
-    if (!domains.length || !lines(policy.servers).length) {
+    if (!domains.length || !splitLines(policy.servers).length) {
       addError("dns", tx(
         "请为每条节点解析策略填写域名匹配和 DNS 服务器。",
         "Enter a domain match and a DNS server for each proxy DNS policy.",

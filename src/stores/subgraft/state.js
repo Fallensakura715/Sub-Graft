@@ -198,12 +198,6 @@ export function createSubGraftState() {
 
     editorDirty: false,
     editedSources: new Set(),
-    manualNodesText: "",
-    manualNodesInputFormat: "uri",
-    manualNodesTextByClient: {},
-    manualFormatsByClient: {},
-    manualNodesErrorsByClient: {},
-    manualNodesWarningsByClient: {},
     refreshingSourceIds: new Set(),
     refreshingAll: false,
 

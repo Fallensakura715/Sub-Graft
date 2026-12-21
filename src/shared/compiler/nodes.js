@@ -120,10 +120,7 @@ export function parseNodes(text, client, locale = getLocale()) {
     if (eq <= 0) throw Error(invalidFormatMsg);
     if (q) {
       const head = /^[a-zA-Z][a-zA-Z0-9_-]*\s*=\s*[^,\s][^,]*,/.exec(s);
-      const tagMatch = head
-        ? /(?:^|,)\s*tag\s*=\s*([^,]+)/.exec(s.slice(head[0].length))
-        : null;
-      const name = tagMatch?.[1]?.trim();
+      const name = head && iniNodeOption(s, "tag")?.value;
       if (!name) throw Error(tx("无法识别节点名称", "Unable to identify node name", locale));
       return { name, _native: s };
     }
@@ -181,10 +178,132 @@ function renameNode(node, name, client) {
   const renamed = node.tag === undefined ? { ...node, name } : { ...node, tag: name };
   if (node._native) {
     renamed._native = client === "quantumultx"
-      ? node._native.replace(/((?:^|,)\s*tag\s*=\s*)[^,]+/, (_part, prefix) => prefix + name)
-      : node._native.replace(/^[^=]+/, () => name);
+      ? iniNodeOption(node._native, "tag")?.write(name) ?? node._native
+      : name + node._native.slice(node.name.length);
   }
   return renamed;
+}
+
+// Only incoming nodes may be renamed. Resolve the new batch's dialer edges
+// first: two identically spelled leaves can belong to different relay chains.
+export function manualNodeAdditions(client, config, manual, incoming) {
+  const label = (node) => node?.tag || node?.name;
+  const records = new Map();
+  const byName = new Map();
+  for (const node of incoming) {
+    const name = label(node);
+    if (typeof name !== "string" || !name.trim()) throw Error(tx("节点缺少名称", "Node has no name"));
+    if (CLIENTS[client].ext === "conf" && (typeof node._native !== "string" || !node._native.trim())) {
+      throw Error(tx("节点格式无效", "Invalid node format"));
+    }
+    const key = stableStringify(node, true);
+    if (records.has(key)) continue;
+    const record = { node, name };
+    records.set(key, record);
+    byName.set(name, byName.has(name) ? null : record);
+  }
+
+  const occupied = new Set(["DIRECT", "REJECT", ...(config.groups || []).map((g) => g.name)]);
+  if (client === "xray") occupied.add("dns-out");
+  for (const endpoint of config.nativeBase?.endpoints || []) occupied.add(endpoint.tag);
+  const existing = new Map();
+  const aliases = new Map();
+  const owned = new Set(manual);
+  const write = isSingboxClient(client) && singboxFileWriter(config, manual);
+  function remember(map, candidate, original) {
+    map.set(stableStringify(candidate, true), original);
+    // Re-importing the displayed file must not add a literal duplicate of
+    // the existing automatically bound DIRECT edge.
+    if (write && candidate._clashDirect) map.set(stableStringify(write(candidate)), original);
+  }
+  for (const node of config.nodes || []) {
+    const name = label(node);
+    occupied.add(name);
+    if (typeof name !== "string") continue;
+    if (byName.has(name)) remember(existing, node, node);
+    // Match a previous numeric rename on retry, but never conflate two
+    // different names explicitly present together in the source file.
+    const base = name.replace(/ \[#(?:[2-9]|[1-9]\d+)\]$/, "");
+    if (base !== name && byName.has(base) && !byName.has(name) && owned.has(node)) {
+      remember(aliases, renameNode(node, base, client), node);
+    }
+  }
+
+  // Resolve dependencies before their users, even for reverse-order chains.
+  // The final array below keeps the original input order.
+  const ready = [];
+  for (const r of records.values()) {
+    r.pending = 0;
+    if (client === "shadowrocket") r.option = iniNodeOption(r.node._native, "underlying-proxy");
+    const refs = [r.option?.value || dialerOf(client, r.node)];
+    if (client === "xray") refs.push(r.node.proxySettings?.tag);
+    if (client === "singbox-lx" && r.node.type === "chain" && Array.isArray(r.node.outbounds)) {
+      r.hops = r.node.outbounds;
+    }
+    for (const ref of [...refs, ...(r.hops || [])]) {
+      const parent = byName.get(ref);
+      if (parent === null) throw Error(tx("同一来源有多个同名拨号目标", "Ambiguous dialer in source"));
+      if (!parent) continue;
+      (parent.users ??= []).push(r);
+      r.pending++;
+    }
+    if (!r.pending) ready.push(r);
+  }
+  const resolve = (name) => label(byName.get(name)?.output) || name;
+  const nextSuffix = new Map();
+  for (const r of ready) {
+    let node = withDialer(client, r.node, resolve(dialerOf(client, r.node)));
+    if (r.option) node = { ...node, _native: r.option.write(resolve(r.option.value)) };
+    if (r.hops) node = { ...node, outbounds: r.hops.map(resolve) };
+    if (client === "xray" && node.proxySettings?.tag) {
+      node = { ...node, proxySettings: { ...node.proxySettings, tag: resolve(node.proxySettings.tag) } };
+    }
+    const key = stableStringify(node, true);
+    const same = existing.get(key) || (occupied.has(r.name) && aliases.get(key));
+    if (same) {
+      r.output = same;
+      // A subscription-only match also needs explicit manual membership.
+      r.add = !owned.has(same);
+    } else {
+      let name = r.name;
+      if (occupied.has(name)) {
+        let suffix = nextSuffix.get(name) || 2;
+        do { name = r.name + " [#" + suffix++ + "]"; } while (occupied.has(name) || byName.has(name));
+        nextSuffix.set(r.name, suffix);
+        node = renameNode(node, name, client);
+      }
+      occupied.add(name);
+      r.output = node;
+      r.add = true;
+    }
+    for (const user of r.users || []) if (--user.pending === 0) ready.push(user);
+  }
+  if (ready.length !== records.size) throw Error(tx("节点拨号引用存在循环", "Circular node dialer reference"));
+  return [...records.values()].filter((r) => r.add).map((r) => r.output);
+}
+
+// Skip quoted commas so a tag or dialer-looking string inside a password
+// is never read or rewritten as an option. Keep whitespace and quotes.
+export function iniNodeOption(line, key) {
+  if (typeof line !== "string") return;
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i <= line.length; i++) {
+    if (quoted && line[i] === "\\") i++;
+    else if (line[i] === '"') quoted = !quoted;
+    else if (!quoted && (line[i] === "," || i === line.length)) {
+      const field = line.slice(start, i);
+      const eq = field.indexOf("=");
+      if (start && eq > 0 && field.slice(0, eq).trim().toLowerCase() === key) {
+        const raw = field.slice(eq + 1).trim();
+        const wrapped = raw.startsWith('"') && raw.endsWith('"');
+        const value = wrapped ? raw.slice(1, -1) : raw;
+        const at = start + field.indexOf(raw, eq + 1) + Number(wrapped);
+        return { value, wrapped, write: (next) => line.slice(0, at) + next + line.slice(at + value.length) };
+      }
+      start = i + 1;
+    }
+  }
 }
 
 export function mergeNodes(client, entries, reserved = [], config = {}) {
@@ -311,6 +430,13 @@ function iniNodeLines(list) {
     .filter(Boolean);
 }
 
+export function singboxFileWriter(config, nodes) {
+  const groups = (config?.groups || [])
+    .filter((g, i) => isEntryEnabled(config, "groups", g, i))
+    .map((g) => ({ type: g.type, tag: g.name }));
+  return singboxNodeWriter(nodes, groups, config?.nativeBase?.endpoints);
+}
+
 export function formatNodeFile(
   client,
   config,
@@ -406,12 +532,7 @@ export function formatNodeFile(
 
   const rawNodes = nodes || [];
   let writeNode = stripNodeMeta;
-  if (isSingboxClient(client)) {
-    const groups = (config?.groups || [])
-      .filter((g, i) => isEntryEnabled(config, "groups", g, i))
-      .map((g) => ({ type: g.type, tag: g.name }));
-    writeNode = singboxNodeWriter(rawNodes, groups, config?.nativeBase?.endpoints);
-  }
+  if (isSingboxClient(client)) writeNode = singboxFileWriter(config, rawNodes);
   const cleanNodes = rawNodes.map(writeNode);
   let text = "";
   if (client === "clash") {

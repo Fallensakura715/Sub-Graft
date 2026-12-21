@@ -213,12 +213,6 @@ export function createPersistenceController({
       pendingDnsServer: toRaw(state.pendingDnsServer),
       pendingMitmHost: state.pendingMitmHost,
       pendingMitmHostIndex: state.pendingMitmHostIndex,
-      manualNodesText: state.manualNodesText || "",
-      manualNodesInputFormat: state.manualNodesInputFormat || "uri",
-      manualFormatsByClient: { ...state.manualFormatsByClient },
-      manualNodesTextByClient: { ...(toRaw(state.manualNodesTextByClient) || {}) },
-      manualNodesErrorsByClient: { ...(toRaw(state.manualNodesErrorsByClient) || {}) },
-      manualNodesWarningsByClient: { ...(toRaw(state.manualNodesWarningsByClient) || {}) },
     };
   }
 
@@ -490,12 +484,6 @@ export function createPersistenceController({
     state.pendingDnsServer = projectState.pendingDnsServer ?? null;
     state.pendingMitmHost = Boolean(projectState.pendingMitmHost);
     state.pendingMitmHostIndex = projectState.pendingMitmHostIndex ?? null;
-    state.manualNodesText = projectState.manualNodesText || "";
-    state.manualNodesInputFormat = projectState.manualNodesInputFormat || "uri";
-    state.manualFormatsByClient = { ...projectState.manualFormatsByClient };
-    state.manualNodesTextByClient = { ...(projectState.manualNodesTextByClient || {}) };
-    state.manualNodesErrorsByClient = { ...(projectState.manualNodesErrorsByClient || {}) };
-    state.manualNodesWarningsByClient = { ...(projectState.manualNodesWarningsByClient || {}) };
     state.previewDraft = "";
     state.previewVerified = "";
     state.previewEdited = false;

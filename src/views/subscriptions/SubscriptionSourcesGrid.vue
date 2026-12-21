@@ -20,15 +20,10 @@ const manualCount = computed(() => store.manualNodes(client.value).length);
 const isManualOnlyClient = computed(() =>
   excludesSubscriptionNodes(client.value, store.cfg.value),
 );
-const manualImportError = computed(
-  () => store.state.manualNodesErrorsByClient?.[client.value] || "",
-);
-const hasSharedManualNodes = computed(
-  () =>
-    Boolean(store.state.manualNodesText) ||
-    Object.keys(CLIENTS).some(
-      (id) => id !== client.value && store.manualNodes(id).length > 0,
-    ),
+const hasSharedManualNodes = computed(() =>
+  !manualCount.value && Object.keys(CLIENTS).some(
+    (id) => id !== client.value && store.manualNodes(id).length > 0,
+  ),
 );
 
 const sourceCards = computed(() => {
@@ -194,7 +189,7 @@ function prefetchModalKind(kind) {
                   class="subgraft-menu-item justify-start"
                   @pointerenter="prefetchModalKind('nodes')"
                   @focusin="prefetchModalKind('nodes')"
-                  @click="close(); store.openModal('nodes', isEn ? `${s.name} · Nodes` : `${s.name} · 节点文件`, { mode: 'view', index: i })"
+                  @click="close(); store.openModal('nodes', isEn ? `${s.name} · Nodes` : `${s.name} · 节点文件`, { index: i })"
                 >
                   {{ t("查看 / 编辑节点文件", "View / Edit Nodes") }}
                 </button>
@@ -316,12 +311,12 @@ function prefetchModalKind(kind) {
     <div class="flex items-center gap-4 pt-2 text-xs text-muted">
       <span class="min-w-0 flex-1 overflow-hidden tabular-nums">
         <Transition name="subgraft-subtle-fade" mode="out-in">
-          <span :key="`${store.cfg.value.nodes.length}:${manualCount}:${isManualOnlyClient}:${Boolean(manualImportError)}:${hasSharedManualNodes}`" class="inline-block">
+          <span :key="`${store.cfg.value.nodes.length}:${manualCount}:${isManualOnlyClient}:${hasSharedManualNodes}`" class="inline-block">
             <template v-if="isManualOnlyClient">
-              {{ isEn ? `Embedding ${manualCount} manual ${manualCount === 1 ? 'node' : 'nodes'} only (subscriptions configured in client)` : `仅嵌入 ${manualCount} 个手动节点（订阅节点在客户端配置）` }}<template v-if="!manualCount && manualImportError"> · <span :title="manualImportError">{{ t("导入节点当前端暂不支持", "Imported nodes not supported on this client") }}</span></template>
+              {{ isEn ? `Embedding ${manualCount} manual ${manualCount === 1 ? 'node' : 'nodes'} only (subscriptions configured in client)` : `仅嵌入 ${manualCount} 个手动节点（订阅节点在客户端配置）` }}
             </template>
             <template v-else>
-              {{ isEn ? `${store.cfg.value.nodes.length} available ${store.cfg.value.nodes.length === 1 ? 'node' : 'nodes'}` : `${store.cfg.value.nodes.length} 个可用节点` }}<template v-if="manualCount">{{ isEn ? ` · ${manualCount} imported` : ` · 含 ${manualCount} 个导入节点` }}</template><template v-else-if="manualImportError"> · <span :title="manualImportError">{{ t("导入节点当前端暂不支持", "Imported nodes not supported on this client") }}</span></template><template v-else-if="hasSharedManualNodes"> · {{ t("其他端已有导入节点", "Imported nodes exist on other clients") }}</template>
+              {{ isEn ? `${store.cfg.value.nodes.length} available ${store.cfg.value.nodes.length === 1 ? 'node' : 'nodes'}` : `${store.cfg.value.nodes.length} 个可用节点` }}<template v-if="manualCount">{{ isEn ? ` · ${manualCount} imported` : ` · 含 ${manualCount} 个导入节点` }}</template><template v-else-if="hasSharedManualNodes"> · {{ t("其他端已有导入节点", "Imported nodes exist on other clients") }}</template>
             </template>
           </span>
         </Transition>
@@ -332,7 +327,7 @@ function prefetchModalKind(kind) {
         @pointerenter="prefetchModalKind('nodes')"
         @focusin="prefetchModalKind('nodes')"
         @pointerdown="prefetchModalKind('nodes')"
-        @click="store.openModal('nodes', t('全部 · 节点文件', 'All · Nodes'), { mode: 'view' })"
+        @click="store.openModal('nodes', t('全部 · 节点文件', 'All · Nodes'))"
       >
         <UiIcon name="code" :size="13" />
         <span>{{ t("节点文件", "Node File") }}</span>
@@ -340,10 +335,10 @@ function prefetchModalKind(kind) {
       <button
         type="button"
         class="inline-flex min-h-5.5 items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-muted transition-colors duration-150 ease-subgraft hover:text-accent"
-        @pointerenter="prefetchModalKind('nodes')"
-        @focusin="prefetchModalKind('nodes')"
-        @pointerdown="prefetchModalKind('nodes')"
-        @click="store.openModal('nodes', t('导入节点', 'Import Nodes'), { mode: 'import' })"
+        @pointerenter="prefetchModalKind('import-nodes')"
+        @focusin="prefetchModalKind('import-nodes')"
+        @pointerdown="prefetchModalKind('import-nodes')"
+        @click="store.openModal('import-nodes', t('导入节点', 'Import Nodes'))"
       >
         <span>{{ t("导入节点", "Import Nodes") }}</span>
       </button>

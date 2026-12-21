@@ -146,6 +146,7 @@ export function createSubGraftStore() {
     api: localizedApi,
     // A subscription or node edit does not replace a pending client preset.
     save: (opts) => persistence.save({ ...opts, preservePendingPreset: true }),
+    endEditGroup: persistence.endEditGroup,
     rememberSubCache: persistence.rememberSubCache,
     toast,
     closeModal: navigation.closeModal,
@@ -180,7 +181,6 @@ export function createSubGraftStore() {
     toast,
     openRulePicker: repository.openRulePicker,
     syncSubscriptionNodes: subscriptions.syncSubscriptionNodes,
-    clearClientManualText: subscriptions.clearClientManualText,
     rememberSubCache: persistence.rememberSubCache,
   });
 
@@ -242,8 +242,7 @@ export function createSubGraftStore() {
     hasUncachedSubscriptionSources: subscriptions.hasUncachedSubscriptionSources,
     hasEmbeddedSubscriptionNodes: subscriptions.hasEmbeddedSubscriptionNodes,
     manualNodes: subscriptions.manualNodes,
-    getManualImportDraft: subscriptions.getManualImportDraft,
-    clearClientManualText: subscriptions.clearClientManualText,
+    importManualNodes: subscriptions.importManualNodes,
     nodeFileContent: subscriptions.nodeFileContent,
     refreshSources: subscriptions.refreshSources,
     saveSource: subscriptions.saveSource,
