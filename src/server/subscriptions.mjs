@@ -9,7 +9,7 @@ import {
 } from '../shared/model/clients.js';
 import { onlyManualNodes, withoutRemoteNodes } from '../shared/model/entries.js';
 import { isObjectConfig } from '../shared/section-meta.js';
-import { mergeNodes, parseNodes } from '../shared/compiler/nodes.js';
+import { iniNodeOption, mergeNodes, parseNodes } from '../shared/compiler/nodes.js';
 import { clashToXray } from '../shared/xray.js';
 import { PROXY_UTILS_SHA256 } from './proxy-utils-meta.mjs';
 import { upstreamUrl } from './upstream-policy.mjs';
@@ -1529,6 +1529,9 @@ export async function parseUpstream(text, client, utilities = defaultUtilities) 
 function parseByInputFormat(trimmed, inputFormat, parse) {
   if (inputFormat === "auto" || inputFormat === "base64") {
     const decoded = inputFormat === "auto" ? decodeSubscription(trimmed) : decodeStrictBase64(trimmed);
+    if (inputFormat === "base64" && /^[ \t]*\[server_local\][ \t]*\r?$/im.test(decoded)) {
+      return parseByInputFormat(decoded, "quantumultx", parse);
+    }
     const { parsed, sourceCount, clashNodes, intermediate, issues } = parseSubStoreInput(decoded, parse);
     // Native nodes (e.g. sing-box endpoints) need not have an equivalent Clash proxy.
     if (inputFormat === "base64" && !sourceCount) throw Error("Base64 内容未解析到有效节点");
@@ -1560,6 +1563,7 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
   const nativeNodes = clashParsed ? clashParsed.nodes : parseNodes(trimmed, inputFormat);
   let parsed = null;
   const sourceCount = nativeNodes.length;
+  const issues = [];
   if (inputFormat === "clash") {
     try {
       const canUseNdjson = Boolean(clashParsed?.fastJson) || !trimmed.includes("short-id");
@@ -1579,11 +1583,21 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
     };
   } else {
     const iniSection = inputFormat === "quantumultx" ? "[server_local]" : "[Proxy]";
-    const extracted = iniSection + "\n" + nativeNodes.map((n) => n._native).join("\n");
-    try {
-      parsed = parse(extracted);
-    } catch {}
-    if (!parsed?.length) {
+    // The pinned converter mishandles quoted QX passwords. Keep those
+    // nodes verbatim in QX, but do not emit broken credentials in other formats.
+    const transferable = inputFormat === "quantumultx"
+      ? nativeNodes.filter((n) => !iniNodeOption(n._native, "password")?.wrapped)
+      : nativeNodes;
+    if (transferable.length !== sourceCount) {
+      issues.push("密码带引号的节点只保留在 Quantumult X，其他格式已跳过。");
+    }
+    if (transferable.length) {
+      const extracted = iniSection + "\n" + transferable.map((n) => n._native).join("\n");
+      try {
+        parsed = parse(extracted);
+      } catch {}
+    }
+    if (!parsed?.length && !issues.length) {
       try {
         parsed = parse(trimmed);
       } catch {}
@@ -1593,6 +1607,7 @@ function parseByInputFormat(trimmed, inputFormat, parse) {
     decoded: trimmed,
     parsed: parsed?.length ? parsed : null,
     sourceCount,
+    issues,
     intermediate: inputFormat === "clash" ? nativeNodes : parsed,
     nativeByClient: { [inputFormat]: { nodes: nativeNodes, warnings: [] } },
   };
@@ -1621,9 +1636,16 @@ export async function parseUpstreamAll(
       continue;
     }
     try {
-      conversions[id] = convertParsedForClient(decoded, id, parsed, produce, {
+      // Conversely, emitting an unquoted comma to QX corrupts its option fields.
+      const input = id === "quantumultx" && inputFormat !== "auto" && parsed
+        ? parsed.filter((node) => typeof node?.password !== "string" || !node.password.includes(","))
+        : parsed;
+      const clientIssues = input?.length < parsed?.length
+        ? [...(issues || []), "Quantumult X 转换无法保留含逗号的密码，已跳过这些节点。"]
+        : issues;
+      conversions[id] = convertParsedForClient(decoded, id, input, produce, {
         allowRawIniFallback: inputFormat === "auto" && (id === client || !throwOnPrimaryError),
-        sourceCount, intermediate, issues,
+        sourceCount, intermediate, issues: clientIssues,
         fromClash: Boolean(nativeByClient?.clash),
         skipDirectObjectParse: !["auto", "base64"].includes(inputFormat) && inputFormat !== id,
         clashNodes: id === "xray" && !conversions.clash?.error ? conversions.clash?.nodes : null,
