@@ -3,6 +3,8 @@ import { isEnglish, parseAcceptLanguage } from "../shared/i18n.js";
 export { parseAcceptLanguage };
 
 const EXACT_TRANSLATIONS = new Map([
+  ["密码带引号的节点只保留在 Quantumult X，其他格式已跳过。", "Nodes with quoted passwords were kept in Quantumult X only."],
+  ["Quantumult X 转换无法保留含逗号的密码，已跳过这些节点。", "Skipped nodes whose passwords contain commas that cannot be preserved in Quantumult X."],
   // handler.mjs
   ["请求正文不是有效的 JSON", "Request body is not valid JSON"],
   ["请求正文须为 JSON 对象", "Request body must be a JSON object"],
@@ -210,6 +212,10 @@ const PATTERN_TRANSLATIONS = [
     /^已跳过 (\d+) 个无法转换为 (.+?) 格式的节点。$/,
     (_, count, clientName) =>
       `Skipped ${count} node(s) that could not be converted to ${clientName} format.`,
+  ],
+  [
+    /^无法完整转换为 (.+?)：(.+)$/s,
+    (_, clientName, reason) => `Could not fully convert to ${clientName}: ${translateEn(reason)}`,
   ],
   [
     /^Shadowrocket 配置行暂不支持动态 DNS ECH，已保留 (\d+) 个节点并省略动态 ECH（如需 ECH 请提供 Base64 ECHConfigList）。$/,

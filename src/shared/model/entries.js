@@ -45,22 +45,30 @@ export function applyNodeOrder(nodes, order, getNode = (item) => item) {
   return result;
 }
 
-export function activeClientConfig(config) {
-  const { nodes: rawNodes, ...rest } = config || {};
-  const c = clone(rest);
-  const active = (kind) => (item, index) => isEntryEnabled(c, kind, item, index);
-  const filteredNodes = (Array.isArray(rawNodes) ? rawNodes.slice() : []).filter(active("nodes"));
-  c.nodes =
-    Array.isArray(c.nodeOrder) && c.nodeOrder.length
-      ? applyNodeOrder(filteredNodes, c.nodeOrder)
-      : filteredNodes;
+export function clashRuleSetTags(line) {
+  if (!/^rule-set:/i.test(line)) return null;
+  return line.slice("rule-set:".length).split(",")
+    .map((tag) => tag.trim().replace(/^rule-set:/i, "").trim());
+}
+
+export function mapClashRuleSetTags(text, mapTag) {
+  if (typeof text !== "string" || !/^\s*rule-set:/im.test(text)) return text;
+  return splitLines(text).map((line) => {
+    const tags = clashRuleSetTags(line);
+    if (!tags) return line;
+    const kept = [...new Set(tags.map(mapTag).filter(Boolean))];
+    return kept.length ? line.slice(0, "rule-set:".length) + kept.join(",") : "";
+  }).filter(Boolean).join("\n");
+}
+
+export function ruleSourceState(c) {
   const explicitDisabledTags = new Set();
   const explicitDisabledUrls = new Set();
+  const activeRuleSources = [];
   if (Array.isArray(c.ruleSources)) {
-    const activeRuleSources = [];
     const disabledRuleSourceItems = [];
     c.ruleSources.forEach((item, index) => {
-      if (active("ruleSources")(item, index)) activeRuleSources.push(item);
+      if (isEntryEnabled(c, "ruleSources", item, index)) activeRuleSources.push(item);
       else disabledRuleSourceItems.push(item);
     });
     const activeTags = new Set(activeRuleSources.map(fileTag).filter(Boolean));
@@ -73,8 +81,21 @@ export function activeClientConfig(config) {
       if (tag && !activeTags.has(tag)) explicitDisabledTags.add(tag);
       if (url && !activeUrls.has(url)) explicitDisabledUrls.add(url);
     }
-    c.ruleSources = activeRuleSources;
   }
+  return { activeRuleSources, explicitDisabledTags, explicitDisabledUrls };
+}
+
+export function activeClientConfig(config) {
+  const { nodes: rawNodes, ...rest } = config || {};
+  const c = clone(rest);
+  const active = (kind) => (item, index) => isEntryEnabled(c, kind, item, index);
+  const filteredNodes = (Array.isArray(rawNodes) ? rawNodes.slice() : []).filter(active("nodes"));
+  c.nodes =
+    Array.isArray(c.nodeOrder) && c.nodeOrder.length
+      ? applyNodeOrder(filteredNodes, c.nodeOrder)
+      : filteredNodes;
+  const { activeRuleSources, explicitDisabledTags, explicitDisabledUrls } = ruleSourceState(c);
+  if (Array.isArray(c.ruleSources)) c.ruleSources = activeRuleSources;
   const isDisabledRuleSource = (src) => {
     if (!explicitDisabledTags.size && !explicitDisabledUrls.size) return false;
     const tag = src?.tag || fileTag(src);
@@ -117,23 +138,8 @@ export function activeClientConfig(config) {
     if (Array.isArray(c.dns?.[kind]))
       c.dns[kind] = c.dns[kind].filter(active("dns." + kind));
   if (explicitDisabledTags.size || explicitDisabledUrls.size) {
-    const filterRuleSetDomainLines = (rawText) => {
-      if (typeof rawText !== "string" || !rawText.includes("rule-set:")) return rawText;
-      const kept = [];
-      for (const item of splitLines(rawText)) {
-        if (!item.startsWith("rule-set:")) {
-          kept.push(item);
-          continue;
-        }
-        const tags = item
-          .slice("rule-set:".length)
-          .split(",")
-          .map((tag) => tag.replace(/^rule-set:/, "").trim())
-          .filter((tag) => tag && !explicitDisabledTags.has(tag));
-        if (tags.length) kept.push("rule-set:" + tags.join(","));
-      }
-      return kept.join("\n");
-    };
+    const filterRuleSetDomainLines = (text) =>
+      mapClashRuleSetTags(text, (tag) => explicitDisabledTags.has(tag) ? "" : tag);
     if (typeof c.dns?.fakeFilter === "string") {
       c.dns.fakeFilter = filterRuleSetDomainLines(c.dns.fakeFilter);
     }
@@ -141,8 +147,8 @@ export function activeClientConfig(config) {
       if (!Array.isArray(c.dns?.[key])) continue;
       c.dns[key] = c.dns[key]
         .map((pol) => {
-          if (typeof pol?.domains !== "string" || !pol.domains.includes("rule-set:")) return pol;
           const nextDomains = filterRuleSetDomainLines(pol.domains);
+          if (nextDomains === pol.domains) return pol;
           return nextDomains ? { ...pol, domains: nextDomains } : null;
         })
         .filter(Boolean);

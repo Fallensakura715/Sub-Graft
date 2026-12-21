@@ -61,6 +61,14 @@ export function deepMerge(a, b, locale = getLocale()) {
 }
 
 export function assertClashProxyDns(config, locale, full = true) {
+  const resolvers = config.dns?.["proxy-server-nameserver"];
+  if (Array.isArray(resolvers)) {
+    const invalid = resolvers.findIndex((s) => typeof s !== "string" || !s.trim());
+    if (invalid !== -1) throw sectionError("dns", tx(
+      "节点解析器（proxy-server-nameserver）第 " + (invalid + 1) + " 项必须是非空地址。",
+      "Entry " + (invalid + 1) + " of proxy-server-nameserver must be a non-empty address.", locale,
+    ));
+  }
   const policies = config.dns?.["proxy-server-nameserver-policy"];
   if (policies == null) return;
   if (typeof policies !== "object" || Array.isArray(policies)) {
@@ -69,8 +77,7 @@ export function assertClashProxyDns(config, locale, full = true) {
       "proxy-server-nameserver-policy must map domains to DNS servers.", locale,
     ));
   }
-  const resolvers = config.dns["proxy-server-nameserver"];
-  if (Object.keys(policies).length && (!Array.isArray(resolvers) || !resolvers.some((s) => typeof s === "string" && s.trim()))) {
+  if (Object.keys(policies).length && (!Array.isArray(resolvers) || !resolvers.length)) {
     throw sectionError("dns", tx(
       "使用节点解析策略时，请至少启用一个节点解析器（proxy-server-nameserver）。",
       "Proxy DNS policies require at least one enabled proxy-server-nameserver.", locale,
@@ -89,6 +96,12 @@ export function assertClashProxyDns(config, locale, full = true) {
         if (!Object.hasOwn(config["rule-providers"] || {}, tag)) {
           throw sectionError("dns", tx(
             "节点解析策略缺少对应的规则集：" + tag, "Missing rule provider for proxy DNS policy: " + tag, locale,
+          ));
+        }
+        if (config["rule-providers"][tag]?.behavior === "ipcidr") {
+          throw sectionError("dns", tx(
+            "节点解析策略不能使用 ipcidr 规则集「" + tag + "」，请改用 domain 或 classical。",
+            "Proxy DNS policies cannot use ipcidr rule provider " + tag + ". Use domain or classical.", locale,
           ));
         }
       }
