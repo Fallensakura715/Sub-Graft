@@ -35,7 +35,9 @@ import { availableNavItems, sectionName } from "../src/utils/nav.js";
 import {
   fragmentDisplayName,
   ruleDisplayName,
+  ruleTypeOptions,
   splitFieldLabel,
+  withFieldKey,
 } from "../src/utils/format-label.js";
 import { apiRequest, parseBackendAddress } from "../src/utils/api.js";
 import { createSubGraftStore } from "../src/stores/index.js";
@@ -141,6 +143,30 @@ test("English model helpers omit native config field names and localize template
   for (const [, , desc] of editorThemes("en")) {
     assert.doesNotMatch(desc, /[\u4e00-\u9fff]/);
   }
+});
+
+test("rule selectors show native client fields without changing stored IDs", () => {
+  for (const locale of ["zh-CN", "en"]) {
+    for (const [client, field] of Object.entries({
+      clash: "DOMAIN-SUFFIX", singbox: "domain_suffix", "singbox-lx": "domain_suffix",
+      xray: "domain", loon: "DOMAIN-SUFFIX", quantumultx: "host-suffix", shadowrocket: "DOMAIN-SUFFIX",
+    })) {
+      assert.equal(new Map(ruleTypeOptions(client, locale)).get("domain_suffix"), field);
+    }
+    const options = new Map(ruleTypeOptions("singbox", locale, "custom"));
+    assert.equal(options.get("ruleset"), "rule_set");
+    assert.ok(options.has("all") && options.has("custom"));
+  }
+});
+
+test("configuration key labels and visibility preference survive language changes", () => {
+  const project = newProject();
+  assert.ok(!validateProject(project).preferences?.showFieldKeys);
+  project.preferences = { ...project.preferences, showFieldKeys: true };
+  assert.equal(validateProject(project).preferences.showFieldKeys, true);
+  assert.equal(withFieldKey("监听地址 · listen", "Listen Address"), "Listen Address · listen");
+  assert.equal(withFieldKey("延迟容差（ms）· tolerance", "Tolerance (ms)"), "Tolerance (ms) · tolerance");
+  assert.equal(withFieldKey("DoH · HTTPS", "DoH"), "DoH");
 });
 
 test("nav, format-label, and api utilities localize cleanly for English", async (t) => {

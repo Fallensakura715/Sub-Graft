@@ -5,7 +5,7 @@ import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isSingboxLx } from "@/shared/model.js";
 import { singboxDomainResolverTag } from "@/shared/compiler/shared.js";
-import { networkStrategyOptions as getNetworkStrategyOptions } from "@/utils/singbox-options.js";
+import { networkStrategyOptions } from "@/utils/singbox-options.js";
 import { getSubComponent } from "@/utils/preload.js";
 import UiField from "@/components/ui/UiField.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
@@ -26,12 +26,7 @@ const SingboxLxOutboundFields = computed(() =>
 );
 const c = computed(() => store.cfg.value);
 
-const networkStrategyOptions = computed(() => getNetworkStrategyOptions(t));
-
-const networkOptions = computed(() => [
-  ["tcp", t("tcp", "TCP")],
-  ["udp", t("udp", "UDP")],
-]);
+const networkOptions = ["tcp", "udp"];
 
 const domainResolverTag = computed(() =>
   singboxDomainResolverTag(props.item.domainResolver),
@@ -63,10 +58,7 @@ const hasLxOutboundPanel = computed(
     ),
 );
 
-const obfsTypeOptions = computed(() => [
-  ["none", t("禁用", "Off")],
-  ...hysteriaObfs.map((type) => [type, type[0].toUpperCase() + type.slice(1)]),
-]);
+const obfsTypeOptions = ["none", ...hysteriaObfs];
 
 const bbrProfileOptions = computed(() => [
   ["default", t("默认", "Default")],
@@ -186,7 +178,7 @@ const detourOptions = computed(() => {
 
     <UiDisclosure
       :disclosure-key="`group-dial-${item.id}`"
-      :title="t('更多拨号参数 · Dial Fields', 'More Dial Options')"
+      :title="t('高级拨号参数', 'Advanced Dial Settings')"
     >
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
@@ -281,36 +273,38 @@ const detourOptions = computed(() => {
           @commit="store.endEditGroup()"
         />
       </div>
-      <UiToggleRow
-        :label="t('TCP Fast Open · tcp_fast_open', 'TCP Fast Open')"
-        :model-value="Boolean(item.tcpFastOpen)"
-        @update:model-value="item.tcpFastOpen = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('TCP MultiPath · tcp_multi_path', 'TCP MultiPath')"
-        :model-value="Boolean(item.tcpMultiPath)"
-        @update:model-value="item.tcpMultiPath = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('UDP 分片 · udp_fragment', 'UDP Fragmentation')"
-        :model-value="Boolean(item.udpFragment)"
-        @update:model-value="item.udpFragment = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('复用地址 · reuse_addr', 'Reuse Address')"
-        :model-value="Boolean(item.reuseAddr)"
-        @update:model-value="item.reuseAddr = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('无端口绑定 · bind_address_no_port', 'Bind Address Without Port')"
-        :model-value="Boolean(item.bindAddressNoPort)"
-        @update:model-value="item.bindAddressNoPort = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('禁用 TCP Keep-Alive · disable_tcp_keep_alive', 'Disable TCP Keep-Alive')"
-        :model-value="Boolean(item.disableTcpKeepAlive)"
-        @update:model-value="item.disableTcpKeepAlive = $event; store.save({ markCustom: true })"
-      />
+      <div class="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
+        <UiToggleRow
+          :label="t('TCP Fast Open · tcp_fast_open', 'TCP Fast Open')"
+          :model-value="Boolean(item.tcpFastOpen)"
+          @update:model-value="item.tcpFastOpen = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('TCP MultiPath · tcp_multi_path', 'TCP MultiPath')"
+          :model-value="Boolean(item.tcpMultiPath)"
+          @update:model-value="item.tcpMultiPath = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('UDP 分片 · udp_fragment', 'UDP Fragmentation')"
+          :model-value="Boolean(item.udpFragment)"
+          @update:model-value="item.udpFragment = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('复用地址 · reuse_addr', 'Reuse Address')"
+          :model-value="Boolean(item.reuseAddr)"
+          @update:model-value="item.reuseAddr = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('无端口绑定 · bind_address_no_port', 'Bind Address Without Port')"
+          :model-value="Boolean(item.bindAddressNoPort)"
+          @update:model-value="item.bindAddressNoPort = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('禁用 TCP Keep-Alive · disable_tcp_keep_alive', 'Disable TCP Keep-Alive')"
+          :model-value="Boolean(item.disableTcpKeepAlive)"
+          @update:model-value="item.disableTcpKeepAlive = $event; store.save({ markCustom: true })"
+        />
+      </div>
     </UiDisclosure>
   </template>
 
@@ -533,31 +527,33 @@ const detourOptions = computed(() => {
       :index="index"
     />
 
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <UiField
+        :label="t('前置代理 · detour', 'Detour')"
+        :model-value="item.detour || ''"
+        :options="detourOptions"
+        dropdown
+        clearable
+        :placeholder="t('不经代理直接拨号', 'Dial directly without proxy')"
+        @update:model-value="item.detour = $event"
+        @commit="store.save({ markCustom: true })"
+      />
+      <UiField
+        :label="t('域名解析器 · domain_resolver', 'Domain Resolver')"
+        :model-value="domainResolverTag"
+        :options="dnsServerOptions"
+        dropdown
+        clearable
+        :placeholder="t('跟随路由默认', 'Follow route default')"
+        @update:model-value="setDomainResolver($event)"
+        @commit="store.save({ markCustom: true })"
+      />
+    </div>
     <UiDisclosure
       :disclosure-key="`group-proto-${item.id}`"
-      :title="t('拨号与高级 JSON 参数', 'Dial & Advanced JSON Options')"
+      :title="t('拨号与附加 JSON', 'Dial Settings & JSON')"
     >
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
-          :label="t('出站 · detour', 'Outbound')"
-          :model-value="item.detour || ''"
-          :options="detourOptions"
-          dropdown
-          clearable
-          :placeholder="t('不经代理直接拨号', 'Dial directly without proxy')"
-          @update:model-value="item.detour = $event"
-          @commit="store.save({ markCustom: true })"
-        />
-        <UiField
-          :label="t('域名解析器 · domain_resolver', 'Domain Resolver')"
-          :model-value="domainResolverTag"
-          :options="dnsServerOptions"
-          dropdown
-          clearable
-          :placeholder="t('跟随路由默认', 'Follow route default')"
-          @update:model-value="setDomainResolver($event)"
-          @commit="store.save({ markCustom: true })"
-        />
         <UiField
           :label="t('网络策略 · network_strategy', 'Network Strategy')"
           :model-value="item.networkStrategy || ''"
@@ -576,17 +572,17 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-ct:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
+        <UiToggleRow
+          :label="t('TCP Fast Open · tcp_fast_open', 'TCP Fast Open')"
+          :model-value="Boolean(item.tcpFastOpen)"
+          @update:model-value="item.tcpFastOpen = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('UDP 分片 · udp_fragment', 'UDP Fragmentation')"
+          :model-value="Boolean(item.udpFragment)"
+          @update:model-value="item.udpFragment = $event; store.save({ markCustom: true })"
+        />
       </div>
-      <UiToggleRow
-        :label="t('TCP Fast Open · tcp_fast_open', 'TCP Fast Open')"
-        :model-value="Boolean(item.tcpFastOpen)"
-        @update:model-value="item.tcpFastOpen = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('UDP 分片 · udp_fragment', 'UDP Fragmentation')"
-        :model-value="Boolean(item.udpFragment)"
-        @update:model-value="item.udpFragment = $event; store.save({ markCustom: true })"
-      />
       <div class="space-y-1.5 pt-1">
         <span class="block text-sm font-medium text-ink">
           {{ t('附加协议 JSON 字段（合并到当前出站对象）', 'Extra Protocol JSON Fields (merged into this outbound)') }}

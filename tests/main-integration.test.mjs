@@ -131,3 +131,16 @@ test("Clash DNS section rejects missing providers and keeps the hidden part of a
     });
   }
 });
+
+test("validation jumps reveal the offending Mihomo DNS policy or special port", async (t) => {
+  const store = clashDnsStore(t, ["a.example", "a.example"]);
+  store.cfg.value.inbound.redirPort = 70000;
+  const { errorDetails } = await store.generatePreview("template", false);
+  const policy = errorDetails.find(issue => issue.field === "proxyPolicies");
+  store.jumpToValidationSection(policy.section, policy);
+  assert.equal(store.currentTab("clash-dns"), "policies");
+  assert.ok(store.isExpanded(store.entryKey("dns.proxyPolicies", "1")));
+  const port = errorDetails.find(issue => issue.field === "redirPort");
+  store.jumpToValidationSection(port.section, port);
+  assert.ok(store.isExpanded(store.entryKey("more", "clash-inbound-more")));
+});

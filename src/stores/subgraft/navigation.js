@@ -86,11 +86,21 @@ export function createNavigationController({ state, locale, getHandlers }) {
     switchClient(uiId, opts);
   }
 
-  function jumpToValidationSection(target) {
+  function jumpToValidationSection(target, issue = {}) {
     if (!target) return;
     if (target === "subscriptions" || target === "convert") {
       navigate("convert");
     } else {
+      if (state.project.client === "clash") {
+        const { setTab, revealEntry } = getHandlers();
+        if (target === "dns") {
+          const policy = issue.field === "proxyPolicies";
+          setTab("clash-dns", policy ? "policies" : "resolvers");
+          if (policy && issue.entryId != null) revealEntry("dns.proxyPolicies", issue.entryId);
+        } else if (target === "inbounds" && ["redirPort", "tproxyPort"].includes(issue.field)) {
+          revealEntry("more", "clash-inbound-more");
+        }
+      }
       navigate("config", target);
     }
   }

@@ -1,5 +1,5 @@
 import { usesTlsForm } from "../../shared/model/singbox-capabilities.js";
-import { markRaw, toRaw } from "vue";
+import { computed, markRaw, shallowRef, toRaw } from "vue";
 import { resolveLocale, tx } from "../../shared/i18n.js";
 import { isObjectConfig, isRemoteFragment } from "../../shared/section-meta.js";
 import {
@@ -32,6 +32,7 @@ import { clashNodeNameMode } from "../../shared/model/clash-node-names.js";
 import { newConfigFragment } from "../../utils/format-label.js";
 import { setPath, uniqueLabel } from "../../utils/object-path.js";
 import { newXrayProxyNode } from "../../utils/xray-node.js";
+import { readResolvers, writeResolvers } from "../../utils/clash-resolvers.js";
 import { saveNavState } from "./state.js";
 import { setEditedSubscriptionNodes, subscriptionNodes } from "./subscriptions.js";
 
@@ -992,6 +993,24 @@ export function createConfigMutations({
     save({ markCustom: true });
   }
 
+  // Cache editor-only IDs and empty drafts until an external edit or undo
+  // replaces the underlying DNS values, enabled flags or saved field order.
+  const resolverDraft = shallowRef(null);
+  const resolverSource = computed(() =>
+    readResolvers(cfg.value, state.project.uiOrder?.clash?.dnsResolvers),
+  );
+  const dnsResolverRows = computed(() =>
+    resolverDraft.value?.source === resolverSource.value
+      ? resolverDraft.value.rows
+      : resolverSource.value,
+  );
+
+  function setDnsResolverRows(rows) {
+    const fields = writeResolvers(cfg.value, rows);
+    (state.project.uiOrder.clash ??= {}).dnsResolvers = fields;
+    resolverDraft.value = { source: resolverSource.value, rows };
+  }
+
   function dnsTextServerValues(path) {
     const value = path.split(".").reduce((node, part) => node?.[part], cfg.value);
     return String(value || "")
@@ -1264,6 +1283,13 @@ export function createConfigMutations({
       if (commit) commitReorder(zone);
       return;
     }
+    if (zone === "dns.resolvers") {
+      const rows = dnsResolverRows.value.slice();
+      reorder(rows, from, to);
+      setDnsResolverRows(rows);
+      if (commit) commitReorder(zone);
+      return;
+    }
     if (zone.startsWith("dns.textServers:")) {
       const path = zone.slice("dns.textServers:".length);
       const values = dnsTextServerValues(path);
@@ -1404,6 +1430,8 @@ export function createConfigMutations({
     deleteDnsRule,
     addDnsPolicy,
     deleteDnsPolicy,
+    dnsResolverRows,
+    setDnsResolverRows,
     dnsTextServerValues,
     setDnsTextServerValues,
     addInboundItem,

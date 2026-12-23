@@ -157,8 +157,8 @@ const policyOptions = computed(() => client.value === "quantumultx"
 
 const triStateOptions = computed(() => [
   ["", t("默认", "Default")],
-  ["true", t("开启", "On")],
-  ["false", t("关闭", "Off")],
+  "true",
+  "false",
 ]);
 
 function addItem() {

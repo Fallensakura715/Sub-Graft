@@ -124,16 +124,9 @@ const nodeEntries = computed(() => {
 
 const finalRules = computed(() => o.value.finalRules || []);
 
-const proxyProtocolOptions = computed(() => [
-  ["0", t("禁用", "Off")],
-  ["1", "v1"],
-  ["2", "v2"],
-]);
+const proxyProtocolOptions = ["0", "1", "2"];
 
-const finalRuleActionOptions = computed(() => [
-  ["block", t("拦截 · block", "Block")],
-  ["allow", t("放行 · allow", "Allow")],
-]);
+const finalRuleActionOptions = ["block", "allow"];
 
 const finalRuleNetworkOptions = computed(() => [
   ["any", t("全部", "Any")],
@@ -335,7 +328,7 @@ function deleteFinalRule(idx) {
             @commit="store.save({ markCustom: true })"
           />
 
-          <UiDisclosure disclosure-key="xray-direct-fragment" :title="t('TCP / TLS 分片抗干扰 · finalmask.tcp', 'TCP / TLS Fragmentation · finalmask.tcp')">
+          <UiDisclosure disclosure-key="xray-direct-fragment" :default-open="Boolean(o.fragmentEnabled)" :title="t('TCP / TLS 分片抗干扰 · finalmask.tcp', 'TCP / TLS Fragmentation · finalmask.tcp')">
             <p class="text-xs text-muted">
               {{ t('通过 streamSettings.finalmask.tcp 对直连 TCP / TLS 握手包进行分片。', 'Fragments direct TCP/TLS handshake packets via streamSettings.finalmask.tcp.') }}
             </p>
@@ -376,7 +369,7 @@ function deleteFinalRule(idx) {
             </div>
           </UiDisclosure>
 
-          <UiDisclosure disclosure-key="xray-direct-final-rules" :title="t('出站防火墙规则 · finalRules', 'Outbound Firewall Rules · finalRules')">
+          <UiDisclosure disclosure-key="xray-direct-final-rules" :default-open="finalRules.length > 0" :title="t('出站防火墙规则 · finalRules', 'Outbound Firewall Rules · finalRules')">
             <div class="flex items-center justify-between gap-2">
               <p class="text-xs text-muted">
                 {{ t('在直连拨号前按协议、目标端口与 IP 进行放行或拦截（例如服务端封禁 SMTP 端口）。', 'Allow or block direct connections by network, port, and IP before dialing (e.g. blocking SMTP ports on servers).') }}

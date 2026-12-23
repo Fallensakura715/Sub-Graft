@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useSubGraft } from "@/stores";
 import { DEFAULT_EDITOR_THEME, editorThemes } from "@/shared/editor-themes.js";
 import { useI18n } from "@/composables/use-i18n.js";
+import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 
 const LANGUAGES = [
@@ -42,6 +43,11 @@ function setEditorTheme(id) {
     </div>
 
     <div class="space-y-4">
+      <UiToggleRow
+        :label="t('显示配置字段名', 'Show configuration field names')"
+        :model-value="Boolean(store.prefs.value.showFieldKeys)"
+        @update:model-value="store.prefs.value.showFieldKeys = $event; store.savePrefs()"
+      />
       <div>
         <h3 class="mb-2 text-xs font-medium text-muted">{{ t("色彩模式", "Color Mode") }}</h3>
         <div role="group" :aria-label="t('色彩模式', 'Color mode')" class="flex gap-3 max-md:gap-1.5">

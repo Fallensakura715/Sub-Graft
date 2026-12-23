@@ -9,7 +9,6 @@ import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
-import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiIcon from "@/components/ui/UiIcon.vue";
 import FormattedLabel from "@/components/ui/FormattedLabel.vue";
@@ -34,11 +33,7 @@ function handleGenerateToken() {
 
 const detourOptions = computed(() => getDetourOptions(store));
 
-const defaultModeOptions = computed(() => [
-  ["rule", t("rule", "Rule")],
-  ["global", t("global", "Global")],
-  ["direct", t("direct", "Direct")],
-]);
+const defaultModeOptions = ["rule", "global", "direct"];
 </script>
 
 <template>
@@ -279,10 +274,7 @@ const defaultModeOptions = computed(() => [
           />
         </div>
 
-        <UiDisclosure
-          :disclosure-key="`panel-more-${client}`"
-          :title="t('CORS 与扩展监听', 'CORS & Extra Listeners')"
-        >
+        <div class="space-y-2.5">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <template v-if="!isSingbox">
               <UiField
@@ -303,6 +295,7 @@ const defaultModeOptions = computed(() => [
               />
               <UiField
                 :label="t('外部 DoH · external-doh-server', 'External DoH Server')"
+                wide
                 :model-value="p.dohServer"
                 placeholder="/dns-query"
                 @update:model-value="setPanel('dohServer', $event)"
@@ -310,6 +303,11 @@ const defaultModeOptions = computed(() => [
                 @commit="store.endEditGroup()"
               />
             </template>
+            <UiToggleRow class="sm:col-span-2"
+              :label="t('允许私网 CORS 访问', 'Allow Private Network CORS Access')"
+              :model-value="Boolean(p.corsPrivateNetwork)"
+              @update:model-value="setPanel('corsPrivateNetwork', $event); store.save({ markCustom: true })"
+            />
             <UiField
               :label="t('CORS 允许来源（每行一个）', 'Allowed CORS Origins (one per line)')"
               :model-value="p.corsOrigins"
@@ -323,12 +321,7 @@ const defaultModeOptions = computed(() => [
               @commit="store.endEditGroup()"
             />
           </div>
-          <UiToggleRow
-            :label="t('允许私网 CORS 访问', 'Allow Private Network CORS Access')"
-            :model-value="Boolean(p.corsPrivateNetwork)"
-            @update:model-value="setPanel('corsPrivateNetwork', $event); store.save({ markCustom: true })"
-          />
-        </UiDisclosure>
+        </div>
       </UiPanel>
 
       <UiPanel

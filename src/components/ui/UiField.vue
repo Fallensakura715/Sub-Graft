@@ -18,6 +18,7 @@ const props = defineProps({
   mono: { type: Boolean, default: false },
   rows: { type: Number, default: 3 },
   options: { type: Array, default: null },
+  disabledValues: { type: Array, default: () => [] },
   dropdown: { type: Boolean, default: false },
   clearable: { type: Boolean, default: false },
   inline: { type: Boolean, default: false },
@@ -152,6 +153,7 @@ function handleChoice(value) {
       :omit-value="omitValue"
       :label="label"
       :compact="compact"
+      :disabled-values="disabledValues"
       @update:model-value="handleChoice"
     />
 

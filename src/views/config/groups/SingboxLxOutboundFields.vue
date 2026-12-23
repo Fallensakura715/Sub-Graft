@@ -16,22 +16,11 @@ const props = defineProps({
 const store = useSubGraft();
 const { t } = useI18n();
 
-const masqueProfileOptions = computed(() => [
-  ["cloudflare", "Cloudflare WARP"],
-  ["standard", t("标准 RFC 9484", "Standard RFC 9484")],
-]);
+const masqueProfileOptions = ["cloudflare", "standard"];
 
-const masqueVhttpOptions = computed(() => [
-  ["auto", t("auto（H3 优先回退 H2）", "auto (H3 → H2)")],
-  ["h3", "HTTP/3 (h3)"],
-  ["h2", "HTTP/2 (h2)"],
-]);
+const masqueVhttpOptions = ["auto", "h3", "h2"];
 
-const quicCcOptions = computed(() => [
-  ["bbr", "BBR"],
-  ["cubic", "CUBIC"],
-  ["reno", "Reno"],
-]);
+const quicCcOptions = ["bbr", "cubic", "reno"];
 
 const utlsFpOptions = [
   "chrome",
@@ -45,40 +34,19 @@ const utlsFpOptions = [
   "randomized",
 ];
 
-const xhttpModeOptions = computed(() => [
-  ["auto", t("auto（自动）", "auto")],
-  ["packet-up", "packet-up"],
-  ["stream-up", "stream-up"],
-  ["stream-one", "stream-one"],
-]);
+const xhttpModeOptions = ["auto", "packet-up", "stream-up", "stream-one"];
 
-const awgIpOptions = computed(() => [
-  ["quic", "QUIC"],
-  ["dns", "DNS"],
-  ["stun", "STUN"],
-  ["sip", "SIP"],
-]);
+const awgIpOptions = ["quic", "dns", "stun", "sip"];
 
-const awgIbOptions = [
-  ["chrome", "Chrome"],
-  ["firefox", "Firefox"],
-  ["curl", "curl"],
-];
+const awgIbOptions = ["chrome", "firefox", "curl"];
 
-const impairProfileOptions = [
-  ["dsl", "dsl"],
-  ["lte-walk", "lte-walk"],
-  ["wifi-lossy", "wifi-lossy"],
-];
+const impairProfileOptions = ["dsl", "lte-walk", "wifi-lossy"];
 
-const impairStartOptions = computed(() => [
-  ["process", t("进程启动 · process", "Process Start")],
-  ["first_use", t("首次流量 · first_use", "First Use")],
-]);
+const impairStartOptions = ["process", "first_use"];
 
 const transportTypeOptions = computed(() => [
   ["", t("默认 / 额外 JSON", "Default / Extra JSON")],
-  ["xhttp", "XHTTP (sing-box-lx)"],
+  "xhttp",
 ]);
 </script>
 
@@ -214,49 +182,50 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-m-nl:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
+      <UiField
+        :label="t('SNI 域名 · server_name', 'TLS Server Name (SNI)')"
+        :model-value="item.tlsServerName || ''"
+        placeholder="www.cloudflare.com"
+        @update:model-value="item.tlsServerName = $event"
+        @typing="store.saveTyping(`group-m-sni:${item.id}`, { markCustom: true })"
+        @commit="store.endEditGroup()"
+      />
     </div>
 
     <UiDisclosure
       :disclosure-key="`group-m-tls-${item.id}`"
-      :title="t('MASQUE TLS 参数 · tls', 'MASQUE TLS Options')"
+      :title="t('高级 TLS 参数 · tls', 'Advanced TLS Settings')"
     >
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
-          :label="t('SNI 域名 · server_name', 'TLS Server Name (SNI)')"
-          :model-value="item.tlsServerName || ''"
-          placeholder="www.cloudflare.com"
-          @update:model-value="item.tlsServerName = $event"
-          @typing="store.saveTyping(`group-m-sni:${item.id}`, { markCustom: true })"
-          @commit="store.endEditGroup()"
+        <UiToggleRow
+          :label="t('禁用 SNI · disable_sni', 'Disable SNI')"
+          :model-value="Boolean(item.tlsDisableSni)"
+          @update:model-value="item.tlsDisableSni = $event; store.save({ markCustom: true })"
         />
-        <UiField
-          :label="t('分片回退延迟 · fragment_fallback_delay', 'Fragment Fallback Delay')"
-          :model-value="item.tlsFragmentFallbackDelay || ''"
-          placeholder="500ms"
-          @update:model-value="item.tlsFragmentFallbackDelay = $event"
-          @typing="store.saveTyping(`group-m-ffd:${item.id}`, { markCustom: true })"
-          @commit="store.endEditGroup()"
+        <UiToggleRow
+          :label="t('跳过证书校验 · insecure', 'Skip Verification')"
+          :model-value="Boolean(item.tlsInsecure)"
+          @update:model-value="item.tlsInsecure = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('TLS 分片 · fragment', 'TLS Fragment')"
+          :model-value="Boolean(item.tlsFragment)"
+          @update:model-value="item.tlsFragment = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('TLS 记录分片 · record_fragment', 'TLS Record Fragment')"
+          :model-value="Boolean(item.tlsRecordFragment)"
+          @update:model-value="item.tlsRecordFragment = $event; store.save({ markCustom: true })"
         />
       </div>
-      <UiToggleRow
-        :label="t('禁用 SNI · disable_sni', 'Disable SNI')"
-        :model-value="Boolean(item.tlsDisableSni)"
-        @update:model-value="item.tlsDisableSni = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('跳过证书校验 · insecure', 'Skip Verification')"
-        :model-value="Boolean(item.tlsInsecure)"
-        @update:model-value="item.tlsInsecure = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('TLS 分片 · fragment', 'TLS Fragment')"
-        :model-value="Boolean(item.tlsFragment)"
-        @update:model-value="item.tlsFragment = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('TLS 记录分片 · record_fragment', 'TLS Record Fragment')"
-        :model-value="Boolean(item.tlsRecordFragment)"
-        @update:model-value="item.tlsRecordFragment = $event; store.save({ markCustom: true })"
+      <UiField
+        v-if="item.tlsFragment"
+        :label="t('分片回退延迟 · fragment_fallback_delay', 'Fragment Fallback Delay')"
+        :model-value="item.tlsFragmentFallbackDelay || ''"
+        placeholder="500ms"
+        @update:model-value="item.tlsFragmentFallbackDelay = $event"
+        @typing="store.saveTyping(`group-m-ffd:${item.id}`, { markCustom: true })"
+        @commit="store.endEditGroup()"
       />
     </UiDisclosure>
   </div>

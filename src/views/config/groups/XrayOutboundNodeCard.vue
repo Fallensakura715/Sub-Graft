@@ -594,7 +594,7 @@ function onJsonInput(text) {
     <UiDisclosure
       v-if="isStructured"
       :disclosure-key="`xnode-json-${itemId}`"
-      :title="t('原生 JSON 配置 · Outbound JSON', 'Raw Outbound JSON')"
+      :title="t('原生 JSON 配置', 'Raw Outbound JSON')"
     >
       <CodeEditor
         :model-value="jsonDraft"
@@ -611,7 +611,7 @@ function onJsonInput(text) {
 
     <div v-else class="space-y-1.5">
       <span class="block text-sm font-medium text-ink">
-        {{ t("原生 JSON 配置 · Outbound JSON", "Raw Outbound JSON") }}
+        {{ t("原生 JSON 配置", "Raw Outbound JSON") }}
       </span>
       <CodeEditor
         :model-value="jsonDraft"

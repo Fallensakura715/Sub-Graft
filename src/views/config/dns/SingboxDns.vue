@@ -29,13 +29,7 @@ const dnsTabs = computed(() => [
   ["rules", t("DNS 规则", "DNS Rules")],
 ]);
 
-const strategyOptions = computed(() => [
-  ["as_is", t("as_is", "As Is")],
-  ["prefer_ipv4", t("prefer_ipv4", "Prefer IPv4")],
-  ["prefer_ipv6", t("prefer_ipv6", "Prefer IPv6")],
-  ["ipv4_only", t("ipv4_only", "IPv4 Only")],
-  ["ipv6_only", t("ipv6_only", "IPv6 Only")],
-]);
+const strategyOptions = ["as_is", "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"];
 
 const serverTags = computed(() => activeDnsServerTags(store.cfg.value));
 </script>

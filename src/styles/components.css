@@ -108,10 +108,6 @@
     @apply rounded-xl border border-generated-border bg-generated shadow-card;
   }
 
-  .subgraft-resolver-group {
-    @apply border-t border-line/85 pt-2.5;
-  }
-
   .subgraft-menu-item {
     @apply flex min-h-8 w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm text-ink transition-colors duration-150 ease-subgraft hover:bg-hover hover:text-ink-strong;
   }
@@ -132,7 +128,13 @@
     @apply inline-flex min-h-5 min-w-5 flex-none items-center justify-center rounded-sm bg-badge-bg px-1.5 text-center text-xs/4 font-semibold text-badge-ink tabular-nums select-none;
   }
 
+  .subgraft-target-badge {
+    @apply inline-grid max-w-[42%] flex-none auto-rows-[1lh] place-items-center rounded-md bg-badge-bg px-2 py-0.5 text-center text-xs leading-snug font-medium whitespace-nowrap text-badge-ink transition-opacity duration-150 select-none;
+  }
+
   .subgraft-badge-label {
+    /* Keep the original cap alignment, with room for ink below the baseline. */
+    @apply block min-w-0 max-w-full truncate py-1;
     text-box: trim-both cap alphabetic;
   }
 

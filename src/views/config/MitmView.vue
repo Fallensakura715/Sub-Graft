@@ -69,8 +69,8 @@ const remoteSectionOptions = computed(() =>
 const policyOptions = computed(() => store.policies());
 const triStateOptions = computed(() => [
   ["", t("默认", "Default")],
-  ["true", t("开启", "On")],
-  ["false", t("关闭", "Off")],
+  "true",
+  "false",
 ]);
 
 function remoteCardMeta(item) {
@@ -419,7 +419,7 @@ function onHostEnter(item, event) {
 
               <UiDisclosure
                 :disclosure-key="`mitm-raw-${item.id}`"
-                :title="t('高级参数与原始 INI 片段', 'Extra Parameters & Raw INI Snippet')"
+                :title="t('附加参数与原始 INI', 'Extra Parameters & Raw INI')"
               >
                 <div class="space-y-3">
                   <UiField

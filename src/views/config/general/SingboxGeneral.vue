@@ -14,7 +14,6 @@ import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
 import UiSegmented from "@/components/ui/UiSegmented.vue";
-import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
 const store = useSubGraft();
 const { t } = useI18n();
@@ -51,22 +50,9 @@ function setNtpDomainResolver(next) {
   );
 }
 
-const logLevelOptions = computed(() => [
-  ["trace", t("trace", "Trace")],
-  ["debug", t("debug", "Debug")],
-  ["info", t("info", "Info")],
-  ["warn", t("warn", "Warn")],
-  ["error", t("error", "Error")],
-  ["fatal", t("fatal", "Fatal")],
-  ["panic", t("panic", "Panic")],
-]);
+const logLevelOptions = ["trace", "debug", "info", "warn", "error", "fatal", "panic"];
 
-const certStoreOptions = computed(() => [
-  ["system", t("system", "System")],
-  ["mozilla", t("mozilla", "Mozilla")],
-  ["chrome", t("chrome", "Chrome")],
-  ["none", t("none", "None")],
-]);
+const certStoreOptions = ["system", "mozilla", "chrome", "none"];
 </script>
 
 <template>
@@ -133,40 +119,33 @@ const certStoreOptions = computed(() => [
           @typing="store.saveTyping('g.cId', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
+        <UiField
+          :label="t('缓冲区大小 · buffer_size', 'Buffer Size')"
+          :model-value="g.cacheBufferSize"
+          :placeholder="t('例如 64k（可选）', 'e.g. 64k (optional)')"
+          @update:model-value="setGen('cacheBufferSize', $event)"
+          @typing="store.saveTyping('g.cBuf', { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField
+          :label="t('刷盘间隔 · flush_interval', 'Flush Interval')"
+          :model-value="g.cacheFlushInterval"
+          :placeholder="t('例如 1m（可选）', 'e.g. 1m (optional)')"
+          @update:model-value="setGen('cacheFlushInterval', $event)"
+          @typing="store.saveTyping('g.cFlush', { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiToggleRow
+          :label="t('持久化 DNS 缓存 · store_dns', 'Persist DNS Cache')"
+          :model-value="Boolean(g.storeDns)"
+          @update:model-value="setGen('storeDns', $event); store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('持久化 FakeIP 缓存 · store_fakeip', 'Persist FakeIP Cache')"
+          :model-value="Boolean(g.storeFakeIp)"
+          @update:model-value="setGen('storeFakeIp', $event); store.save({ markCustom: true })"
+        />
       </div>
-      <UiToggleRow
-        :label="t('持久化 DNS 缓存 · store_dns', 'Persist DNS Cache')"
-        :model-value="Boolean(g.storeDns)"
-        @update:model-value="setGen('storeDns', $event); store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('持久化 FakeIP 缓存 · store_fakeip', 'Persist FakeIP Cache')"
-        :model-value="Boolean(g.storeFakeIp)"
-        @update:model-value="setGen('storeFakeIp', $event); store.save({ markCustom: true })"
-      />
-      <UiDisclosure
-        disclosure-key="singbox-cache-more"
-        :title="t('更多缓存文件参数', 'More Cache File Options')"
-      >
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UiField
-            :label="t('缓冲区大小 · buffer_size', 'Buffer Size')"
-            :model-value="g.cacheBufferSize"
-            :placeholder="t('例如 64k（可选）', 'e.g. 64k (optional)')"
-            @update:model-value="setGen('cacheBufferSize', $event)"
-            @typing="store.saveTyping('g.cBuf', { markCustom: true })"
-            @commit="store.endEditGroup()"
-          />
-          <UiField
-            :label="t('刷盘间隔 · flush_interval', 'Flush Interval')"
-            :model-value="g.cacheFlushInterval"
-            :placeholder="t('例如 1m（可选）', 'e.g. 1m (optional)')"
-            @update:model-value="setGen('cacheFlushInterval', $event)"
-            @typing="store.saveTyping('g.cFlush', { markCustom: true })"
-            @commit="store.endEditGroup()"
-          />
-        </div>
-      </UiDisclosure>
     </UiPanel>
 
     <UiPanel :title="t('根证书存储 · certificate.store', 'Root Certificate Store')" header-only>

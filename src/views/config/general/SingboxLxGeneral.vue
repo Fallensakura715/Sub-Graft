@@ -44,21 +44,17 @@ const outboundTagOptions = computed(() => {
 });
 
 const detourModeOptions = computed(() => [
-  ["default", t("默认开启 (true)", "Default (true)")],
+  ["default", "true"],
   ["custom", t("自定义", "Custom")],
-  ["disabled", t("禁用 (false)", "Disabled (false)")],
+  ["disabled", "false"],
 ]);
 
-const mtuAlignOptions = computed(() => [
-  ["clamp", t("clamp（推荐）", "clamp (Default)")],
-  ["fill", "fill"],
-  ["off", t("off（关闭）", "off")],
-]);
+const mtuAlignOptions = ["clamp", "fill", "off"];
 
 const stripModeOptions = computed(() => [
-  ["default", t("默认全部过滤", "Default Catalog")],
+  ["default", "true"],
   ["custom", t("自定义 TLS 过滤", "Custom TLS Filters")],
-  ["disabled", t("禁用 (false)", "Disabled (false)")],
+  ["disabled", "false"],
 ]);
 
 const triBoolOptions = computed(() => [
@@ -67,23 +63,11 @@ const triBoolOptions = computed(() => [
   ["false", "false"],
 ]);
 
-const tlsMethodOptions = computed(() => [
-  ["off", t("关闭 (off)", "Off")],
-  ["record_fragment", "record_fragment"],
-  ["fragment", "fragment"],
-  ["delay", "delay"],
-]);
+const tlsMethodOptions = ["off", "record_fragment", "fragment", "delay"];
 
-const quicMethodOptions = computed(() => [
-  ["off", t("关闭 (off)", "Off")],
-  ["decoy_first_byte", "decoy_first_byte"],
-  ["delay", "delay"],
-]);
+const quicMethodOptions = ["off", "decoy_first_byte", "delay"];
 
-const overflowOptions = computed(() => [
-  ["wait", "wait"],
-  ["build", "build"],
-]);
+const overflowOptions = ["wait", "build"];
 
 async function handleCopyFromSingbox() {
   try {
@@ -274,9 +258,17 @@ async function handleCopyFromSingbox() {
         @update:model-value="setLx('sniffGuardOverride', $event); store.save({ markCustom: true })"
       />
 
+      <UiField
+        :label="t('适用出站类型 · nodes.outbound_type', 'Applicable Outbound Types')"
+        :model-value="lx.sniffGuardOutboundTypes"
+        :placeholder="t('例如 vless, masque（留空全部，填 false 关闭）', 'e.g. vless, masque (blank=all, false=disable)')"
+        @update:model-value="setLx('sniffGuardOutboundTypes', $event)"
+        @typing="store.saveTyping('lx.sgOutTypes', { markCustom: true })"
+        @commit="store.endEditGroup()"
+      />
       <UiDisclosure
         disclosure-key="singbox-lx-sg-more"
-        :title="t('高级节点筛选与载体策略', 'Advanced Node Filter & Carrier Policy')"
+        :title="t('SNI 与载体策略', 'SNI & Carrier Policy')"
       >
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField
@@ -286,14 +278,6 @@ async function handleCopyFromSingbox() {
             dropdown
             @update:model-value="setLx('sniffGuardSniMismatch', $event)"
             @commit="store.save({ markCustom: true })"
-          />
-          <UiField
-            :label="t('适用出站类型 · nodes.outbound_type', 'Applicable Outbound Types')"
-            :model-value="lx.sniffGuardOutboundTypes"
-            :placeholder="t('例如 vless, masque（留空全部，填 false 关闭）', 'e.g. vless, masque (blank=all, false=disable)')"
-            @update:model-value="setLx('sniffGuardOutboundTypes', $event)"
-            @typing="store.saveTyping('lx.sgOutTypes', { markCustom: true })"
-            @commit="store.endEditGroup()"
           />
           <UiField
             :label="t('中转载体判定 · detour_type（每行一条）', 'Detour Carrier Policy (one per line)')"
@@ -355,6 +339,7 @@ async function handleCopyFromSingbox() {
 
       <UiDisclosure
         disclosure-key="singbox-lx-wg-idle"
+        :default-open="Boolean(lx.wgIdleEnabled)"
         :title="t('移动端 WG 空闲休眠 · lx.wg.idle（仅移动端 AAR）', 'Mobile WG Idle Suspend (AAR Only)')"
       >
         <p class="rounded-md bg-canvas px-3 py-1.5 text-xs text-muted">
@@ -366,7 +351,7 @@ async function handleCopyFromSingbox() {
           }}
         </p>
         <UiToggleRow
-          :label="t('输出 lx.wg.idle 配置块', 'Emit lx.wg.idle Block')"
+          :label="t('启用空闲休眠', 'Enable Idle Suspend')"
           :model-value="Boolean(lx.wgIdleEnabled)"
           @update:model-value="setLx('wgIdleEnabled', $event); store.save({ markCustom: true })"
         />

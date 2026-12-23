@@ -132,7 +132,7 @@ const serverEntries = computed(() =>
         </div>
         <UiToggleRow :label="t('跳过回退 · skipFallback', 'Skip Fallback')" :model-value="Boolean(entry.item.skipFallback)" @update:model-value="entry.item.skipFallback = $event; store.save({ markCustom: true })" />
         <UiToggleRow :label="t('最终查询 · finalQuery', 'Final Query')" :model-value="Boolean(entry.item.finalQuery)" @update:model-value="entry.item.finalQuery = $event; store.save({ markCustom: true })" />
-        <UiDisclosure :disclosure-key="`xray-dns-srv-more-${entry.item.id ?? entry.idx}`" :title="t('高级选项 · tag / cache', 'Advanced Server Options')">
+        <UiDisclosure :disclosure-key="`xray-dns-srv-more-${entry.item.id ?? entry.idx}`" :default-open="Boolean(entry.item.tag || entry.item.clientIp || entry.item.disableCache || entry.item.serveStale)" :title="t('标签与缓存', 'Tags & Cache')">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UiField :label="t('流量标签 · tag', 'Traffic Tag')" :model-value="entry.item.tag" :placeholder="t('可选独立出站标签', 'Optional per-server tag')" @update:model-value="entry.item.tag = $event" @typing="store.saveTyping(`xds-tag:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
             <UiField :label="t('客户端子网 · clientIp', 'Client Subnet IP')" :model-value="entry.item.clientIp" :placeholder="t('EDNS IP（可选）', 'EDNS IP (optional)')" @update:model-value="entry.item.clientIp = $event" @typing="store.saveTyping(`xds-cip:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
@@ -185,7 +185,7 @@ const serverEntries = computed(() =>
           <UiToggleRow :label="t('使用系统 Hosts · useSystemHosts', 'Use System Hosts')" :model-value="Boolean(d.useSystemHosts)" @update:model-value="d.useSystemHosts = $event; store.save({ markCustom: true })" />
           <UiToggleRow :label="t('禁用 DNS 缓存 · disableCache', 'Disable DNS Cache')" :model-value="Boolean(d.disableCache)" @update:model-value="d.disableCache = $event; store.save({ markCustom: true })" />
 
-          <UiDisclosure disclosure-key="xray-dns-more" :title="t('回退与并发选项', 'Fallback & Concurrency')">
+          <UiDisclosure disclosure-key="xray-dns-more" :title="t('回退与并发', 'Fallback & Concurrency')">
             <UiToggleRow :label="t('禁用回退查询 · disableFallback', 'Disable Fallback')" :model-value="Boolean(d.disableFallback)" @update:model-value="d.disableFallback = $event; store.save({ markCustom: true })" />
             <UiToggleRow :label="t('匹配域名时禁用回退 · disableFallbackIfMatch', 'Disable Fallback on Domain Match')" :model-value="Boolean(d.disableFallbackIfMatch)" @update:model-value="d.disableFallbackIfMatch = $event; store.save({ markCustom: true })" />
             <UiToggleRow :label="t('并发查询 · enableParallelQuery', 'Enable Parallel Queries')" :model-value="Boolean(d.enableParallelQuery)" @update:model-value="d.enableParallelQuery = $event; store.save({ markCustom: true })" />

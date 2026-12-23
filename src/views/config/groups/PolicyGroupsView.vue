@@ -65,22 +65,13 @@ const dnsServerOptions = computed(() => getResolverOptions(c.value));
 
 const groupTypeOptions = computed(() => {
   if (isSingbox.value) {
-    return singboxOutboundTypes(locale.value, client.value);
+    return singboxOutboundTypes(locale.value, client.value).map(([type, label]) =>
+      type === "custom" ? [type, label] : [type, groupTypeBadge({ type })],
+    );
   }
-  if (client.value === "quantumultx") {
-    return [
-      ["select", t("static", "Static")],
-      ["url-test", t("url-latency-benchmark", "URL Latency")],
-      ["fallback", t("available", "Fallback")],
-      ["load-balance", t("round-robin", "Round Robin")],
-    ];
-  }
-  return [
-    ["select", t("select", "Select")],
-    ["url-test", t("url-test", "URL Test")],
-    ["fallback", t("fallback", "Fallback")],
-    ["load-balance", t("load-balance", "Load Balance")],
-  ];
+  return ["select", "url-test", "fallback", "load-balance"].map((type) =>
+    [type, groupTypeBadge({ type })],
+  );
 });
 
 const isSingboxGroup = (g) =>
@@ -427,7 +418,7 @@ function onGroupTypeChange(g, nextType) {
                   :label="isSingbox ? t('出站类型 · type', 'Outbound Type') : t('组类型', 'Group Type')"
                   :model-value="entry.item.type"
                   :options="groupTypeOptions"
-                  :dropdown="isSingbox"
+                  :dropdown="isSingbox || client === 'quantumultx'"
                   compact
                   @update:model-value="onGroupTypeChange(entry.item, $event)"
                 />

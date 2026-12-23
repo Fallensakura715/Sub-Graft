@@ -31,29 +31,12 @@ const d = computed(() => c.value.dns);
 
 const INTERFACE_DNS_TYPES = new Set(["dhcp", "mdns"]);
 
-const dnsGroupModeOptions = computed(() => [
-  ["stable", t("stable（稳定保持）", "Stable")],
-  ["fastest", t("fastest（最快优先）", "Fastest")],
-  ["parallel", t("parallel（并发查询）", "Parallel")],
-]);
+const dnsGroupModeOptions = ["stable", "fastest", "parallel"];
 
 const serverTypeOptions = computed(() => [
-  ["udp", "UDP"],
-  ["tcp", "TCP"],
-  ["https", "DoH · HTTPS"],
-  ["tls", "DoT · TLS"],
-  ["quic", "DoQ · QUIC"],
-  ["h3", "DoH3"],
-  ...(isLx.value ? [["group", t("Group · DNS 服务器组 (LX)", "DNS Server Group (LX)")]] : []),
-  ["local", t("系统解析", "System Resolver")],
-  ["hosts", t("Hosts · 静态映射", "Hosts (Static)")],
-  ["dhcp", t("DHCP · 自动发现", "DHCP (Auto)")],
-  ["mdns", t("mDNS · 局域网发现", "mDNS (Local)")],
-  ["resolved", "systemd-resolved"],
-  ["tailscale", "Tailscale"],
-  ["openconnect", "OpenConnect"],
-  ["openvpn", "OpenVPN"],
-  ["fakeip", "FakeIP"],
+  "udp", "tcp", "https", "tls", "quic", "h3",
+  ...(isLx.value ? ["group"] : []),
+  "local", "hosts", "dhcp", "mdns", "resolved", "tailscale", "openconnect", "openvpn", "fakeip",
 ]);
 
 const detourOptions = computed(() => getDetourOptions(store));

@@ -43,23 +43,11 @@ const labels = computed(() => ({
   trusttunnel: t("TrustTunnel 服务端入站", "TrustTunnel Server Inbound"),
 }));
 
-const quicCcOptions = computed(() => [
-  ["bbr", "BBR"],
-  ["cubic", "CUBIC"],
-  ["reno", "Reno"],
-]);
+const quicCcOptions = ["bbr", "cubic", "reno"];
 
-const dnsModeOptions = computed(() => [
-  ["hijack", t("hijack", "Hijack")],
-  ["native", t("native", "Native")],
-  ["disabled", t("disabled", "Disabled")],
-]);
+const dnsModeOptions = ["hijack", "native", "disabled"];
 
-const networkOptions = computed(() => [
-  ["tcp,udp", t("tcp,udp", "TCP & UDP")],
-  ["tcp", t("tcp", "TCP")],
-  ["udp", t("udp", "UDP")],
-]);
+const networkOptions = ["tcp,udp", "tcp", "udp"];
 
 const enabled = computed(() =>
   isEntryEnabled(c.value, "inbounds", props.item, props.index),
@@ -128,14 +116,14 @@ function setField(key, value) {
           @commit="store.save({ markCustom: true })"
         />
       </div>
-      <UiToggleRow :label="t('自动路由 · auto_route', 'Auto Route')" :model-value="item.autoRoute !== false" @update:model-value="setField('autoRoute', $event); store.save({ markCustom: true })" />
-      <UiToggleRow :label="t('严格路由 · strict_route', 'Strict Route')" :model-value="Boolean(item.strictRoute)" @update:model-value="setField('strictRoute', $event); store.save({ markCustom: true })" />
-      <UiDisclosure :disclosure-key="`singbox-tun-more-${item.id ?? index}`" :title="t('更多 TUN 路由与性能参数', 'More TUN Routing & Performance Options')">
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UiField :label="t('排除路由网段 · route_exclude_address', 'Excluded Route Subnets')" :model-value="item.routeExclude" area :rows="2" placeholder="192.168.0.0/16" @update:model-value="setField('routeExclude', $event)" @typing="store.saveTyping(`sbi-re:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('仅代理路由网段 · route_address', 'Included Route Subnets')" :model-value="item.routeAddress" area :rows="2" :placeholder="t('留空代理全部', 'Route all traffic if empty')" @update:model-value="setField('routeAddress', $event)" @typing="store.saveTyping(`sbi-ra:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('UDP 超时 · udp_timeout', 'UDP Timeout')" :model-value="item.udpTimeout" inline wide narrow placeholder="5m" @update:model-value="setField('udpTimeout', $event)" @typing="store.saveTyping(`sbi-ut:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        </div>
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <UiToggleRow :label="t('自动路由 · auto_route', 'Auto Route')" :model-value="item.autoRoute !== false" @update:model-value="setField('autoRoute', $event); store.save({ markCustom: true })" />
+        <UiToggleRow :label="t('严格路由 · strict_route', 'Strict Route')" :model-value="Boolean(item.strictRoute)" @update:model-value="setField('strictRoute', $event); store.save({ markCustom: true })" />
+        <UiField :label="t('排除路由网段 · route_exclude_address', 'Excluded Route Subnets')" :model-value="item.routeExclude" area :rows="2" placeholder="192.168.0.0/16" @update:model-value="setField('routeExclude', $event)" @typing="store.saveTyping(`sbi-re:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('仅代理路由网段 · route_address', 'Included Route Subnets')" :model-value="item.routeAddress" area :rows="2" :placeholder="t('留空代理全部', 'Route all traffic if empty')" @update:model-value="setField('routeAddress', $event)" @typing="store.saveTyping(`sbi-ra:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+      </div>
+      <UiDisclosure :disclosure-key="`singbox-tun-more-${item.id ?? index}`" :title="t('转发与性能', 'Forwarding & Performance')">
+        <UiField :label="t('UDP 超时 · udp_timeout', 'UDP Timeout')" :model-value="item.udpTimeout" inline wide narrow placeholder="5m" @update:model-value="setField('udpTimeout', $event)" @typing="store.saveTyping(`sbi-ut:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiToggleRow :label="t('自动重定向 · auto_redirect', 'Auto Redirect')" :model-value="Boolean(item.autoRedirect)" @update:model-value="setField('autoRedirect', $event); store.save({ markCustom: true })" />
         <UiToggleRow :label="t('UDP 映射 · udp_mapping', 'UDP Mapping')" :model-value="Boolean(item.udpMapping)" @update:model-value="setField('udpMapping', $event); store.save({ markCustom: true })" />
       </UiDisclosure>
@@ -206,32 +194,34 @@ function setField(key, value) {
       <UiField :label="t('端口 · listen_port', 'Listen Port')" :model-value="item.port" type="number" @update:model-value="setField('port', $event)" @typing="store.saveTyping(`sbi-port:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
     </div>
 
+    <UiToggleRow
+      v-if="['mixed', 'http'].includes(item.type)"
+      :label="t('自动设置系统代理 · set_system_proxy', 'Set System Proxy Automatically')"
+      :model-value="Boolean(item.setSystemProxy)"
+      @update:model-value="setField('setSystemProxy', $event); store.save({ markCustom: true })"
+    />
     <UiDisclosure
       v-if="LISTEN_INBOUND_TYPES.has(item.type)"
       :disclosure-key="`singbox-inb-more-${item.id ?? index}`"
-      :title="t(`更多 ${labels[item.type] || item.type} 参数`, `More ${labels[item.type] || item.type} Options`)"
+      :title="t('高级监听参数', 'Advanced Listener Settings')"
     >
-      <UiToggleRow
-        v-if="['mixed', 'http'].includes(item.type)"
-        :label="t('自动设置系统代理 · set_system_proxy', 'Set System Proxy Automatically')"
-        :model-value="Boolean(item.setSystemProxy)"
-        @update:model-value="setField('setSystemProxy', $event); store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('TCP Fast Open · tcp_fast_open', 'TCP Fast Open')"
-        :model-value="Boolean(item.tcpFastOpen)"
-        @update:model-value="setField('tcpFastOpen', $event); store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('TCP MultiPath · tcp_multi_path', 'TCP MultiPath')"
-        :model-value="Boolean(item.tcpMultiPath)"
-        @update:model-value="setField('tcpMultiPath', $event); store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('UDP 分片 · udp_fragment', 'UDP Fragmentation')"
-        :model-value="Boolean(item.udpFragment)"
-        @update:model-value="setField('udpFragment', $event); store.save({ markCustom: true })"
-      />
+      <div class="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
+        <UiToggleRow
+          :label="t('TCP Fast Open · tcp_fast_open', 'TCP Fast Open')"
+          :model-value="Boolean(item.tcpFastOpen)"
+          @update:model-value="setField('tcpFastOpen', $event); store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('TCP MultiPath · tcp_multi_path', 'TCP MultiPath')"
+          :model-value="Boolean(item.tcpMultiPath)"
+          @update:model-value="setField('tcpMultiPath', $event); store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('UDP 分片 · udp_fragment', 'UDP Fragmentation')"
+          :model-value="Boolean(item.udpFragment)"
+          @update:model-value="setField('udpFragment', $event); store.save({ markCustom: true })"
+        />
+      </div>
     </UiDisclosure>
   </UiEntryCard>
 </template>

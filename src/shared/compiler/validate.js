@@ -1079,11 +1079,12 @@ function validateClashProxyPolicies(dns, addError, locale) {
         "请为每条节点解析策略填写域名匹配和 DNS 服务器。",
         "Enter a domain match and a DNS server for each proxy DNS policy.",
         locale,
-      ));
+      ), { field: "proxyPolicies", entryId: policy.id });
     }
     for (const domain of domains) {
       if (seen.has(domain)) {
-        addError("dns", tx("节点解析策略重复匹配：" + domain, "Duplicate proxy DNS match: " + domain, locale));
+        addError("dns", tx("节点解析策略重复匹配：" + domain, "Duplicate proxy DNS match: " + domain, locale),
+          { field: "proxyPolicies", entryId: policy.id });
       }
       seen.add(domain);
     }
@@ -1104,6 +1105,7 @@ function validateClashInbounds(c, addError, locale = getLocale()) {
       addError(
         "inbounds",
         tx(label + " 端口必须是 1–65535", label + " port must be between 1 and 65535", locale),
+        { field: k },
       );
   }
   const listenerNames = [];
@@ -1485,9 +1487,9 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning, loc
 export function validate(c, client, mode = "template", { remoteSubscriptions = [], locale = getLocale(), policy = {} } = {}) {
   const issueMap = new Map();
   const warningMap = new Map();
-  const addError = (section, message) => {
+  const addError = (section, message, location) => {
     const text = String(message);
-    if (!issueMap.has(text)) issueMap.set(text, { message: text, section });
+    if (!issueMap.has(text)) issueMap.set(text, { message: text, section, ...location });
   };
   const addWarning = (section, message) => {
     const text = String(message);

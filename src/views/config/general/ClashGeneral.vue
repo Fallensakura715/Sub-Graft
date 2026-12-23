@@ -29,47 +29,12 @@ const generalTabs = computed(() => [
   ["geo", t("Geo 与 NTP", "Geo & NTP")],
 ]);
 
-const modeOptions = computed(() => [
-  ["rule", t("rule", "Rule")],
-  ["global", t("global", "Global")],
-  ["direct", t("direct", "Direct")],
-]);
-
-const findProcessOptions = computed(() => [
-  ["strict", t("strict", "Strict")],
-  ["always", t("always", "Always")],
-  ["off", t("off", "Off")],
-]);
-
-const logLevelOptions = computed(() => [
-  ["debug", t("debug", "Debug")],
-  ["info", t("info", "Info")],
-  ["warning", t("warning", "Warning")],
-  ["error", t("error", "Error")],
-  ["silent", t("silent", "Silent")],
-]);
-
-const geodataLoaderOptions = computed(() => [
-  ["standard", t("standard", "Standard")],
-  ["memconservative", t("memconservative", "Low Memory")],
-]);
-
-const geositeMatcherOptions = computed(() => [
-  ["succinct", t("succinct", "Succinct")],
-  ["mph", t("mph", "MPH")],
-]);
-
-const fingerprintOptions = computed(() => [
-  ["chrome", t("chrome", "Chrome")],
-  ["firefox", t("firefox", "Firefox")],
-  ["safari", t("safari", "Safari")],
-  ["ios", t("ios", "iOS")],
-  ["android", t("android", "Android")],
-  ["edge", t("edge", "Edge")],
-  ["360", "360"],
-  ["qq", t("qq", "QQ")],
-  ["random", t("random", "Random")],
-]);
+const modeOptions = ["rule", "global", "direct"];
+const findProcessOptions = ["strict", "always", "off"];
+const logLevelOptions = ["debug", "info", "warning", "error", "silent"];
+const geodataLoaderOptions = ["standard", "memconservative"];
+const geositeMatcherOptions = ["succinct", "mph"];
+const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random"];
 </script>
 
 <template>
@@ -221,7 +186,8 @@ const fingerprintOptions = computed(() => [
 
           <UiDisclosure
             disclosure-key="clash-geox-url"
-            :title="t('自定义 Geo 数据库下载地址 · geox-url', 'Custom Geo Database URLs')"
+            :default-open="Boolean(g.geoxGeoip || g.geoxGeosite || g.geoxMmdb || g.geoxAsn)"
+            :title="t('Geo 数据库地址 · geox-url', 'Custom Geo Database URLs')"
           >
             <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
               <UiField
@@ -420,7 +386,7 @@ const fingerprintOptions = computed(() => [
 
           <UiDisclosure
             disclosure-key="clash-keepalive"
-            :title="t('TCP Keep-Alive 参数', 'TCP Keep-Alive Settings')"
+            :title="t('TCP Keep-Alive', 'TCP Keep-Alive Settings')"
           >
             <UiToggleRow
               :label="t('禁用 Keep-Alive · disable-keep-alive', 'Disable Keep-Alive')"

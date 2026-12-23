@@ -78,29 +78,17 @@ const effectiveSecurity = computed(
   () => props.item.security || (isHysteria.value ? "tls" : "none"),
 );
 
-const flowOptions = computed(() => [
-  ["none", t("无", "None")],
-  ["xtls-rprx-vision", "xtls-rprx-vision"],
-]);
+const flowOptions = ["none", "xtls-rprx-vision"];
 
-const xverOptions = computed(() => [
-  ["0", t("禁用", "Off")],
-  ["1", "v1"],
-  ["2", "v2"],
-]);
+const xverOptions = ["0", "1", "2"];
 
-const masqueradeOptions = computed(() => [
-  ["none", t("禁用", "Off")],
-  ["proxy", t("反代 · proxy", "Proxy")],
-  ["file", t("目录 · file", "File")],
-  ["string", t("文本 · string", "String")],
-]);
+const masqueradeOptions = ["none", "proxy", "file", "string"];
 
 const quicCongestionOptions = computed(() => [
   ["default", t("默认", "Default")],
-  ["bbr", "BBR"],
-  ["reno", "Reno"],
-  ["brutal", "Brutal"],
+  "bbr",
+  "reno",
+  "brutal",
 ]);
 
 const tlsMinVersionOptions = computed(() => [
@@ -111,28 +99,10 @@ const tlsMinVersionOptions = computed(() => [
 
 const securityOptions = computed(() => {
   const base = isHysteria.value
-    ? [["tls", "TLS"]]
-    : supportsReality.value
-      ? [
-          ["none", t("无 · none", "None")],
-          ["tls", "TLS"],
-          ["reality", "REALITY"],
-        ]
-      : [
-          ["none", t("无 · none", "None")],
-          ["tls", "TLS"],
-        ];
+    ? ["tls"]
+    : supportsReality.value ? ["none", "tls", "reality"] : ["none", "tls"];
   const current = effectiveSecurity.value;
-  if (!base.some(([v]) => v === current)) {
-    const label =
-      current === "reality"
-        ? "REALITY"
-        : current === "none"
-          ? t("无 · none", "None")
-          : current;
-    return [...base, [current, label]];
-  }
-  return base;
+  return base.includes(current) ? base : [...base, current];
 });
 
 const securityHelp = computed(() => {
@@ -421,7 +391,8 @@ function onTransportChange(val) {
 
       <UiDisclosure
         :disclosure-key="`xray-srv-ssu-${itemKey}`"
-        :title="t('多用户列表 · users（可选）', 'Multi-User List (Optional)')"
+        :default-open="Boolean(item.users?.length)"
+        :title="t('多用户列表 · users', 'Users')"
       >
         <div class="flex items-center justify-between gap-2">
           <p class="text-xs text-muted">
@@ -759,6 +730,7 @@ function onTransportChange(val) {
     <UiDisclosure
       v-if="supportsFallbacks"
       :disclosure-key="`xray-srv-fb-${itemKey}`"
+      :default-open="Boolean(item.fallbacks?.length)"
       :title="t('回落分流 · fallbacks', 'Fallbacks')"
     >
       <div class="flex items-center justify-between gap-2">
@@ -1111,6 +1083,7 @@ function onTransportChange(val) {
     <UiDisclosure
       v-if="!isWireguard"
       :disclosure-key="`xray-srv-acl-${itemKey}`"
+      :default-open="Boolean(item.allowedSourceIPs || item.blockedSourceIPs)"
       :title="t('访问控制与嗅探 · finalmask / sniffing', 'Access Control & Sniffing')"
     >
       <UiToggleRow

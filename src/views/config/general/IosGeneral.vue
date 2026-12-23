@@ -15,7 +15,7 @@ const g = computed(() => c.value.general || {});
 
 function choices(field, value) {
   if (!value || canonicalChoice(field, value)) return field.values;
-  return [...field.values, [value, t(value + "（历史值）", value + " (legacy)")]];
+  return [...field.values, value];
 }
 
 function setGen(key, value) {

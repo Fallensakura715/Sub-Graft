@@ -30,11 +30,7 @@ const listenerLabels = computed(() => ({
   tunnel: t("Tunnel 转发", "Tunnel Forward"),
 }));
 
-const networkOptions = computed(() => [
-  ["tcp,udp", t("tcp,udp", "TCP & UDP")],
-  ["tcp", t("tcp", "TCP")],
-  ["udp", t("udp", "UDP")],
-]);
+const networkOptions = ["tcp,udp", "tcp", "udp"];
 
 const listenerAddPos = computed(() => {
   const len = (c.value.listeners || []).length;
