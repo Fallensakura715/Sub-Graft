@@ -99,6 +99,8 @@ function setMeta(key, value) {
     <UiField
       :label="isSingbox ? t('测速间隔（秒或时长）', 'Test Interval (seconds or duration)') : t('测速间隔（秒）', 'Test Interval (s)')"
       :model-value="item.interval"
+      :inline="client === 'quantumultx'"
+      :wide="client === 'quantumultx'"
       @update:model-value="item.interval = $event"
       @typing="store.saveTyping(`group-int:${item.id}`, { markCustom: true })"
       @commit="store.endEditGroup()"
@@ -117,29 +119,31 @@ function setMeta(key, value) {
       @update:model-value="item.strategy = $event"
       @commit="store.save({ markCustom: true })"
     />
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div class="space-y-3">
+      <div v-if="item.type !== 'select'" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <UiField inline
+          v-if="item.type === 'url-test'"
+          :label="t('延迟容差（ms）· tolerance', 'Latency Tolerance (ms)')"
+          :model-value="item.tolerance"
+          type="number"
+          placeholder="150"
+          @update:model-value="item.tolerance = $event"
+          @typing="store.saveTyping(`group-tol:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+        <UiField inline
+          :wide="item.type !== 'url-test'"
+          :label="t('测速超时（ms）· timeout', 'Test Timeout (ms)')"
+          :model-value="item.timeout"
+          type="number"
+          placeholder="5000"
+          @update:model-value="item.timeout = $event"
+          @typing="store.saveTyping(`group-to:${item.id}`, { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+      </div>
       <UiField
-        v-if="item.type === 'url-test'"
-        :label="t('延迟容差（ms）· tolerance', 'Latency Tolerance (ms)')"
-        :model-value="item.tolerance"
-        type="number"
-        placeholder="150"
-        @update:model-value="item.tolerance = $event"
-        @typing="store.saveTyping(`group-tol:${item.id}`, { markCustom: true })"
-        @commit="store.endEditGroup()"
-      />
-      <UiField
-        v-if="item.type !== 'select'"
-        :label="t('测速超时（ms）· timeout', 'Test Timeout (ms)')"
-        :model-value="item.timeout"
-        type="number"
-        placeholder="5000"
-        @update:model-value="item.timeout = $event"
-        @typing="store.saveTyping(`group-to:${item.id}`, { markCustom: true })"
-        @commit="store.endEditGroup()"
-      />
-      <UiField
-        :label="t('引用远程代理集 · use（每行一个）', 'Remote Proxy Providers (one per line)')"
+        :label="t('引用远程代理集 · use', 'Remote Proxy Providers')"
         :model-value="item.use"
         area
         auto-grow
@@ -157,7 +161,7 @@ function setMeta(key, value) {
           :label="t('策略组图标 · icon', 'Group Icon URL')"
           :model-value="item.icon"
           wide
-          :placeholder="t('https://...（可选）', 'https://... (optional)')"
+          :placeholder="t('https://...', 'https://...')"
           @update:model-value="item.icon = $event"
           @typing="store.saveTyping(`group-icon:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
@@ -211,7 +215,7 @@ function setMeta(key, value) {
           @update:model-value="item.urltestMode = $event"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
+        <UiField inline wide
           v-if="!isLx || !item.urltestMode || item.urltestMode === 'fastest'"
           :label="t('延迟容差（ms）· tolerance', 'Latency Tolerance (ms)')"
           :model-value="item.tolerance"
@@ -223,7 +227,7 @@ function setMeta(key, value) {
           @commit="store.endEditGroup()"
         />
         <template v-if="isLx && item.urltestMode === 'balancer'">
-          <UiField
+          <UiField inline
             :label="t('节点池大小 · balancer.pool', 'Pool Size')"
             :model-value="item.balancerPool ?? ''"
             type="number"
@@ -232,7 +236,7 @@ function setMeta(key, value) {
             @typing="store.saveTyping(`group-bpool:${item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline
             :label="t('池延迟容差（ms）· balancer.pool_tolerance', 'Pool Tolerance (ms)')"
             :model-value="item.balancerPoolTolerance ?? ''"
             type="number"
@@ -250,7 +254,7 @@ function setMeta(key, value) {
       :title="t('连接与调度', 'Connections & Scheduling')"
       :default-open="Boolean(item.idleTimeout || item.interruptExistConnections || item.toleranceHold || item.balancerStickyDisabled)"
     >
-      <UiField
+      <UiField inline
         :label="t('空闲超时 · idle_timeout', 'Idle Timeout')"
         :model-value="item.idleTimeout"
         placeholder="30m"
@@ -301,8 +305,9 @@ function setMeta(key, value) {
     v-else-if="['loon', 'shadowrocket', 'quantumultx'].includes(client)"
     class="grid grid-cols-1 gap-3 sm:grid-cols-2"
   >
-    <UiField
+    <UiField inline
       v-if="item.type === 'url-test'"
+      :wide="client === 'quantumultx'"
       :label="t('延迟容差（ms）· tolerance', 'Latency Tolerance (ms)')"
       :model-value="item.tolerance"
       type="number"
@@ -311,8 +316,9 @@ function setMeta(key, value) {
       @typing="store.saveTyping(`group-tol:${item.id}`, { markCustom: true })"
       @commit="store.endEditGroup()"
     />
-    <UiField
+    <UiField inline
       v-if="client === 'loon'"
+      :wide="item.type !== 'url-test'"
       :label="t('远程过滤器名称 · Remote Filter', 'Remote Filter Name')"
       :model-value="item.filterTag"
       :placeholder="t('留空自动生成', 'Auto-generated if empty')"
@@ -321,8 +327,9 @@ function setMeta(key, value) {
       @commit="store.endEditGroup()"
     />
     <template v-if="client === 'shadowrocket'">
-      <UiField
+      <UiField inline
         v-if="item.type !== 'select'"
+        :wide="item.type !== 'url-test'"
         :label="t('测速超时（秒）· timeout', 'Test Timeout (s)')"
         :model-value="getMeta('timeout')"
         type="number"
@@ -331,7 +338,7 @@ function setMeta(key, value) {
         @typing="store.saveTyping(`group-srto:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline wide
         v-if="item.type === 'select'"
         :label="t('默认选中索引 · select', 'Default Selected Index')"
         :model-value="getMeta('select')"
@@ -346,7 +353,7 @@ function setMeta(key, value) {
       :label="t('策略组图标 · img-url', 'Group Icon URL')"
       :model-value="getMeta('img-url')"
       wide
-      :placeholder="t('https://...（可选）', 'https://... (optional)')"
+      :placeholder="t('https://...', 'https://...')"
       @update:model-value="setMeta('img-url', $event)"
       @typing="store.saveTyping(`group-img:${item.id}`, { markCustom: true })"
       @commit="store.endEditGroup()"

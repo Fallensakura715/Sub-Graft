@@ -4,7 +4,6 @@ import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName, withAddRow } from "@/utils/format-label.js";
-import { readUpload } from "@/utils/backup.js";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
@@ -42,13 +41,6 @@ const listenerEntries = computed(() =>
     item.type === "custom" ? `custom:${item.id ?? idx}` : item.id ?? idx,
   ),
 );
-
-async function importCustomListener() {
-  const text = await readUpload(".yaml,.yml,.txt");
-  if (text !== null) {
-    store.addInboundItem("listeners", "custom", listenerAddPos.value, text);
-  }
-}
 </script>
 
 <template>
@@ -65,15 +57,13 @@ async function importCustomListener() {
             sort-zone="listeners"
             :add-index="listenerAddPos"
             :aria-label="t('在此添加监听入站', 'Add listener here')"
-            show-fragment-menu
             @add="
               store.openModal('add-item', t('添加 Clash 监听入站', 'Add Clash Listener'), {
                 target: 'clash-listener',
                 index: listenerAddPos,
               })
             "
-            @add-custom="store.addInboundItem('listeners', 'custom', listenerAddPos, '')"
-            @import-fragment="importCustomListener"
+            @fragment="store.addInboundItem('listeners', 'custom', listenerAddPos, $event)"
           />
 
           <CustomFragmentCard
@@ -118,20 +108,24 @@ async function importCustomListener() {
                 <UiIcon name="trash" :size="14" />
               </UiButton>
             </template>
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <UiField :label="t('名称 · name', 'Name')" :model-value="entry.item.name" :placeholder="t('例如 mixed-in', 'e.g. mixed-in')" @update:model-value="entry.item.name = $event" @typing="store.saveTyping(`ml-n:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-              <UiField :label="t('监听地址 · listen', 'Listen Address')" :model-value="entry.item.listen" placeholder="127.0.0.1" @update:model-value="entry.item.listen = $event" @typing="store.saveTyping(`ml-l:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-              <UiField :label="t('端口 · port', 'Port')" :model-value="entry.item.port" type="number" placeholder="7891" @update:model-value="entry.item.port = $event" @typing="store.saveTyping(`ml-p:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-              <UiField :label="t('绑定出站 · proxy（可选）', 'Bound Outbound (Optional)')" :model-value="entry.item.proxy || ''" :options="proxyOptions" dropdown clearable :placeholder="t('走分流规则', 'Follow routing rules')" @update:model-value="entry.item.proxy = $event" @commit="store.save({ markCustom: true })" />
-              <UiField :label="t('子规则名称 · rule（可选）', 'Sub-Rule Name (Optional)')" :model-value="entry.item.rule" :placeholder="t('匹配 sub-rules 名称', 'Matching sub-rule name')" @update:model-value="entry.item.rule = $event" @typing="store.saveTyping(`ml-r:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+            <div class="space-y-3">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <UiField :label="t('名称 · name', 'Name')" :model-value="entry.item.name" :placeholder="t('例如 mixed-in', 'e.g. mixed-in')" @update:model-value="entry.item.name = $event" @typing="store.saveTyping(`ml-n:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+                <UiField :label="t('监听地址 · listen', 'Listen Address')" :model-value="entry.item.listen" placeholder="127.0.0.1" @update:model-value="entry.item.listen = $event" @typing="store.saveTyping(`ml-l:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+              </div>
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <UiField inline :label="t('端口 · port', 'Port')" :model-value="entry.item.port" type="number" placeholder="7891" @update:model-value="entry.item.port = $event" @typing="store.saveTyping(`ml-p:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+                <UiField inline :label="t('绑定出站 · proxy', 'Bound Outbound')" :model-value="entry.item.proxy || ''" :options="proxyOptions" dropdown clearable :placeholder="t('走分流规则', 'Follow routing rules')" @update:model-value="entry.item.proxy = $event" @commit="store.save({ markCustom: true })" />
+              </div>
+              <UiField :label="t('子规则名称 · rule', 'Sub-Rule Name')" :model-value="entry.item.rule" wide :placeholder="t('匹配 sub-rules 名称', 'Matching sub-rule name')" @update:model-value="entry.item.rule = $event" @typing="store.saveTyping(`ml-r:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <template v-if="entry.item.type === 'tunnel'">
                 <UiField :label="t('转发目标 · target', 'Forward Target')" :model-value="entry.item.target" :placeholder="t('例如 1.1.1.1:53', 'e.g. 1.1.1.1:53')" @update:model-value="entry.item.target = $event" @typing="store.saveTyping(`ml-t:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-                <UiField :label="t('网络协议 · network', 'Network')" :model-value="entry.item.network || 'tcp,udp'" :options="networkOptions" inline compact @update:model-value="entry.item.network = $event" @commit="store.save({ markCustom: true })" />
+                <UiField inline :label="t('网络协议 · network', 'Network')" :model-value="entry.item.network || 'tcp,udp'" :options="networkOptions" compact @update:model-value="entry.item.network = $event" @commit="store.save({ markCustom: true })" />
               </template>
-              <template v-if="['mixed', 'socks', 'http'].includes(entry.item.type)">
-                <UiField :label="t('认证用户名（可选）', 'Auth Username (Optional)')" :model-value="entry.item.username" sensitive @update:model-value="entry.item.username = $event" @typing="store.saveTyping(`ml-u:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+              <div v-if="['mixed', 'socks', 'http'].includes(entry.item.type)" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <UiField :label="t('认证用户名', 'Auth Username')" :model-value="entry.item.username" sensitive @update:model-value="entry.item.username = $event" @typing="store.saveTyping(`ml-u:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
                 <UiField :label="t('认证密码', 'Auth Password')" :model-value="entry.item.password" type="password" sensitive @update:model-value="entry.item.password = $event" @typing="store.saveTyping(`ml-pw:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-              </template>
+              </div>
             </div>
             <UiToggleRow v-if="['mixed', 'socks', 'tproxy'].includes(entry.item.type)" :label="t('允许 UDP · udp', 'Allow UDP')" :model-value="entry.item.udp !== false" @update:model-value="entry.item.udp = $event; store.save({ markCustom: true })" />
           </UiEntryCard>

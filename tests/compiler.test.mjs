@@ -117,6 +117,73 @@ test('sing-box panel fields use the panel editor and only emit the current token
   assert.equal(JSON.parse(result.text).experimental.clash_api.secret,'qa-panel-token');
 });
 
+test('sing-box dashboard preserves service order, credentials only in full config, and independent UI state', () => {
+  for (const client of ['singbox', 'singbox-lx']) {
+    const config = createPreset(client, 'simple');
+    const sidecar = { type: 'api', tag: 'other', listen_port: 9093 };
+    config.nativeBase ??= {};
+    config.nativeBase.services = [sidecar];
+    Object.assign(config.panel, {
+      dashboardEnabled: true, dashboardTag: 'local-api', dashboardListen: '127.0.0.1',
+      dashboardPort: 9191, dashboardSecret: 'dashboard-example-secret',
+      dashboardUiEnabled: false, dashboardPath: './ui', dashboardUpdateInterval: '24h',
+      dashboardDownloadUrl: 'https://example.org/ui.zip?token=private', dashboardDownloadDetour: 'DIRECT',
+    });
+    const result = compile(config, client, { mode: 'template' });
+    assert.deepEqual(result.errors, []);
+    const panel = extractConfigSection(result, client, 'panel').config;
+    assert.deepEqual(panel.services[0], sidecar);
+    const api = panel.services[1];
+    assert.equal(api.secret, config.panel.dashboardSecret);
+    assert.equal(api.dashboard.enabled, false);
+    assert.equal(api.dashboard.path, './ui');
+    assert.ok(api.dashboard.http_client.detour);
+    assert.doesNotThrow(() => validatePublishedArtifact(client, result.text, {publicMode:true}));
+    assert.throws(() => validatePublishedArtifact(client, JSON.stringify({
+      outbounds: [], services: [{ type: 'api', dashboard: { download_url: 'http://example.org/ui.zip' } }],
+    }), {publicMode:true}), /HTTPS/);
+    api.tls = { enabled: true, key: 'test-key' };
+    panel.services.reverse();
+    const synced = syncSectionToConfig(client, 'panel', JSON.stringify(panel), createPreset(client, 'simple'));
+    assert.deepEqual(synced.errors, []);
+    assert.ok(synced.exactMatch);
+    assert.equal(synced.config.panel.dashboardEnabled, true);
+    assert.equal(synced.config.panel.dashboardTag, 'local-api');
+    assert.equal(synced.config.panel.dashboardUiEnabled, false);
+    assert.equal(synced.config.panel.dashboardDownloadDetour, 'DIRECT');
+    for (const clean of [publicTemplate(synced.config), stripSecrets({clients:{[client]:synced.config}}).clients[client]]) {
+      assert.equal(clean.panel.dashboardNative.tls.key, undefined);
+      assert.equal(clean.panel.dashboardSecret, '');
+      assert.equal(clean.panel.dashboardDownloadUrl, '');
+    }
+    synced.config.panel.dashboardEnabled = false;
+    assert.deepEqual(compile(synced.config, client, {mode:'template'}).config.services, [sidecar]);
+    config.panel.dashboardPort = 70000;
+    assert.ok(compile(config, client, {mode:'template'}).errorDetails.some(e => e.section === 'panel'));
+  }
+});
+
+test('sing-box TUN exclusions retain local rulesets and round-trip tags without stack', () => {
+  const config = createPreset('singbox', 'simple');
+  const tun = config.inbounds.find(item => item.type === 'tun');
+  const local = { tag: 'private-cidr', type: 'local', format: 'binary', path: 'private.srs' };
+  (config.nativeBase.route.rule_set ??= []).push(local);
+  tun.routeExcludeAddressSet = local.tag;
+  const result = compile(config, 'singbox', {mode:'template'});
+  assert.deepEqual(result.errors, []);
+  assert.ok(result.config.route.rule_set.some(set => set.tag === local.tag));
+  const section = extractConfigSection(result, 'singbox', 'inbounds').config;
+  const inbound = section.inbounds.find(item => item.type === 'tun');
+  assert.deepEqual(inbound.route_exclude_address_set, [local.tag]);
+  assert.ok(!('stack' in inbound));
+  inbound.route_exclude_address_set = local.tag;
+  tun.routeExcludeAddressSet = '';
+  const synced = syncSectionToConfig('singbox', 'inbounds', JSON.stringify(section), config);
+  assert.deepEqual(synced.errors, []);
+  assert.ok(synced.exactMatch);
+  assert.equal(synced.config.inbounds.find(item => item.type === 'tun').routeExcludeAddressSet, local.tag);
+});
+
 test('sing-box combines rule_set and scalar clash_mode in route and DNS rules', () => {
   const config = createPreset('singbox', 'routing');
   const route = config.rules.find((rule) => rule.type === 'ruleset');

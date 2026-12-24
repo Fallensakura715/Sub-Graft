@@ -179,6 +179,7 @@ function deleteFinalRule(idx) {
               :add-index="balancerAddPos"
               :aria-label="t('添加负载均衡器', 'Add load balancer')"
               @add="store.addBalancer(balancerAddPos)"
+              @fragment="store.addNativeExtension('groups', $event)"
             />
 
             <UiEntryCard
@@ -210,7 +211,7 @@ function deleteFinalRule(idx) {
               </template>
 
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <UiField
+                <UiField inline
                   :label="t('标签 · tag', 'Tag')"
                   :model-value="entry.item.tag"
                   :placeholder="t('例如 balancer-proxy', 'e.g. balancer-proxy')"
@@ -218,8 +219,8 @@ function deleteFinalRule(idx) {
                   @typing="store.saveTyping(`bal-tag:${entry.item.id}`, { markCustom: true })"
                   @commit="store.endEditGroup()"
                 />
-                <UiField
-                  :label="t('回退标签 · fallbackTag（可选）', 'Fallback Tag (Optional)')"
+                <UiField inline
+                  :label="t('回退标签 · fallbackTag', 'Fallback Tag')"
                   :model-value="entry.item.fallbackTag"
                   :placeholder="t('全部不可用时的出站标签', 'Outbound tag when all targets are unavailable')"
                   @update:model-value="entry.item.fallbackTag = $event"
@@ -236,7 +237,7 @@ function deleteFinalRule(idx) {
                   @commit="store.save({ markCustom: true })"
                 />
                 <UiField
-                  :label="t('匹配出站前缀 · selector（每行一个）', 'Matched Outbound Prefixes (one per line)')"
+                  :label="t('匹配出站前缀 · selector', 'Matched Outbound Prefixes')"
                   :model-value="entry.item.selector"
                   area
                   :rows="2"
@@ -279,6 +280,7 @@ function deleteFinalRule(idx) {
                   :add-index="nodeAddPos"
                   :aria-label="t('在此添加代理出站', 'Add proxy outbound here')"
                   @add="store.addXrayNode(nodeAddPos)"
+                  @fragment="store.addNativeExtension('groups', $event)"
                 />
 
                 <XrayOutboundNodeCard
@@ -348,7 +350,7 @@ function deleteFinalRule(idx) {
                     @update:model-value="updateOutbound('fragmentPackets', $event)"
                     @commit="store.save({ markCustom: true })"
                   />
-                  <UiField
+                  <UiField inline
                     :label="t('分片长度（字节）· length', 'Fragment Length (bytes)')"
                     :model-value="o.fragmentLength ?? '100-200'"
                     placeholder="100-200"
@@ -356,7 +358,7 @@ function deleteFinalRule(idx) {
                     @typing="store.saveTyping('out.fragLen', { markCustom: true })"
                     @commit="store.endEditGroup()"
                   />
-                  <UiField
+                  <UiField inline
                     :label="t('分片间隔（毫秒）· interval', 'Fragment Interval (ms)')"
                     :model-value="o.fragmentInterval ?? '10-20'"
                     placeholder="10-20"
@@ -426,7 +428,8 @@ function deleteFinalRule(idx) {
                     @update:model-value="r.network = $event"
                     @commit="store.save({ markCustom: true })"
                   />
-                  <UiField
+                  <UiField inline
+                    :wide="r.action === 'allow'"
                     :label="t('端口 · port', 'Port')"
                     :model-value="r.port"
                     placeholder="25,465,587"
@@ -434,9 +437,9 @@ function deleteFinalRule(idx) {
                     @typing="store.saveTyping(`out.frPort:${r.id ?? idx}`, { markCustom: true })"
                     @commit="store.endEditGroup()"
                   />
-                  <UiField
+                  <UiField inline
                     v-if="r.action !== 'allow'"
-                    :label="t('拦截延迟 · blockDelay（可选）', 'Block Delay (Optional)')"
+                    :label="t('拦截延迟 · blockDelay', 'Block Delay')"
                     :model-value="r.blockDelay"
                     placeholder="500ms"
                     @update:model-value="r.blockDelay = $event"
@@ -444,7 +447,7 @@ function deleteFinalRule(idx) {
                     @commit="store.endEditGroup()"
                   />
                   <UiField
-                    :label="t('目标 IP / CIDR · ip（每行一个）', 'Target IP / CIDR (one per line)')"
+                    :label="t('目标 IP / CIDR · ip', 'Target IP / CIDR')"
                     :model-value="r.ip"
                     area
                     :rows="2"
@@ -485,7 +488,7 @@ function deleteFinalRule(idx) {
             />
           </template>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UiField
+            <UiField inline
               :label="t('最大并发数 · concurrency', 'Max Concurrency')"
               :model-value="o.muxConcurrency ?? 8"
               type="number"
@@ -493,7 +496,7 @@ function deleteFinalRule(idx) {
               @typing="store.saveTyping('out.muxC', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('XUDP 并发数 · xudpConcurrency', 'XUDP Concurrency')"
               :model-value="o.xudpConcurrency ?? 16"
               type="number"
@@ -511,9 +514,9 @@ function deleteFinalRule(idx) {
             />
           </div>
         </UiPanel>
-
-        <NativeExtensionsPanel section-key="groups" :title="t('代理出站', 'Outbounds')" />
       </div>
     </Transition>
+
+    <NativeExtensionsPanel section-key="groups" :title="t('代理出站', 'Outbounds')" />
   </div>
 </template>

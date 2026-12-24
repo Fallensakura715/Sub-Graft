@@ -176,7 +176,7 @@ async function handleCopyFromSingbox() {
           <UiMultiSelect
             :model-value="lines(lx.detourExceptOutbounds)"
             :options="outboundTagOptions"
-            :placeholder="t('选择不进行对齐与过滤的出站标签（可选）', 'Select outbounds exempt from alignment and stripping (optional)')"
+            :placeholder="t('选择不进行对齐与过滤的出站标签', 'Select outbounds exempt from alignment and stripping')"
             :aria-label="t('豁免出站', 'Excluded outbounds')"
             @update:model-value="setLx('detourExceptOutbounds', ($event || []).join('\n')); store.save({ markCustom: true })"
           />
@@ -200,7 +200,8 @@ async function handleCopyFromSingbox() {
       </template>
 
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
+        <UiField inline
+          :wide="lx.sniffGuardTlsMethod !== 'delay' && lx.sniffGuardQuicMethod === 'delay'"
           :label="t('TLS 保护方式 · tls.method', 'TLS Protection Method')"
           :model-value="lx.sniffGuardTlsMethod || ''"
           :options="tlsMethodOptions"
@@ -211,7 +212,7 @@ async function handleCopyFromSingbox() {
           @update:model-value="setLx('sniffGuardTlsMethod', $event)"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
+        <UiField inline
           v-if="lx.sniffGuardTlsMethod === 'delay'"
           :label="t('TLS 延迟 · tls.delay', 'TLS Delay')"
           :model-value="lx.sniffGuardTlsDelay"
@@ -220,7 +221,8 @@ async function handleCopyFromSingbox() {
           @typing="store.saveTyping('lx.sgTlsDelay', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
+          :wide="lx.sniffGuardQuicMethod !== 'delay' && lx.sniffGuardTlsMethod === 'delay'"
           :label="t('QUIC 保护方式 · quic.method', 'QUIC Protection Method')"
           :model-value="lx.sniffGuardQuicMethod || ''"
           :options="quicMethodOptions"
@@ -231,7 +233,7 @@ async function handleCopyFromSingbox() {
           @update:model-value="setLx('sniffGuardQuicMethod', $event)"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
+        <UiField inline
           v-if="lx.sniffGuardQuicMethod === 'delay'"
           :label="t('QUIC 延迟 · quic.delay', 'QUIC Delay')"
           :model-value="lx.sniffGuardQuicDelay"
@@ -258,7 +260,7 @@ async function handleCopyFromSingbox() {
         @update:model-value="setLx('sniffGuardOverride', $event); store.save({ markCustom: true })"
       />
 
-      <UiField
+      <UiField inline
         :label="t('适用出站类型 · nodes.outbound_type', 'Applicable Outbound Types')"
         :model-value="lx.sniffGuardOutboundTypes"
         :placeholder="t('例如 vless, masque（留空全部，填 false 关闭）', 'e.g. vless, masque (blank=all, false=disable)')"
@@ -270,8 +272,8 @@ async function handleCopyFromSingbox() {
         disclosure-key="singbox-lx-sg-more"
         :title="t('SNI 与载体策略', 'SNI & Carrier Policy')"
       >
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UiField
+        <div class="grid grid-cols-1 gap-3">
+          <UiField inline
             :label="t('仅保护 SNI 不匹配节点 · nodes.sni_mismatch', 'Only Protect SNI-Mismatch Nodes')"
             :model-value="lx.sniffGuardSniMismatch || ''"
             :options="triBoolOptions"
@@ -280,7 +282,7 @@ async function handleCopyFromSingbox() {
             @commit="store.save({ markCustom: true })"
           />
           <UiField
-            :label="t('中转载体判定 · detour_type（每行一条）', 'Detour Carrier Policy (one per line)')"
+            :label="t('中转载体判定 · detour_type', 'Detour Carrier Policy')"
             :model-value="lx.sniffGuardDetourType"
             area
             auto-grow
@@ -299,7 +301,7 @@ async function handleCopyFromSingbox() {
     <!-- lx.masque, lx.trusttunnel, lx.wg -->
     <UiPanel :title="t('协议空闲超时与 WireGuard 调优 · lx.wg / masque / trusttunnel', 'Protocol Idle Timeouts & WireGuard Tuning')">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
+        <UiField inline
           :label="t('MASQUE 全局空闲超时 · lx.masque.idle_timeout', 'MASQUE Global Idle Timeout')"
           :model-value="lx.masqueIdleTimeout"
           :placeholder="t('例如 5m（留空关闭）', 'e.g. 5m (off if empty)')"
@@ -307,7 +309,7 @@ async function handleCopyFromSingbox() {
           @typing="store.saveTyping('lx.masqueIdle', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('TrustTunnel 全局空闲超时 · lx.trusttunnel.idle_timeout', 'TrustTunnel Global Idle Timeout')"
           :model-value="lx.trusttunnelIdleTimeout"
           placeholder="5m"
@@ -315,7 +317,7 @@ async function handleCopyFromSingbox() {
           @typing="store.saveTyping('lx.ttIdle', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline wide
           :label="t('WG 读缓冲包数 · lx.wg.buffers.read_datagram_count', 'WG Read Buffer Datagrams (1–128)')"
           :model-value="lx.wgReadDatagramCount"
           type="number"
@@ -357,7 +359,7 @@ async function handleCopyFromSingbox() {
         />
         <template v-if="lx.wgIdleEnabled">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UiField
+            <UiField inline
               :label="t('闲置挂起时间 · suspend', 'Idle Suspend')"
               :model-value="lx.wgIdleSuspend"
               placeholder="30s"
@@ -365,7 +367,7 @@ async function handleCopyFromSingbox() {
               @typing="store.saveTyping('lx.wgSusp', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('路由可达端点挂起 · suspend_reachable', 'Reachable Suspend')"
               :model-value="lx.wgIdleSuspendReachable"
               placeholder="5m"
@@ -373,7 +375,7 @@ async function handleCopyFromSingbox() {
               @typing="store.saveTyping('lx.wgSuspR', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('彻底销毁等待 · teardown', 'Full Teardown Delay')"
               :model-value="lx.wgIdleTeardown"
               placeholder="10m"
@@ -381,7 +383,7 @@ async function handleCopyFromSingbox() {
               @typing="store.saveTyping('lx.wgTd', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('并发构建上限 · build_max', 'Max Concurrent Builds')"
               :model-value="lx.wgIdleBuildMax"
               type="number"

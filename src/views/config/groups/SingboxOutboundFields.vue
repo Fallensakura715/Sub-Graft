@@ -136,7 +136,7 @@ const detourOptions = computed(() => {
   <!-- sing-box direct outbound with Dial Fields -->
   <template v-else-if="isDirect">
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <UiField
+      <UiField inline
         :label="t('出站 · detour', 'Outbound')"
         :model-value="item.detour || ''"
         :options="detourOptions"
@@ -146,7 +146,7 @@ const detourOptions = computed(() => {
         @update:model-value="item.detour = $event"
         @commit="store.save({ markCustom: true })"
       />
-      <UiField
+      <UiField inline
         :label="t('域名解析器 · domain_resolver', 'Domain Resolver')"
         :model-value="domainResolverTag"
         :options="dnsServerOptions"
@@ -156,7 +156,7 @@ const detourOptions = computed(() => {
         @update:model-value="setDomainResolver($event)"
         @commit="store.save({ markCustom: true })"
       />
-      <UiField
+      <UiField inline
         :label="t('网络策略 · network_strategy', 'Network Strategy')"
         :model-value="item.networkStrategy || ''"
         :options="networkStrategyOptions"
@@ -166,7 +166,7 @@ const detourOptions = computed(() => {
         @update:model-value="item.networkStrategy = $event"
         @commit="store.save({ markCustom: true })"
       />
-      <UiField
+      <UiField inline
         :label="t('绑定网卡 · bind_interface', 'Bind Interface')"
         :model-value="item.bindInterface"
         :placeholder="t('留空自动选择', 'Auto-select if empty')"
@@ -197,7 +197,7 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-i6b:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('连接超时 · connect_timeout', 'Connect Timeout')"
           :model-value="item.connectTimeout"
           :placeholder="t('例如 5s', 'e.g. 5s')"
@@ -205,15 +205,14 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-ct:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('路由标记 · routing_mark', 'Routing Mark')"
           :model-value="item.routingMark"
-          :placeholder="t('Linux 可选', 'Optional (Linux)')"
           @update:model-value="item.routingMark = $event"
           @typing="store.saveTyping(`group-rm:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('保护路径 · protect_path', 'Protect Path')"
           :model-value="item.protectPath"
           :placeholder="t('Android 可选', 'Optional (Android)')"
@@ -221,15 +220,14 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-pp:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('网络命名空间 · netns', 'Network Namespace')"
           :model-value="item.netns"
-          :placeholder="t('Linux 可选', 'Optional (Linux)')"
           @update:model-value="item.netns = $event"
           @typing="store.saveTyping(`group-ns:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('TCP 保活初始间隔 · tcp_keep_alive', 'TCP Keep-Alive Idle')"
           :model-value="item.tcpKeepAlive"
           :placeholder="t('例如 5m', 'e.g. 5m')"
@@ -237,7 +235,7 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-tka:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('TCP 保活探测间隔 · tcp_keep_alive_interval', 'TCP Keep-Alive Interval')"
           :model-value="item.tcpKeepAliveInterval"
           :placeholder="t('例如 75s', 'e.g. 75s')"
@@ -245,7 +243,7 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-tkai:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('首选网络类型 · network_type', 'Preferred Network Type')"
           :model-value="item.networkType"
           :placeholder="t('例如 wifi, cellular', 'e.g. wifi, cellular')"
@@ -253,7 +251,7 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-nt:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('回退网络类型 · fallback_network_type', 'Fallback Network Type')"
           :model-value="item.fallbackNetworkType"
           :placeholder="t('例如 ethernet, other', 'e.g. ethernet, other')"
@@ -360,7 +358,6 @@ const detourOptions = computed(() => {
           :label="item.type === 'ssh' ? t('用户名 · user', 'Username') : t('用户名 · username', 'Username')"
           :model-value="item.username"
           sensitive
-          :placeholder="t('可选', 'Optional')"
           @update:model-value="item.username = $event"
           @typing="store.saveTyping(`group-usr:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
@@ -370,7 +367,6 @@ const detourOptions = computed(() => {
           :model-value="item.password"
           type="password"
           sensitive
-          :placeholder="t('可选', 'Optional')"
           @update:model-value="item.password = $event"
           @typing="store.saveTyping(`group-pw:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
@@ -414,7 +410,7 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-hy-ports:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('跳跃间隔 · hop_interval', 'Hop Interval')"
           :model-value="item.hopInterval || ''"
           placeholder="30s"
@@ -422,7 +418,7 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-hy-hi:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('最大跳跃间隔 · hop_interval_max', 'Max Hop Interval')"
           :model-value="item.hopIntervalMax || ''"
           placeholder="60s"
@@ -430,7 +426,7 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-hy-him:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('上行带宽 (Mbps) · up_mbps', 'Uplink (Mbps)')"
           :model-value="item.upMbps ?? ''"
           type="number"
@@ -439,7 +435,7 @@ const detourOptions = computed(() => {
           @typing="store.saveTyping(`group-hy-up:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('下行带宽 (Mbps) · down_mbps', 'Downlink (Mbps)')"
           :model-value="item.downMbps ?? ''"
           type="number"
@@ -458,7 +454,7 @@ const detourOptions = computed(() => {
           @update:model-value="item.obfsType = $event"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
+        <UiField wide
           v-if="item.obfsType"
           :label="t('混淆密码 · obfs.password', 'Obfuscation Password')"
           :model-value="item.obfsPassword || ''"
@@ -490,17 +486,18 @@ const detourOptions = computed(() => {
         :model-value="Boolean(item.tlsEnabled)"
         @update:model-value="item.tlsEnabled = $event; store.save({ markCustom: true })"
       />
-      <div v-if="item.tlsEnabled || item.tlsServerName || item.tlsInsecure || item.tlsAlpn" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div v-if="item.tlsEnabled || item.tlsServerName || item.tlsInsecure || item.tlsAlpn" class="space-y-3">
         <UiField
           :label="t('SNI 域名 · tls.server_name', 'TLS Server Name (SNI)')"
           :model-value="item.tlsServerName || ''"
+          inline wide
           placeholder="example.com"
           @update:model-value="item.tlsServerName = $event"
           @typing="store.saveTyping(`group-hy-sni:${item.id}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
         <UiField
-          :label="t('ALPN · tls.alpn（每行一个）', 'ALPN (one per line)')"
+          :label="t('ALPN · tls.alpn', 'ALPN')"
           :model-value="item.tlsAlpn || ''"
           area
           auto-grow
@@ -528,7 +525,7 @@ const detourOptions = computed(() => {
     />
 
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <UiField
+      <UiField inline
         :label="t('前置代理 · detour', 'Detour')"
         :model-value="item.detour || ''"
         :options="detourOptions"
@@ -538,7 +535,7 @@ const detourOptions = computed(() => {
         @update:model-value="item.detour = $event"
         @commit="store.save({ markCustom: true })"
       />
-      <UiField
+      <UiField inline
         :label="t('域名解析器 · domain_resolver', 'Domain Resolver')"
         :model-value="domainResolverTag"
         :options="dnsServerOptions"
@@ -554,7 +551,7 @@ const detourOptions = computed(() => {
       :title="t('拨号与附加 JSON', 'Dial Settings & JSON')"
     >
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
+        <UiField inline
           :label="t('网络策略 · network_strategy', 'Network Strategy')"
           :model-value="item.networkStrategy || ''"
           :options="networkStrategyOptions"
@@ -564,7 +561,7 @@ const detourOptions = computed(() => {
           @update:model-value="item.networkStrategy = $event"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
+        <UiField inline
           :label="t('连接超时 · connect_timeout', 'Connect Timeout')"
           :model-value="item.connectTimeout"
           :placeholder="t('例如 5s', 'e.g. 5s')"

@@ -1067,8 +1067,8 @@ export function createConfigMutations({
     save({ markCustom: true });
   }
 
-  function generatePanelToken() {
-    cfg.value.panel.secret = Array.from(
+  function generatePanelToken(dashboard = false) {
+    cfg.value.panel[dashboard ? "dashboardSecret" : "secret"] = Array.from(
       crypto.getRandomValues(new Uint8Array(24)),
       (x) => x.toString(16).padStart(2, "0"),
     ).join("");

@@ -81,7 +81,7 @@ function setGen(key, value) {
             @update:model-value="setGen('udpFallbackMode', $event)"
             @commit="store.save({ markCustom: true })"
           />
-          <UiField
+          <UiField wide
             :label="t('DNS 劫持地址 · hijack-dns', 'DNS Hijack Targets')"
             :model-value="g.hijackDns"
             placeholder="*:53"
@@ -113,7 +113,7 @@ function setGen(key, value) {
         <div class="subgraft-collapse" :data-open="g.allowWifiAccess ? 'true' : 'false'">
           <div class="subgraft-collapse-inner" :inert="!g.allowWifiAccess">
             <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 px-0.5 pt-1 pb-1 sm:grid-cols-2">
-              <UiField
+              <UiField inline
                 :label="t('HTTP 共享端口 · ' + loonFields.wifiHttpPort.key, 'Wi-Fi Sharing HTTP Port')"
                 :model-value="g.wifiHttpPort ?? loonFields.wifiHttpPort.defaultValue"
                 :min="loonFields.wifiHttpPort.min"
@@ -123,7 +123,7 @@ function setGen(key, value) {
                 @typing="store.saveTyping('lg.whp', { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
-              <UiField
+              <UiField inline
                 :label="t('SOCKS5 共享端口 · ' + loonFields.wifiSocksPort.key, 'Wi-Fi Sharing SOCKS5 Port')"
                 :model-value="g.wifiSocksPort ?? loonFields.wifiSocksPort.defaultValue"
                 :min="loonFields.wifiSocksPort.min"
@@ -164,7 +164,7 @@ function setGen(key, value) {
             @typing="store.saveTyping('lg.itu', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline
             :label="t('测速超时（秒）· test-timeout', 'Test Timeout (s)')"
             :model-value="g.testTimeout ?? 5"
             type="number"
@@ -172,7 +172,7 @@ function setGen(key, value) {
             @typing="store.saveTyping('lg.tto', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline
             :label="t('资源解析器 · resource-parser', 'Resource Parser')"
             :model-value="g.resourceParser"
             @update:model-value="setGen('resourceParser', $event)"
@@ -273,7 +273,6 @@ function setGen(key, value) {
             :model-value="g.dnsRejectDomainBehavior || qxFields.dnsRejectDomainBehavior.defaultValue"
             :options="choices(qxFields.dnsRejectDomainBehavior, g.dnsRejectDomainBehavior)"
             dropdown
-            inline
             @update:model-value="setGen('dnsRejectDomainBehavior', $event)"
             @commit="store.save({ markCustom: true })"
           />
@@ -281,13 +280,12 @@ function setGen(key, value) {
             :label="t('UDP 不支持行为', 'Unsupported UDP Behavior')"
             :model-value="g.udpPolicyNotSupportedBehavior || ''"
             :options="[['REJECT', 'REJECT'], ['DIRECT', 'DIRECT']]"
-            inline
             omit-value="REJECT"
             @update:model-value="setGen('udpPolicyNotSupportedBehavior', $event)"
             @commit="store.save({ markCustom: true })"
           />
-          <UiField :label="t('UDP 回退策略 · fallback_udp_policy', 'UDP Fallback Policy')" :model-value="g.fallbackUdpPolicy" @update:model-value="setGen('fallbackUdpPolicy', $event)" @typing="store.saveTyping('qg.fup', { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('运行模式触发 · running_mode_trigger', 'Running Mode Trigger')" :model-value="g.runningModeTrigger" placeholder="filter, filter, wifi1:all_direct" @update:model-value="setGen('runningModeTrigger', $event)" @typing="store.saveTyping('qg.rmt', { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField inline :label="t('UDP 回退策略 · fallback_udp_policy', 'UDP Fallback Policy')" :model-value="g.fallbackUdpPolicy" @update:model-value="setGen('fallbackUdpPolicy', $event)" @typing="store.saveTyping('qg.fup', { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField inline :label="t('运行模式触发 · running_mode_trigger', 'Running Mode Trigger')" :model-value="g.runningModeTrigger" placeholder="filter, filter, wifi1:all_direct" @update:model-value="setGen('runningModeTrigger', $event)" @typing="store.saveTyping('qg.rmt', { markCustom: true })" @commit="store.endEditGroup()" />
         </div>
         <UiToggleRow
           :label="t('ICMP 自动回复 · icmp_auto_reply', 'ICMP Auto Reply')"
@@ -347,8 +345,8 @@ function setGen(key, value) {
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UiField :label="t('节点测速地址 · proxy-test-url', 'Proxy Test URL')" :model-value="g.proxyTestUrl" @update:model-value="setGen('proxyTestUrl', $event)" @typing="store.saveTyping('sg.ptu', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField :label="t('网络检测地址 · internet-test-url', 'Internet Test URL')" :model-value="g.internetTestUrl" @update:model-value="setGen('internetTestUrl', $event)" @typing="store.saveTyping('sg.itu', { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('测速超时（秒）· test-timeout', 'Test Timeout (s)')" :model-value="g.testTimeout" type="number" @update:model-value="setGen('testTimeout', $event)" @typing="store.saveTyping('sg.tt', { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('资源超时（秒）· resource-timeout', 'Resource Timeout (s)')" :model-value="g.resourceTimeout" type="number" @update:model-value="setGen('resourceTimeout', $event)" @typing="store.saveTyping('sg.rt', { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField inline :label="t('测速超时（秒）· test-timeout', 'Test Timeout (s)')" :model-value="g.testTimeout" type="number" @update:model-value="setGen('testTimeout', $event)" @typing="store.saveTyping('sg.tt', { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField inline :label="t('资源超时（秒）· resource-timeout', 'Resource Timeout (s)')" :model-value="g.resourceTimeout" type="number" @update:model-value="setGen('resourceTimeout', $event)" @typing="store.saveTyping('sg.rt', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField :label="t('配置更新地址 · update-url', 'Config Update URL')" :model-value="g.updateUrl" wide @update:model-value="setGen('updateUrl', $event)" @typing="store.saveTyping('sg.uu', { markCustom: true })" @commit="store.endEditGroup()" />
         </div>
         <UiToggleRow :label="t('自动更新配置 · auto-update', 'Auto Update Config')" :model-value="Boolean(g.autoUpdate)" @update:model-value="setGen('autoUpdate', $event); store.save({ markCustom: true })" />
@@ -361,9 +359,9 @@ function setGen(key, value) {
           <UiField :label="t('TUN 排除路由 · tun-excluded-routes', 'TUN Excluded Routes')" :model-value="g.tunExcludedRoutes" area :rows="2" @update:model-value="setGen('tunExcludedRoutes', $event)" @typing="store.saveTyping('sg.ter', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField :label="t('TUN 包含路由 · tun-included-routes', 'TUN Included Routes')" :model-value="g.tunIncludedRoutes" area :rows="2" @update:model-value="setGen('tunIncludedRoutes', $event)" @typing="store.saveTyping('sg.tir', { markCustom: true })" @commit="store.endEditGroup()" />
           <UiField :label="t('强制真实 IP · always-real-ip', 'Always Real IP')" :model-value="g.alwaysRealIp" area :rows="2" wide @update:model-value="setGen('alwaysRealIp', $event)" @typing="store.saveTyping('sg.ari', { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('劫持 DNS · hijack-dns', 'Hijack DNS')" :model-value="g.hijackDns" placeholder="*:53" @update:model-value="setGen('hijackDns', $event)" @typing="store.saveTyping('sg.hd', { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('DNS 劫持 · dns-hijack', 'DNS Hijack Targets')" :model-value="g.dnsHijack" placeholder="8.8.8.8:53, 8.8.4.4:53" @update:model-value="setGen('dnsHijack', $event)" @typing="store.saveTyping('sg.dh', { markCustom: true })" @commit="store.endEditGroup()" />
-          <UiField :label="t('私有 IP 应答 · private-ip-answer', 'Private IP Answers')" :model-value="g.privateIpAnswer" @update:model-value="setGen('privateIpAnswer', $event)" @typing="store.saveTyping('sg.pia', { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField inline :label="t('劫持 DNS · hijack-dns', 'Hijack DNS')" :model-value="g.hijackDns" placeholder="*:53" @update:model-value="setGen('hijackDns', $event)" @typing="store.saveTyping('sg.hd', { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField inline :label="t('DNS 劫持 · dns-hijack', 'DNS Hijack Targets')" :model-value="g.dnsHijack" placeholder="8.8.8.8:53, 8.8.4.4:53" @update:model-value="setGen('dnsHijack', $event)" @typing="store.saveTyping('sg.dh', { markCustom: true })" @commit="store.endEditGroup()" />
+          <UiField inline wide :label="t('私有 IP 应答 · private-ip-answer', 'Private IP Answers')" :model-value="g.privateIpAnswer" @update:model-value="setGen('privateIpAnswer', $event)" @typing="store.saveTyping('sg.pia', { markCustom: true })" @commit="store.endEditGroup()" />
         </div>
       </UiPanel>
     </template>

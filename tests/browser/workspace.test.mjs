@@ -552,6 +552,12 @@ test("DNS resolvers use one expandable sortable list with a per-entry resolver s
   await button(page, "添加域名解析策略").waitFor();
 });
 
+async function resizeWorkspace(page, width, height) {
+  await page.setViewportSize({ width, height });
+  // Let the responsive sidebar and main column settle before comparing coordinates.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
 async function sameRow(left, right) {
   await left.waitFor();
   await right.waitFor();
@@ -566,6 +572,160 @@ async function sameRow(left, right) {
   assert.ok(Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 2, JSON.stringify({ a, b }));
 }
 
+async function separateRows(...controls) {
+  let previous;
+  for (const control of controls) {
+    await control.waitFor();
+    const box = await control.boundingBox();
+    if (previous) {
+      assert.ok(box.y >= previous.y + previous.height, String(control));
+      assert.ok(Math.abs(box.x + box.width - previous.x - previous.width) < 2, String(control));
+    }
+    previous = box;
+  }
+}
+
+async function addSnippet(page, zone, file) {
+  const row = page.locator(`[data-sort-add][data-sort-zone="${zone}"]`);
+  const trigger = button(row, "自定义或导入片段");
+  await sameRow(row.locator("[data-drag-handle]"), trigger);
+  await trigger.click();
+  const custom = row.getByRole("menuitem", { name: "自定义配置片段" });
+  const fromFile = row.getByRole("menuitem", { name: /从文件导入片段/ });
+  await custom.waitFor();
+  await fromFile.waitFor();
+  if (file) {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), fromFile.click()]);
+    assert.equal(await chooser.element().getAttribute("accept"), file.accept);
+    await chooser.setFiles({ name: file.name, mimeType: "text/plain", buffer: Buffer.from(file.text) });
+  } else {
+    await custom.click();
+  }
+  await row.getByRole("menu").waitFor({ state: "hidden" });
+}
+
+test("add rows import DNS snippets and keep local, remote and inline snippets in their own lists", async (t) => {
+  const page = await workspace(t, 1280, 920);
+  const tab = (name) => page.getByRole("tab", { name, exact: true });
+  const card = (zone) => page.locator(`article[data-sort-zone="${zone}"]`).first();
+  await button(page, "配置页面").click();
+  await button(page, "DNS").click();
+  await tab("解析器").click();
+  const yaml = "dns:\n  cache-algorithm: arc";
+  await addSnippet(page, "dns.resolvers", { name: "dns.yml", accept: ".yaml,.yml,.txt", text: yaml });
+  const dns = card("extensions:dns");
+  await dns.locator("[data-drag-handle]").click();
+  assert.equal(await dns.locator("textarea").inputValue(), yaml);
+  await button(page, "查看本部分配置").click();
+  const preview = page.getByRole("dialog").getByRole("textbox");
+  assert.equal(parse(await preview.inputValue()).dns["cache-algorithm"], "arc");
+  await page.keyboard.press("Escape");
+  await tab("解析策略").click();
+  for (const zone of ["dns.policies", "dns.proxyPolicies"]) {
+    await addSnippet(page, zone);
+  }
+  assert.equal(await page.locator('article[data-sort-zone="extensions:dns"]').count(), 3);
+  await buttonContaining(page, "策略组").click();
+  await addSnippet(page, "groups");
+  await card("extensions-local:groups").waitFor();
+  await tab("远程代理").click();
+  await addSnippet(page, "subscriptions");
+  await card("extensions-remote:groups").waitFor();
+  assert.equal(await card("extensions-local:groups").count(), 0);
+  await tab("策略组").click();
+  await card("extensions-local:groups").waitFor();
+  assert.equal(await card("extensions-remote:groups").count(), 0);
+  await buttonContaining(page, "规则编排").click();
+  await tab("在线规则集").click();
+  await addSnippet(page, "ruleSources");
+  await card("extensions-remote:rules").waitFor();
+  await tab("规则编排").click();
+  await addSnippet(page, "rules");
+  await card("rules").getByText("自定义配置", { exact: true }).waitFor();
+});
+
+test("snippet actions work on listener, outbound, DNS and MITM add rows across clients", async (t) => {
+  const page = await workspace(t, 1280, 920);
+  const tab = (name) => page.getByRole("tab", { name }).click();
+  const selectClient = async (name) => {
+    await page.getByRole("combobox", { name: /切换客户端/ }).click();
+    await page.getByRole("option", { name }).first().click();
+  };
+  const insert = async (zone, target = zone, file) => {
+    await page.locator(`[data-sort-add][data-sort-zone="${zone}"]`).waitFor();
+    const cards = page.locator(`article[data-sort-zone="${target}"]`);
+    const count = await cards.count();
+    await addSnippet(page, zone, file);
+    await cards.nth(count).waitFor();
+    assert.equal(await cards.count(), count + 1);
+  };
+  await button(page, "配置页面").click();
+  await button(page, "入站").click();
+  await tab("多入站监听");
+  await insert("listeners");
+
+  await selectClient("sing-box");
+  await insert("inbounds");
+  await buttonContaining(page, "策略组").click();
+  const outbound = '{"type":"direct","tag":"direct-test"}';
+  await insert("groups", "groups", { name: "out.json", accept: ".json,.txt", text: outbound });
+  const firstGroup = page.locator('article[data-sort-zone="groups"]').first();
+  await firstGroup.locator("[data-drag-handle]").click();
+  assert.equal(await firstGroup.locator("textarea").inputValue(), outbound);
+  await button(page, "DNS").click();
+  await tab("DNS 服务器");
+  await insert("dns.servers", "extensions:dns");
+  await tab("DNS 规则");
+  await insert("dns.rules");
+
+  await selectClient("Xray");
+  await tab("DNS 服务器");
+  await insert("dns.servers", "extensions:dns");
+  await buttonContaining(page, "代理出站").click();
+  await insert("nodes", "extensions:groups");
+  await tab("负载均衡");
+  await insert("balancers", "extensions:groups");
+  await button(page, "入站").click();
+  await insert("extraInbounds");
+
+  await selectClient("Loon");
+  await button(page, "DNS").click();
+  await insert("dns.textServers:dns.servers", "extensions:dns");
+  await buttonContaining(page, "MITM 与重写").click();
+  await insert("mitm.local");
+  await tab("远程模块");
+  await insert("mitm.remote", "mitm.remote", {
+    name: "module.plugin", accept: ".conf,.txt,.plugin,.sgmodule,.snippet", text: "[Plugin]\nhttps://example.org/example.plugin",
+  });
+  await tab("主机名");
+  await insert("mitm.hostnames", "mitm.local");
+});
+
+test("Mihomo keeps node regexes paired even when the group fields stack", async (t) => {
+  const page = await workspace(t, 1280, 920);
+  await button(page, "配置页面").click();
+  await buttonContaining(page, "策略组").click();
+  await page.locator('article[data-sort-zone="groups"] [data-drag-handle]').first().click();
+  const input = (name) => page.getByRole("textbox", { name });
+  const name = input("策略组名称");
+  const type = page.getByRole("radiogroup", { name: "组类型" });
+  const include = input("节点名包含正则");
+  const exclude = input("节点名排除正则");
+  for (const width of [1280, 800, 375]) {
+    await resizeWorkspace(page, width, 920);
+    await sameRow(include, exclude);
+    assert.ok(Math.abs((await include.boundingBox()).width - (await exclude.boundingBox()).width) < 2);
+    if (width === 375) {
+      assert.ok((await type.boundingBox()).y > (await name.boundingBox()).y);
+    } else {
+      await sameRow(name, type);
+      await sameRow(page.getByText("策略组名称", { exact: true }), page.getByText("组类型", { exact: true }));
+      await sameRow(type.getByRole("radio").first(), type.getByRole("radio").last());
+    }
+    assert.ok(await page.getByRole("main").evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
+});
+
 test("Mihomo inbound, CORS, health checks and provider override rows", async (t) => {
   const page = await workspace(t, 1280, 920);
   await addClashSource(page);
@@ -579,6 +739,10 @@ test("Mihomo inbound, CORS, health checks and provider override rows", async (t)
   assert.ok(lan.y > (await input(/监听地址/).first().boundingBox()).y);
   assert.ok(lan.y < (await number(/HTTP 端口/).boundingBox()).y);
   await button(page, "面板与 API").click();
+  await sameRow(input(/^监听地址/), page.getByLabel("面板 Token", { exact: true }));
+  await sameRow(input(/面板目录/), input(/面板下载地址/));
+  await sameRow(input(/面板子目录名/), input(/TLS 监听地址/));
+  await sameRow(input(/Unix Socket/), input(/外部 DoH/));
   const cors = await page.getByRole("switch", { name: /允许私网 CORS/ }).boundingBox();
   assert.ok(cors.y > (await input(/外部 DoH/).boundingBox()).y);
   assert.ok(cors.y < (await input(/CORS 允许来源/).boundingBox()).y);
@@ -659,23 +823,102 @@ test("Mihomo keeps native DNS options in both languages and aligns expanded fiel
   const address = page.getByRole("textbox", { name: /监听地址|Listen Address/ });
   const mode = page.getByRole("radiogroup", { name: /过滤模式|Filter Mode/ });
   const labels = () => mode.getByRole("radio").allTextContents();
+  await sameRow(page.getByText("监听地址", { exact: true }), address);
+  const direct = page.getByRole("switch", { name: /直连解析器遵循解析策略/ });
+  const respect = page.getByRole("switch", { name: /遵循路由规则/ });
+  assert.ok((await direct.boundingBox()).y > (await respect.boundingBox()).y);
+  await page.getByRole("tab", { name: "Hosts 与缓存" }).click();
   await mode.waitFor();
   assert.deepEqual(await labels(), ["blacklist", "whitelist", "rule"]);
-  const box = await address.boundingBox();
   await mode.getByRole("radio", { name: "whitelist" }).click();
   await page.getByRole("heading", { name: "Hosts", exact: true }).waitFor();
   const hosts = page.getByRole("textbox", { name: /域名映射/ });
   await hosts.waitFor();
-  assert.equal((await hosts.boundingBox()).x, box.x);
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.waitForFunction(() => {
-    const a = document.querySelector('input[aria-label*="监听地址"]');
-    const b = document.querySelector('textarea[aria-label*="域名映射"]');
-    return Math.abs(a.getBoundingClientRect().x - b.getBoundingClientRect().x) < 1;
-  });
+  const leftInset = (field) => field.evaluate((el) =>
+    el.getBoundingClientRect().left - el.closest("section").getBoundingClientRect().left,
+  );
+  const mobileX = await leftInset(hosts);
+  await page.getByRole("tab", { name: "常规", exact: true }).click();
+  await address.waitFor();
+  assert.equal(await leftInset(address), mobileX);
+  assert.ok(await page.getByRole("main").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.setViewportSize({ width: 1200, height: 850 });
+  await page.getByRole("tab", { name: "Hosts 与缓存" }).click();
   await button(page, "Switch to English").click();
   await page.getByText("Filter Mode", { exact: true }).waitFor();
   assert.deepEqual(await labels(), ["blacklist", "whitelist", "rule"]);
   assert.equal(await mode.getByRole("radio", { name: "whitelist" }).getAttribute("aria-checked"), "true");
+});
+
+test("Mihomo sections and sing-box TUN fields stay aligned", async (t) => {
+  const page = await workspace(t, 1280, 920);
+  const tab = (name) => page.getByRole("tab", { name, exact: true });
+  const input = (name) => page.getByRole("textbox", { name });
+  await button(page, "配置页面").click();
+  await tab("网络连接").click();
+  await input(/全局 User-Agent/).waitFor();
+  const number = (name) => page.getByRole("spinbutton", { name });
+  const label = (text) => page.getByText(text, { exact: true });
+  await sameRow(number(/空闲触发/), number(/探测间隔/));
+  assert.equal(await button(page, "TCP Keep-Alive").count(), 0);
+  await tab("域名嗅探").click();
+  const ports = ["HTTP", "TLS", "QUIC"].map(protocol => `${protocol} 嗅探端口`);
+  for (const width of [375, 1280]) {
+    await resizeWorkspace(page, width, 920);
+    for (const port of ports) await sameRow(label(port), input(port));
+    await separateRows(...ports.map(input));
+  }
+  await sameRow(input(/强制嗅探域名/), input(/跳过嗅探域名/));
+  await separateRows(input(/TLS 嗅探端口/), input(/QUIC 嗅探端口/), input(/跳过嗅探域名/));
+  await tab("Geo 与时间").click();
+  await sameRow(input("GeoIP URL"), input("GeoSite URL"));
+  await sameRow(input("MMDB URL"), input("ASN URL"));
+  assert.equal(await button(page, "Geo 数据库地址").count(), 0);
+  await button(page, "入站").click();
+  await page.getByRole("heading", { name: "入站", exact: true, level: 1 }).waitFor();
+  await sameRow(number(/Redir 端口/), number(/TProxy 端口/));
+  assert.equal(await label("特殊端口与访问控制").count(), 0);
+  await tab("TUN").click();
+  await page.getByRole("switch", { name: /启用 TUN/ }).waitFor();
+  const stack = page.getByRole("radiogroup", { name: /协议栈/ });
+  const checkTun = async () => {
+    await sameRow(label("设备名称"), input(/设备名称/));
+    await sameRow(label("MTU"), number("MTU"));
+    await sameRow(label("协议栈"), stack);
+    await separateRows(input(/设备名称/), number("MTU"), stack);
+  };
+  await checkTun();
+  await sameRow(input(/IPv4 网卡地址/), input(/IPv6 网卡地址/));
+  assert.equal(await label("网卡与性能").count(), 0);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await checkTun();
+  await page.setViewportSize({ width: 1280, height: 920 });
+  await tab("多入站监听").click();
+  await button(page, "在此添加监听入站").waitFor();
+  await buttonContaining(page, "规则编排").click();
+  await tab("在线规则集").click();
+  await page.locator('article[data-sort-zone="ruleSources"] [data-drag-handle]').first().click();
+  await sameRow(input(/规则集名称/), page.getByRole("combobox", { name: /拉取代理/ }));
+  await sameRow(page.getByText("规则类型", { exact: true }), page.getByRole("radiogroup", { name: /规则类型/ }));
+  await page.getByRole("combobox", { name: /切换客户端/ }).click();
+  await page.getByRole("option", { name: /sing-box/ }).first().click();
+  await button(page, "入站").click();
+  await page.locator('article[data-sort-zone="inbounds"] [data-drag-handle]').filter({ hasText: /tun/i }).first().click();
+  await sameRow(input(/UDP 超时/), page.getByRole("radiogroup", { name: /DNS 模式/ }));
+  await sameRow(input(/网卡地址/), input(/仅代理路由网段/));
+  await sameRow(input(/排除路由网段/), input(/排除路由规则集/));
+  const switches = await page.getByRole("switch", { name: /自动路由|严格路由|自动重定向|UDP 映射/ }).evaluateAll(
+    els => els.map(el => el.getBoundingClientRect().y),
+  );
+  assert.equal(new Set(switches).size, 4);
+  await button(page, "面板与 API").click();
+  await page.getByRole("switch", { name: "启用官方面板" }).click();
+  await input(/服务标签/).waitFor();
+  const dashboard = page.locator("section").filter({ has: page.getByRole("heading", { name: /sing-box 官方面板/ }) }).last();
+  await button(dashboard, "生成").click();
+  assert.equal((await dashboard.locator('input[type="password"]').inputValue()).length, 48);
+  await page.getByRole("switch", { name: /启用 Dashboard 页面/ }).click();
+  assert.equal(await input(/服务标签/).inputValue(), "subgraft-dashboard");
+  assert.equal(await input(/^下载地址/).count(), 0);
 });

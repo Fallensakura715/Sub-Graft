@@ -1,21 +1,31 @@
 <script setup>
 import { computed } from "vue";
 import { useI18n } from "@/composables/use-i18n.js";
+import { useSubGraft } from "@/stores";
+import { CLIENTS } from "@/shared/model.js";
+import { readFragmentUpload } from "@/utils/backup.js";
 import UiIcon from "./UiIcon.vue";
 import UiDropdown from "./UiDropdown.vue";
 
 const props = defineProps({
   label: { type: String, default: "" },
   ariaLabel: { type: String, default: "" },
-  showFragmentMenu: { type: Boolean, default: false },
+  importAccept: { type: String, default: "" },
   sortZone: { type: String, default: "" },
   addIndex: { type: Number, default: 0 },
 });
 
-const emit = defineEmits(["add", "add-custom", "import-fragment"]);
+const emit = defineEmits(["add", "fragment"]);
+const store = useSubGraft();
 const { t } = useI18n();
 const resolvedLabel = computed(() => props.label || t("在此添加", "Add here"));
 const resolvedAriaLabel = computed(() => props.ariaLabel || t("在此添加条目", "Add item here"));
+
+async function importFragment() {
+  const client = store.state.project.client;
+  const text = await readFragmentUpload(CLIENTS[client].ext, props.importAccept);
+  if (text !== null && client === store.state.project.client) emit("fragment", text);
+}
 </script>
 
 <template>
@@ -30,9 +40,8 @@ const resolvedAriaLabel = computed(() => props.ariaLabel || t("在此添加条�
       :data-drag-handle="sortZone ? '' : undefined"
       :aria-label="resolvedAriaLabel"
       :class="[
-        'flex min-h-9 flex-1 items-center justify-start gap-2 border-0 bg-transparent px-3 py-1.5 text-left text-sm font-medium text-accent transition-colors duration-150 ease-subgraft select-none hover:bg-accent-soft',
+        'flex min-h-9 flex-1 items-center justify-start gap-2 rounded-l-lg rounded-r-none border-0 bg-transparent px-3 py-1.5 text-left text-sm font-medium text-accent transition-colors duration-150 ease-subgraft select-none hover:bg-accent-soft',
         sortZone ? 'cursor-grab touch-pan-y active:cursor-grabbing' : '',
-        showFragmentMenu ? 'rounded-l-lg rounded-r-none' : 'rounded-lg',
       ]"
       @click="emit('add')"
     >
@@ -46,7 +55,6 @@ const resolvedAriaLabel = computed(() => props.ariaLabel || t("在此添加条�
     </button>
 
     <UiDropdown
-      v-if="showFragmentMenu"
       align="right"
       :min-width="190"
       data-no-drag
@@ -55,6 +63,7 @@ const resolvedAriaLabel = computed(() => props.ariaLabel || t("在此添加条�
         <button
           type="button"
           data-no-drag
+          aria-haspopup="menu"
           :aria-expanded="open"
           :aria-label="t('自定义或导入片段', 'Custom or import snippet')"
           :title="t('自定义或导入片段', 'Custom or import snippet')"
@@ -82,7 +91,7 @@ const resolvedAriaLabel = computed(() => props.ariaLabel || t("在此添加条�
           type="button"
           role="menuitem"
           class="subgraft-menu-item justify-start"
-          @click="close(); emit('add-custom')"
+          @click="close(); emit('fragment', '')"
         >
           <UiIcon name="code" :size="14" class="text-muted" />
           <span>{{ t("自定义配置片段", "Custom Config Snippet") }}</span>
@@ -91,7 +100,7 @@ const resolvedAriaLabel = computed(() => props.ariaLabel || t("在此添加条�
           type="button"
           role="menuitem"
           class="subgraft-menu-item justify-start"
-          @click="close(); emit('import-fragment')"
+          @click="close(); importFragment()"
         >
           <UiIcon name="upload" :size="14" class="text-muted" />
           <span>{{ t("从文件导入片段…", "Import Snippet from File...") }}</span>

@@ -208,11 +208,12 @@ function editMembers(next) {
             <UiButton
               variant="soft-primary"
               size="xs"
+              class="leading-none"
               :aria-expanded="open"
               @click="toggle"
             >
               <UiIcon name="plus" :size="13" />
-              <span>{{ t("勾选成员", "Pick Members") }}</span>
+              <span class="leading-none">{{ t("勾选成员", "Pick Members") }}</span>
               <UiIcon
                 name="chevron"
                 :size="11"

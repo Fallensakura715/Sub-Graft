@@ -132,15 +132,20 @@ test("Clash DNS section rejects missing providers and keeps the hidden part of a
   }
 });
 
-test("validation jumps reveal the offending Mihomo DNS policy or special port", async (t) => {
+test("validation jumps reveal the offending Mihomo DNS policy, listener or port tab", async (t) => {
   const store = clashDnsStore(t, ["a.example", "a.example"]);
+  store.setTab("clash-inbounds", "tun");
+  store.cfg.value.listeners = [{ type: "http", name: "invalid", port: 99999 }];
   store.cfg.value.inbound.redirPort = 70000;
   const { errorDetails } = await store.generatePreview("template", false);
   const policy = errorDetails.find(issue => issue.field === "proxyPolicies");
   store.jumpToValidationSection(policy.section, policy);
   assert.equal(store.currentTab("clash-dns"), "policies");
   assert.ok(store.isExpanded(store.entryKey("dns.proxyPolicies", "1")));
+  const listener = errorDetails.find(issue => issue.field === "listeners");
+  store.jumpToValidationSection(listener.section, listener);
+  assert.equal(store.currentTab("clash-inbounds"), "listeners");
   const port = errorDetails.find(issue => issue.field === "redirPort");
   store.jumpToValidationSection(port.section, port);
-  assert.ok(store.isExpanded(store.entryKey("more", "clash-inbound-more")));
+  assert.equal(store.currentTab("clash-inbounds"), "base");
 });

@@ -4,7 +4,6 @@ import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isEntryEnabled, singboxDnsActions } from "@/shared/model.js";
 import { customRuleMeta, ruleDisplayName, withAddRow } from "@/utils/format-label.js";
-import { readUpload } from "@/utils/backup.js";
 import { rejectMethodOptions } from "@/utils/singbox-options.js";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
@@ -232,11 +231,6 @@ const ruleEntries = computed(() =>
     };
   }),
 );
-
-async function importDnsRuleFragment() {
-  const text = await readUpload(".json,.txt");
-  if (text !== null) store.addDnsRule(ruleAddPos.value, text);
-}
 </script>
 
 <template>
@@ -248,10 +242,8 @@ async function importDnsRuleFragment() {
           sort-zone="dns.rules"
           :add-index="ruleAddPos"
           :aria-label="t('在此添加 DNS 规则', 'Add DNS rule here')"
-          show-fragment-menu
           @add="store.addDnsRule(ruleAddPos)"
-          @add-custom="store.addDnsRule(ruleAddPos, '')"
-          @import-fragment="importDnsRuleFragment"
+          @fragment="store.addDnsRule(ruleAddPos, $event)"
         />
 
         <CustomFragmentCard
@@ -306,7 +298,7 @@ async function importDnsRuleFragment() {
           </template>
 
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UiField
+            <UiField inline
               :label="t('匹配字段', 'Match Field')"
               :model-value="entry.item.type"
               :options="entry.typeOptions"
@@ -314,7 +306,7 @@ async function importDnsRuleFragment() {
               @update:model-value="entry.item.type = $event"
               @commit="store.save({ markCustom: true })"
             />
-            <UiField
+            <UiField inline
               :label="t('动作 · action', 'Action')"
               :model-value="entry.item.action || ''"
               :options="entry.actionOptions"
@@ -348,7 +340,7 @@ async function importDnsRuleFragment() {
               @commit="store.save({ markCustom: true })"
             />
             <template v-else-if="entry.item.action === 'predefined'">
-              <UiField
+              <UiField inline wide
                 :label="t('响应码 · rcode', 'Response Code')"
                 :model-value="entry.item.rcode || ''"
                 :options="['NOERROR', 'FORMERR', 'SERVFAIL', 'NXDOMAIN', 'NOTIMP', 'REFUSED']"
@@ -359,7 +351,7 @@ async function importDnsRuleFragment() {
                 @commit="store.save({ markCustom: true })"
               />
               <UiField
-                :label="t('静态记录 · answer（每行一条）', 'Static Records (one per line)')"
+                :label="t('静态记录 · answer', 'Static Records')"
                 :model-value="entry.item.answer"
                 area
                 auto-grow
@@ -371,7 +363,7 @@ async function importDnsRuleFragment() {
                 @commit="store.endEditGroup()"
               />
             </template>
-            <UiField
+            <UiField inline wide
               v-if="entry.item.type === 'rule_set'"
               :label="t('客户端模式 · clash_mode', 'Client Mode')"
               :model-value="entry.item.nativeRule?.clash_mode || ''"
@@ -392,7 +384,7 @@ async function importDnsRuleFragment() {
             </div>
             <UiField
               v-else
-              :label="entry.item.type === 'clash_mode' ? t('客户端模式 · clash_mode', 'Client Mode') : t('匹配内容 · 每行一个', 'Match Values (one per line)')"
+              :label="entry.item.type === 'clash_mode' ? t('客户端模式 · clash_mode', 'Client Mode') : t('匹配内容 · 每行一个', 'Match Values')"
               :model-value="entry.item.values"
               :area="entry.item.type !== 'clash_mode'"
               auto-grow
@@ -427,7 +419,7 @@ async function importDnsRuleFragment() {
                 :model-value="Boolean(entry.item.disableOptimisticCache)"
                 @update:model-value="entry.item.disableOptimisticCache = $event; store.save({ markCustom: true })"
               />
-              <UiField
+              <UiField inline
                 :label="t('重写 TTL（秒）· rewrite_ttl', 'Rewrite TTL (s)')"
                 :model-value="entry.item.rewriteTtl"
                 type="number"
@@ -436,10 +428,10 @@ async function importDnsRuleFragment() {
                 @typing="store.saveTyping(`sbdr-ttl:${entry.item.id}`, { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
-              <UiField
+              <UiField inline
                 :label="t('客户端子网 · client_subnet', 'Client Subnet')"
                 :model-value="entry.item.clientSubnet"
-                :placeholder="t('例如 1.0.1.0/24（可选）', 'e.g. 1.0.1.0/24 (optional)')"
+                :placeholder="t('例如 1.0.1.0/24', 'e.g. 1.0.1.0/24')"
                 @update:model-value="entry.item.clientSubnet = $event"
                 @typing="store.saveTyping(`sbdr-cs:${entry.item.id}`, { markCustom: true })"
                 @commit="store.endEditGroup()"

@@ -172,6 +172,7 @@ function onServerTypeChange(server, nextType) {
           :add-index="serverAddPos"
           :aria-label="t('添加 DNS 服务器', 'Add DNS server')"
           @add="store.addDnsServer(serverAddPos)"
+          @fragment="store.addNativeExtension('dns', $event)"
         />
 
         <UiEntryCard
@@ -205,14 +206,14 @@ function onServerTypeChange(server, nextType) {
           </template>
 
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UiField
+            <UiField inline
               :label="t('标签 · tag', 'Tag')"
               :model-value="entry.item.tag"
               @update:model-value="entry.item.tag = $event"
               @typing="store.saveTyping(`sbs-tag:${entry.item.id}`, { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('服务器类型', 'Server Type')"
               :model-value="entry.item.type"
               :options="serverTypeOptions"
@@ -242,7 +243,8 @@ function onServerTypeChange(server, nextType) {
                 @update:model-value="entry.item.groupMode = $event"
                 @commit="store.save({ markCustom: true })"
               />
-              <UiField
+              <UiField inline
+                :wide="entry.item.groupMode !== 'fastest'"
                 :label="t('失败冷却时间 · error_ttl', 'Error TTL')"
                 :model-value="entry.item.errorTtl || ''"
                 placeholder="2m"
@@ -250,7 +252,7 @@ function onServerTypeChange(server, nextType) {
                 @typing="store.saveTyping(`sbs-ettl:${entry.item.id}`, { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
-              <UiField
+              <UiField inline
                 v-if="entry.item.groupMode === 'fastest'"
                 :label="t('胜出记忆时间 · win_ttl', 'Win TTL (fastest)')"
                 :model-value="entry.item.winTtl || ''"
@@ -261,7 +263,7 @@ function onServerTypeChange(server, nextType) {
               />
               <div v-if="entry.groupHostOptions.length" class="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
                 <div class="inline-flex flex-wrap items-baseline gap-x-1 text-sm leading-snug font-medium text-ink">
-                  <FormattedLabel :text="t('优先本地 Hosts · hosts（可选）', 'Local Hosts Servers (Optional)')" />
+                  <FormattedLabel :text="t('优先本地 Hosts · hosts', 'Local Hosts Servers')" />
                 </div>
                 <UiMultiSelect
                   :model-value="Array.isArray(entry.item.groupHosts) ? entry.item.groupHosts : lines(entry.item.groupHosts)"
@@ -277,20 +279,20 @@ function onServerTypeChange(server, nextType) {
               <UiField :label="t('IPv6 地址段', 'IPv6 Range')" :model-value="entry.item.inet6" placeholder="fc00::/18" @update:model-value="entry.item.inet6 = $event" @typing="store.saveTyping(`sbs-i6:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
             </template>
             <template v-else-if="entry.item.type === 'hosts'">
-              <UiField :label="t('静态映射 · predefined（每行一条）', 'Static Mappings (one per line)')" :model-value="entry.item.predefined" area auto-grow :rows="3" wide placeholder="dns.google = 8.8.8.8, 8.8.4.4" @update:model-value="entry.item.predefined = $event" @typing="store.saveTyping(`sbs-pre:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-              <UiField :label="t('Hosts 文件路径 · path（可选）', 'Hosts File Path (Optional)')" :model-value="entry.item.hostsPath" wide :placeholder="t('例如 /etc/hosts', 'e.g. /etc/hosts')" @update:model-value="entry.item.hostsPath = $event" @typing="store.saveTyping(`sbs-hp:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+              <UiField :label="t('静态映射 · predefined', 'Static Mappings')" :model-value="entry.item.predefined" area auto-grow :rows="3" wide placeholder="dns.google = 8.8.8.8, 8.8.4.4" @update:model-value="entry.item.predefined = $event" @typing="store.saveTyping(`sbs-pre:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+              <UiField :label="t('Hosts 文件路径 · path', 'Hosts File Path')" :model-value="entry.item.hostsPath" wide :placeholder="t('例如 /etc/hosts', 'e.g. /etc/hosts')" @update:model-value="entry.item.hostsPath = $event" @typing="store.saveTyping(`sbs-hp:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
             </template>
             <template v-else-if="entry.item.type === 'dhcp' || entry.item.type === 'mdns'">
-              <UiField :label="t('监听网卡 · interface（可选）', 'Interface (Optional)')" :model-value="entry.item.interfaceName" :placeholder="t('留空自动检测', 'Auto-detect if empty')" @update:model-value="entry.item.interfaceName = $event" @typing="store.saveTyping(`sbs-if:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+              <UiField inline wide :label="t('监听网卡 · interface', 'Interface')" :model-value="entry.item.interfaceName" :placeholder="t('留空自动检测', 'Auto-detect if empty')" @update:model-value="entry.item.interfaceName = $event" @typing="store.saveTyping(`sbs-if:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
             </template>
             <template v-else-if="!entry.isServerless">
               <UiField :label="t('服务器地址 · IP 或域名', 'Server Address (IP or Domain)')" :model-value="entry.item.server" @update:model-value="entry.item.server = $event" @typing="store.saveTyping(`sbs-srv:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
               <UiField :label="t('端口', 'Port')" :model-value="entry.item.port" type="number" @update:model-value="entry.item.port = $event" @typing="store.saveTyping(`sbs-port:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-              <UiField v-if="['https', 'h3'].includes(entry.item.type)" :label="t('请求路径', 'Request Path')" :model-value="entry.item.path" placeholder="/dns-query" @update:model-value="entry.item.path = $event" @typing="store.saveTyping(`sbs-path:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+              <UiField wide v-if="['https', 'h3'].includes(entry.item.type)" :label="t('请求路径', 'Request Path')" :model-value="entry.item.path" placeholder="/dns-query" @update:model-value="entry.item.path = $event" @typing="store.saveTyping(`sbs-path:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
             </template>
             <template v-if="entry.supportsDialer">
-              <UiField :label="t('出站 · detour', 'Outbound')" :model-value="entry.item.detour === 'DIRECT' ? '' : entry.item.detour || ''" :options="detourOptions" dropdown clearable placeholder="DIRECT" @update:model-value="entry.item.detour = $event" @commit="store.save({ markCustom: true })" />
-              <UiField :label="t('域名解析器 · domain_resolver', 'Domain Resolver')" :model-value="entry.resolverTag" :options="entry.resolverOptions" dropdown clearable :placeholder="t('跟随路由默认', 'Follow route default')" @update:model-value="setServerResolver(entry.item, $event)" @commit="store.save({ markCustom: true })" />
+              <UiField inline :label="t('出站 · detour', 'Outbound')" :model-value="entry.item.detour === 'DIRECT' ? '' : entry.item.detour || ''" :options="detourOptions" dropdown clearable placeholder="DIRECT" @update:model-value="entry.item.detour = $event" @commit="store.save({ markCustom: true })" />
+              <UiField inline :label="t('域名解析器 · domain_resolver', 'Domain Resolver')" :model-value="entry.resolverTag" :options="entry.resolverOptions" dropdown clearable :placeholder="t('跟随路由默认', 'Follow route default')" @update:model-value="setServerResolver(entry.item, $event)" @commit="store.save({ markCustom: true })" />
             </template>
           </div>
         </UiEntryCard>

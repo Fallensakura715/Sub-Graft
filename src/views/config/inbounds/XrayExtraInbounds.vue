@@ -4,7 +4,6 @@ import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isEntryEnabled, XRAY_SERVER_INBOUND_PROTOCOLS } from "@/shared/model.js";
 import { fragmentDisplayName, withAddRow } from "@/utils/format-label.js";
-import { readUpload } from "@/utils/backup.js";
 import UiPanel from "@/components/ui/UiPanel.vue";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
@@ -82,13 +81,6 @@ const extraEntries = computed(() =>
     };
   }),
 );
-
-async function importCustomXrayInbound() {
-  const text = await readUpload(".json,.txt");
-  if (text !== null) {
-    store.addInboundItem("extraInbounds", "custom", extraAddPos.value, text);
-  }
-}
 </script>
 
 <template>
@@ -105,15 +97,13 @@ async function importCustomXrayInbound() {
             sort-zone="extraInbounds"
             :add-index="extraAddPos"
             :aria-label="t('在此添加入站', 'Add inbound here')"
-            show-fragment-menu
             @add="
               store.openModal('add-item', t('添加 Xray 入站', 'Add Xray Inbound'), {
                 target: 'xray-inbound',
                 index: extraAddPos,
               })
             "
-            @add-custom="store.addInboundItem('extraInbounds', 'custom', extraAddPos, '')"
-            @import-fragment="importCustomXrayInbound"
+            @fragment="store.addInboundItem('extraInbounds', 'custom', extraAddPos, $event)"
           />
 
           <CustomFragmentCard
@@ -167,11 +157,11 @@ async function importCustomXrayInbound() {
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <UiField :label="t('标签 · tag', 'Tag')" :model-value="entry.item.tag" placeholder="extra-in" @update:model-value="entry.item.tag = $event" @typing="store.saveTyping(`xei-t:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
                 <UiField :label="t('监听地址 · listen', 'Listen Address')" :model-value="entry.item.listen" placeholder="127.0.0.1" @update:model-value="entry.item.listen = $event" @typing="store.saveTyping(`xei-l:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-                <UiField :label="t('端口 · port', 'Port')" :model-value="entry.item.port" type="number" @update:model-value="entry.item.port = $event" @typing="store.saveTyping(`xei-p:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+                <UiField inline wide :label="t('端口 · port', 'Port')" :model-value="entry.item.port" type="number" @update:model-value="entry.item.port = $event" @typing="store.saveTyping(`xei-p:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
 
                 <UiField v-if="entry.item.type === 'socks'" :label="t('认证方式 · auth', 'Authentication')" :model-value="entry.item.auth || 'noauth'" :options="['noauth', 'password']" inline compact @update:model-value="entry.item.auth = $event" @commit="store.save({ markCustom: true })" />
                 <template v-else-if="entry.item.type === 'http'">
-                  <UiField :label="t('认证用户名（可选）', 'Username (Optional)')" :model-value="entry.item.username" sensitive @update:model-value="entry.item.username = $event" @typing="store.saveTyping(`xei-u:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+                  <UiField :label="t('认证用户名', 'Username')" :model-value="entry.item.username" sensitive @update:model-value="entry.item.username = $event" @typing="store.saveTyping(`xei-u:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
                   <UiField :label="t('认证密码', 'Password')" :model-value="entry.item.password" type="password" sensitive @update:model-value="entry.item.password = $event" @typing="store.saveTyping(`xei-pw:${entry.item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
                 </template>
                 <template v-else>

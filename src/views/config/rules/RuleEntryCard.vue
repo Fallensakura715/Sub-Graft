@@ -130,7 +130,7 @@ function updateNativeRuleJson(rule, text) {
     <!-- sing-box: type + action + action-specific controls -->
     <template v-if="isSingbox">
       <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
-        <UiField
+        <UiField inline
           :label="t('匹配类型', 'Match Type')"
           :model-value="entry.item.type"
           :options="typeOptions"
@@ -138,7 +138,7 @@ function updateNativeRuleJson(rule, text) {
           @update:model-value="entry.item.type = $event"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
+        <UiField inline
           :label="t('动作 · action', 'Action')"
           :model-value="entry.actionValue"
           :options="routeActionOptions"
@@ -190,7 +190,7 @@ function updateNativeRuleJson(rule, text) {
           <UiField
             :label="t('嗅探超时 · timeout', 'Sniff Timeout')"
             :model-value="entry.item.actionTimeout"
-            :placeholder="t('例如 300ms（可选）', 'e.g. 300ms (optional)')"
+            :placeholder="t('例如 300ms', 'e.g. 300ms')"
             @update:model-value="entry.item.actionTimeout = $event"
             @typing="store.saveTyping(`rule-to:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
@@ -198,7 +198,7 @@ function updateNativeRuleJson(rule, text) {
         </template>
 
         <template v-else-if="entry.action === 'resolve'">
-          <UiField
+          <UiField inline
             :label="t('DNS 服务器 · server', 'DNS Server')"
             :model-value="entry.item.resolveServer || ''"
             :options="singboxDnsServerOptions"
@@ -208,7 +208,7 @@ function updateNativeRuleJson(rule, text) {
             @update:model-value="entry.item.resolveServer = $event"
             @commit="store.save({ markCustom: true })"
           />
-          <UiField
+          <UiField inline
             :label="t('解析策略 · strategy', 'Resolution Strategy')"
             :model-value="entry.item.resolveStrategy || ''"
             :options="resolveStrategyOptions"
@@ -224,7 +224,7 @@ function updateNativeRuleJson(rule, text) {
           <UiField
             :label="t('目标覆盖地址 · override_address', 'Override Address')"
             :model-value="entry.item.overrideAddress"
-            :placeholder="t('例如 1.1.1.1（可选）', 'e.g. 1.1.1.1 (optional)')"
+            :placeholder="t('例如 1.1.1.1', 'e.g. 1.1.1.1')"
             @update:model-value="entry.item.overrideAddress = $event"
             @typing="store.saveTyping(`rule-oa:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
@@ -233,12 +233,12 @@ function updateNativeRuleJson(rule, text) {
             :label="t('目标覆盖端口 · override_port', 'Override Port')"
             :model-value="entry.item.overridePort"
             type="number"
-            :placeholder="t('例如 53（可选）', 'e.g. 53 (optional)')"
+            :placeholder="t('例如 53', 'e.g. 53')"
             @update:model-value="entry.item.overridePort = $event"
             @typing="store.saveTyping(`rule-op:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline
             :label="t('网络策略 · network_strategy', 'Network Strategy')"
             :model-value="entry.item.networkStrategy || ''"
             :options="networkStrategyOptions"
@@ -248,18 +248,18 @@ function updateNativeRuleJson(rule, text) {
             @update:model-value="entry.item.networkStrategy = $event"
             @commit="store.save({ markCustom: true })"
           />
-          <UiField
+          <UiField inline
             :label="t('回退延迟 · fallback_delay', 'Fallback Delay')"
             :model-value="entry.item.fallbackDelay"
-            :placeholder="t('例如 300ms（可选）', 'e.g. 300ms (optional)')"
+            :placeholder="t('例如 300ms', 'e.g. 300ms')"
             @update:model-value="entry.item.fallbackDelay = $event"
             @typing="store.saveTyping(`rule-fd:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline wide
             :label="t('UDP 超时 · udp_timeout', 'UDP Timeout')"
             :model-value="entry.item.udpTimeout"
-            :placeholder="t('例如 5m（可选）', 'e.g. 5m (optional)')"
+            :placeholder="t('例如 5m', 'e.g. 5m')"
             @update:model-value="entry.item.udpTimeout = $event"
             @typing="store.saveTyping(`rule-ut:${entry.item.id}`, { markCustom: true })"
             @commit="store.endEditGroup()"
@@ -267,7 +267,7 @@ function updateNativeRuleJson(rule, text) {
         </template>
       </div>
 
-      <UiField
+      <UiField inline
         v-if="entry.item.type === 'ruleset'"
         :label="t('客户端模式 · clash_mode', 'Client Mode')"
         :model-value="entry.item.nativeRule?.clash_mode || ''"
@@ -286,7 +286,7 @@ function updateNativeRuleJson(rule, text) {
 
     <!-- Other clients: type + policy -->
     <div v-else class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
-      <UiField
+      <UiField inline
         :label="t('匹配类型', 'Match Type')"
         :model-value="entry.item.type"
         :options="typeOptions"
@@ -294,7 +294,7 @@ function updateNativeRuleJson(rule, text) {
         @update:model-value="entry.item.type = $event"
         @commit="store.save({ markCustom: true })"
       />
-      <UiField
+      <UiField inline
         :label="t('目标策略', 'Target Policy')"
         :model-value="entry.item.policy"
         :options="store.policies()"
@@ -349,7 +349,7 @@ function updateNativeRuleJson(rule, text) {
 
     <UiField
       v-else
-      :label="isSingbox && entry.item.type === 'clash_mode' ? t('客户端模式 · clash_mode', 'Client Mode') : t('匹配值（每行一个）', 'Match Values (one per line)')"
+      :label="isSingbox && entry.item.type === 'clash_mode' ? t('客户端模式 · clash_mode', 'Client Mode') : t('匹配值', 'Match Values')"
       :model-value="entry.item.values"
       :area="!isSingbox || entry.item.type !== 'clash_mode'"
       auto-grow

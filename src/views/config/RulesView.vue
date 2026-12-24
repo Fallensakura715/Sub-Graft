@@ -10,8 +10,6 @@ import {
   singboxRuleAction,
 } from "@/shared/model.js";
 import { customRuleMeta, ruleDisplayName, withAddRow } from "@/utils/format-label.js";
-import { isRemoteFragment } from "@/utils/remote.js";
-import { readUpload } from "@/utils/backup.js";
 import { resolverOptions as getResolverOptions } from "@/utils/singbox-options.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
@@ -45,8 +43,6 @@ const ruleTabs = computed(() => [
   ["arrange", t("规则编排", "Rule Arrangement")],
   ...(hasOnline.value ? [["online", t("在线规则集", "Online Rulesets")]] : []),
 ]);
-
-const isLocal = (item) => !isRemoteFragment(item, "rules");
 
 const singboxOutboundOptions = computed(() =>
   store.policies({ excludeReject: true }),
@@ -166,16 +162,6 @@ const ruleEntries = computed(() =>
     };
   }),
 );
-
-async function importRuleFragment() {
-  const ext = CLIENTS[client.value].ext;
-  const text = await readUpload(
-    ext === "yaml" ? ".yaml,.yml,.txt" : `.${ext},.txt`,
-  );
-  if (text !== null) {
-    store.addRuleAt(ruleAddPos.value, "custom", text);
-  }
-}
 </script>
 
 <template>
@@ -217,10 +203,8 @@ async function importRuleFragment() {
                 sort-zone="rules"
                 :add-index="ruleAddPos"
                 :aria-label="t('在此添加规则', 'Add rule here')"
-                show-fragment-menu
                 @add="store.openModal('add-item', t('添加分流规则', 'Add Routing Rule'), { target: 'rule', index: ruleAddPos })"
-                @add-custom="store.addRuleAt(ruleAddPos, 'custom', '')"
-                @import-fragment="importRuleFragment"
+                @fragment="store.addRuleAt(ruleAddPos, 'custom', $event)"
               />
 
               <CustomFragmentCard
@@ -273,8 +257,7 @@ async function importRuleFragment() {
           <NativeExtensionsPanel
             section-key="rules"
             :title="t('分流规则', 'Routing Rules')"
-            :filter-fn="isLocal"
-            sort-zone="extensions-local:rules"
+            :remote="false"
           />
         </section>
       </div>

@@ -14,6 +14,7 @@ import {
   defaultClient,
   migrateSingboxNativeRouteAnchors,
   hasBuiltinBackendDefault,
+  lines,
   newBuiltinBackend,
   newClashListener,
   newProject,
@@ -364,6 +365,9 @@ export function validateProject(p) {
                   .filter((item) => item && typeof item === "object")
                   .map((item, idx) => ({
                     ...newSingboxInbound(item.type || "mixed", idx + 1),
+                    ...(item.type === "tun" && item.native?.route_exclude_address_set
+                      ? { routeExcludeAddressSet: lines(item.native.route_exclude_address_set).join("\n") }
+                      : {}),
                     ...item,
                     id: String(item.id || uid()),
                   }))

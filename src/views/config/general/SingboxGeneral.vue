@@ -64,7 +64,7 @@ const certStoreOptions = ["system", "mozilla", "chrome", "none"];
         @update:model-value="setGen('logDisabled', $event); store.save({ markCustom: true })"
       />
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
+        <UiField inline
           :label="t('日志级别 · level', 'Log Level')"
           :model-value="c.logLevel || 'info'"
           :options="logLevelOptions"
@@ -72,7 +72,7 @@ const certStoreOptions = ["system", "mozilla", "chrome", "none"];
           @update:model-value="c.logLevel = $event"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
+        <UiField inline
           :label="t('日志输出文件 · output', 'Log Output File')"
           :model-value="g.logOutput"
           :placeholder="t('留空输出到控制台', 'Output to console if empty')"
@@ -103,7 +103,7 @@ const certStoreOptions = ["system", "mozilla", "chrome", "none"];
       </template>
 
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
+        <UiField inline
           :label="t('缓存文件路径 · path', 'Cache File Path')"
           :model-value="g.cachePath"
           placeholder="cache.db"
@@ -111,26 +111,26 @@ const certStoreOptions = ["system", "mozilla", "chrome", "none"];
           @typing="store.saveTyping('g.cPath', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('缓存 ID · cache_id', 'Cache ID')"
           :model-value="g.cacheId"
-          :placeholder="t('多实例隔离标识（可选）', 'Instance isolation ID (optional)')"
+          :placeholder="t('多实例隔离标识', 'Instance isolation ID')"
           @update:model-value="setGen('cacheId', $event)"
           @typing="store.saveTyping('g.cId', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('缓冲区大小 · buffer_size', 'Buffer Size')"
           :model-value="g.cacheBufferSize"
-          :placeholder="t('例如 64k（可选）', 'e.g. 64k (optional)')"
+          :placeholder="t('例如 64k', 'e.g. 64k')"
           @update:model-value="setGen('cacheBufferSize', $event)"
           @typing="store.saveTyping('g.cBuf', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('刷盘间隔 · flush_interval', 'Flush Interval')"
           :model-value="g.cacheFlushInterval"
-          :placeholder="t('例如 1m（可选）', 'e.g. 1m (optional)')"
+          :placeholder="t('例如 1m', 'e.g. 1m')"
           @update:model-value="setGen('cacheFlushInterval', $event)"
           @typing="store.saveTyping('g.cFlush', { markCustom: true })"
           @commit="store.endEditGroup()"
@@ -191,7 +191,7 @@ const certStoreOptions = ["system", "mozilla", "chrome", "none"];
           @typing="store.saveTyping('g.sbNtpPort', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('同步间隔 · interval', 'Sync Interval')"
           :model-value="g.ntpInterval"
           placeholder="30m"
@@ -199,7 +199,7 @@ const certStoreOptions = ["system", "mozilla", "chrome", "none"];
           @typing="store.saveTyping('g.sbNtpInt', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('出站 · detour', 'Outbound')"
           :model-value="g.ntpDetour === 'DIRECT' ? '' : g.ntpDetour || ''"
           :options="detourOptions"

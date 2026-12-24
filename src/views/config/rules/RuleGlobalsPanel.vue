@@ -15,6 +15,7 @@ const store = useSubGraft();
 const { t } = useI18n();
 const client = computed(() => store.state.project.client);
 const isSingbox = computed(() => isSingboxClient(client.value));
+const singlePolicy = computed(() => !isSingbox.value && client.value !== "xray");
 const c = computed(() => store.cfg.value);
 const rt = computed(() => c.value.route || {});
 
@@ -54,32 +55,17 @@ function setDefaultDomainResolver(next) {
 
 <template>
   <section class="subgraft-panel p-3.5">
-    <div
-      class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2"
-    >
-      <div class="min-w-0">
-        <UiField
-          :label="client === 'xray' ? t('分流出站 · final', 'Routing Outbound') : t('未命中以上规则', 'Fallback Policy')"
-          :model-value="c.final"
-          :options="finalPolicyOptions"
-          dropdown
-          :inline="!isSingbox && client !== 'xray'"
-          @update:model-value="c.final = $event"
-          @commit="store.save({ markCustom: true })"
-        />
-      </div>
-
-      <div v-if="isSingbox" class="min-w-0">
-        <UiField
-          :label="t('规则集下载', 'Ruleset Download Outbound')"
-          :model-value="c.ruleDownload || 'PROXY'"
-          :options="ruleDownloadOptions"
-          dropdown
-          @update:model-value="c.ruleDownload = $event"
-          @commit="store.save({ markCustom: true })"
-        />
-      </div>
-
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <UiField
+        :label="client === 'xray' ? t('分流出站 · final', 'Routing Outbound') : t('未命中以上规则', 'Fallback Policy')"
+        :model-value="c.final"
+        :options="finalPolicyOptions"
+        dropdown
+        :inline="singlePolicy"
+        :wide="singlePolicy"
+        @update:model-value="c.final = $event"
+        @commit="store.save({ markCustom: true })"
+      />
       <UiField
         v-if="client === 'xray'"
         :label="t('域名策略 · domainStrategy', 'Domain Strategy')"
@@ -89,7 +75,15 @@ function setDefaultDomainResolver(next) {
         @update:model-value="(c.routing ??= {}).domainStrategy = $event"
         @commit="store.save({ markCustom: true })"
       />
-      <div v-if="isSingbox" class="min-w-0">
+      <template v-if="isSingbox">
+        <UiField
+          :label="t('规则集下载', 'Ruleset Download Outbound')"
+          :model-value="c.ruleDownload || 'PROXY'"
+          :options="ruleDownloadOptions"
+          dropdown
+          @update:model-value="c.ruleDownload = $event"
+          @commit="store.save({ markCustom: true })"
+        />
         <UiField
           :label="t('默认域名解析器 · default_domain_resolver', 'Default Domain Resolver')"
           :model-value="defaultDomainResolverTag"
@@ -100,8 +94,6 @@ function setDefaultDomainResolver(next) {
           @update:model-value="setDefaultDomainResolver($event)"
           @commit="store.save({ markCustom: true })"
         />
-      </div>
-      <template v-if="isSingbox">
         <UiField
           :label="t('默认出站网卡 · default_interface', 'Default Outbound Interface')"
           :model-value="rt.defaultInterface"

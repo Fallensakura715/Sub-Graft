@@ -66,6 +66,7 @@ function remove(index) {
           :add-index="addPos"
           :aria-label="t('添加 DNS 解析器', 'Add DNS resolver')"
           @add="addEntry"
+          @fragment="store.addNativeExtension('dns', $event)"
         />
         <UiEntryCard
           v-else

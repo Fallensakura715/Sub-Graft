@@ -252,11 +252,12 @@ function editFilter(key, value) {
             <UiButton
               variant="soft-primary"
               size="xs"
+              class="leading-none"
               :aria-expanded="open"
               @click="toggle"
             >
               <UiIcon name="plus" :size="13" />
-              <span>{{ t("选择来源", "Select Sources") }}</span>
+              <span class="leading-none">{{ t("选择来源", "Select Sources") }}</span>
               <UiIcon
                 name="chevron"
                 :size="11"
@@ -371,7 +372,7 @@ function editFilter(key, value) {
         </UiDropdown>
     </template>
   </UiTagListEditor>
-  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+  <div class="grid grid-cols-2 gap-3">
     <UiField
       :label="t('节点名包含正则', 'Include Regex')"
       :placeholder="t('例如 香港|HK', 'e.g. HK|Hong Kong')"

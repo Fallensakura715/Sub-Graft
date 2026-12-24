@@ -44,7 +44,7 @@ function setGen(key, value) {
           @update:model-value="setGen('maskAddress', $event)"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
+        <UiField inline
           :label="t('访问日志路径 · access', 'Access Log Path')"
           :model-value="g.logAccess"
           :placeholder="t('留空输出到标准输出', 'Leave empty for stdout')"
@@ -52,7 +52,7 @@ function setGen(key, value) {
           @typing="store.saveTyping('xg.access', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('错误日志路径 · error', 'Error Log Path')"
           :model-value="g.logError"
           :placeholder="t('留空输出到标准错误', 'Leave empty for stderr')"
@@ -70,7 +70,7 @@ function setGen(key, value) {
 
     <UiPanel :title="t('连接策略 · policy (level 0)', 'Connection Policy')">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
+        <UiField inline
           :label="t('握手超时（秒）· handshake', 'Handshake Timeout (s)')"
           :model-value="g.policyHandshake ?? 4"
           type="number"
@@ -79,7 +79,7 @@ function setGen(key, value) {
           @typing="store.saveTyping('xg.hs', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('空闲超时（秒）· connIdle', 'Idle Timeout (s)')"
           :model-value="g.policyConnIdle ?? 300"
           type="number"
@@ -88,7 +88,7 @@ function setGen(key, value) {
           @typing="store.saveTyping('xg.idle', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('上行关闭等待（秒）· uplinkOnly', 'Uplink Close Delay (s)')"
           :model-value="g.policyUplinkOnly ?? 2"
           type="number"
@@ -97,7 +97,7 @@ function setGen(key, value) {
           @typing="store.saveTyping('xg.up', { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('下行关闭等待（秒）· downlinkOnly', 'Downlink Close Delay (s)')"
           :model-value="g.policyDownlinkOnly ?? 5"
           type="number"
@@ -171,7 +171,7 @@ function setGen(key, value) {
           :inert="g.observatoryMode !== 'burstObservatory'"
         >
           <div class="grid grid-cols-1 gap-3 px-0.5 pt-0.5 pb-1 sm:grid-cols-2">
-            <UiField
+            <UiField inline
               :label="t('采样次数 · sampling', 'Sampling Count')"
               :model-value="g.burstSamplingCount ?? 3"
               type="number"
@@ -179,7 +179,7 @@ function setGen(key, value) {
               @typing="store.saveTyping('xg.bCnt', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('单次超时 · timeout', 'Probe Timeout')"
               :model-value="g.burstTimeout"
               placeholder="5s"
@@ -191,7 +191,7 @@ function setGen(key, value) {
               :label="t('本地连通性检测地址 · connectivity', 'Local Connectivity Check URL')"
               :model-value="g.burstConnectivity"
               wide
-              :placeholder="t('留空不检测（可选）', 'Leave empty to disable (optional)')"
+              :placeholder="t('留空不检测', 'Leave empty to disable')"
               @update:model-value="setGen('burstConnectivity', $event)"
               @typing="store.saveTyping('xg.bConn', { markCustom: true })"
               @commit="store.endEditGroup()"
@@ -210,7 +210,7 @@ function setGen(key, value) {
       </div>
 
       <UiField
-        :label="t('观测出站前缀 · subjectSelector（每行一个）', 'Observed Outbound Prefixes (one per line)')"
+        :label="t('观测出站前缀 · subjectSelector', 'Observed Outbound Prefixes')"
         :model-value="g.observatorySubjectSelector"
         area
         :rows="2"

@@ -833,6 +833,8 @@ function buildSingboxInbound(item, locale = getLocale(), isLx = false) {
     if (item.udpMapping) tun.udp_mapping = true;
     const routeExclude = lines(item.routeExclude);
     if (routeExclude.length) tun.route_exclude_address = routeExclude;
+    const routeExcludeAddressSet = lines(item.routeExcludeAddressSet ?? item.native?.route_exclude_address_set);
+    if (routeExcludeAddressSet.length) tun.route_exclude_address_set = routeExcludeAddressSet;
     const routeAddress = lines(item.routeAddress);
     if (routeAddress.length) tun.route_address = routeAddress;
     return tun;
@@ -924,6 +926,34 @@ function buildSingboxRuleSet(f, baseRuleSetByTag, c, outboundRef) {
     url: f.url,
     http_client: httpClient,
     update_interval: String(f.updateInterval || "").trim() || old.update_interval || "1d",
+  };
+}
+
+function buildDashboardService(p, outboundRef) {
+  const { dashboard: nativeDashboard, ...extras } = p.dashboardNative || {};
+  const http = nativeDashboard?.http_client;
+  const httpClient = p.dashboardDownloadDetour
+    ? { ...(typeof http === "object" ? http : {}), detour: outboundRef(p.dashboardDownloadDetour) }
+    : http;
+  const dashboard = {
+    enabled: p.dashboardUiEnabled !== false,
+    ...(p.dashboardPath ? { path: p.dashboardPath } : {}),
+    ...(p.dashboardDownloadUrl ? { download_url: p.dashboardDownloadUrl } : {}),
+    ...(httpClient ? { http_client: httpClient } : {}),
+    ...(p.dashboardUpdateInterval ? { update_interval: p.dashboardUpdateInterval } : {}),
+  };
+  const simple = !dashboard.download_url && !dashboard.http_client && !dashboard.update_interval;
+  let ui = dashboard;
+  if (simple && !dashboard.path && p.dashboardFormat === "boolean") ui = dashboard.enabled;
+  if (simple && dashboard.enabled && dashboard.path && p.dashboardFormat === "string") ui = dashboard.path;
+  return {
+    ...extras,
+    type: "api",
+    ...(p.dashboardTag !== "" ? { tag: p.dashboardTag ?? "subgraft-dashboard" } : {}),
+    ...(p.dashboardListen !== "" ? { listen: p.dashboardListen ?? "127.0.0.1" } : {}),
+    listen_port: +p.dashboardPort || 9091,
+    ...(p.dashboardSecret ? { secret: p.dashboardSecret } : {}),
+    dashboard: ui,
   };
 }
 
@@ -1096,6 +1126,12 @@ export function singboxConfig(
   };
   collectRuleSetTags(routeRules);
   collectRuleSetTags(dnsRules);
+  for (const item of c.inbounds || []) {
+    if (item.type !== "tun") continue;
+    for (const tag of lines(item.routeExcludeAddressSet ?? item.native?.route_exclude_address_set)) {
+      referencedRuleSetTags.add(tag);
+    }
+  }
 
   const baseRuleSets = base.route?.rule_set || [];
   const baseRuleSetByTag = new Map(baseRuleSets.map((x) => [x.tag, x]));
@@ -1413,6 +1449,12 @@ export function singboxConfig(
       listen: p.v2rayListen || "127.0.0.1:10085",
       stats: { enabled: p.v2rayStatsEnabled !== false },
     };
+  }
+  if (p.dashboardEnabled) {
+    const services = Array.isArray(out.services) ? out.services : [];
+    const index = Math.min(p.dashboardIndex ?? services.length, services.length);
+    services.splice(index, 0, buildDashboardService(p, outboundRef));
+    out.services = services;
   }
   return out;
 }

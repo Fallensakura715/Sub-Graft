@@ -97,8 +97,8 @@ export function createNavigationController({ state, locale, getHandlers }) {
           const policy = issue.field === "proxyPolicies";
           setTab("clash-dns", policy ? "policies" : "resolvers");
           if (policy && issue.entryId != null) revealEntry("dns.proxyPolicies", issue.entryId);
-        } else if (target === "inbounds" && ["redirPort", "tproxyPort"].includes(issue.field)) {
-          revealEntry("more", "clash-inbound-more");
+        } else if (target === "inbounds") {
+          setTab("clash-inbounds", issue.field === "listeners" ? "listeners" : "base");
         }
       }
       navigate("config", target);

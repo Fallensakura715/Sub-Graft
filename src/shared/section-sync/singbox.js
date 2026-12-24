@@ -288,6 +288,44 @@ function syncUrltestInterval(raw, fallback) {
   return parseDurationSeconds(s) ?? fallback;
 }
 
+function syncDashboardServices(services, c, p) {
+  const rest = Array.isArray(services) ? structuredClone(services) : [];
+  const hasDashboard = (service) => service?.type === "api" && service.dashboard != null;
+  let index = rest.findIndex((service) => hasDashboard(service) && service.tag === p.dashboardTag);
+  if (index < 0) index = rest.findIndex(hasDashboard);
+  p.dashboardEnabled = index >= 0;
+  if (p.dashboardEnabled) {
+    const [{ type: _type, tag, listen, listen_port, secret, dashboard, ...extra }] = rest.splice(index, 1);
+    const http = dashboard.http_client;
+    const detour = http?.detour;
+    if (typeof http === "string") {
+      extra.dashboard = { http_client: http };
+    } else if (http) {
+      delete http.detour;
+      if (Object.keys(http).length) extra.dashboard = { http_client: http };
+    }
+    Object.assign(p, {
+      dashboardIndex: index,
+      dashboardNative: extra,
+      dashboardFormat: typeof dashboard,
+      dashboardTag: String(tag ?? ""),
+      dashboardListen: String(listen ?? ""),
+      dashboardPort: intVal(listen_port, 9091),
+      dashboardSecret: String(secret ?? ""),
+      dashboardUiEnabled: dashboard !== false && dashboard.enabled !== false,
+      dashboardPath: typeof dashboard === "string" ? dashboard : String(dashboard.path || ""),
+      dashboardDownloadUrl: String(dashboard.download_url || ""),
+      dashboardDownloadDetour: detour ? tagAlias(String(detour)) : "",
+      dashboardUpdateInterval: String(dashboard.update_interval || ""),
+    });
+  }
+  if (rest.length) (c.nativeBase ??= {}).services = rest;
+  else if (c.nativeBase?.services) {
+    delete c.nativeBase.services;
+    if (!Object.keys(c.nativeBase).length) delete c.nativeBase;
+  }
+}
+
 export function syncSingbox(section, parsed, c, options) {
   const opts = options || {};
   const isLx = Boolean(opts.isLx);
@@ -543,6 +581,7 @@ export function syncSingbox(section, parsed, c, options) {
           dnsMode: inb.dns_mode ? String(inb.dns_mode) : "hijack",
           dnsAddress: listStr(inb.dns_address),
           routeExclude: listStr(inb.route_exclude_address),
+          routeExcludeAddressSet: listStr(inb.route_exclude_address_set),
           routeAddress: listStr(inb.route_address),
           udpTimeout: inb.udp_timeout ? String(inb.udp_timeout) : "",
           udpMapping: boolVal(inb.udp_mapping, false),
@@ -601,6 +640,7 @@ export function syncSingbox(section, parsed, c, options) {
       if (v2.listen) p.v2rayListen = String(v2.listen);
       p.v2rayStatsEnabled = v2.stats?.enabled !== false;
     }
+    syncDashboardServices(parsed.services, c, p);
     return;
   }
 

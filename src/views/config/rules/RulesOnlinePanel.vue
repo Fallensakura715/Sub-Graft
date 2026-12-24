@@ -278,6 +278,7 @@ function updateIosRuleNoResolve(item, checked) {
             :add-index="addPos"
             :aria-label="isObj ? t('在此添加在线规则集', 'Add online ruleset here') : t('在此添加在线规则', 'Add online rule here')"
             @add="addItem"
+            @fragment="store.addFilteredNativeExtension('rules', true, addPos, $event)"
           />
 
           <UiEntryCard
@@ -312,7 +313,7 @@ function updateIosRuleNoResolve(item, checked) {
             </template>
 
             <!-- Clash / sing-box / sing-box-lx -->
-            <div v-if="isObj" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div v-if="isObj" class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
               <UiField
                 :label="t('规则集名称 · tag', 'Ruleset Tag')"
                 :model-value="entry.item.data.tag || ''"
@@ -328,17 +329,15 @@ function updateIosRuleNoResolve(item, checked) {
               />
               <UiField
                 v-if="client === 'clash'"
-                :label="t('缓存路径 · path', 'Cache Path')"
-                :model-value="entry.item.data.cachePath || ''"
-                :placeholder="`./rules/${entry.item.data.tag || fileTag(entry.item.data)}.${entry.item.data.ext || 'list'}`"
+                :label="t('拉取代理 · proxy', 'Fetch Proxy')"
+                :model-value="entry.item.data.proxy || ''"
+                :options="clashProxyOptions"
+                dropdown
+                clearable
+                :placeholder="t('默认直连', 'Direct by default')"
                 @update:model-value="
-                  store.updateRuleSource(
-                    entry.item.data.id,
-                    { cachePath: $event },
-                    { typingGroup: `rs-path:${entry.item.data.id}` },
-                  )
+                  store.updateRuleSource(entry.item.data.id, { proxy: $event })
                 "
-                @commit="store.endEditGroup()"
               />
               <UiField
                 v-else-if="isSb"
@@ -375,7 +374,7 @@ function updateIosRuleNoResolve(item, checked) {
                   :label="t('规则类型 · behavior', 'Behavior')"
                   :model-value="entry.item.data.behavior || ''"
                   :options="clashBehaviorOptions"
-                  compact
+                  inline compact
                   @update:model-value="
                     store.updateRuleSource(entry.item.data.id, { behavior: $event })
                   "
@@ -384,12 +383,25 @@ function updateIosRuleNoResolve(item, checked) {
                   :label="t('文件格式 · format', 'Format')"
                   :model-value="entry.item.data.format || ''"
                   :options="clashFormatOptions"
-                  compact
+                  inline compact
                   @update:model-value="
                     store.updateRuleSource(entry.item.data.id, { format: $event })
                   "
                 />
-                <UiField
+                <UiField inline
+                  :label="t('缓存路径 · path', 'Cache Path')"
+                  :model-value="entry.item.data.cachePath || ''"
+                  :placeholder="`./rules/${entry.item.data.tag || fileTag(entry.item.data)}.${entry.item.data.ext || 'list'}`"
+                  @update:model-value="
+                    store.updateRuleSource(
+                      entry.item.data.id,
+                      { cachePath: $event },
+                      { typingGroup: `rs-path:${entry.item.data.id}` },
+                    )
+                  "
+                  @commit="store.endEditGroup()"
+                />
+                <UiField inline
                   :label="t('更新间隔（秒）· interval', 'Update Interval (s)')"
                   :model-value="entry.item.data.interval ?? ''"
                   type="number"
@@ -402,17 +414,6 @@ function updateIosRuleNoResolve(item, checked) {
                     )
                   "
                   @commit="store.endEditGroup()"
-                />
-                <UiField
-                  :label="t('拉取代理 · proxy', 'Fetch Proxy')"
-                  :model-value="entry.item.data.proxy || ''"
-                  :options="clashProxyOptions"
-                  dropdown
-                  clearable
-                  :placeholder="t('默认直连', 'Direct by default')"
-                  @update:model-value="
-                    store.updateRuleSource(entry.item.data.id, { proxy: $event })
-                  "
                 />
               </template>
 
@@ -447,7 +448,7 @@ function updateIosRuleNoResolve(item, checked) {
 
             <!-- Loon / Quantumult X / Shadowrocket -->
             <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <UiField
+              <UiField inline
                 :label="
                   CLIENTS[client]?.ruleSetNames
                     ? t('规则标签 · tag', 'Rule Tag')
@@ -462,7 +463,7 @@ function updateIosRuleNoResolve(item, checked) {
                 @update:model-value="updateIosSourceTag(entry.item.data, $event)"
                 @commit="store.endEditGroup()"
               />
-              <UiField
+              <UiField inline
                 :label="
                   client === 'quantumultx'
                     ? t('命中策略 · force-policy', 'Force Policy')
@@ -497,14 +498,14 @@ function updateIosRuleNoResolve(item, checked) {
                 <UiField
                   :label="t('图标地址 · img-url', 'Icon URL')"
                   :model-value="entry.item.data.source.imgUrl || ''"
-                  :placeholder="t('https://...（可选）', 'https://... (optional)')"
+                  :placeholder="t('https://...', 'https://...')"
                   @update:model-value="
                     updateIosSourceField(entry.item.data, 'imgUrl', $event, { typing: true })
                   "
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  :label="t('额外参数（每行 key=value）', 'Extra Parameters (key=value per line)')"
+                  :label="t('额外参数（每行 key=value）', 'Extra Parameters')"
                   :model-value="(entry.item.data.source.sourceMeta || []).join('\n')"
                   area
                   auto-grow
@@ -519,7 +520,7 @@ function updateIosRuleNoResolve(item, checked) {
 
               <!-- Quantumult X [filter_remote] options -->
               <template v-else-if="client === 'quantumultx'">
-                <UiField
+                <UiField inline wide
                   :label="t('更新间隔（秒）· update-interval', 'Update Interval (s)')"
                   :model-value="entry.item.data.source.updateInterval ?? ''"
                   type="number"
@@ -529,7 +530,7 @@ function updateIosRuleNoResolve(item, checked) {
                   "
                   @commit="store.endEditGroup()"
                 />
-                <UiField
+                <UiField inline
                   :label="t('资源解析器 · opt-parser', 'Resource Parser')"
                   :model-value="
                     entry.item.data.source.optParser === true
@@ -546,14 +547,14 @@ function updateIosRuleNoResolve(item, checked) {
                   :label="t('图标地址 · img-url', 'Icon URL')"
                   :model-value="entry.item.data.source.imgUrl || ''"
                   wide
-                  :placeholder="t('https://...（可选）', 'https://... (optional)')"
+                  :placeholder="t('https://...', 'https://...')"
                   @update:model-value="
                     updateIosSourceField(entry.item.data, 'imgUrl', $event, { typing: true })
                   "
                   @commit="store.endEditGroup()"
                 />
                 <UiField
-                  :label="t('额外参数（每行 key=value）', 'Extra Parameters (key=value per line)')"
+                  :label="t('额外参数（每行 key=value）', 'Extra Parameters')"
                   :model-value="(entry.item.data.source.sourceMeta || []).join('\n')"
                   area
                   auto-grow
@@ -603,8 +604,7 @@ function updateIosRuleNoResolve(item, checked) {
     <NativeExtensionsPanel
       section-key="rules"
       :title="t('远程规则片段', 'Remote Rule Snippets')"
-      :filter-fn="isRemote"
-      sort-zone="extensions-remote:rules"
+      remote
     />
   </div>
 </template>

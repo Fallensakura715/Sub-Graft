@@ -7,7 +7,6 @@ import UiPanel from "@/components/ui/UiPanel.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
-import UiDisclosure from "@/components/ui/UiDisclosure.vue";
 
 const store = useSubGraft();
 const { t } = useI18n();
@@ -24,9 +23,10 @@ const activeTab = computed({
 });
 
 const generalTabs = computed(() => [
-  ["core", t("核心与连接", "Core & Connection")],
+  ["core", t("运行与日志", "Runtime & Logs")],
+  ["connection", t("网络连接", "Network")],
   ["sniffer", t("域名嗅探", "Domain Sniffer")],
-  ["geo", t("Geo 与 NTP", "Geo & NTP")],
+  ["geo", t("Geo 与时间", "Geo & Time")],
 ]);
 
 const modeOptions = ["rule", "global", "direct"];
@@ -46,9 +46,92 @@ const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "ed
     />
 
     <Transition name="subgraft-tab" mode="out-in">
+      <div v-if="activeTab === 'connection'" key="connection" class="space-y-3.5">
+        <UiPanel :title="t('连接与指纹', 'Connections & Fingerprint')">
+          <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
+            <UiField inline
+              :label="t('全局 TLS 指纹 · global-client-fingerprint', 'Global TLS Fingerprint')"
+              :model-value="g.globalClientFingerprint || ''"
+              :options="fingerprintOptions"
+              dropdown
+              clearable
+              :placeholder="t('不设置 (none)', 'None')"
+              @update:model-value="setGen('globalClientFingerprint', $event)"
+              @commit="store.save({ markCustom: true })"
+            />
+            <UiField inline
+              :label="t('全局 User-Agent', 'Global User-Agent')"
+              :model-value="g.globalUa"
+              placeholder="clash.meta"
+              @update:model-value="setGen('globalUa', $event)"
+              @typing="store.saveTyping('g.ua', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField inline
+              :label="t('出站网卡 · interface-name', 'Outbound Interface')"
+              :model-value="g.interfaceName"
+              :placeholder="t('留空自动检测', 'Auto-detect if empty')"
+              @update:model-value="setGen('interfaceName', $event)"
+              @typing="store.saveTyping('g.iface', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField inline
+              :label="t('路由标记 · routing-mark', 'Routing Mark')"
+              :model-value="g.routingMark"
+              type="number"
+              @update:model-value="setGen('routingMark', $event)"
+              @typing="store.saveTyping('g.mark', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+          </div>
+
+          <UiToggleRow
+            :label="t('启用 IPv6 · ipv6', 'Enable IPv6')"
+            :model-value="Boolean(c.ipv6)"
+            @update:model-value="c.ipv6 = $event; store.save({ markCustom: true })"
+          />
+          <UiToggleRow
+            :label="t('统一延迟测速 · unified-delay', 'Unified Delay Test')"
+            :model-value="Boolean(g.unifiedDelay)"
+            @update:model-value="setGen('unifiedDelay', $event); store.save({ markCustom: true })"
+          />
+          <UiToggleRow
+            :label="t('TCP 并发连接 · tcp-concurrent', 'TCP Concurrent Connections')"
+            :model-value="Boolean(g.tcpConcurrent)"
+            @update:model-value="setGen('tcpConcurrent', $event); store.save({ markCustom: true })"
+          />
+
+          <UiToggleRow
+            :label="t('禁用 Keep-Alive · disable-keep-alive', 'Disable Keep-Alive')"
+            :model-value="Boolean(g.disableKeepAlive)"
+            @update:model-value="setGen('disableKeepAlive', $event); store.save({ markCustom: true })"
+          />
+          <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
+            <UiField inline
+              :label="t('空闲触发（秒）· keep-alive-idle', 'Keep-Alive Idle (s)')"
+              :model-value="g.keepAliveIdle"
+              type="number"
+              placeholder="15"
+              @update:model-value="setGen('keepAliveIdle', $event)"
+              @typing="store.saveTyping('g.kaIdle', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField inline
+              :label="t('探测间隔（秒）· keep-alive-interval', 'Keep-Alive Interval (s)')"
+              :model-value="g.keepAliveInterval"
+              type="number"
+              placeholder="15"
+              @update:model-value="setGen('keepAliveInterval', $event)"
+              @typing="store.saveTyping('g.kaInt', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+          </div>
+        </UiPanel>
+      </div>
+
       <!-- Sniffer tab -->
       <UiPanel
-        v-if="activeTab === 'sniffer'"
+        v-else-if="activeTab === 'sniffer'"
         key="sniffer"
         :title="t('域名嗅探 · sniffer', 'Domain Sniffer')"
         collapsible
@@ -83,53 +166,56 @@ const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "ed
           @update:model-value="setGen('snifferHttpOverrideDestination', $event); store.save({ markCustom: true })"
         />
 
-        <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 pt-1 sm:grid-cols-2">
-          <UiField
+        <div class="space-y-3 pt-1">
+          <UiField inline="always"
             :label="t('HTTP 嗅探端口', 'HTTP Sniff Ports')"
             :model-value="g.snifferHttpPorts"
+            wide
             placeholder="80, 8080-8880"
             @update:model-value="setGen('snifferHttpPorts', $event)"
             @typing="store.saveTyping('g.sHttp', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline="always"
             :label="t('TLS 嗅探端口', 'TLS Sniff Ports')"
             :model-value="g.snifferTlsPorts"
+            wide
             placeholder="443, 8443"
             @update:model-value="setGen('snifferTlsPorts', $event)"
             @typing="store.saveTyping('g.sTls', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline="always"
             :label="t('QUIC 嗅探端口', 'QUIC Sniff Ports')"
             :model-value="g.snifferQuicPorts"
+            wide
             placeholder="443, 8443"
             @update:model-value="setGen('snifferQuicPorts', $event)"
             @typing="store.saveTyping('g.sQuic', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
-            :label="t('强制嗅探域名 · force-domain', 'Force Sniff Domains')"
-            :model-value="g.snifferForceDomain"
-            area
-            :rows="2"
-            wide
-            placeholder="+.v2ex.com"
-            @update:model-value="setGen('snifferForceDomain', $event)"
-            @typing="store.saveTyping('g.sForce', { markCustom: true })"
-            @commit="store.endEditGroup()"
-          />
-          <UiField
-            :label="t('跳过嗅探域名 · skip-domain', 'Skip Sniff Domains')"
-            :model-value="g.snifferSkipDomain"
-            area
-            :rows="2"
-            wide
-            placeholder="Mijia Cloud"
-            @update:model-value="setGen('snifferSkipDomain', $event)"
-            @typing="store.saveTyping('g.sSkip', { markCustom: true })"
-            @commit="store.endEditGroup()"
-          />
+          <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
+            <UiField
+              :label="t('强制嗅探域名 · force-domain', 'Force Sniff Domains')"
+              :model-value="g.snifferForceDomain"
+              area
+              :rows="2"
+              placeholder="+.v2ex.com"
+              @update:model-value="setGen('snifferForceDomain', $event)"
+              @typing="store.saveTyping('g.sForce', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField
+              :label="t('跳过嗅探域名 · skip-domain', 'Skip Sniff Domains')"
+              :model-value="g.snifferSkipDomain"
+              area
+              :rows="2"
+              placeholder="Mijia Cloud"
+              @update:model-value="setGen('snifferSkipDomain', $event)"
+              @typing="store.saveTyping('g.sSkip', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+          </div>
         </div>
       </UiPanel>
 
@@ -184,46 +270,40 @@ const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "ed
             </div>
           </div>
 
-          <UiDisclosure
-            disclosure-key="clash-geox-url"
-            :default-open="Boolean(g.geoxGeoip || g.geoxGeosite || g.geoxMmdb || g.geoxAsn)"
-            :title="t('Geo 数据库地址 · geox-url', 'Custom Geo Database URLs')"
-          >
-            <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
-              <UiField
-                label="GeoIP URL"
-                :model-value="g.geoxGeoip"
-                placeholder="https://.../geoip.dat"
-                @update:model-value="setGen('geoxGeoip', $event)"
-                @typing="store.saveTyping('g.geoxIp', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                label="GeoSite URL"
-                :model-value="g.geoxGeosite"
-                placeholder="https://.../geosite.dat"
-                @update:model-value="setGen('geoxGeosite', $event)"
-                @typing="store.saveTyping('g.geoxSite', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                label="MMDB URL"
-                :model-value="g.geoxMmdb"
-                placeholder="https://.../country.mmdb"
-                @update:model-value="setGen('geoxMmdb', $event)"
-                @typing="store.saveTyping('g.geoxMmdb', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                label="ASN URL"
-                :model-value="g.geoxAsn"
-                placeholder="https://.../GeoLite2-ASN.mmdb"
-                @update:model-value="setGen('geoxAsn', $event)"
-                @typing="store.saveTyping('g.geoxAsn', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-            </div>
-          </UiDisclosure>
+          <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
+            <UiField
+              label="GeoIP URL"
+              :model-value="g.geoxGeoip"
+              placeholder="https://.../geoip.dat"
+              @update:model-value="setGen('geoxGeoip', $event)"
+              @typing="store.saveTyping('g.geoxIp', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField
+              label="GeoSite URL"
+              :model-value="g.geoxGeosite"
+              placeholder="https://.../geosite.dat"
+              @update:model-value="setGen('geoxGeosite', $event)"
+              @typing="store.saveTyping('g.geoxSite', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField
+              label="MMDB URL"
+              :model-value="g.geoxMmdb"
+              placeholder="https://.../country.mmdb"
+              @update:model-value="setGen('geoxMmdb', $event)"
+              @typing="store.saveTyping('g.geoxMmdb', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField
+              label="ASN URL"
+              :model-value="g.geoxAsn"
+              placeholder="https://.../GeoLite2-ASN.mmdb"
+              @update:model-value="setGen('geoxAsn', $event)"
+              @typing="store.saveTyping('g.geoxAsn', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+          </div>
         </UiPanel>
 
         <UiPanel
@@ -239,7 +319,7 @@ const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "ed
             />
           </template>
           <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
-            <UiField
+            <UiField inline
               :label="t('NTP 服务器', 'NTP Server')"
               :model-value="g.ntpServer"
               placeholder="time.apple.com"
@@ -247,7 +327,7 @@ const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "ed
               @typing="store.saveTyping('g.ntpSrv', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('端口', 'Port')"
               :model-value="g.ntpPort ?? 123"
               type="number"
@@ -256,7 +336,7 @@ const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "ed
               @typing="store.saveTyping('g.ntpPort', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('同步间隔（分钟）', 'Sync Interval (min)')"
               :model-value="g.ntpInterval ?? 30"
               type="number"
@@ -264,7 +344,7 @@ const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "ed
               @typing="store.saveTyping('g.ntpInt', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('出站代理 · dialer-proxy', 'Dialer Proxy')"
               :model-value="g.ntpDialerProxy"
               :placeholder="t('留空直连', 'Direct if empty')"
@@ -310,21 +390,6 @@ const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "ed
               @commit="store.save({ markCustom: true })"
             />
           </div>
-          <UiToggleRow
-            :label="t('启用 IPv6 · ipv6', 'Enable IPv6')"
-            :model-value="Boolean(c.ipv6)"
-            @update:model-value="c.ipv6 = $event; store.save({ markCustom: true })"
-          />
-          <UiToggleRow
-            :label="t('统一延迟测速 · unified-delay', 'Unified Delay Test')"
-            :model-value="Boolean(g.unifiedDelay)"
-            @update:model-value="setGen('unifiedDelay', $event); store.save({ markCustom: true })"
-          />
-          <UiToggleRow
-            :label="t('TCP 并发连接 · tcp-concurrent', 'TCP Concurrent Connections')"
-            :model-value="Boolean(g.tcpConcurrent)"
-            @update:model-value="setGen('tcpConcurrent', $event); store.save({ markCustom: true })"
-          />
         </UiPanel>
 
         <UiPanel :title="t('状态持久化 · profile', 'State Persistence')">
@@ -343,77 +408,6 @@ const fingerprintOptions = ["chrome", "firefox", "safari", "ios", "android", "ed
             :model-value="g.etagSupport !== false"
             @update:model-value="setGen('etagSupport', $event); store.save({ markCustom: true })"
           />
-        </UiPanel>
-
-        <UiPanel :title="t('连接与指纹', 'Connections & Fingerprint')">
-          <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
-            <UiField
-              :label="t('全局 TLS 指纹 · global-client-fingerprint', 'Global TLS Fingerprint')"
-              :model-value="g.globalClientFingerprint || ''"
-              :options="fingerprintOptions"
-              dropdown
-              clearable
-              :placeholder="t('不设置 (none)', 'None')"
-              @update:model-value="setGen('globalClientFingerprint', $event)"
-              @commit="store.save({ markCustom: true })"
-            />
-            <UiField
-              :label="t('全局 User-Agent', 'Global User-Agent')"
-              :model-value="g.globalUa"
-              placeholder="clash.meta"
-              @update:model-value="setGen('globalUa', $event)"
-              @typing="store.saveTyping('g.ua', { markCustom: true })"
-              @commit="store.endEditGroup()"
-            />
-            <UiField
-              :label="t('出站网卡 · interface-name', 'Outbound Interface')"
-              :model-value="g.interfaceName"
-              :placeholder="t('留空自动检测', 'Auto-detect if empty')"
-              @update:model-value="setGen('interfaceName', $event)"
-              @typing="store.saveTyping('g.iface', { markCustom: true })"
-              @commit="store.endEditGroup()"
-            />
-            <UiField
-              :label="t('路由标记 · routing-mark', 'Routing Mark')"
-              :model-value="g.routingMark"
-              type="number"
-              :placeholder="t('Linux 可选', 'Optional (Linux)')"
-              @update:model-value="setGen('routingMark', $event)"
-              @typing="store.saveTyping('g.mark', { markCustom: true })"
-              @commit="store.endEditGroup()"
-            />
-          </div>
-
-          <UiDisclosure
-            disclosure-key="clash-keepalive"
-            :title="t('TCP Keep-Alive', 'TCP Keep-Alive Settings')"
-          >
-            <UiToggleRow
-              :label="t('禁用 Keep-Alive · disable-keep-alive', 'Disable Keep-Alive')"
-              :model-value="Boolean(g.disableKeepAlive)"
-              @update:model-value="setGen('disableKeepAlive', $event); store.save({ markCustom: true })"
-            />
-            <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
-              <UiField
-                :label="t('空闲触发（秒）· keep-alive-idle', 'Keep-Alive Idle (s)')"
-                :model-value="g.keepAliveIdle"
-                type="number"
-                placeholder="15"
-                @update:model-value="setGen('keepAliveIdle', $event)"
-                @typing="store.saveTyping('g.kaIdle', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                :label="t('探测间隔（秒）· keep-alive-interval', 'Keep-Alive Interval (s)')"
-                :model-value="g.keepAliveInterval"
-                type="number"
-                placeholder="15"
-                @update:model-value="setGen('keepAliveInterval', $event)"
-                @typing="store.saveTyping('g.kaInt', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-            </div>
-          </UiDisclosure>
         </UiPanel>
       </div>
     </Transition>

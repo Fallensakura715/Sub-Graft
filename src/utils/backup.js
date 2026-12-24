@@ -33,6 +33,10 @@ export async function readUpload(accept) {
   });
 }
 
+export function readFragmentUpload(ext, accept = "") {
+  return readUpload(accept || (ext === "yaml" ? ".yaml,.yml,.txt" : `.${ext},.txt`));
+}
+
 export function encodeBase64Json(value) {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   const chunks = [];

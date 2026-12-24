@@ -97,44 +97,26 @@ function setField(key, value) {
 
     <!-- TUN -->
     <template v-if="item.type === 'tun'">
-      <p class="text-xs text-muted">
-        {{ t('运行客户端时需要相应的系统网络权限。', 'Requires elevated system network permissions when running the client.') }}
-      </p>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="grid grid-cols-1 items-center gap-3 sm:grid-cols-2">
         <UiField :label="t('标签 · tag', 'Tag')" :model-value="item.tag" placeholder="tun-in" @update:model-value="setField('tag', $event)" @typing="store.saveTyping(`sbi-tag:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('设备名称 · interface_name', 'Interface Name')" :model-value="item.device" :placeholder="t('留空自动选择', 'Auto-select if empty')" @update:model-value="setField('device', $event)" @typing="store.saveTyping(`sbi-dev:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('设备名称 · interface_name', 'Interface Name')" :model-value="item.device" placeholder="tun0" @update:model-value="setField('device', $event)" @typing="store.saveTyping(`sbi-dev:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField label="MTU" :model-value="item.mtu ?? 1500" type="number" placeholder="1500" @update:model-value="setField('mtu', $event)" @typing="store.saveTyping(`sbi-mtu:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('DNS 地址 · dns_address（可选）', 'DNS Address (Optional)')" :model-value="item.dnsAddress" :placeholder="t('留空自动推断', 'Auto-infer if empty')" @update:model-value="setField('dnsAddress', $event)" @typing="store.saveTyping(`sbi-da:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('网卡地址 · address（每行一个）', 'Interface Addresses (one per line)')" :model-value="item.address" area auto-grow wide placeholder="172.19.0.1/30" @update:model-value="setField('address', $event)" @typing="store.saveTyping(`sbi-addr:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField
-          :label="t('DNS 模式 · dns_mode', 'DNS Mode')"
-          :model-value="item.dnsMode || 'hijack'"
-          :options="dnsModeOptions"
-          inline
-          compact
-          @update:model-value="setField('dnsMode', $event)"
-          @commit="store.save({ markCustom: true })"
-        />
+        <UiField :label="t('DNS 地址 · dns_address', 'DNS Address')" :model-value="item.dnsAddress" placeholder="172.19.0.2" @update:model-value="setField('dnsAddress', $event)" @typing="store.saveTyping(`sbi-da:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('UDP 超时 · udp_timeout', 'UDP Timeout')" :model-value="item.udpTimeout" placeholder="5m" @update:model-value="setField('udpTimeout', $event)" @typing="store.saveTyping(`sbi-ut:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('DNS 模式 · dns_mode', 'DNS Mode')" :model-value="item.dnsMode || 'hijack'" :options="dnsModeOptions" compact @update:model-value="setField('dnsMode', $event)" @commit="store.save({ markCustom: true })" />
       </div>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <UiField :label="t('网卡地址 · address', 'Interface Addresses')" :model-value="item.address" area :rows="2" :placeholder="'172.19.0.1/30\\nfd00::1/126'" @update:model-value="setField('address', $event)" @typing="store.saveTyping(`sbi-addr:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('仅代理路由网段 · route_address', 'Included Route Subnets')" :model-value="item.routeAddress" area :rows="2" :placeholder="'192.168.1.0/24\\n10.0.0.0/8'" @update:model-value="setField('routeAddress', $event)" @typing="store.saveTyping(`sbi-ra:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('排除路由网段 · route_exclude_address', 'Excluded Route Subnets')" :model-value="item.routeExclude" area :rows="2" :placeholder="'192.168.0.0/16\\n10.0.0.0/8'" @update:model-value="setField('routeExclude', $event)" @typing="store.saveTyping(`sbi-re:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('排除路由规则集 · route_exclude_address_set', 'Excluded Route Sets')" :model-value="item.routeExcludeAddressSet" area :rows="2" :placeholder="'private-cidr\\nlan-rules'" @update:model-value="setField('routeExcludeAddressSet', $event)" @typing="store.saveTyping(`sbi-res:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+      </div>
+      <div class="space-y-1">
         <UiToggleRow :label="t('自动路由 · auto_route', 'Auto Route')" :model-value="item.autoRoute !== false" @update:model-value="setField('autoRoute', $event); store.save({ markCustom: true })" />
         <UiToggleRow :label="t('严格路由 · strict_route', 'Strict Route')" :model-value="Boolean(item.strictRoute)" @update:model-value="setField('strictRoute', $event); store.save({ markCustom: true })" />
-        <UiField :label="t('排除路由网段 · route_exclude_address', 'Excluded Route Subnets')" :model-value="item.routeExclude" area :rows="2" placeholder="192.168.0.0/16" @update:model-value="setField('routeExclude', $event)" @typing="store.saveTyping(`sbi-re:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('仅代理路由网段 · route_address', 'Included Route Subnets')" :model-value="item.routeAddress" area :rows="2" :placeholder="t('留空代理全部', 'Route all traffic if empty')" @update:model-value="setField('routeAddress', $event)" @typing="store.saveTyping(`sbi-ra:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-      </div>
-      <UiDisclosure :disclosure-key="`singbox-tun-more-${item.id ?? index}`" :title="t('转发与性能', 'Forwarding & Performance')">
-        <UiField :label="t('UDP 超时 · udp_timeout', 'UDP Timeout')" :model-value="item.udpTimeout" inline wide narrow placeholder="5m" @update:model-value="setField('udpTimeout', $event)" @typing="store.saveTyping(`sbi-ut:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiToggleRow :label="t('自动重定向 · auto_redirect', 'Auto Redirect')" :model-value="Boolean(item.autoRedirect)" @update:model-value="setField('autoRedirect', $event); store.save({ markCustom: true })" />
         <UiToggleRow :label="t('UDP 映射 · udp_mapping', 'UDP Mapping')" :model-value="Boolean(item.udpMapping)" @update:model-value="setField('udpMapping', $event); store.save({ markCustom: true })" />
-      </UiDisclosure>
-      <p class="rounded-md bg-canvas px-3 py-1.5 text-xs text-muted">
-        {{
-          t(
-            'sing-box 1.15 不使用 TUN stack 字段；网卡地址通过 address 配置。',
-            'sing-box 1.15 does not use a TUN stack setting; configure interface addresses directly.',
-          )
-        }}
-      </p>
+      </div>
     </template>
 
     <!-- Mixed / SOCKS / HTTP -->
@@ -142,8 +124,8 @@ function setField(key, value) {
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField :label="t('标签 · tag', 'Tag')" :model-value="item.tag" placeholder="mixed-in" @update:model-value="setField('tag', $event)" @typing="store.saveTyping(`sbi-tag:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('监听地址 · listen', 'Listen Address')" :model-value="item.listen" placeholder="127.0.0.1" @update:model-value="setField('listen', $event)" @typing="store.saveTyping(`sbi-lis:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('端口 · listen_port', 'Listen Port')" :model-value="item.port" type="number" placeholder="7890" @update:model-value="setField('port', $event)" @typing="store.saveTyping(`sbi-port:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('认证用户名（可选）', 'Auth Username (Optional)')" :model-value="item.username" sensitive @update:model-value="setField('username', $event)" @typing="store.saveTyping(`sbi-u:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('端口 · listen_port', 'Listen Port')" :model-value="item.port" inline wide narrow type="number" placeholder="7890" @update:model-value="setField('port', $event)" @typing="store.saveTyping(`sbi-port:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('认证用户名', 'Auth Username')" :model-value="item.username" sensitive @update:model-value="setField('username', $event)" @typing="store.saveTyping(`sbi-u:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('认证密码', 'Auth Password')" :model-value="item.password" type="password" sensitive @update:model-value="setField('password', $event)" @typing="store.saveTyping(`sbi-pw:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
       </div>
     </template>
@@ -154,9 +136,9 @@ function setField(key, value) {
         <UiField :label="t('标签 · tag', 'Tag')" :model-value="item.tag" placeholder="direct-in" @update:model-value="setField('tag', $event)" @typing="store.saveTyping(`sbi-tag:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('监听地址 · listen', 'Listen Address')" :model-value="item.listen" placeholder="127.0.0.1" @update:model-value="setField('listen', $event)" @typing="store.saveTyping(`sbi-lis:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('端口 · listen_port', 'Listen Port')" :model-value="item.port" type="number" @update:model-value="setField('port', $event)" @typing="store.saveTyping(`sbi-port:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('传输网络 · network', 'Network')" :model-value="item.network || ''" :options="networkOptions" omit-value="tcp,udp" inline compact @update:model-value="setField('network', $event)" @commit="store.save({ markCustom: true })" />
-        <UiField :label="t('目标覆盖地址 · override_address', 'Override Address')" :model-value="item.overrideAddress" :placeholder="t('例如 1.1.1.1（可选）', 'e.g. 1.1.1.1 (optional)')" @update:model-value="setField('overrideAddress', $event)" @typing="store.saveTyping(`sbi-oa:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('目标覆盖端口 · override_port', 'Override Port')" :model-value="item.overridePort" type="number" :placeholder="t('例如 53（可选）', 'e.g. 53 (optional)')" @update:model-value="setField('overridePort', $event)" @typing="store.saveTyping(`sbi-op:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('传输网络 · network', 'Network')" :model-value="item.network || ''" :options="networkOptions" omit-value="tcp,udp" compact @update:model-value="setField('network', $event)" @commit="store.save({ markCustom: true })" />
+        <UiField :label="t('目标覆盖地址 · override_address', 'Override Address')" :model-value="item.overrideAddress" :placeholder="t('例如 1.1.1.1', 'e.g. 1.1.1.1')" @update:model-value="setField('overrideAddress', $event)" @typing="store.saveTyping(`sbi-oa:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField :label="t('目标覆盖端口 · override_port', 'Override Port')" :model-value="item.overridePort" type="number" :placeholder="t('例如 53', 'e.g. 53')" @update:model-value="setField('overridePort', $event)" @typing="store.saveTyping(`sbi-op:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
       </div>
     </template>
 
@@ -166,7 +148,7 @@ function setField(key, value) {
         <UiField :label="t('标签 · tag', 'Tag')" :model-value="item.tag" placeholder="tproxy-in" @update:model-value="setField('tag', $event)" @typing="store.saveTyping(`sbi-tag:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('监听地址 · listen', 'Listen Address')" :model-value="item.listen" placeholder="::" @update:model-value="setField('listen', $event)" @typing="store.saveTyping(`sbi-lis:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('端口 · listen_port', 'Listen Port')" :model-value="item.port" type="number" @update:model-value="setField('port', $event)" @typing="store.saveTyping(`sbi-port:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('传输网络 · network', 'Network')" :model-value="item.network || ''" :options="networkOptions" omit-value="tcp,udp" inline compact @update:model-value="setField('network', $event)" @commit="store.save({ markCustom: true })" />
+        <UiField :label="t('传输网络 · network', 'Network')" :model-value="item.network || ''" :options="networkOptions" omit-value="tcp,udp" compact @update:model-value="setField('network', $event)" @commit="store.save({ markCustom: true })" />
       </div>
       <UiToggleRow :label="t('UDP 映射 · udp_mapping', 'UDP Mapping')" :model-value="Boolean(item.udpMapping)" @update:model-value="setField('udpMapping', $event); store.save({ markCustom: true })" />
     </template>
@@ -177,11 +159,11 @@ function setField(key, value) {
         <UiField :label="t('标签 · tag', 'Tag')" :model-value="item.tag" placeholder="trusttunnel-in" @update:model-value="setField('tag', $event)" @typing="store.saveTyping(`sbi-tag:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('监听地址 · listen', 'Listen Address')" :model-value="item.listen" placeholder="::" @update:model-value="setField('listen', $event)" @typing="store.saveTyping(`sbi-lis:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('端口 · listen_port', 'Listen Port')" :model-value="item.port" type="number" placeholder="443" @update:model-value="setField('port', $event)" @typing="store.saveTyping(`sbi-port:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('监听协议 · network', 'Listener Network')" :model-value="item.network || ''" :options="networkOptions" omit-value="tcp,udp" inline compact @update:model-value="setField('network', $event)" @commit="store.save({ markCustom: true })" />
+        <UiField :label="t('监听协议 · network', 'Listener Network')" :model-value="item.network || ''" :options="networkOptions" omit-value="tcp,udp" compact @update:model-value="setField('network', $event)" @commit="store.save({ markCustom: true })" />
         <UiField :label="t('认证用户名 · users[0].username', 'Username')" :model-value="item.username" sensitive @update:model-value="setField('username', $event)" @typing="store.saveTyping(`sbi-u:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('认证密码 · users[0].password', 'Password')" :model-value="item.password" type="password" sensitive @update:model-value="setField('password', $event)" @typing="store.saveTyping(`sbi-pw:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('QUIC 拥塞控制 · quic_congestion_control', 'QUIC Congestion Control')" :model-value="item.quicCongestionControl || 'bbr'" :options="quicCcOptions" omit-value="bbr" inline compact @update:model-value="setField('quicCongestionControl', $event)" @commit="store.save({ markCustom: true })" />
-        <UiField :label="t('SNI 域名 · tls.server_name', 'TLS Server Name')" :model-value="item.tlsServerName || ''" placeholder="vpn.example.com" @update:model-value="setField('tlsServerName', $event)" @typing="store.saveTyping(`sbi-sni:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline wide :label="t('SNI 域名 · tls.server_name', 'TLS Server Name')" :model-value="item.tlsServerName || ''" placeholder="vpn.example.com" @update:model-value="setField('tlsServerName', $event)" @typing="store.saveTyping(`sbi-sni:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('TLS 证书路径 · tls.certificate_path', 'TLS Certificate Path')" :model-value="item.tlsCertPath || ''" placeholder="/etc/sing-box/fullchain.pem" @update:model-value="setField('tlsCertPath', $event)" @typing="store.saveTyping(`sbi-cert:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
         <UiField :label="t('TLS 私钥路径 · tls.key_path', 'TLS Key Path')" :model-value="item.tlsKeyPath || ''" placeholder="/etc/sing-box/key.pem" @update:model-value="setField('tlsKeyPath', $event)" @typing="store.saveTyping(`sbi-key:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
       </div>
@@ -191,7 +173,7 @@ function setField(key, value) {
     <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <UiField :label="t('标签 · tag', 'Tag')" :model-value="item.tag" placeholder="redirect-in" @update:model-value="setField('tag', $event)" @typing="store.saveTyping(`sbi-tag:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
       <UiField :label="t('监听地址 · listen', 'Listen Address')" :model-value="item.listen" placeholder="127.0.0.1" @update:model-value="setField('listen', $event)" @typing="store.saveTyping(`sbi-lis:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-      <UiField :label="t('端口 · listen_port', 'Listen Port')" :model-value="item.port" type="number" @update:model-value="setField('port', $event)" @typing="store.saveTyping(`sbi-port:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+      <UiField inline wide :label="t('端口 · listen_port', 'Listen Port')" :model-value="item.port" type="number" @update:model-value="setField('port', $event)" @typing="store.saveTyping(`sbi-port:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
     </div>
 
     <UiToggleRow
@@ -205,7 +187,7 @@ function setField(key, value) {
       :disclosure-key="`singbox-inb-more-${item.id ?? index}`"
       :title="t('高级监听参数', 'Advanced Listener Settings')"
     >
-      <div class="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
+      <div class="space-y-1">
         <UiToggleRow
           :label="t('TCP Fast Open · tcp_fast_open', 'TCP Fast Open')"
           :model-value="Boolean(item.tcpFastOpen)"

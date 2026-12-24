@@ -33,6 +33,7 @@ function handleGenerateToken() {
 
 const detourOptions = computed(() => getDetourOptions(store));
 
+const dashboardDetours = computed(() => store.policies({ excludeReject: true }));
 const defaultModeOptions = ["rule", "global", "direct"];
 </script>
 
@@ -58,7 +59,7 @@ const defaultModeOptions = ["rule", "global", "direct"];
             "
           />
         </template>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
           <UiField
             :label="t('API 标签 · tag', 'API Tag')"
             :model-value="p.apiTag ?? ''"
@@ -76,7 +77,7 @@ const defaultModeOptions = ["rule", "global", "direct"];
             @commit="store.endEditGroup()"
           />
           <UiField
-            :label="t('启用服务 · services（每行一个）', 'Enabled Services (one per line)')"
+            :label="t('启用服务 · services', 'Enabled Services')"
             :model-value="p.services"
             area
             auto-grow
@@ -130,7 +131,7 @@ const defaultModeOptions = ["rule", "global", "direct"];
             @update:model-value="setPanel('metricsEnabled', $event); store.save({ markCustom: true })"
           />
         </template>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
           <UiField
             :label="t('指标标签 · tag', 'Metrics Tag')"
             :model-value="p.metricsTag ?? ''"
@@ -166,7 +167,7 @@ const defaultModeOptions = ["rule", "global", "direct"];
           />
         </template>
 
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
           <UiField
             :label="t('监听地址', 'Listen Address')"
             :model-value="p.listen"
@@ -177,7 +178,7 @@ const defaultModeOptions = ["rule", "global", "direct"];
           />
 
           <div class="flex min-w-0 flex-col gap-1.5">
-            <label :for="secretId" class="text-sm font-medium text-ink">
+            <label :for="secretId" class="text-sm leading-snug font-medium text-ink">
               <FormattedLabel :text="t('访问令牌 · secret', 'Access Token')" />
             </label>
             <form class="flex items-center gap-2" @submit.prevent>
@@ -230,7 +231,7 @@ const defaultModeOptions = ["rule", "global", "direct"];
             @commit="store.endEditGroup()"
           />
           <UiField
-            :label="t('面板下载地址（可选）', 'Panel Download URL (Optional)')"
+            :label="t('面板下载地址', 'Panel Download URL')"
             :model-value="p.url"
             :placeholder="t('填写你信任的面板压缩包地址', 'URL to a trusted panel archive')"
             @update:model-value="setPanel('url', $event)"
@@ -261,66 +262,148 @@ const defaultModeOptions = ["rule", "global", "direct"];
               @commit="store.save({ markCustom: true })"
             />
           </template>
-          <UiField
-            v-else
-            :label="t('面板子目录名 · external-ui-name', 'Panel Subdirectory Name')"
-            :model-value="p.uiName"
-            inline
-            wide
-            :placeholder="t('例如 xd', 'e.g. xd')"
-            @update:model-value="setPanel('uiName', $event)"
-            @typing="store.saveTyping('panel.uiName', { markCustom: true })"
-            @commit="store.endEditGroup()"
-          />
-        </div>
-
-        <div class="space-y-2.5">
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <template v-if="!isSingbox">
-              <UiField
-                :label="t('TLS 监听地址 · external-controller-tls', 'TLS Listen Address')"
-                :model-value="p.tlsListen"
-                placeholder="127.0.0.1:9443"
-                @update:model-value="setPanel('tlsListen', $event)"
-                @typing="store.saveTyping('panel.tlsListen', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                :label="t('Unix Socket · external-controller-unix', 'Unix Socket')"
-                :model-value="p.unix"
-                placeholder="clash.sock"
-                @update:model-value="setPanel('unix', $event)"
-                @typing="store.saveTyping('panel.unix', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-              <UiField
-                :label="t('外部 DoH · external-doh-server', 'External DoH Server')"
-                wide
-                :model-value="p.dohServer"
-                placeholder="/dns-query"
-                @update:model-value="setPanel('dohServer', $event)"
-                @typing="store.saveTyping('panel.dohServer', { markCustom: true })"
-                @commit="store.endEditGroup()"
-              />
-            </template>
-            <UiToggleRow class="sm:col-span-2"
-              :label="t('允许私网 CORS 访问', 'Allow Private Network CORS Access')"
-              :model-value="Boolean(p.corsPrivateNetwork)"
-              @update:model-value="setPanel('corsPrivateNetwork', $event); store.save({ markCustom: true })"
-            />
+          <template v-else>
             <UiField
-              :label="t('CORS 允许来源（每行一个）', 'Allowed CORS Origins (one per line)')"
-              :model-value="p.corsOrigins"
-              area
-              auto-grow
-              :rows="2"
-              wide
-              placeholder="*"
-              @update:model-value="setPanel('corsOrigins', $event)"
-              @typing="store.saveTyping('panel.corsOrigins', { markCustom: true })"
+              :label="t('面板子目录名 · external-ui-name', 'Panel Subdirectory Name')"
+              :model-value="p.uiName"
+              :placeholder="t('例如 xd', 'e.g. xd')"
+              @update:model-value="setPanel('uiName', $event)"
+              @typing="store.saveTyping('panel.uiName', { markCustom: true })"
               @commit="store.endEditGroup()"
             />
+            <UiField
+              :label="t('TLS 监听地址 · external-controller-tls', 'TLS Listen Address')"
+              :model-value="p.tlsListen"
+              placeholder="127.0.0.1:9443"
+              @update:model-value="setPanel('tlsListen', $event)"
+              @typing="store.saveTyping('panel.tlsListen', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField
+              :label="t('Unix Socket · external-controller-unix', 'Unix Socket')"
+              :model-value="p.unix"
+              placeholder="clash.sock"
+              @update:model-value="setPanel('unix', $event)"
+              @typing="store.saveTyping('panel.unix', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiField
+              :label="t('外部 DoH · external-doh-server', 'External DoH Server')"
+              :model-value="p.dohServer"
+              placeholder="/dns-query"
+              @update:model-value="setPanel('dohServer', $event)"
+              @typing="store.saveTyping('panel.dohServer', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+          </template>
+        </div>
+
+        <UiToggleRow
+          :label="t('允许私网 CORS 访问', 'Allow Private Network CORS Access')"
+          :model-value="Boolean(p.corsPrivateNetwork)"
+          @update:model-value="setPanel('corsPrivateNetwork', $event); store.save({ markCustom: true })"
+        />
+        <UiField
+          :label="t('CORS 允许来源', 'Allowed CORS Origins')"
+          :model-value="p.corsOrigins"
+          area
+          auto-grow
+          :rows="2"
+          wide
+          placeholder="*"
+          @update:model-value="setPanel('corsOrigins', $event)"
+          @typing="store.saveTyping('panel.corsOrigins', { markCustom: true })"
+          @commit="store.endEditGroup()"
+        />
+      </UiPanel>
+
+      <UiPanel
+        v-if="isSingbox"
+        :title="t('sing-box 官方面板 · services', 'sing-box Official API Dashboard')"
+        collapsible
+        :open="Boolean(p.dashboardEnabled)"
+      >
+        <template #action>
+          <UiSwitch
+            :model-value="Boolean(p.dashboardEnabled)"
+            :label="t('启用官方面板', 'Enable Official Dashboard')"
+            @update:model-value="setPanel('dashboardEnabled', $event); store.save({ markCustom: true })"
+          />
+        </template>
+        <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
+          <UiField
+            :label="t('监听地址 · listen', 'Listen Address')"
+            :model-value="p.dashboardListen ?? '127.0.0.1'" placeholder="127.0.0.1"
+            @update:model-value="setPanel('dashboardListen', $event)"
+            @typing="store.saveTyping('panel.dashboardListen', { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            :label="t('监听端口 · listen_port', 'Listen Port')"
+            :model-value="p.dashboardPort ?? 9091" type="number" :min="1" :max="65535" placeholder="9091"
+            @update:model-value="setPanel('dashboardPort', $event)"
+            @typing="store.saveTyping('panel.dashboardPort', { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            :label="t('服务标签 · tag', 'Service Tag')"
+            :model-value="p.dashboardTag ?? 'subgraft-dashboard'" placeholder="subgraft-dashboard"
+            @update:model-value="setPanel('dashboardTag', $event)"
+            @typing="store.saveTyping('panel.dashboardTag', { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <div class="flex min-w-0 items-end gap-2">
+            <UiField
+              class="flex-1"
+              :label="t('访问令牌 · secret', 'Access Token')"
+              :model-value="p.dashboardSecret || ''"
+              type="password" sensitive
+              :placeholder="t('仅当前会话保留', 'Current session only')"
+              @update:model-value="setPanel('dashboardSecret', $event)"
+              @typing="store.saveTyping('panel.dashboardSecret', { markCustom: true })"
+              @commit="store.endEditGroup()"
+            />
+            <UiButton variant="soft-primary" @click="store.generatePanelToken(true)">
+              {{ t('生成', 'Generate') }}
+            </UiButton>
           </div>
+        </div>
+        <UiToggleRow
+          :label="t('启用 Dashboard 页面 · dashboard.enabled', 'Enable Dashboard UI')"
+          :model-value="p.dashboardUiEnabled !== false"
+          @update:model-value="setPanel('dashboardUiEnabled', $event); store.save({ markCustom: true })"
+        />
+        <div v-if="p.dashboardUiEnabled !== false" class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
+          <UiField
+            :label="t('面板目录 · dashboard.path', 'Dashboard Path')"
+            :model-value="p.dashboardPath || ''" placeholder="ui"
+            @update:model-value="setPanel('dashboardPath', $event)"
+            @typing="store.saveTyping('panel.dashboardPath', { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            :label="t('下载地址 · dashboard.download_url', 'Dashboard Download URL')"
+            :model-value="p.dashboardDownloadUrl || ''" sensitive placeholder="https://…"
+            @update:model-value="setPanel('dashboardDownloadUrl', $event)"
+            @typing="store.saveTyping('panel.dashboardDownloadUrl', { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            :label="t('更新间隔 · dashboard.update_interval', 'Update Interval')"
+            :model-value="p.dashboardUpdateInterval || ''" placeholder="1d"
+            @update:model-value="setPanel('dashboardUpdateInterval', $event)"
+            @typing="store.saveTyping('panel.dashboardUpdateInterval', { markCustom: true })"
+            @commit="store.endEditGroup()"
+          />
+          <UiField
+            :label="t('下载出站 · dashboard.http_client.detour', 'Download Outbound')"
+            :model-value="p.dashboardDownloadDetour || ''"
+            :options="dashboardDetours"
+            dropdown clearable
+            :placeholder="t('跟随默认路由', 'Follow default route')"
+            @update:model-value="setPanel('dashboardDownloadDetour', $event)"
+            @commit="store.save({ markCustom: true })"
+          />
         </div>
       </UiPanel>
 
@@ -337,7 +420,7 @@ const defaultModeOptions = ["rule", "global", "direct"];
             @update:model-value="setPanel('v2rayApiEnabled', $event); store.save({ markCustom: true })"
           />
         </template>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
           <UiField
             :label="t('监听地址 · listen', 'Listen Address')"
             :model-value="p.v2rayListen ?? ''"

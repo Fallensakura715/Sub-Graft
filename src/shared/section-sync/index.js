@@ -237,6 +237,16 @@ function normalizeCommaSpacingLine(line) {
 function normalizeSectionForCompare(client, sec, value) {
   if (!value || typeof value !== "object") return value;
   if (isSingboxClient(client)) {
+    if (sec === "inbounds" && Array.isArray(value.inbounds)) {
+      return {
+        ...value,
+        inbounds: value.inbounds.map((item) =>
+          item?.type === "tun" && typeof item.route_exclude_address_set === "string"
+            ? { ...item, route_exclude_address_set: [item.route_exclude_address_set] }
+            : item,
+        ),
+      };
+    }
     if (sec === "rules" && value.route && Array.isArray(value.route.rules)) {
       return {
         ...value,

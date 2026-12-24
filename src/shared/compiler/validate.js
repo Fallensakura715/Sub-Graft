@@ -1108,31 +1108,29 @@ function validateClashInbounds(c, addError, locale = getLocale()) {
         { field: k },
       );
   }
+  const listenerError = (message) => addError("inbounds", message, { field: "listeners" });
   const listenerNames = [];
   for (const item of c.listeners || []) {
     if (item.type === "custom") {
       try {
         const parsed = YAML.parse(String(item.values || "").trim());
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-          addError(
-            "inbounds",
+          listenerError(
             tx("自定义监听入站须为 YAML 对象", "Custom listener inbound must be a YAML object", locale),
           );
         else if (parsed.name) listenerNames.push(String(parsed.name).trim());
       } catch (err) {
-        addError(
-          "inbounds",
+        listenerError(
           tx("自定义监听入站 YAML 无效：" + err.message, "Invalid custom listener YAML: " + err.message, locale),
         );
       }
       continue;
     }
     const name = String(item.name || "").trim();
-    if (!name) addError("inbounds", tx("监听入站名称不能为空", "Listener inbound name cannot be empty", locale));
+    if (!name) listenerError(tx("监听入站名称不能为空", "Listener inbound name cannot be empty", locale));
     else listenerNames.push(name);
     if (!isValidPort(item.port))
-      addError(
-        "inbounds",
+      listenerError(
         tx(
           "监听入站 " + (name || item.type) + " 端口必须是 1–65535",
           "Listener inbound \"" + (name || item.type) + "\" port must be between 1 and 65535",
@@ -1140,8 +1138,7 @@ function validateClashInbounds(c, addError, locale = getLocale()) {
         ),
       );
     if (item.type === "tunnel" && !String(item.target || "").trim())
-      addError(
-        "inbounds",
+      listenerError(
         tx(
           "Tunnel 入站 " + (name || "") + " 缺少转发目标 target",
           "Tunnel inbound \"" + (name || "") + "\" is missing a target",
@@ -1150,7 +1147,7 @@ function validateClashInbounds(c, addError, locale = getLocale()) {
       );
   }
   if (new Set(listenerNames).size !== listenerNames.length)
-    addError("inbounds", tx("监听入站名称不能重复", "Listener inbound names cannot be duplicated", locale));
+    listenerError(tx("监听入站名称不能重复", "Listener inbound names cannot be duplicated", locale));
 }
 
 function validateSingboxInbounds(c, addError, addWarning = () => {}, locale = getLocale(), isLx = false) {
@@ -1466,14 +1463,34 @@ function validateSingboxDnsAndRefs(c, outboundNameSet, addError, addWarning, loc
         locale,
       ),
     );
+  const panel = c.panel;
+  if (panel?.dashboardEnabled) {
+    if (!isValidPort(panel.dashboardPort ?? 9091))
+      addError("panel", tx("官方面板端口必须是 1–65535", "Dashboard port must be between 1 and 65535", locale));
+    if (panel.dashboardTag && Array.isArray(c.nativeBase?.services) && c.nativeBase.services.some((service) => service?.tag === panel.dashboardTag))
+      addError("panel", tx("官方面板服务标签已存在", "Dashboard service tag already exists", locale));
+    if (panel.dashboardUiEnabled !== false && panel.dashboardDownloadDetour && !outboundNameSet.has(panel.dashboardDownloadDetour))
+      addError("panel", tx("官方面板下载出站不存在", "Dashboard download outbound does not exist", locale));
+    if (!panel.dashboardSecret)
+      addWarning("panel", tx("官方面板未设置令牌，请限制为本机访问或填写令牌。", "Restrict the dashboard to localhost or set an access token.", locale));
+  }
   const baseRuleSets = new Map(
     (c.nativeBase?.route?.rule_set || [])
       .filter((x) => x && typeof x === "object" && x.tag)
       .map((x) => [x.tag, x]),
   );
+  const configuredSources = sources(c);
+  const tagsForTun = new Set([...baseRuleSets.keys(), ...configuredSources.map((source) => source.tag)]);
+  for (const item of c.inbounds || []) {
+    if (item.type !== "tun") continue;
+    for (const tag of lines(item.routeExcludeAddressSet)) {
+      if (!tagsForTun.has(tag))
+        addWarning("inbounds", tx("未找到排除路由规则集 " + tag, "Excluded route ruleset not found: " + tag, locale));
+    }
+  }
   const needsFallbackRuleDownload =
     !c.ruleDownload &&
-    sources(c).some((f) => {
+    configuredSources.some((f) => {
       if (String(f.downloadDetour || "").trim()) return false;
       const old = baseRuleSets.get(f.tag);
       if (typeof old?.http_client === "string" && old.http_client.trim()) return false;
@@ -1823,6 +1840,8 @@ const CANONICAL_JSON_KEYS = {
       "v2ray_api",
       "cache_file",
       "external_ui_download_url",
+      "dashboard",
+      "download_url",
       "http_client",
       "http_clients",
       "log",
@@ -1852,6 +1871,8 @@ const CANONICAL_JSON_KEYS = {
       "v2ray_api",
       "cache_file",
       "external_ui_download_url",
+      "dashboard",
+      "download_url",
       "http_client",
       "http_clients",
       "log",
@@ -2089,6 +2110,10 @@ export function validatePublishedArtifact(client, text, policy = {}) {
             validateRuleSourceUrl(entry.url, locale, policy);
           }
         }
+      }
+      for (const service of Array.isArray(parsed.services) ? parsed.services : []) {
+        const url = service?.dashboard?.download_url;
+        if (typeof url === "string" && url.trim()) assertHttpUrl(url, remoteResLabel, policy, locale);
       }
       const uiUrl = parsed.experimental?.clash_api?.external_ui_download_url;
       if (typeof uiUrl === "string" && uiUrl.trim()) {

@@ -9,7 +9,7 @@ import {
   xrayExtraInboundTypes,
 } from "@/shared/model.js";
 import { ruleTypeOptions } from "@/utils/format-label.js";
-import { readUpload } from "@/utils/backup.js";
+import { readFragmentUpload } from "@/utils/backup.js";
 import UiModal from "@/components/ui/UiModal.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -81,18 +81,13 @@ const meta = computed(() => {
 const selected = ref(meta.value.defaultVal);
 
 async function submit() {
-  const val = selected.value;
+  const importing = selected.value === "import";
+  const type = importing ? "custom" : selected.value;
+  const text = importing ? await readFragmentUpload(CLIENTS[store.state.project.client].ext) : "";
+  if (text === null) return;
+  store.closeModal();
   if (props.target === "rule") {
-    if (val === "import") {
-      const ext = CLIENTS[store.state.project.client].ext;
-      const text = await readUpload(ext === "yaml" ? ".yaml,.yml,.txt" : `.${ext},.txt`);
-      if (text === null) return;
-      store.closeModal();
-      store.addRuleAt(props.index, "custom", text);
-      return;
-    }
-    store.closeModal();
-    store.addRuleAt(props.index, val);
+    store.addRuleAt(props.index, type, text);
     return;
   }
 
@@ -103,16 +98,7 @@ async function submit() {
         ? "listeners"
         : "extraInbounds";
 
-  if (val === "import") {
-    const accept = props.target === "clash-listener" ? ".yaml,.yml,.txt" : ".json,.txt";
-    const text = await readUpload(accept);
-    if (text === null) return;
-    store.closeModal();
-    store.addInboundItem(listKey, "custom", props.index, text);
-    return;
-  }
-  store.closeModal();
-  store.addInboundItem(listKey, val, props.index);
+  store.addInboundItem(listKey, type, props.index, text);
 }
 </script>
 

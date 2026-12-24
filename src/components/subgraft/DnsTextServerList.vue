@@ -94,6 +94,7 @@ const vFocus = {
           :add-index="addPos"
           :aria-label="t('添加 DNS 服务器', 'Add DNS server')"
           @add="addPending"
+          @fragment="store.addNativeExtension('dns', $event)"
         />
 
         <UiEntryCard
