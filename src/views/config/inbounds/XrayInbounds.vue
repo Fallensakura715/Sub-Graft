@@ -66,7 +66,7 @@ const sniffDestList = computed({
           </div>
         </div>
         <UiField
-          :label="t('排除嗅探域名 · domainsExcluded（每行一个）', 'Excluded Domains (one per line)')"
+          :label="t('排除嗅探域名 · domainsExcluded', 'Excluded Domains')"
           :model-value="i.sniffDomainsExcluded"
           area
           auto-grow

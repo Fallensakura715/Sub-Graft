@@ -29,13 +29,7 @@ const dnsTabs = computed(() => [
   ["rules", t("DNS 规则", "DNS Rules")],
 ]);
 
-const strategyOptions = computed(() => [
-  ["as_is", t("as_is", "As Is")],
-  ["prefer_ipv4", t("prefer_ipv4", "Prefer IPv4")],
-  ["prefer_ipv6", t("prefer_ipv6", "Prefer IPv6")],
-  ["ipv4_only", t("ipv4_only", "IPv4 Only")],
-  ["ipv6_only", t("ipv6_only", "IPv6 Only")],
-]);
+const strategyOptions = ["as_is", "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"];
 
 const serverTags = computed(() => activeDnsServerTags(store.cfg.value));
 </script>
@@ -52,7 +46,7 @@ const serverTags = computed(() => activeDnsServerTags(store.cfg.value));
       <!-- Defaults tab -->
       <UiPanel v-if="activeTab === 'general'" key="general" :title="t('默认解析设置', 'Default Resolution Settings')">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UiField
+          <UiField inline
             :label="t('默认服务器 · final', 'Default Server')"
             :model-value="d.final"
             :options="serverTags"
@@ -60,23 +54,23 @@ const serverTags = computed(() => activeDnsServerTags(store.cfg.value));
             @update:model-value="d.final = $event"
             @commit="store.save({ markCustom: true })"
           />
-          <UiField
+          <UiField inline
             :label="t('查询超时 · timeout', 'Query Timeout')"
             :model-value="d.timeout"
-            :placeholder="t('例如 5s（可选）', 'e.g. 5s (optional)')"
+            :placeholder="t('例如 5s', 'e.g. 5s')"
             @update:model-value="d.timeout = $event"
             @typing="store.saveTyping('sbd.to', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline
             :label="t('客户端子网 · client_subnet', 'Client Subnet')"
             :model-value="d.clientSubnet"
-            :placeholder="t('例如 1.0.1.0/24（可选）', 'e.g. 1.0.1.0/24 (optional)')"
+            :placeholder="t('例如 1.0.1.0/24', 'e.g. 1.0.1.0/24')"
             @update:model-value="d.clientSubnet = $event"
             @typing="store.saveTyping('sbd.cs', { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline
             :label="t('缓存容量 · cache_capacity', 'Cache Capacity')"
             :model-value="d.cacheCapacity"
             type="number"

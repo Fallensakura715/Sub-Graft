@@ -63,7 +63,7 @@ function onTextBlur() {
       <div class="inline-flex items-center gap-1.5 text-sm font-medium text-ink">
         <span>{{ label }}</span>
         <span v-if="items.length" class="subgraft-badge">
-          {{ countLabel || items.length }}
+          <span class="relative -top-px leading-none">{{ countLabel || items.length }}</span>
         </span>
         <span
           v-if="!textMode && sortable"
@@ -75,7 +75,7 @@ function onTextBlur() {
       <div class="flex flex-none items-center gap-1.5">
         <UiButton variant="ghost" size="xs" @click="toggleMode">
           <UiIcon :name="textMode ? 'layers' : 'code'" :size="13" />
-          <span>{{ textMode ? t("标签模式", "Tag Mode") : t("文本模式", "Text Mode") }}</span>
+          <span class="leading-none">{{ textMode ? t("标签模式", "Tag Mode") : t("文本模式", "Text Mode") }}</span>
         </UiButton>
         <slot name="actions" />
       </div>
@@ -114,12 +114,12 @@ function onTextBlur() {
           item.invalid ? 'border-danger/30 bg-danger-soft text-danger dark:bg-danger-soft' : '',
         ]"
       >
-        <span class="min-w-0 truncate">{{ item.label }}</span>
+        <span class="min-w-0 truncate leading-4">{{ item.label }}</span>
         <span
           v-if="item.detail"
           class="subgraft-badge flex-none bg-surface/80 px-1.5 font-mono text-2xs text-muted tabular-nums"
         >
-          {{ item.detail }}
+          <span class="relative -top-px leading-none">{{ item.detail }}</span>
         </span>
         <button
           type="button"

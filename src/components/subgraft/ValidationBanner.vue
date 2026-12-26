@@ -20,7 +20,7 @@ const { t } = useI18n();
           v-if="issue.section"
           type="button"
           class="inline border-0 bg-transparent p-0 text-left whitespace-normal text-inherit underline decoration-danger/70 underline-offset-2 transition-colors duration-150 ease-subgraft hover:decoration-danger"
-          @click="store.jumpToValidationSection(issue.section)"
+          @click="store.jumpToValidationSection(issue.section, issue)"
         >
           {{ issue.message }}
         </button>

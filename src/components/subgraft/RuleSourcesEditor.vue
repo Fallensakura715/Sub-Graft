@@ -150,7 +150,7 @@ function removeFile(index) {
     :sort-zone="`rule-sources:${rule.id}`"
     :empty-label="t('尚未选择规则集。', 'No rulesets selected yet.')"
     :text="text"
-    :text-hint="canRename ? t('每行一个规则集地址（支持自定义 URL），地址后可用空格分隔可选标签。', 'One ruleset URL per line (custom URLs supported), followed by a space and optional tag.') : t('每行一个规则集地址（支持自定义 URL）。', 'One ruleset URL per line (custom URLs supported).')"
+    :text-hint="canRename ? t('每行一个规则集地址，地址后可用空格分隔可选标签。', 'One ruleset URL per line (custom URLs supported), followed by a space and optional tag.') : t('每行一个规则集地址。', 'One ruleset URL per line (custom URLs supported).')"
     :parse-text="parseText"
     @text-open="rememberTextFiles"
     @edit="editFiles"

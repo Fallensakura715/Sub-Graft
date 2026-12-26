@@ -1,5 +1,18 @@
 import { getLocale, tx } from "../shared/i18n.js";
-import { ruleTypeLabel, uid } from "../shared/model.js";
+import { isSingboxClient, ruleTypeField, ruleTypeLabel, ruleTypesFor, uid } from "../shared/model.js";
+
+// Editor IDs are shared across clients, but each client spells its own rule fields.
+export function ruleTypeOptions(client, locale = getLocale(), current = "") {
+  const types = ruleTypesFor(client, locale).map(([type]) => type);
+  if (isSingboxClient(client)) types.push("all");
+  if (current && !types.includes(current)) types.unshift(current);
+  return types.map((type) => [
+    type,
+    ["all", "custom", "native"].includes(type)
+      ? ruleTypeLabel(type, client, locale)
+      : ruleTypeField(type, client),
+  ]);
+}
 
 export function splitFieldLabel(text) {
   const str = String(text ?? "");
@@ -18,6 +31,15 @@ export function splitFieldLabel(text) {
     key: match[2].trim(),
     tail: match[3] || "",
   };
+}
+
+// The source label carries the config key once, independently of the UI language.
+export function withFieldKey(source, translation) {
+  if (typeof source !== "string" || !source.includes("·") || typeof translation !== "string" || translation.includes("·")) return translation;
+  const parts = splitFieldLabel(source);
+  return parts && /^[a-z\[]/.test(parts.key)
+    ? `${translation} · ${parts.key}`
+    : translation;
 }
 
 export function plainLabel(text) {
@@ -192,6 +214,12 @@ export function customRuleMeta(item, client = "clash", kind = "rules", locale = 
 
 export function ruleDisplayName(item, client = "clash", kind = "rules", locale = getLocale()) {
   const name = String(item?.name ?? "").trim();
+  if (client === "xray" && kind === "rules") {
+    if (item.type === "custom") return customRuleMeta(item, client, kind, locale).preview || "field";
+    return firstLine(item.values) || firstLine(
+      item.nativeRule?.value || item.nativeRule?.protocol || item.nativeRule?.network || item.nativeRule?.raw,
+    ) || ruleTypeField(item.type, client) || "field";
+  }
   if (name) return name;
   if (kind === "dns.policies" || kind === "dns.proxyPolicies")
     return firstLine(item.domains) || firstLine(item.servers) || tx("未指定域名", "Unspecified Domain", locale);

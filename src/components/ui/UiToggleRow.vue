@@ -14,7 +14,7 @@ const emit = defineEmits(["update:modelValue", "change"]);
 </script>
 
 <template>
-  <div class="flex min-h-9 items-center justify-between gap-4 py-1">
+  <div class="col-span-full flex min-h-9 items-center justify-between gap-4 py-1">
     <div class="min-w-0">
       <div class="text-sm leading-snug font-medium text-ink-strong">
         <FormattedLabel :text="label" />

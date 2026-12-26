@@ -16,22 +16,11 @@ const props = defineProps({
 const store = useSubGraft();
 const { t } = useI18n();
 
-const masqueProfileOptions = computed(() => [
-  ["cloudflare", "Cloudflare WARP"],
-  ["standard", t("标准 RFC 9484", "Standard RFC 9484")],
-]);
+const masqueProfileOptions = ["cloudflare", "standard"];
 
-const masqueVhttpOptions = computed(() => [
-  ["auto", t("auto（H3 优先回退 H2）", "auto (H3 → H2)")],
-  ["h3", "HTTP/3 (h3)"],
-  ["h2", "HTTP/2 (h2)"],
-]);
+const masqueVhttpOptions = ["auto", "h3", "h2"];
 
-const quicCcOptions = computed(() => [
-  ["bbr", "BBR"],
-  ["cubic", "CUBIC"],
-  ["reno", "Reno"],
-]);
+const quicCcOptions = ["bbr", "cubic", "reno"];
 
 const utlsFpOptions = [
   "chrome",
@@ -45,40 +34,19 @@ const utlsFpOptions = [
   "randomized",
 ];
 
-const xhttpModeOptions = computed(() => [
-  ["auto", t("auto（自动）", "auto")],
-  ["packet-up", "packet-up"],
-  ["stream-up", "stream-up"],
-  ["stream-one", "stream-one"],
-]);
+const xhttpModeOptions = ["auto", "packet-up", "stream-up", "stream-one"];
 
-const awgIpOptions = computed(() => [
-  ["quic", "QUIC"],
-  ["dns", "DNS"],
-  ["stun", "STUN"],
-  ["sip", "SIP"],
-]);
+const awgIpOptions = ["quic", "dns", "stun", "sip"];
 
-const awgIbOptions = [
-  ["chrome", "Chrome"],
-  ["firefox", "Firefox"],
-  ["curl", "curl"],
-];
+const awgIbOptions = ["chrome", "firefox", "curl"];
 
-const impairProfileOptions = [
-  ["dsl", "dsl"],
-  ["lte-walk", "lte-walk"],
-  ["wifi-lossy", "wifi-lossy"],
-];
+const impairProfileOptions = ["dsl", "lte-walk", "wifi-lossy"];
 
-const impairStartOptions = computed(() => [
-  ["process", t("进程启动 · process", "Process Start")],
-  ["first_use", t("首次流量 · first_use", "First Use")],
-]);
+const impairStartOptions = ["process", "first_use"];
 
 const transportTypeOptions = computed(() => [
   ["", t("默认 / 额外 JSON", "Default / Extra JSON")],
-  ["xhttp", "XHTTP (sing-box-lx)"],
+  "xhttp",
 ]);
 </script>
 
@@ -105,7 +73,7 @@ const transportTypeOptions = computed(() => [
     />
     <UiDisclosure
       :disclosure-key="`group-chain-rw-${item.id}`"
-      :title="t('后续跳点字段改写 · rewrite（可选）', 'Hop Rewrite Patch (Optional)')"
+      :title="t('后续跳点字段改写 · rewrite', 'Hop Rewrite Patch')"
     >
       <CodeEditor
         :model-value="item.rewrite || ''"
@@ -131,7 +99,7 @@ const transportTypeOptions = computed(() => [
         @update:model-value="item.profile = $event"
         @commit="store.save({ markCustom: true })"
       />
-      <UiField
+      <UiField inline wide
         :label="t('HTTP 协议 · vhttp', 'HTTP Version')"
         :model-value="item.vhttp || 'auto'"
         :options="masqueVhttpOptions"
@@ -181,7 +149,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-m-ip6:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('MTU · mtu', 'MTU')"
         :model-value="item.mtu ?? ''"
         type="number"
@@ -190,7 +158,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-m-mtu:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('空闲超时 · idle_timeout', 'Idle Timeout')"
         :model-value="item.idleTimeout || ''"
         :placeholder="t('留空跟随 lx.masque', 'Follow lx.masque if empty')"
@@ -198,7 +166,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-m-idle:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('QUIC 保活 · keep_alive_period', 'QUIC Keepalive')"
         :model-value="item.keepAlivePeriod || ''"
         placeholder="30s"
@@ -206,7 +174,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-m-ka:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('隧道网络 · network_list', 'Network List')"
         :model-value="item.networkList || ''"
         placeholder="tcp, udp"
@@ -214,49 +182,50 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-m-nl:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
+      <UiField inline wide
+        :label="t('SNI 域名 · server_name', 'TLS Server Name (SNI)')"
+        :model-value="item.tlsServerName || ''"
+        placeholder="www.cloudflare.com"
+        @update:model-value="item.tlsServerName = $event"
+        @typing="store.saveTyping(`group-m-sni:${item.id}`, { markCustom: true })"
+        @commit="store.endEditGroup()"
+      />
     </div>
 
     <UiDisclosure
       :disclosure-key="`group-m-tls-${item.id}`"
-      :title="t('MASQUE TLS 参数 · tls', 'MASQUE TLS Options')"
+      :title="t('高级 TLS 参数 · tls', 'Advanced TLS Settings')"
     >
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
-          :label="t('SNI 域名 · server_name', 'TLS Server Name (SNI)')"
-          :model-value="item.tlsServerName || ''"
-          placeholder="www.cloudflare.com"
-          @update:model-value="item.tlsServerName = $event"
-          @typing="store.saveTyping(`group-m-sni:${item.id}`, { markCustom: true })"
-          @commit="store.endEditGroup()"
+        <UiToggleRow
+          :label="t('禁用 SNI · disable_sni', 'Disable SNI')"
+          :model-value="Boolean(item.tlsDisableSni)"
+          @update:model-value="item.tlsDisableSni = $event; store.save({ markCustom: true })"
         />
-        <UiField
-          :label="t('分片回退延迟 · fragment_fallback_delay', 'Fragment Fallback Delay')"
-          :model-value="item.tlsFragmentFallbackDelay || ''"
-          placeholder="500ms"
-          @update:model-value="item.tlsFragmentFallbackDelay = $event"
-          @typing="store.saveTyping(`group-m-ffd:${item.id}`, { markCustom: true })"
-          @commit="store.endEditGroup()"
+        <UiToggleRow
+          :label="t('跳过证书校验 · insecure', 'Skip Verification')"
+          :model-value="Boolean(item.tlsInsecure)"
+          @update:model-value="item.tlsInsecure = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('TLS 分片 · fragment', 'TLS Fragment')"
+          :model-value="Boolean(item.tlsFragment)"
+          @update:model-value="item.tlsFragment = $event; store.save({ markCustom: true })"
+        />
+        <UiToggleRow
+          :label="t('TLS 记录分片 · record_fragment', 'TLS Record Fragment')"
+          :model-value="Boolean(item.tlsRecordFragment)"
+          @update:model-value="item.tlsRecordFragment = $event; store.save({ markCustom: true })"
         />
       </div>
-      <UiToggleRow
-        :label="t('禁用 SNI · disable_sni', 'Disable SNI')"
-        :model-value="Boolean(item.tlsDisableSni)"
-        @update:model-value="item.tlsDisableSni = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('跳过证书校验 · insecure', 'Skip Verification')"
-        :model-value="Boolean(item.tlsInsecure)"
-        @update:model-value="item.tlsInsecure = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('TLS 分片 · fragment', 'TLS Fragment')"
-        :model-value="Boolean(item.tlsFragment)"
-        @update:model-value="item.tlsFragment = $event; store.save({ markCustom: true })"
-      />
-      <UiToggleRow
-        :label="t('TLS 记录分片 · record_fragment', 'TLS Record Fragment')"
-        :model-value="Boolean(item.tlsRecordFragment)"
-        @update:model-value="item.tlsRecordFragment = $event; store.save({ markCustom: true })"
+      <UiField inline
+        v-if="item.tlsFragment"
+        :label="t('分片回退延迟 · fragment_fallback_delay', 'Fragment Fallback Delay')"
+        :model-value="item.tlsFragmentFallbackDelay || ''"
+        placeholder="500ms"
+        @update:model-value="item.tlsFragmentFallbackDelay = $event"
+        @typing="store.saveTyping(`group-m-ffd:${item.id}`, { markCustom: true })"
+        @commit="store.endEditGroup()"
       />
     </UiDisclosure>
   </div>
@@ -280,7 +249,7 @@ const transportTypeOptions = computed(() => [
         @update:model-value="item.quicCongestionControl = $event"
         @commit="store.save({ markCustom: true })"
       />
-      <UiField
+      <UiField inline
         :label="t('空闲超时 · idle_timeout', 'Idle Timeout')"
         :model-value="item.idleTimeout || ''"
         placeholder="5m"
@@ -288,7 +257,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-tt-idle:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('SNI 域名 · tls.server_name', 'TLS Server Name (SNI)')"
         :model-value="item.tlsServerName || ''"
         placeholder="vpn.example.com"
@@ -296,7 +265,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-tt-sni:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline wide
         v-if="!item.quic"
         :label="t('uTLS 指纹 · tls.utls.fingerprint', 'uTLS Fingerprint (H2 only)')"
         :model-value="item.tlsUtlsFingerprint || ''"
@@ -308,9 +277,10 @@ const transportTypeOptions = computed(() => [
         @commit="store.save({ markCustom: true })"
       />
       <UiField
-        :label="t('ALPN · tls.alpn（每行一个）', 'ALPN (one per line)')"
+        :label="t('ALPN · tls.alpn', 'ALPN')"
         :model-value="item.tlsAlpn || ''"
         area
+        wide
         auto-grow
         :rows="2"
         :placeholder="item.quic ? 'h3' : 'h2'"
@@ -345,9 +315,10 @@ const transportTypeOptions = computed(() => [
   <div v-else-if="item.type === 'wireguard'" class="space-y-3 border-t border-line-subtle pt-3">
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <UiField
-        :label="t('本地接口地址 · address（每行一个）', 'Interface Addresses (one per line)')"
+        :label="t('本地接口地址 · address', 'Interface Addresses')"
         :model-value="item.address || ''"
         area
+        wide
         auto-grow
         :rows="2"
         placeholder="10.0.0.2/32"
@@ -372,7 +343,7 @@ const transportTypeOptions = computed(() => [
         @commit="store.endEditGroup()"
       />
       <UiField
-        :label="t('预共享密钥 · pre_shared_key（可选）', 'Pre-Shared Key (Optional)')"
+        :label="t('预共享密钥 · pre_shared_key', 'Pre-Shared Key')"
         :model-value="item.preSharedKey || ''"
         type="password"
         sensitive
@@ -388,7 +359,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-wg-aip:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('MTU · mtu', 'MTU')"
         :model-value="item.mtu ?? ''"
         type="number"
@@ -397,7 +368,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-wg-mtu:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('保活间隔 · persistent_keepalive_interval', 'Keepalive Interval (s or min-max)')"
         :model-value="item.persistentKeepalive || ''"
         placeholder="25"
@@ -417,17 +388,17 @@ const transportTypeOptions = computed(() => [
       :title="t('AmneziaWG 2.0 混淆与伪装参数', 'AmneziaWG 2.0 Obfuscation & Masquerade')"
     >
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <UiField label="jc" :model-value="item.jc ?? ''" type="number" placeholder="0" @update:model-value="item.jc = $event" @typing="store.saveTyping(`group-wg-jc:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="jmin" :model-value="item.jmin ?? ''" type="number" placeholder="0" @update:model-value="item.jmin = $event" @typing="store.saveTyping(`group-wg-jmin:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="jmax" :model-value="item.jmax ?? ''" type="number" placeholder="0" @update:model-value="item.jmax = $event" @typing="store.saveTyping(`group-wg-jmax:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="s1" :model-value="item.s1 ?? ''" type="number" placeholder="0" @update:model-value="item.s1 = $event" @typing="store.saveTyping(`group-wg-s1:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="s2" :model-value="item.s2 ?? ''" type="number" placeholder="0" @update:model-value="item.s2 = $event" @typing="store.saveTyping(`group-wg-s2:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="s3" :model-value="item.s3 ?? ''" type="number" placeholder="0" @update:model-value="item.s3 = $event" @typing="store.saveTyping(`group-wg-s3:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="s4" :model-value="item.s4 ?? ''" type="number" placeholder="0" @update:model-value="item.s4 = $event" @typing="store.saveTyping(`group-wg-s4:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="h1" :model-value="item.h1 ?? ''" placeholder="uint32 / min-max" @update:model-value="item.h1 = $event" @typing="store.saveTyping(`group-wg-h1:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="h2" :model-value="item.h2 ?? ''" placeholder="uint32 / min-max" @update:model-value="item.h2 = $event" @typing="store.saveTyping(`group-wg-h2:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="h3" :model-value="item.h3 ?? ''" placeholder="uint32 / min-max" @update:model-value="item.h3 = $event" @typing="store.saveTyping(`group-wg-h3:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="h4" :model-value="item.h4 ?? ''" placeholder="uint32 / min-max" @update:model-value="item.h4 = $event" @typing="store.saveTyping(`group-wg-h4:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="jc" :model-value="item.jc ?? ''" type="number" placeholder="0" @update:model-value="item.jc = $event" @typing="store.saveTyping(`group-wg-jc:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="jmin" :model-value="item.jmin ?? ''" type="number" placeholder="0" @update:model-value="item.jmin = $event" @typing="store.saveTyping(`group-wg-jmin:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="jmax" :model-value="item.jmax ?? ''" type="number" placeholder="0" @update:model-value="item.jmax = $event" @typing="store.saveTyping(`group-wg-jmax:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="s1" :model-value="item.s1 ?? ''" type="number" placeholder="0" @update:model-value="item.s1 = $event" @typing="store.saveTyping(`group-wg-s1:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="s2" :model-value="item.s2 ?? ''" type="number" placeholder="0" @update:model-value="item.s2 = $event" @typing="store.saveTyping(`group-wg-s2:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="s3" :model-value="item.s3 ?? ''" type="number" placeholder="0" @update:model-value="item.s3 = $event" @typing="store.saveTyping(`group-wg-s3:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="s4" :model-value="item.s4 ?? ''" type="number" placeholder="0" @update:model-value="item.s4 = $event" @typing="store.saveTyping(`group-wg-s4:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="h1" :model-value="item.h1 ?? ''" placeholder="uint32 / min-max" @update:model-value="item.h1 = $event" @typing="store.saveTyping(`group-wg-h1:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="h2" :model-value="item.h2 ?? ''" placeholder="uint32 / min-max" @update:model-value="item.h2 = $event" @typing="store.saveTyping(`group-wg-h2:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="h3" :model-value="item.h3 ?? ''" placeholder="uint32 / min-max" @update:model-value="item.h3 = $event" @typing="store.saveTyping(`group-wg-h3:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="h4" :model-value="item.h4 ?? ''" placeholder="uint32 / min-max" @update:model-value="item.h4 = $event" @typing="store.saveTyping(`group-wg-h4:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
       </div>
       <div class="grid grid-cols-1 gap-3 border-t border-line-subtle pt-3 sm:grid-cols-3">
         <UiField :label="t('伪装协议 · ip', 'Masquerade Protocol')" :model-value="item.awgIp || ''" :options="awgIpOptions" dropdown clearable :placeholder="t('不启用', 'Disabled')" @update:model-value="item.awgIp = $event" @commit="store.save({ markCustom: true })" />
@@ -436,10 +407,10 @@ const transportTypeOptions = computed(() => [
       </div>
       <div class="grid grid-cols-1 gap-3 border-t border-line-subtle pt-3 sm:grid-cols-2">
         <UiField :label="t('CPS 诱饵包 · i1（与 id/ip/ib 互斥）', 'CPS Packet i1 (mutually exclusive with id/ip/ib)')" :model-value="item.i1 || ''" wide mono @update:model-value="item.i1 = $event" @typing="store.saveTyping(`group-wg-i1:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="i2" :model-value="item.i2 || ''" mono @update:model-value="item.i2 = $event" @typing="store.saveTyping(`group-wg-i2:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="i3" :model-value="item.i3 || ''" mono @update:model-value="item.i3 = $event" @typing="store.saveTyping(`group-wg-i3:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="i4" :model-value="item.i4 || ''" mono @update:model-value="item.i4 = $event" @typing="store.saveTyping(`group-wg-i4:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="i5" :model-value="item.i5 || ''" mono @update:model-value="item.i5 = $event" @typing="store.saveTyping(`group-wg-i5:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="i2" :model-value="item.i2 || ''" mono @update:model-value="item.i2 = $event" @typing="store.saveTyping(`group-wg-i2:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="i3" :model-value="item.i3 || ''" mono @update:model-value="item.i3 = $event" @typing="store.saveTyping(`group-wg-i3:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="i4" :model-value="item.i4 || ''" mono @update:model-value="item.i4 = $event" @typing="store.saveTyping(`group-wg-i4:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="i5" :model-value="item.i5 || ''" mono @update:model-value="item.i5 = $event" @typing="store.saveTyping(`group-wg-i5:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
       </div>
     </UiDisclosure>
 
@@ -449,12 +420,12 @@ const transportTypeOptions = computed(() => [
     >
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField :label="t('头部保护密钥 · header_protection_key', 'Header Protection Key')" :model-value="item.headerProtectionKey || ''" type="password" sensitive wide @update:model-value="item.headerProtectionKey = $event" @typing="store.saveTyping(`group-wg-hpk:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField :label="t('数据包附加填充 · content_padding_addition', 'Content Padding Addition')" :model-value="item.contentPaddingAddition || ''" placeholder="10-100" @update:model-value="item.contentPaddingAddition = $event" @typing="store.saveTyping(`group-wg-cpa:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="rekey_after_time" :model-value="item.rekeyAfterTime || ''" placeholder="100-120" @update:model-value="item.rekeyAfterTime = $event" @typing="store.saveTyping(`group-wg-rat:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="rekey_timeout" :model-value="item.rekeyTimeout || ''" placeholder="3-7" @update:model-value="item.rekeyTimeout = $event" @typing="store.saveTyping(`group-wg-rto:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="reject_after_time" :model-value="item.rejectAfterTime || ''" placeholder="150-180" @update:model-value="item.rejectAfterTime = $event" @typing="store.saveTyping(`group-wg-rej:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="keepalive_timeout" :model-value="item.keepaliveTimeout || ''" placeholder="5-15" @update:model-value="item.keepaliveTimeout = $event" @typing="store.saveTyping(`group-wg-kto:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
-        <UiField label="max_handshake_attempts" :model-value="item.maxHandshakeAttempts || ''" placeholder="15-20" @update:model-value="item.maxHandshakeAttempts = $event" @typing="store.saveTyping(`group-wg-mha:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline :label="t('数据包附加填充 · content_padding_addition', 'Content Padding Addition')" :model-value="item.contentPaddingAddition || ''" placeholder="10-100" @update:model-value="item.contentPaddingAddition = $event" @typing="store.saveTyping(`group-wg-cpa:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="rekey_after_time" :model-value="item.rekeyAfterTime || ''" placeholder="100-120" @update:model-value="item.rekeyAfterTime = $event" @typing="store.saveTyping(`group-wg-rat:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="rekey_timeout" :model-value="item.rekeyTimeout || ''" placeholder="3-7" @update:model-value="item.rekeyTimeout = $event" @typing="store.saveTyping(`group-wg-rto:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="reject_after_time" :model-value="item.rejectAfterTime || ''" placeholder="150-180" @update:model-value="item.rejectAfterTime = $event" @typing="store.saveTyping(`group-wg-rej:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="keepalive_timeout" :model-value="item.keepaliveTimeout || ''" placeholder="5-15" @update:model-value="item.keepaliveTimeout = $event" @typing="store.saveTyping(`group-wg-kto:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
+        <UiField inline label="max_handshake_attempts" :model-value="item.maxHandshakeAttempts || ''" placeholder="15-20" @update:model-value="item.maxHandshakeAttempts = $event" @typing="store.saveTyping(`group-wg-mha:${item.id}`, { markCustom: true })" @commit="store.endEditGroup()" />
       </div>
       <UiToggleRow
         :label="t('随机尾部填充 · random_trailers', 'Random Trailers')"
@@ -472,7 +443,7 @@ const transportTypeOptions = computed(() => [
   <!-- Impair Outbound (testing degraded links) -->
   <div v-else-if="item.type === 'impair'" class="space-y-3 border-t border-line-subtle pt-3">
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <UiField
+      <UiField inline
         :label="t('预设模板 · link_params.profile', 'Preset Profile')"
         :model-value="item.impairProfile || ''"
         :options="impairProfileOptions"
@@ -482,7 +453,7 @@ const transportTypeOptions = computed(() => [
         @update:model-value="item.impairProfile = $event"
         @commit="store.save({ markCustom: true })"
       />
-      <UiField
+      <UiField inline
         :label="t('带宽限速 · link_params.rate', 'Bottleneck Rate')"
         :model-value="item.impairRate || ''"
         placeholder="10mbit"
@@ -490,7 +461,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-imp-rate:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('队列大小 · link_params.queue', 'Queue Size')"
         :model-value="item.impairQueue || ''"
         placeholder="50ms"
@@ -498,7 +469,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-imp-q:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('单向延迟 · link_params.delay', 'One-Way Delay')"
         :model-value="item.impairDelay || ''"
         placeholder="20ms"
@@ -506,7 +477,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-imp-d:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('抖动 · link_params.jitter', 'Jitter')"
         :model-value="item.impairJitter || ''"
         placeholder="5ms"
@@ -514,7 +485,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-imp-j:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('丢包率 · link_params.loss', 'Packet Loss')"
         :model-value="item.impairLoss ?? ''"
         placeholder="0.5%"
@@ -522,7 +493,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-imp-loss:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('连续丢包均值 · link_params.loss_burst', 'Loss Burst Mean')"
         :model-value="item.impairLossBurst ?? ''"
         type="number"
@@ -531,7 +502,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-imp-lb:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('随机种子 · seed', 'Random Seed')"
         :model-value="item.impairSeed ?? ''"
         type="number"
@@ -582,7 +553,7 @@ const transportTypeOptions = computed(() => [
     </div>
 
     <div v-if="item.transportType === 'xhttp'" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <UiField
+      <UiField inline
         :label="t('XHTTP 模式 · mode', 'XHTTP Mode')"
         :model-value="item.xhttpMode || 'auto'"
         :options="xhttpModeOptions"
@@ -590,7 +561,7 @@ const transportTypeOptions = computed(() => [
         @update:model-value="item.xhttpMode = $event"
         @commit="store.save({ markCustom: true })"
       />
-      <UiField
+      <UiField inline
         :label="t('主机名 · host', 'Host')"
         :model-value="item.xhttpHost || ''"
         placeholder="example.com"
@@ -598,7 +569,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-xh-host:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('路径 · path', 'Path')"
         :model-value="item.xhttpPath || ''"
         placeholder="/xhttp"
@@ -606,7 +577,7 @@ const transportTypeOptions = computed(() => [
         @typing="store.saveTyping(`group-xh-path:${item.id}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('随机填充长度 · x_padding_bytes', 'Padding Bytes')"
         :model-value="item.xhttpPaddingBytes || ''"
         placeholder="100-1000"

@@ -502,6 +502,7 @@
       "dnsMode": "hijack",
       "dnsAddress": "",
       "routeExclude": "",
+      "routeExcludeAddressSet": "",
       "routeAddress": "",
       "udpTimeout": "",
       "udpMapping": false
@@ -519,7 +520,17 @@
     "corsPrivateNetwork": false,
     "v2rayApiEnabled": false,
     "v2rayListen": "127.0.0.1:10085",
-    "v2rayStatsEnabled": true
+    "v2rayStatsEnabled": true,
+    "dashboardEnabled": false,
+    "dashboardTag": "subgraft-dashboard",
+    "dashboardListen": "127.0.0.1",
+    "dashboardPort": 9091,
+    "dashboardSecret": "",
+    "dashboardUiEnabled": true,
+    "dashboardPath": "",
+    "dashboardDownloadUrl": "",
+    "dashboardDownloadDetour": "",
+    "dashboardUpdateInterval": ""
   },
   "nativeBase": {
     "http_clients": [

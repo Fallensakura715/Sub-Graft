@@ -221,14 +221,14 @@ function onJsonInput(text) {
     </p>
 
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <UiField
+      <UiField inline
         :label="t('标签 · tag', 'Tag')"
         :model-value="fields.tag"
         placeholder="proxy-1"
         @update:model-value="updateTyping('tag', $event)"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline
         :label="t('协议 · protocol', 'Protocol')"
         :model-value="fields.protocol"
         :options="protocolOptions"
@@ -273,7 +273,7 @@ function onJsonInput(text) {
           :placeholder="t('无', 'None')"
           @update:model-value="updateCommit('flow', $event)"
         />
-        <UiField
+        <UiField inline wide
           :label="t('加密 · encryption', 'Encryption')"
           :model-value="fields.encryption"
           placeholder="none"
@@ -302,7 +302,7 @@ function onJsonInput(text) {
       </template>
 
       <!-- Trojan -->
-      <UiField
+      <UiField wide
         v-else-if="protocol === 'trojan'"
         :label="t('密码 · password', 'Password')"
         :model-value="fields.password"
@@ -345,7 +345,7 @@ function onJsonInput(text) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          :label="t('Salamander 混淆密码（可选）', 'Salamander Obfs Password (Optional)')"
+          :label="t('Salamander 混淆密码', 'Salamander Obfs Password')"
           :model-value="fields.salamanderPassword"
           type="password"
           sensitive
@@ -358,19 +358,17 @@ function onJsonInput(text) {
       <!-- SOCKS / HTTP -->
       <template v-else-if="protocol === 'socks' || protocol === 'http'">
         <UiField
-          :label="t('用户名 · user（可选）', 'Username (Optional)')"
+          :label="t('用户名 · user', 'Username')"
           :model-value="fields.user"
           sensitive
-          :placeholder="t('可选', 'Optional')"
           @update:model-value="updateTyping('user', $event)"
           @commit="store.endEditGroup()"
         />
         <UiField
-          :label="t('密码 · pass（可选）', 'Password (Optional)')"
+          :label="t('密码 · pass', 'Password')"
           :model-value="fields.pass"
           type="password"
           sensitive
-          :placeholder="t('可选', 'Optional')"
           @update:model-value="updateTyping('pass', $event)"
           @commit="store.endEditGroup()"
         />
@@ -401,7 +399,7 @@ function onJsonInput(text) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          :label="t('预共享密钥 · preSharedKey（可选）', 'Pre-Shared Key (Optional)')"
+          :label="t('预共享密钥 · preSharedKey', 'Pre-Shared Key')"
           :model-value="fields.wgPreSharedKey"
           type="password"
           sensitive
@@ -423,8 +421,8 @@ function onJsonInput(text) {
           @update:model-value="updateTyping('wgMtu', $event)"
           @commit="store.endEditGroup()"
         />
-        <UiField
-          :label="t('保留字段 · reserved（可选）', 'Reserved Bytes (Optional)')"
+        <UiField inline wide
+          :label="t('保留字段 · reserved', 'Reserved Bytes')"
           :model-value="fields.wgReserved"
           placeholder="0,0,0"
           @update:model-value="updateTyping('wgReserved', $event)"
@@ -437,14 +435,14 @@ function onJsonInput(text) {
     <div v-if="hasStream" class="space-y-3 border-t border-line-subtle pt-3">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <template v-if="!isHysteria">
-          <UiField
+          <UiField inline
             :label="t('传输方式 · network', 'Transport')"
             :model-value="fields.network"
             :options="transportOptions"
             dropdown
             @update:model-value="updateCommit('network', $event)"
           />
-          <UiField
+          <UiField inline
             :label="t('传输安全 · security', 'Security')"
             :model-value="fields.security"
             :options="securityOptions"
@@ -454,15 +452,15 @@ function onJsonInput(text) {
         </template>
 
         <template v-if="fields.network === 'ws' || fields.network === 'httpupgrade'">
-          <UiField
+          <UiField inline
             :label="t('路径 · path', 'Path')"
             :model-value="fields.wsPath"
             placeholder="/ws"
             @update:model-value="updateTyping('wsPath', $event)"
             @commit="store.endEditGroup()"
           />
-          <UiField
-            :label="t('主机域名 · host（可选）', 'Host (Optional)')"
+          <UiField inline
+            :label="t('主机域名 · host', 'Host')"
             :model-value="fields.wsHost"
             placeholder="example.com"
             @update:model-value="updateTyping('wsHost', $event)"
@@ -471,21 +469,21 @@ function onJsonInput(text) {
         </template>
 
         <template v-else-if="fields.network === 'xhttp'">
-          <UiField
+          <UiField inline
             :label="t('路径 · path', 'Path')"
             :model-value="fields.xhttpPath"
             placeholder="/xhttp"
             @update:model-value="updateTyping('xhttpPath', $event)"
             @commit="store.endEditGroup()"
           />
-          <UiField
-            :label="t('主机域名 · host（可选）', 'Host (Optional)')"
+          <UiField inline
+            :label="t('主机域名 · host', 'Host')"
             :model-value="fields.xhttpHost"
             placeholder="example.com"
             @update:model-value="updateTyping('xhttpHost', $event)"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline wide
             :label="t('传输模式 · mode', 'XHTTP Mode')"
             :model-value="fields.xhttpMode"
             :options="xhttpModeOptions"
@@ -495,15 +493,15 @@ function onJsonInput(text) {
         </template>
 
         <template v-else-if="fields.network === 'grpc'">
-          <UiField
+          <UiField inline
             :label="t('服务名 · serviceName', 'Service Name')"
             :model-value="fields.grpcServiceName"
             placeholder="grpc"
             @update:model-value="updateTyping('grpcServiceName', $event)"
             @commit="store.endEditGroup()"
           />
-          <UiField
-            :label="t('Authority · authority（可选）', 'Authority (Optional)')"
+          <UiField inline
+            :label="t('Authority · authority', 'Authority')"
             :model-value="fields.grpcAuthority"
             placeholder="example.com"
             @update:model-value="updateTyping('grpcAuthority', $event)"
@@ -512,15 +510,15 @@ function onJsonInput(text) {
         </template>
 
         <template v-if="isHysteria || fields.security === 'tls'">
-          <UiField
+          <UiField inline
             :label="t('SNI 域名 · serverName', 'TLS Server Name (SNI)')"
             :model-value="fields.tlsServerName"
             placeholder="example.com"
             @update:model-value="updateTyping('tlsServerName', $event)"
             @commit="store.endEditGroup()"
           />
-          <UiField
-            :label="t('指纹 · fingerprint（可选）', 'Fingerprint (Optional)')"
+          <UiField inline
+            :label="t('指纹 · fingerprint', 'Fingerprint')"
             :model-value="fields.tlsFingerprint"
             :options="fingerprintOptions"
             dropdown
@@ -528,7 +526,7 @@ function onJsonInput(text) {
             :placeholder="t('默认', 'Default')"
             @update:model-value="updateCommit('tlsFingerprint', $event)"
           />
-          <UiField
+          <UiField inline
             :label="t('ALPN · alpn（逗号分隔）', 'ALPN (comma-separated)')"
             :model-value="fields.tlsAlpn"
             :placeholder="isHysteria ? 'h3' : 'h2, http/1.1'"
@@ -553,14 +551,14 @@ function onJsonInput(text) {
             @update:model-value="updateTyping('realityPublicKey', $event)"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline
             :label="t('Short ID · shortId', 'Short ID')"
             :model-value="fields.realityShortId"
             placeholder="0123456789abcdef"
             @update:model-value="updateTyping('realityShortId', $event)"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline
             :label="t('指纹 · fingerprint', 'Fingerprint')"
             :model-value="fields.realityFingerprint"
             :options="fingerprintOptions"
@@ -569,8 +567,8 @@ function onJsonInput(text) {
             placeholder="chrome"
             @update:model-value="updateCommit('realityFingerprint', $event)"
           />
-          <UiField
-            :label="t('SpiderX · spiderX（可选）', 'SpiderX (Optional)')"
+          <UiField inline
+            :label="t('SpiderX · spiderX', 'SpiderX')"
             :model-value="fields.realitySpiderX"
             placeholder="/"
             @update:model-value="updateTyping('realitySpiderX', $event)"
@@ -578,8 +576,8 @@ function onJsonInput(text) {
           />
         </template>
 
-        <UiField
-          :label="t('前置代理 · dialerProxy（可选）', 'Dialer Proxy (Optional)')"
+        <UiField inline
+          :label="t('前置代理 · dialerProxy', 'Dialer Proxy')"
           :model-value="fields.dialerProxy"
           :options="dialerProxyOptions"
           dropdown
@@ -594,7 +592,7 @@ function onJsonInput(text) {
     <UiDisclosure
       v-if="isStructured"
       :disclosure-key="`xnode-json-${itemId}`"
-      :title="t('原生 JSON 配置 · Outbound JSON', 'Raw Outbound JSON')"
+      :title="t('原生 JSON 配置', 'Raw Outbound JSON')"
     >
       <CodeEditor
         :model-value="jsonDraft"
@@ -611,7 +609,7 @@ function onJsonInput(text) {
 
     <div v-else class="space-y-1.5">
       <span class="block text-sm font-medium text-ink">
-        {{ t("原生 JSON 配置 · Outbound JSON", "Raw Outbound JSON") }}
+        {{ t("原生 JSON 配置", "Raw Outbound JSON") }}
       </span>
       <CodeEditor
         :model-value="jsonDraft"
