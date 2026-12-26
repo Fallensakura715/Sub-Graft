@@ -678,6 +678,7 @@ export const SINGBOX_MANAGED_INBOUND_KEYS = [
   "udp_timeout",
   "udp_mapping",
   "route_exclude_address",
+  "route_exclude_address_set",
   "route_address",
   "listen",
   "listen_port",
