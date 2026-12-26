@@ -11,14 +11,14 @@ const objectSections = {
     rules: "route",
     groups: "outbounds endpoints",
     inbounds: "inbounds",
-    panel: "experimental",
+    panel: "experimental services",
   },
   "singbox-lx": {
     dns: "dns",
     rules: "route",
     groups: "outbounds endpoints",
     inbounds: "inbounds",
-    panel: "experimental",
+    panel: "experimental services",
   },
   xray: {
     dns: "dns fakedns",
@@ -39,11 +39,11 @@ const generalSections = {
   ],
   singbox: [
     "$schema", "log", "ntp", "certificate", "certificate_providers",
-    "http_clients", "network_namespaces", "services", "experimental",
+    "http_clients", "network_namespaces", "experimental",
   ],
   "singbox-lx": [
     "$schema", "log", "ntp", "certificate", "certificate_providers",
-    "http_clients", "network_namespaces", "services", "experimental", "lx",
+    "http_clients", "network_namespaces", "experimental", "lx",
   ],
   xray: ["log", "policy", "observatory", "burstObservatory", "geodata", "version", "env"],
   loon: ["General"],
