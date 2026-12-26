@@ -17,7 +17,9 @@ import {
   validateEditor,
 } from "../../shared/compiler.js";
 import { download } from "../../utils/backup.js";
-import { inlineNodeEntries, subscriptionSnapshot } from "./subscriptions.js";
+import {
+  checkManualLimit, filterManualNodes, inlineNodeEntries, replaceManualNodes, subscriptionSnapshot,
+} from "./subscriptions.js";
 
 const COMPILE_DEBOUNCE_MS = 120;
 const LARGE_COMPILE_DEBOUNCE_MS = 250;
@@ -352,6 +354,21 @@ export function createPreviewController({
     });
   }
 
+  function applySyncedConfig(client, result) {
+    // Prepared nodes may be filtered, renamed or merged across sources.
+    // Keep the original cache and commit only the new manual nodes.
+    let nodes = toRaw(cfg.value.nodes);
+    if (result.nodeAdditions?.length) {
+      const manual = filterManualNodes(nodes, state.project.subscriptions);
+      checkManualLimit(manual.length + result.nodeAdditions.length, tr);
+      nodes = replaceManualNodes(
+        state.project.subscriptions, client, nodes, [...manual, ...result.nodeAdditions], result.config.nodeOrder,
+      );
+      state.editedSources.add(client);
+    }
+    state.project.clients[client] = { ...result.config, nodes };
+  }
+
   async function savePreviewEdit(
     nextText,
     { closeModal: shouldClose = true, initialPreview, baselineText } = {},
@@ -375,6 +392,9 @@ export function createPreviewController({
     const result = syncSectionToConfig(key, "preview", text, prepared, remoteSubscriptions, {
       baselineText: baselineText ?? preview.text,
       mode,
+      // An empty workspace opens in template mode and some built-in
+      // presets cannot generate a full preview until a node is added.
+      importNodes: !hasPreviewSources(key),
       locale: currentLocale(),
     });
     if (key !== state.project.client) return result;
@@ -387,10 +407,7 @@ export function createPreviewController({
       };
     }
     const normalizedText = text.trimEnd() + "\n";
-    if (result.config && typeof result.config === "object") {
-      const preservedNodes = cfg.value.nodes;
-      state.project.clients[key] = { ...result.config, nodes: preservedNodes };
-    }
+    applySyncedConfig(key, result);
     state.compileBusy = false;
     state.previewEdited = false;
     save({ markCustom: true, immediatePersist: true });
@@ -401,6 +418,7 @@ export function createPreviewController({
       warningDetails: _staleWarningDetails,
       ...previewMeta
     } = preview;
+    const savedMode = result.nodeAdditions?.length ? "full" : mode;
     const savedPreview = markRaw({
       ...previewMeta,
       text: normalizedText,
@@ -408,10 +426,10 @@ export function createPreviewController({
       errorDetails: [],
       warnings: Array.isArray(result.warnings) ? result.warnings : [],
       warningDetails: [],
-      mode,
+      mode: savedMode,
       client: key,
       revision: state.configRevision,
-      inputKey: previewKey(key, mode, prepareCompileInput(key, cfg.value, mode)),
+      inputKey: previewKey(key, savedMode, prepareCompileInput(key, cfg.value, savedMode)),
     });
     state.compileResult = savedPreview;
     state.previewDraft = normalizedText;
@@ -495,18 +513,16 @@ export function createPreviewController({
     const result = syncSectionToConfig(client, section, nextText, prepared, sectionRemote, {
       locale: currentLocale(),
       baselineText: state.sectionBaseline,
+      ...(section === "preview" && { mode: "full" }),
     });
     if (result.errors?.length) return result;
+    applySyncedConfig(client, result);
     state.sectionBaseline = nextText;
     if ((client === "loon" && (section === "general" || section === "dns")) ||
         (client === "quantumultx" && (section === "general" || section === "dns"))) {
       state.sectionPreviewResult = markRaw({
         ...state.sectionPreviewResult, text: nextText, warnings: result.warnings || [],
       });
-    }
-    if (result.config && typeof result.config === "object") {
-      const preservedNodes = cfg.value.nodes;
-      state.project.clients[client] = { ...result.config, nodes: preservedNodes };
     }
     const current = state.project.clients[client];
     if (result.exactMatch) {

@@ -32,6 +32,97 @@ test("sing-box fixed members survive section sync and later subscription growth"
   assert.deepEqual(rebuilt.config.outbounds.find(({ tag }) => tag === "Fixed").outbounds, ["First", "PROXY"]);
 });
 
+test("full config import separates proxy nodes from strategy groups", () => {
+  const inputs = {
+    clash: {
+      proxies: [{ name: "node-a", type: "ss", server: "node.example", port: 443, cipher: "aes-128-gcm", password: "pw" }],
+      "proxy-groups": [{ name: "Auto", type: "select", proxies: ["node-a"] }],
+      rules: ["MATCH,node-a"],
+    },
+    singbox: {
+      outbounds: [
+        { type: "vless", tag: "node-a", server: "node.example", server_port: 443, uuid: "00000000-0000-0000-0000-000000000000" },
+        { type: "selector", tag: "Auto", outbounds: ["node-a"] },
+      ],
+      route: { final: "Auto" },
+    },
+    xray: {
+      outbounds: [{ protocol: "vless", tag: "node-a", settings: {} }],
+      routing: { balancers: [{ tag: "Auto", selector: ["node-a"] }] },
+    },
+  };
+
+  for (const [client, imported] of Object.entries(inputs)) {
+    const config = defaultClient(client);
+    const baseline = compile(config, client, { mode: "template" });
+    assert.deepEqual(baseline.errors, [], client);
+    const synced = syncSectionToConfig(client, "preview", JSON.stringify(imported), config, [], {
+      baselineText: baseline.text,
+      mode: "full",
+    });
+    assert.deepEqual(synced.errors, [], client);
+    assert.deepEqual(synced.config.nodes.map((node) => node.tag || node.name), ["node-a"], client);
+    if (client === "xray") {
+      assert.deepEqual(synced.config.balancers.map(({ tag }) => tag), ["Auto"]);
+      assert.equal(synced.config.balancers[0].selector, "node-a");
+    } else {
+      assert.deepEqual(synced.config.groups.map(({ name }) => name), ["Auto"], client);
+      assert.deepEqual(synced.config.groups[0].members, ["node-a"], client);
+    }
+    const rebuilt = compile(synced.config, client, { mode: "full" });
+    assert.deepEqual(rebuilt.errors, [], client);
+    assert.deepEqual(rebuilt.config.proxies ?? rebuilt.config.outbounds, imported.proxies ?? imported.outbounds, client);
+    assert.deepEqual(config.nodes, []);
+  }
+});
+
+test("full LX edits keep native outbounds, proxy chains and endpoints distinct", () => {
+  const config = defaultClient("singbox-lx");
+  config.groups.push({ id: "local", type: "socks", name: "Local", server: "local.example", serverPort: 1080 });
+  const baseline = compile(config, "singbox-lx", { mode: "full" });
+  assert.deepEqual(baseline.errors, []);
+  const edited = structuredClone(baseline.config);
+  edited.outbounds.push(
+    { tag: "Leaf", type: "socks", server: "leaf.example", server_port: 1080 },
+    { tag: "Chain", type: "chain", outbounds: ["Local", "Leaf"] },
+    { tag: "Test", type: "urltest", outbounds: ["Leaf", "Endpoint"] },
+  );
+  edited.endpoints = [{ type: "wireguard", tag: "Endpoint" }];
+  edited.route.final = "Leaf";
+  const result = syncSectionToConfig("singbox-lx", "preview", JSON.stringify(edited), config, [], {
+    mode: "full", baselineText: baseline.text,
+  });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.config.nodes.map((n) => n.tag), ["Leaf", "Endpoint"]);
+  assert.equal(result.config.nodes[1]._singboxEndpoint, true);
+  assert.equal(result.config.groups.find((g) => g.name === "Local").id, "local");
+  assert.deepEqual(result.config.groups.find((g) => g.type === "chain").members, ["Local", "Leaf"]);
+  assert.deepEqual(result.config.groups.find((g) => g.type === "url-test").members, ["Leaf", "Endpoint"]);
+  const rebuilt = compile({ ...result.config, sectionOverrides: {} }, "singbox-lx", { mode: "full" });
+  assert.deepEqual(rebuilt.errors, []);
+  assert.equal(rebuilt.config.route.final, "Leaf");
+  assert.deepEqual(rebuilt.config.endpoints, edited.endpoints);
+});
+
+test("a full preview never adopts uncached subscription nodes, even when adding a new proxy", () => {
+  const config = defaultClient("singbox");
+  const cached = { tag: "Cached", type: "socks", server: "cached.example", server_port: 1080 };
+  const baseline = compile({ ...config, nodes: [cached] }, "singbox", { mode: "full" });
+  const edited = structuredClone(baseline.config);
+  edited.outbounds.push({ ...cached, tag: "New" });
+  const result = syncSectionToConfig("singbox", "preview", JSON.stringify(edited), config, [], {
+    mode: "full", baselineText: baseline.text,
+  });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.config.nodes.map((n) => n.tag), ["New"]);
+  assert.ok(!result.config.groups.some((g) => ["Cached", "New"].includes(g.name)));
+  edited.outbounds.push({ ...cached, tag: "New", server: "other.example" });
+  const failed = syncSectionToConfig("singbox", "preview", JSON.stringify(edited), config, [], { mode: "full" });
+  assert.ok(failed.errors.length);
+  assert.equal(failed.config, config);
+  assert.deepEqual(config.nodes, []);
+});
+
 test("full preview sync scopes custom unmapped fields to the owning section and rolls back on parse error", () => {
   const clash = createPreset("clash", "routing");
   const base = compile(clash, "clash", { mode: "template" });

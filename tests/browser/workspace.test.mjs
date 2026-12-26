@@ -195,6 +195,44 @@ test("a file and pasted links append in native node files; editing the manual vi
   assert.deepEqual(formats, ["clash", "uri", "uri", "uri", "uri"]);
 });
 
+test("pasting a full sing-box config puts the proxy in the manual node file without fetching a subscription", async (t) => {
+  const page = await workspace(t, 1280, 920);
+  const requests = [];
+  page.on("request", (request) => {
+    if (/\/api\/(source|parse-nodes)/.test(request.url())) requests.push(request.url());
+  });
+  await button(page, "配置页面").click();
+  await page.getByRole("combobox", { name: /切换客户端/ }).click();
+  await page.getByRole("option", { name: /sing-box/ }).first().click();
+  await button(page, "完整配置").click();
+  await page.getByRole("radio", { name: "模板预览", checked: true }).waitFor();
+  await button(page, "编辑").click();
+  const dialog = page.getByRole("dialog");
+  const editor = dialog.getByRole("textbox");
+  const proxy = { type: "socks", tag: "Pasted", server: "node.example", server_port: 1080 };
+  const doc = {
+    outbounds: [proxy, { type: "selector", tag: "Imported", outbounds: ["Pasted"] }],
+    route: { final: "Imported", rules: [], rule_set: [] },
+  };
+  await editor.fill(JSON.stringify(doc));
+  await editor.press("Control+s");
+  await button(dialog, "关闭提示").click();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("radio", { name: "完整配置", checked: true }).waitFor();
+  await buttonContaining(page, "策略组").click();
+  const cards = page.locator('article[data-sort-zone="groups"] [data-drag-handle]');
+  await cards.filter({ hasText: /^Imported/ }).waitFor();
+  assert.equal(await cards.filter({ hasText: /^Pasted/ }).count(), 0);
+  await button(page, "完整配置").click();
+  assert.deepEqual((await download(page, "下载")).outbounds, doc.outbounds);
+  await button(page, "订阅发布").click();
+  await button(page, "节点文件").click();
+  await dialog.getByRole("radio", { name: "手动节点" }).click();
+  assert.deepEqual(JSON.parse(await editor.inputValue()).outbounds, [proxy]);
+  assert.deepEqual(requests, []);
+});
+
 test("combobox keeps focus, commits with Enter and closes on Tab or blur", async (t) => {
   const page = await workspace(t, 1280, 800, "en");
   await button(page, "Configure").click();

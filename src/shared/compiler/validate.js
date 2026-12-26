@@ -1576,6 +1576,15 @@ export function validate(c, client, mode = "template", { remoteSubscriptions = [
       tx("节点名称重复或与策略组冲突", "Duplicate node names or conflict with policy group names", locale),
     );
 
+  // Native routes can target an individual proxy. Add node names only
+  // after checking them against reserved names and policy groups.
+  if (isSb || client === "clash") {
+    for (const name of nodeNameSet) {
+      if (!name) continue;
+      outboundNameSet.add(name);
+      rulePolicySet.add(name);
+    }
+  }
   if (client === "xray") validateXray(c, balancerTags, addError, addWarning, locale);
 
   if (isSb && c.final === "REJECT")

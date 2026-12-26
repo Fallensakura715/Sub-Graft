@@ -2,8 +2,14 @@ import { validateIosSections } from "../compiler/validate-ios.js";
 import { generalOwner, sharesGeneral } from "../compiler/ios-general.js";
 import { clearSharedGeneral, saveSharedGeneral, saveSharedHost } from "./ios-general.js";
 import YAML from "yaml";
-import { getLocale } from "../i18n.js";
-import { excludesSubscriptionNodes, isEntryEnabled, isSingboxClient, isSingboxLx, usesRemoteSubscriptions } from "../model.js";
+import { getLocale, tx } from "../i18n.js";
+import {
+  excludesSubscriptionNodes, isEntryEnabled, isSingboxClient, isSingboxLx,
+  stripNodeMeta, usesRemoteSubscriptions,
+} from "../model.js";
+import { isClashProxy } from "../compiler/node-links.js";
+import { SINGBOX_REMOVED_OUTBOUND_TYPES, SINGBOX_SERVERLESS_OUTBOUND_TYPES } from "../compiler/shared.js";
+import { isXrayNode } from "../xray.js";
 import {
   configSectionHasKey,
   isObjectConfig,
@@ -15,6 +21,7 @@ import {
   fullConfigSections,
   parseConfigSection,
   parseIni,
+  sources,
 } from "../compiler.js";
 import { canonicalEqual, iniSectionLookup } from "./helpers.js";
 import { prepareClashProviderSync, syncClash } from "./clash.js";
@@ -58,6 +65,63 @@ function iniProxyLineName(client, line) {
   }
   const eq = s.indexOf("=");
   return eq > 0 ? s.slice(0, eq).trim() : "";
+}
+
+// A preview may contain rendered subscription nodes, Xray balancer aliases
+// and protocol outbounds authored in the sing-box form. Only new, explicitly
+// named proxies belong in the manual node file.
+function fullConfigAdditions(client, parsed, baseline, config, locale) {
+  const clash = client === "clash";
+  const singbox = isSingboxClient(client);
+  const key = clash ? "name" : "tag";
+  const items = (doc) => {
+    const list = (field) => Array.isArray(doc?.[field]) ? doc[field] : [];
+    if (clash) return list("proxies");
+    if (!singbox) return list("outbounds");
+    return [...list("outbounds"), ...list("endpoints")];
+  };
+  const isProxy = (item) => {
+    if (clash) return isClashProxy(item);
+    if (!singbox) return isXrayNode(item);
+    return item?.type && !["direct", "selector", "urltest", "chain"].includes(item.type) &&
+      !SINGBOX_REMOVED_OUTBOUND_TYPES.has(item.type) && !SINGBOX_SERVERLESS_OUTBOUND_TYPES.has(item.type);
+  };
+  const previous = new Set(items(baseline).filter(isProxy).map((item) => item[key]));
+  const existing = new Map((config.nodes || []).map((node) => [node[key], node]));
+  const managed = new Set();
+  if (singbox) {
+    for (const g of config.groups || []) {
+      if (["select", "url-test", "direct", "chain"].includes(g.type)) continue;
+      managed.add(g.name);
+      managed.add(g.nativeTag);
+    }
+    for (const item of items(config.nativeBase)) managed.add(item?.tag);
+  }
+  const endpoints = new Set(singbox && Array.isArray(parsed.endpoints) ? parsed.endpoints : []);
+  const seen = new Set(clash && Array.isArray(parsed["proxy-groups"])
+    ? parsed["proxy-groups"].map((group) => group?.name) : []);
+  const additions = [];
+  for (const item of items(parsed)) {
+    const name = item?.[key];
+    if (typeof name !== "string" || !name.trim()) continue;
+    if (seen.has(name)) throw Error(tx("节点或出站名称重复：" + name, "Duplicate node or outbound name: " + name, locale));
+    seen.add(name);
+    if (!isProxy(item) || previous.has(name) || managed.has(name)) continue;
+    if (["DIRECT", "REJECT"].includes(name) || (client === "xray" && name === "dns-out")) {
+      throw Error(tx("节点使用了保留名称：" + name, "Reserved node name: " + name, locale));
+    }
+
+    const node = stripNodeMeta(item);
+    if (existing.has(name)) {
+      if (canonicalEqual(stripNodeMeta(existing.get(name)), node)) continue;
+      // Renaming just the node would silently point selectors and routes at
+      // the wrong connection.
+      throw Error(tx("节点与已有节点同名，请先重命名：" + name, "Rename the conflicting node before importing: " + name, locale));
+    }
+    if (endpoints.has(item)) node._singboxEndpoint = true;
+    additions.push(node);
+  }
+  return additions;
 }
 
 function extractExtraNodes(client, baselineParsed, currentConfig) {
@@ -318,7 +382,7 @@ function xrayBaselineBalancers(parsed, next) {
  * a partially updated copy. A shared INI section may own several overrides.
  * @typedef {{ errors: [string], config: object, exactMatch: false } |
  *   { errors: [], config: object, exactMatch: boolean, overridesHandled?: boolean,
- *     changedSections?: string[], warnings?: string[] }} SectionSyncResult
+ *     changedSections?: string[], nodeAdditions?: object[], warnings?: string[] }} SectionSyncResult
  */
 /** @returns {SectionSyncResult} */
 export function syncSectionToConfig(
@@ -387,6 +451,17 @@ export function syncSectionToConfig(
       for (const key of fullOverrideKeys) delete next.sectionOverrides[key];
     }
 
+    let nodeAdditions = [];
+    if (isObjectConfig(client) && changedSections.includes("groups") &&
+        (explicitMode !== "template" || options.importNodes)) {
+      try {
+        nodeAdditions = fullConfigAdditions(client, parsed, baselineParsed, next, locale);
+        if (nodeAdditions.length) next.nodes = [...(next.nodes || []), ...nodeAdditions];
+      } catch (error) {
+        return { errors: [error.message], config: currentConfig, exactMatch: false };
+      }
+    }
+
     const extraNodeNames = extractExtraNodes(client, baselineParsed, currentConfig);
     const baselineGroupNames = extractBaselineGroupNames(client, baselineParsed);
     const omittedGroupNames = new Set(
@@ -402,7 +477,11 @@ export function syncSectionToConfig(
             .map((g) => g.name)
         : [],
     );
-    const groupOptions = { extraNodeNames, baselineGroupNames, mode: explicitMode, clashProviders, skipSharedDns: changedSections.includes("dns") };
+    const syncMode = nodeAdditions.length ? "full" : explicitMode;
+    const groupOptions = {
+      extraNodeNames, baselineGroupNames, mode: syncMode, clashProviders,
+      skipSharedDns: changedSections.includes("dns"),
+    };
     const compiledBalancers = client === "xray" ? xrayBaselineBalancers(parsed, next) : undefined;
 
     for (const sec of changedSections) {
@@ -410,13 +489,29 @@ export function syncSectionToConfig(
       syncOneSection(client, sec, parsed, next, effectiveRemote, groupOptions, compiledBalancers);
     }
 
+    // A pasted profile may replace the preset's default group. Only
+    // reconcile inherited references, never rewrite a supplied DNS route.
+    if (nodeAdditions.length && isSingboxClient(client)) {
+      const removed = new Set((currentConfig.groups || []).map((g) => g.name));
+      for (const group of next.groups) removed.delete(group.name);
+      for (const node of next.nodes) removed.delete(node.tag);
+      if (removed.has(next.ruleDownload) && next.ruleDownload === currentConfig.ruleDownload && !sources(next).length) {
+        next.ruleDownload = "";
+      }
+      if (options.importNodes && parsed.route?.final && !parsed.dns && !next.sectionOverrides?.dns) {
+        for (const server of next.dns?.servers || []) {
+          if (removed.has(server.detour)) server.detour = next.final;
+        }
+      }
+    }
+
     let compiled = null;
     const probeMode =
-      explicitMode === "template"
+      syncMode === "template"
         ? "template"
         : isSingboxClient(client) && !next.nodes?.length && extraNodeNames.size > 0
           ? "template"
-          : explicitMode || (next.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, next) ? "full" : "template");
+          : syncMode || (next.nodes?.length || effectiveRemote.length || excludesSubscriptionNodes(client, next) ? "full" : "template");
     try {
       const probe = structuredClone(next);
       if (!probe.templateId) probe.templateId = "custom";
@@ -469,7 +564,10 @@ export function syncSectionToConfig(
       }
     }
 
-    return { errors: [], config: next, exactMatch: allExact, changedSections, ...(warnings.length && { warnings }) };
+    return {
+      errors: [], config: next, exactMatch: allExact, changedSections, overridesHandled: true,
+      ...(nodeAdditions.length && { nodeAdditions }), ...(warnings.length && { warnings }),
+    };
   }
 
   if (next.sectionOverrides) delete next.sectionOverrides[section];

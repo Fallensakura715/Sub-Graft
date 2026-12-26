@@ -5,7 +5,7 @@ import YAML from "yaml";
 import { saveNodeDraft } from "../src/utils/node-draft.js";
 import { createSubGraftStore } from "../src/stores/index.js";
 import { createPreset } from "../src/server/presets.mjs";
-import { newProject, validateProject } from "../src/shared/model.js";
+import { SUBSCRIPTION_MANUAL_ID, defaultClient, newProject, validateProject } from "../src/shared/model.js";
 
 const registryKey = "subgraft-publications-v2";
 const projectKey = "subgraft-v1";
@@ -327,6 +327,46 @@ test("publishing without changing config keeps the displayed preview editable", 
   const next = store.state.previewDraft.replace("log-level: info", "log-level: debug");
   assert.deepEqual((await store.savePreviewEdit(next)).errors, []);
   assert.equal(store.cfg.value.logLevel, "debug");
+});
+
+test("saving a full preview adds only new manual nodes locally and preserves subscriptions through undo", async (t) => {
+  const { open, data } = fixture(t);
+  const store = open();
+  const requests = t.mock.method(globalThis, "fetch", async () => { throw Error("Unexpected request"); });
+  const cached = { tag: "Feed", type: "socks", server: "feed.example", server_port: 1080 };
+  store.state.project.client = "singbox";
+  store.state.project.clients.singbox = {
+    ...defaultClient("singbox"), nodes: [{ ...cached, _subIds: [source.id] }],
+  };
+  store.state.project.subscriptions = [{ ...source, nodesByClient: { singbox: [cached] } }];
+  store.save();
+  const before = await store.generatePreview("full", false);
+  assert.deepEqual(before.errors, []);
+  const doc = structuredClone(before.config);
+  doc.outbounds.push({
+    type: "trojan", tag: "Pasted", server: "new.example", server_port: 443,
+    password: "manual-secret", _subIds: [source.id],
+  });
+  doc.outbounds.find((o) => o.type === "selector").outbounds.push("Pasted");
+  assert.deepEqual((await store.savePreviewEdit(JSON.stringify(doc))).errors, []);
+  const memberships = () => store.cfg.value.nodes.map((n) => [n.tag, ...n._subIds]);
+  assert.deepEqual(memberships(), [["Pasted", SUBSCRIPTION_MANUAL_ID], ["Feed", source.id]]);
+  assert.equal(store.state.editedSources.has("singbox"), true);
+  assert.equal(store.undo(), true);
+  assert.deepEqual(memberships(), [["Feed", source.id]]);
+  assert.equal(store.redo(), true);
+  assert.deepEqual(memberships(), [["Pasted", SUBSCRIPTION_MANUAL_ID], ["Feed", source.id]]);
+  assert.deepEqual(store.state.project.subscriptions[0].nodesByClient.singbox, [cached]);
+  const manual = JSON.parse(store.nodeFileContent("singbox", { manualOnly: true }).text);
+  assert.deepEqual(manual.outbounds.map((o) => o.tag), ["Pasted"]);
+  const after = await store.generatePreview("full", false);
+  assert.deepEqual(after.errors, []);
+  assert.equal(after.config.outbounds.filter((o) => o.tag === "Pasted").length, 1);
+  assert.ok(!store.cfg.value.groups.some((g) => g.name === "Pasted"));
+  assert.deepEqual((await store.savePreviewEdit(after.text)).errors, []);
+  assert.equal(store.cfg.value.nodes.length, 2);
+  assert.equal(requests.mock.calls.length, 0);
+  assert.doesNotMatch(data.get(projectKey), /manual-secret/);
 });
 
 test("manual-only node files use the native serializer for sing-box endpoints", async (t) => {
