@@ -222,6 +222,12 @@ function stripClientSecrets(rawClient) {
   }
   if (c.panel && typeof c.panel === "object") {
     if ("secret" in c.panel) c.panel.secret = "";
+    if ("dashboardSecret" in c.panel) c.panel.dashboardSecret = "";
+    stripSensitiveObject(c.panel.dashboardNative);
+    if (c.panel.dashboardNative?.tls) delete c.panel.dashboardNative.tls.key;
+    if (typeof c.panel.dashboardDownloadUrl === "string" && hasSensitiveText(c.panel.dashboardDownloadUrl)) {
+      c.panel.dashboardDownloadUrl = "";
+    }
     if (typeof c.panel.url === "string" && hasSensitiveText(c.panel.url)) {
       c.panel.url = "";
     }
