@@ -1,6 +1,7 @@
 import {
   BUILTIN_TEMPLATE_NAMES,
   CLIENTS,
+  CLASH_DNS_RESOLVERS,
   UI_CLIENTS,
   isSingboxClient,
   isSingboxLx,
@@ -13,6 +14,7 @@ import {
   defaultClient,
   migrateSingboxNativeRouteAnchors,
   hasBuiltinBackendDefault,
+  lines,
   newBuiltinBackend,
   newClashListener,
   newProject,
@@ -67,6 +69,17 @@ export function validateProject(p) {
   const clean = newProject();
   clean.name = String(p.name || clean.name).slice(0, 120);
   clean.client = p.client;
+  const resolverOrder = p.uiOrder?.clash?.dnsResolvers;
+  if (Array.isArray(resolverOrder)) {
+    clean.uiOrder.clash = {
+      dnsResolvers: resolverOrder.filter((descriptor) => {
+        const field = typeof descriptor === "string" ? descriptor : descriptor?.field;
+        return typeof field === "string" && Object.hasOwn(CLASH_DNS_RESOLVERS, field);
+      }).map((descriptor) => typeof descriptor === "string"
+        ? descriptor
+        : { field: descriptor.field, value: String(descriptor.value ?? "").trim() }),
+    };
+  }
   const defaultXrayOrder = clean.uiOrder.xray.inboundEntries;
   const savedXrayOrder = p.uiOrder?.xray?.inboundEntries;
   clean.uiOrder.xray.inboundEntries = Array.isArray(savedXrayOrder)
@@ -116,6 +129,7 @@ export function validateProject(p) {
         ? ""
         : normalizeBackendOrigin(p.preferences.defaultBackend) || null;
     clean.preferences = {
+      ...(p.preferences.showFieldKeys === true ? { showFieldKeys: true } : {}),
       defaultClient: Object.hasOwn(UI_CLIENTS, p.preferences.defaultClient)
         ? p.preferences.defaultClient
         : Object.hasOwn(CLIENTS, p.preferences.defaultClient)
@@ -351,6 +365,9 @@ export function validateProject(p) {
                   .filter((item) => item && typeof item === "object")
                   .map((item, idx) => ({
                     ...newSingboxInbound(item.type || "mixed", idx + 1),
+                    ...(item.type === "tun" && item.native?.route_exclude_address_set
+                      ? { routeExcludeAddressSet: lines(item.native.route_exclude_address_set).join("\n") }
+                      : {}),
                     ...item,
                     id: String(item.id || uid()),
                   }))

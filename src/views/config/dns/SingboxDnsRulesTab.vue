@@ -4,8 +4,7 @@ import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { isEntryEnabled, singboxDnsActions } from "@/shared/model.js";
 import { customRuleMeta, ruleDisplayName, withAddRow } from "@/utils/format-label.js";
-import { readUpload } from "@/utils/backup.js";
-import { rejectMethodOptions as getRejectMethodOptions } from "@/utils/singbox-options.js";
+import { rejectMethodOptions } from "@/utils/singbox-options.js";
 import UiToggleRow from "@/components/ui/UiToggleRow.vue";
 import UiField from "@/components/ui/UiField.vue";
 import UiDisclosure from "@/components/ui/UiDisclosure.vue";
@@ -44,40 +43,25 @@ const { t, locale } = useI18n();
 const c = computed(() => store.cfg.value);
 const d = computed(() => c.value.dns);
 
-const baseDnsRuleTypes = computed(() => [
-  ["domain_suffix", t("domain_suffix（域名后缀）", "Domain Suffix")],
-  ["domain", t("domain（完整域名）", "Exact Domain")],
-  ["domain_keyword", t("domain_keyword（域名关键词）", "Domain Keyword")],
-  ["domain_regex", t("domain_regex（域名正则）", "Domain Regex")],
-  ["query_type", t("query_type（查询类型 A / AAAA）", "Query Type (A / AAAA)")],
-  ["rule_set", t("rule_set（规则集标签）", "Ruleset Tag")],
-  ["clash_mode", t("clash_mode（客户端模式）", "Client Mode")],
-  ["ip_cidr", t("ip_cidr（IP CIDR）", "IP CIDR")],
-  ["process_name", t("process_name（进程名称）", "Process Name")],
-  ["port", t("port（端口）", "Port")],
-  ["network", t("network（网络类型）", "Network")],
-  ["protocol", t("protocol（协议）", "Protocol")],
-]);
+const baseDnsRuleTypes = [
+  "domain_suffix", "domain", "domain_keyword", "domain_regex",
+  "query_type", "rule_set", "clash_mode", "ip_cidr", "process_name", "port", "network", "protocol",
+];
 
-const dnsActionOptions = computed(() => singboxDnsActions(locale.value));
+const dnsActionOptions = singboxDnsActions().map(([action]) => action);
 
 function dnsActionOptionsFor(r) {
   const act = String(r?.action || "").trim();
-  if (!act || dnsActionOptions.value.some(([v]) => v === act)) {
-    return dnsActionOptions.value;
-  }
-  return [...dnsActionOptions.value, [act, act]];
+  return !act || dnsActionOptions.includes(act) ? dnsActionOptions : [...dnsActionOptions, act];
 }
-
-const rejectMethodOptions = computed(() => getRejectMethodOptions(t));
 
 const ruleAddPos = computed(() =>
   store.addPosition("dns.rules", d.value.rules.length, 0),
 );
 function dnsRuleTypeOptions(r) {
   return r.type === "native"
-    ? [...baseDnsRuleTypes.value, ["native", t("native（客户端原生规则）", "Native Rule")]]
-    : baseDnsRuleTypes.value;
+    ? [...baseDnsRuleTypes, ["native", t("客户端原生规则", "Native Rule")]]
+    : baseDnsRuleTypes;
 }
 
 function dnsRuleTargetBadge(r) {
@@ -247,11 +231,6 @@ const ruleEntries = computed(() =>
     };
   }),
 );
-
-async function importDnsRuleFragment() {
-  const text = await readUpload(".json,.txt");
-  if (text !== null) store.addDnsRule(ruleAddPos.value, text);
-}
 </script>
 
 <template>
@@ -263,10 +242,8 @@ async function importDnsRuleFragment() {
           sort-zone="dns.rules"
           :add-index="ruleAddPos"
           :aria-label="t('在此添加 DNS 规则', 'Add DNS rule here')"
-          show-fragment-menu
           @add="store.addDnsRule(ruleAddPos)"
-          @add-custom="store.addDnsRule(ruleAddPos, '')"
-          @import-fragment="importDnsRuleFragment"
+          @fragment="store.addDnsRule(ruleAddPos, $event)"
         />
 
         <CustomFragmentCard
@@ -321,7 +298,7 @@ async function importDnsRuleFragment() {
           </template>
 
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UiField
+            <UiField inline
               :label="t('匹配字段', 'Match Field')"
               :model-value="entry.item.type"
               :options="entry.typeOptions"
@@ -329,7 +306,7 @@ async function importDnsRuleFragment() {
               @update:model-value="entry.item.type = $event"
               @commit="store.save({ markCustom: true })"
             />
-            <UiField
+            <UiField inline
               :label="t('动作 · action', 'Action')"
               :model-value="entry.item.action || ''"
               :options="entry.actionOptions"
@@ -363,7 +340,7 @@ async function importDnsRuleFragment() {
               @commit="store.save({ markCustom: true })"
             />
             <template v-else-if="entry.item.action === 'predefined'">
-              <UiField
+              <UiField inline wide
                 :label="t('响应码 · rcode', 'Response Code')"
                 :model-value="entry.item.rcode || ''"
                 :options="['NOERROR', 'FORMERR', 'SERVFAIL', 'NXDOMAIN', 'NOTIMP', 'REFUSED']"
@@ -374,7 +351,7 @@ async function importDnsRuleFragment() {
                 @commit="store.save({ markCustom: true })"
               />
               <UiField
-                :label="t('静态记录 · answer（每行一条）', 'Static Records (one per line)')"
+                :label="t('静态记录 · answer', 'Static Records')"
                 :model-value="entry.item.answer"
                 area
                 auto-grow
@@ -386,7 +363,7 @@ async function importDnsRuleFragment() {
                 @commit="store.endEditGroup()"
               />
             </template>
-            <UiField
+            <UiField inline wide
               v-if="entry.item.type === 'rule_set'"
               :label="t('客户端模式 · clash_mode', 'Client Mode')"
               :model-value="entry.item.nativeRule?.clash_mode || ''"
@@ -407,7 +384,7 @@ async function importDnsRuleFragment() {
             </div>
             <UiField
               v-else
-              :label="entry.item.type === 'clash_mode' ? t('客户端模式 · clash_mode', 'Client Mode') : t('匹配内容 · 每行一个', 'Match Values (one per line)')"
+              :label="entry.item.type === 'clash_mode' ? t('客户端模式 · clash_mode', 'Client Mode') : t('匹配内容 · 每行一个', 'Match Values')"
               :model-value="entry.item.values"
               :area="entry.item.type !== 'clash_mode'"
               auto-grow
@@ -425,40 +402,42 @@ async function importDnsRuleFragment() {
             :model-value="Boolean(entry.item.noDrop)"
             @update:model-value="entry.item.noDrop = $event; store.save({ markCustom: true })"
           />
-          <template v-if="entry.supportsOptions">
-            <UiToggleRow
-              :label="t('此规则不缓存 · disable_cache', 'Bypass DNS Cache')"
-              :model-value="Boolean(entry.item.disableCache)"
-              @update:model-value="entry.item.disableCache = $event; store.save({ markCustom: true })"
-            />
-            <UiToggleRow
-              :label="t('禁用乐观缓存 · disable_optimistic_cache', 'Disable Optimistic Caching')"
-              :model-value="Boolean(entry.item.disableOptimisticCache)"
-              @update:model-value="entry.item.disableOptimisticCache = $event; store.save({ markCustom: true })"
-            />
-
-            <UiDisclosure :disclosure-key="`dns-rule-more-${entry.item.id}`" :title="t('更多规则参数', 'More Rule Options')">
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <UiField
-                  :label="t('重写 TTL（秒）· rewrite_ttl', 'Rewrite TTL (s)')"
-                  :model-value="entry.item.rewriteTtl"
-                  type="number"
-                  :placeholder="t('留空不重写', 'Keep original if empty')"
-                  @update:model-value="entry.item.rewriteTtl = $event"
-                  @typing="store.saveTyping(`sbdr-ttl:${entry.item.id}`, { markCustom: true })"
-                  @commit="store.endEditGroup()"
-                />
-                <UiField
-                  :label="t('客户端子网 · client_subnet', 'Client Subnet')"
-                  :model-value="entry.item.clientSubnet"
-                  :placeholder="t('例如 1.0.1.0/24（可选）', 'e.g. 1.0.1.0/24 (optional)')"
-                  @update:model-value="entry.item.clientSubnet = $event"
-                  @typing="store.saveTyping(`sbdr-cs:${entry.item.id}`, { markCustom: true })"
-                  @commit="store.endEditGroup()"
-                />
-              </div>
-            </UiDisclosure>
-          </template>
+          <UiDisclosure
+            v-if="entry.supportsOptions"
+            :disclosure-key="`dns-rule-more-${entry.item.id}`"
+            :default-open="Boolean(entry.item.disableCache || entry.item.disableOptimisticCache || entry.item.rewriteTtl || entry.item.clientSubnet)"
+            :title="t('缓存与客户端子网', 'Cache & Client Subnet')"
+          >
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <UiToggleRow
+                :label="t('此规则不缓存 · disable_cache', 'Bypass DNS Cache')"
+                :model-value="Boolean(entry.item.disableCache)"
+                @update:model-value="entry.item.disableCache = $event; store.save({ markCustom: true })"
+              />
+              <UiToggleRow
+                :label="t('禁用乐观缓存 · disable_optimistic_cache', 'Disable Optimistic Caching')"
+                :model-value="Boolean(entry.item.disableOptimisticCache)"
+                @update:model-value="entry.item.disableOptimisticCache = $event; store.save({ markCustom: true })"
+              />
+              <UiField inline
+                :label="t('重写 TTL（秒）· rewrite_ttl', 'Rewrite TTL (s)')"
+                :model-value="entry.item.rewriteTtl"
+                type="number"
+                :placeholder="t('留空不重写', 'Keep original if empty')"
+                @update:model-value="entry.item.rewriteTtl = $event"
+                @typing="store.saveTyping(`sbdr-ttl:${entry.item.id}`, { markCustom: true })"
+                @commit="store.endEditGroup()"
+              />
+              <UiField inline
+                :label="t('客户端子网 · client_subnet', 'Client Subnet')"
+                :model-value="entry.item.clientSubnet"
+                :placeholder="t('例如 1.0.1.0/24', 'e.g. 1.0.1.0/24')"
+                @update:model-value="entry.item.clientSubnet = $event"
+                @typing="store.saveTyping(`sbdr-cs:${entry.item.id}`, { markCustom: true })"
+                @commit="store.endEditGroup()"
+              />
+            </div>
+          </UiDisclosure>
         </UiEntryCard>
       </template>
     </UiEntryList>

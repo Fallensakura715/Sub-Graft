@@ -10,8 +10,6 @@ import {
   singboxRuleAction,
 } from "@/shared/model.js";
 import { customRuleMeta, ruleDisplayName, withAddRow } from "@/utils/format-label.js";
-import { isRemoteFragment } from "@/utils/remote.js";
-import { readUpload } from "@/utils/backup.js";
 import { resolverOptions as getResolverOptions } from "@/utils/singbox-options.js";
 import SectionHeader from "@/components/subgraft/SectionHeader.vue";
 import UiTabs from "@/components/ui/UiTabs.vue";
@@ -32,17 +30,19 @@ const c = computed(() => store.cfg.value);
 const hasOnline = computed(() => client.value !== "xray");
 
 const activeTab = computed({
-  get: () =>
-    hasOnline.value ? store.currentTab("rules", "arrange") : "arrange",
+  get: () => {
+    const fallback = ruleTabs.value[0][0];
+    const tab = store.currentTab("rules", fallback);
+    return ruleTabs.value.some(([key]) => key === tab) ? tab : fallback;
+  },
   set: (v) => store.setTab("rules", v),
 });
 
 const ruleTabs = computed(() => [
+  ...(isSingboxClient(client.value) ? [["defaults", t("默认设置", "Defaults")]] : []),
   ["arrange", t("规则编排", "Rule Arrangement")],
-  ["online", t("在线规则集", "Online Rulesets")],
+  ...(hasOnline.value ? [["online", t("在线规则集", "Online Rulesets")]] : []),
 ]);
-
-const isLocal = (item) => !isRemoteFragment(item, "rules");
 
 const singboxOutboundOptions = computed(() =>
   store.policies({ excludeReject: true }),
@@ -95,6 +95,7 @@ function ruleSummary(r, enabled, displayName) {
       : r.type === "all"
         ? allRuleSummary(r)
         : r.values || JSON.stringify(r.nativeRule || {});
+  if (client.value === "xray" && r.values) val = r.values.split(/\r?\n/).slice(1).join(", ");
   val = String(val).replace(/\s+/g, " ").trim();
   const content = val === displayName ? "" : val;
   if (!enabled) {
@@ -161,16 +162,6 @@ const ruleEntries = computed(() =>
     };
   }),
 );
-
-async function importRuleFragment() {
-  const ext = CLIENTS[client.value].ext;
-  const text = await readUpload(
-    ext === "yaml" ? ".yaml,.yml,.txt" : `.${ext},.txt`,
-  );
-  if (text !== null) {
-    store.addRuleAt(ruleAddPos.value, "custom", text);
-  }
-}
 </script>
 
 <template>
@@ -178,7 +169,7 @@ async function importRuleFragment() {
     <SectionHeader :title="t('分流规则', 'Routing Rules')" />
 
     <UiTabs
-      v-if="hasOnline"
+      v-if="ruleTabs.length > 1"
       v-model="activeTab"
       :aria-label="t('规则配置', 'Rule configuration')"
       :tabs="ruleTabs"
@@ -198,9 +189,12 @@ async function importRuleFragment() {
     <Transition name="subgraft-tab" mode="out-in">
       <RulesOnlinePanel v-if="activeTab === 'online'" key="online" />
 
-      <div v-else key="arrange" class="space-y-3">
+      <div v-else-if="activeTab === 'defaults'" key="defaults" class="space-y-3">
         <RuleGlobalsPanel />
+      </div>
 
+      <div v-else key="arrange" class="space-y-3">
+        <RuleGlobalsPanel v-if="!isSingboxClient(client)" />
         <section class="flex flex-col gap-2">
           <UiEntryList class="flex flex-col gap-2">
             <template v-for="entry in ruleEntries" :key="entry.key">
@@ -209,10 +203,8 @@ async function importRuleFragment() {
                 sort-zone="rules"
                 :add-index="ruleAddPos"
                 :aria-label="t('在此添加规则', 'Add rule here')"
-                show-fragment-menu
                 @add="store.openModal('add-item', t('添加分流规则', 'Add Routing Rule'), { target: 'rule', index: ruleAddPos })"
-                @add-custom="store.addRuleAt(ruleAddPos, 'custom', '')"
-                @import-fragment="importRuleFragment"
+                @fragment="store.addRuleAt(ruleAddPos, 'custom', $event)"
               />
 
               <CustomFragmentCard
@@ -265,8 +257,7 @@ async function importRuleFragment() {
           <NativeExtensionsPanel
             section-key="rules"
             :title="t('分流规则', 'Routing Rules')"
-            :filter-fn="isLocal"
-            sort-zone="extensions-local:rules"
+            :remote="false"
           />
         </section>
       </div>

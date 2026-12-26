@@ -18,9 +18,14 @@ const props = defineProps({
   mono: { type: Boolean, default: false },
   rows: { type: Number, default: 3 },
   options: { type: Array, default: null },
+  disabledValues: { type: Array, default: () => [] },
   dropdown: { type: Boolean, default: false },
   clearable: { type: Boolean, default: false },
-  inline: { type: Boolean, default: false },
+  inline: {
+    type: [Boolean, String],
+    default: false,
+    validator: (value) => typeof value === "boolean" || value === "always",
+  },
   wide: { type: Boolean, default: undefined },
   narrow: { type: Boolean, default: false },
   sensitive: { type: Boolean, default: false },
@@ -47,23 +52,27 @@ const useSegmented = computed(
 );
 
 const isWide = computed(() =>
-  props.wide !== undefined ? props.wide : useSegmented.value && props.inline,
+  props.wide ?? (useSegmented.value && Boolean(props.inline)),
 );
 
 const isInlineControl = computed(
   () => props.inline && !props.area && !useSegmented.value,
 );
 
-const inlineControlClass = computed(() => {
-  if (!isInlineControl.value) return "";
-  if (isWide.value) {
-    return props.narrow
-      ? "sm:w-44 sm:shrink-0"
-      : "sm:w-64 sm:max-w-[55%] sm:shrink-0";
+// Switch paired fields together, so a long label can't push just one control down.
+const layoutClass = computed(() => {
+  if (!props.inline || props.area) return "flex flex-col";
+  if (props.inline === "always") {
+    return useSegmented.value
+      ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-1"
+      : "grid grid-cols-[minmax(0,1fr)_min(52%,11rem)] items-center gap-x-3";
   }
-  return props.narrow
-    ? "sm:w-44 sm:shrink-0"
-    : "sm:w-auto sm:min-w-44 sm:flex-1";
+  if (useSegmented.value) {
+    return "flex min-h-9 flex-col py-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4";
+  }
+  return isWide.value
+    ? "flex flex-col sm:grid sm:grid-cols-[minmax(0,1fr)_min(52%,11rem)] sm:items-center sm:gap-x-3"
+    : "flex flex-col justify-end lg:grid lg:grid-cols-[minmax(0,1fr)_min(52%,11rem)] lg:items-center lg:gap-x-3";
 });
 
 const isPassword = computed(() => props.type === "password" && !props.area);
@@ -111,22 +120,17 @@ function handleChoice(value) {
 <template>
   <div
     :class="[
-      'flex min-w-0 flex-col gap-1.5',
+      'min-w-0 gap-1.5',
       isWide ? 'col-span-full' : '',
       narrow && !isInlineControl ? 'max-w-52' : '',
-      useSegmented && inline
-        ? 'min-h-9 py-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4 sm:gap-y-2'
-        : isInlineControl
-          ? 'sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-3 sm:gap-y-1.5'
-          : '',
+      layoutClass,
     ]"
   >
     <label
       v-if="!options"
       :for="fieldId"
       :class="[
-        'inline-flex flex-wrap items-baseline text-sm leading-snug font-medium',
-        isInlineControl ? 'shrink-0' : '',
+        'inline-flex min-w-0 flex-wrap items-baseline text-sm leading-snug font-medium [overflow-wrap:anywhere]',
         isInlineControl && isWide ? 'text-ink-strong' : 'text-ink',
       ]"
     >
@@ -135,8 +139,7 @@ function handleChoice(value) {
     <div
       v-else
       :class="[
-        'inline-flex flex-wrap items-baseline text-sm leading-snug font-medium',
-        isInlineControl ? 'shrink-0' : '',
+        'inline-flex min-w-0 flex-wrap items-baseline text-sm leading-snug font-medium [overflow-wrap:anywhere]',
         (useSegmented && inline) || (isInlineControl && isWide)
           ? 'text-ink-strong'
           : 'text-ink',
@@ -152,6 +155,7 @@ function handleChoice(value) {
       :omit-value="omitValue"
       :label="label"
       :compact="compact"
+      :disabled-values="disabledValues"
       @update:model-value="handleChoice"
     />
 
@@ -163,7 +167,6 @@ function handleChoice(value) {
       :clearable="clearable"
       :placeholder="placeholder || undefined"
       :aria-label="plainLabel(label)"
-      :class="inlineControlClass"
       @update:model-value="handleChoice"
     />
 
@@ -189,7 +192,7 @@ function handleChoice(value) {
     <!-- Password input with visibility toggle -->
     <div
       v-else-if="isPassword"
-      :class="['relative flex w-full min-w-0 items-center', inlineControlClass]"
+      class="relative flex w-full min-w-0 items-center"
     >
       <input
         :id="fieldId"
@@ -228,7 +231,7 @@ function handleChoice(value) {
       :autocomplete="sensitive ? 'off' : undefined"
       :aria-label="plainLabel(label)"
       :data-sensitive="sensitive ? '' : undefined"
-      :class="['subgraft-input', inlineControlClass]"
+      class="subgraft-input"
       @input="handleInput"
       @blur="emit('commit', modelValue)"
     />
@@ -237,7 +240,7 @@ function handleChoice(value) {
       v-if="help"
       :class="[
         'text-xs leading-relaxed text-muted',
-        inline && !area ? 'basis-full' : '',
+        inline && !area ? 'col-span-full basis-full' : '',
       ]"
     >
       {{ help }}

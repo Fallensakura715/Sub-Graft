@@ -1,4 +1,5 @@
 import { computed, getCurrentInstance, onUnmounted, ref } from "vue";
+import { withFieldKey } from "../utils/format-label.js";
 import { useSubGraft } from "@/stores";
 import { getLocale, setLocale as setGlobalLocale, subscribeLocale } from "@/shared/i18n.js";
 
@@ -14,7 +15,12 @@ export function useI18n() {
     return {
       locale: store.locale,
       isEn: store.isEn,
-      t: store.t,
+      t: (zh, en) => {
+        const label = store.t(zh, en);
+        return store.isEn.value && store.prefs.value.showFieldKeys
+          ? withFieldKey(zh, label)
+          : label;
+      },
       setLocale: store.setLocale,
       toggleLocale: store.toggleLocale,
     };

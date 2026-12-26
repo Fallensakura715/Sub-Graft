@@ -14,11 +14,13 @@ const props = defineProps({
   preview: { type: String, default: "" },
   targetBadge: { type: String, default: "" },
   sourceUrl: { type: String, default: "" },
+  inlineEdit: Boolean,
   disabled: { type: Boolean, default: false },
   sortZone: { type: String, default: "" },
   sortIndex: { type: Number, default: undefined },
 });
 
+const emit = defineEmits(["edit"]);
 const store = useSubGraft();
 const { t } = useI18n();
 const cardRef = ref(null);
@@ -34,6 +36,7 @@ const renderBody = ref(open.value);
 let userExpanding = false;
 
 function toggle() {
+  if (props.inlineEdit) return emit("edit");
   const nextOpen = !open.value;
   userExpanding = nextOpen;
   store.setExpanded(stateKey.value, nextOpen);
@@ -67,10 +70,14 @@ watch(open, async (expanded, _, onCleanup) => {
     class="relative overflow-hidden rounded-lg border border-line/70 bg-surface shadow-card transition-[border-color,box-shadow] duration-150 ease-subgraft hover:border-line-control/75"
   >
     <div class="relative flex min-h-10 items-center transition-colors duration-150 ease-subgraft hover:bg-hover/55">
+      <div v-if="$slots.editor" class="min-w-0 flex-1 px-1.5" data-no-drag>
+        <slot name="editor" />
+      </div>
       <button
+        v-else
         type="button"
         :data-drag-handle="sortZone ? '' : undefined"
-        :aria-expanded="open"
+        :aria-expanded="inlineEdit ? undefined : open"
         :class="[
           'flex min-h-10 min-w-0 flex-1 items-center gap-2 py-1.5 pl-2.5 text-left text-sm leading-5 select-none',
           sourceHref ? 'pr-1' : 'pr-2',
@@ -80,6 +87,7 @@ watch(open, async (expanded, _, onCleanup) => {
       >
         <!-- Segment 1: Expand Chevron -->
         <span
+          v-if="!inlineEdit"
           class="inline-flex min-h-6 w-4 flex-none items-center justify-center text-muted"
           aria-hidden="true"
         >
@@ -105,9 +113,9 @@ watch(open, async (expanded, _, onCleanup) => {
           </span>
           <span
             v-if="nameBadge"
-            class="subgraft-badge"
+            class="subgraft-badge max-w-[42%]"
           >
-            {{ nameBadge }}
+            <span class="subgraft-badge-label">{{ nameBadge }}</span>
           </span>
           <span
             v-if="typeBadge"
@@ -141,11 +149,12 @@ watch(open, async (expanded, _, onCleanup) => {
           v-if="targetBadge && !sourceHref"
           :title="targetBadge"
           :class="[
-            'ml-1 inline-grid max-w-[42%] flex-none auto-rows-[1lh] place-items-center rounded-md bg-badge-bg px-2 py-0.5 text-center text-xs leading-snug font-medium whitespace-nowrap text-badge-ink transition-opacity duration-150',
+            'subgraft-target-badge ml-1',
+            kind === 'dns.resolvers' ? 'max-w-[68%] sm:max-w-[42%]' : '',
             disabled ? 'opacity-50' : '',
           ]"
         >
-          <span class="subgraft-badge-label max-w-full truncate">{{ targetBadge }}</span>
+          <span class="subgraft-badge-label">{{ targetBadge }}</span>
         </span>
       </button>
 
@@ -170,8 +179,9 @@ watch(open, async (expanded, _, onCleanup) => {
 
       <span
         v-if="targetBadge && sourceHref"
+        :title="targetBadge"
         :class="[
-          'mr-2 inline-grid flex-none cursor-pointer auto-rows-[1lh] place-items-center rounded-md bg-badge-bg px-2 py-0.5 text-center text-xs leading-snug font-medium whitespace-nowrap text-badge-ink select-none transition-opacity duration-150',
+          'subgraft-target-badge mr-2 cursor-pointer',
           disabled ? 'opacity-50' : '',
         ]"
         @click="toggle"
@@ -188,7 +198,7 @@ watch(open, async (expanded, _, onCleanup) => {
       </div>
     </div>
 
-    <div ref="bodyRef" class="subgraft-collapse" :data-open="open ? 'true' : 'false'">
+    <div v-if="!inlineEdit" ref="bodyRef" class="subgraft-collapse" :data-open="open ? 'true' : 'false'">
       <div class="subgraft-collapse-inner" :inert="!open">
         <div v-if="renderBody" class="space-y-2.5 border-t border-line-subtle bg-surface px-3.5 py-3 text-sm">
           <slot />

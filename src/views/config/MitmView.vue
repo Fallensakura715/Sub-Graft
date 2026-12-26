@@ -5,7 +5,6 @@ import { useI18n } from "@/composables/use-i18n.js";
 import { useTextEntryList } from "@/composables/use-text-entry-list.js";
 import { CLIENTS, isEntryEnabled } from "@/shared/model.js";
 import { fragmentDisplayName } from "@/utils/format-label.js";
-import { isRemoteFragment } from "@/utils/remote.js";
 import {
   defaultMitmLocalSection,
   defaultMitmRemoteSection,
@@ -54,9 +53,6 @@ const mitmTabs = computed(() => [
   ["certificate", t("CA 配置", "CA Certificate")],
 ]);
 
-const isRemote = (item) => isRemoteFragment(item, "mitm");
-const isLocal = (item) => !isRemote(item);
-
 const defaultLocalSnippet = computed(
   () => `[${defaultMitmLocalSection(client.value)}]\n`,
 );
@@ -69,8 +65,8 @@ const remoteSectionOptions = computed(() =>
 const policyOptions = computed(() => store.policies());
 const triStateOptions = computed(() => [
   ["", t("默认", "Default")],
-  ["true", t("开启", "On")],
-  ["false", t("关闭", "Off")],
+  "true",
+  "false",
 ]);
 
 function remoteCardMeta(item) {
@@ -232,7 +228,7 @@ function onHostEnter(item, event) {
           <NativeExtensionsPanel
             section-key="mitm"
             :title="t('本地重写', 'Local Rewrites')"
-            :filter-fn="isLocal"
+            :remote="false"
             sort-zone="mitm.local"
             add-row
             :add-aria-label="t('在此添加本地重写', 'Add local rewrite here')"
@@ -251,7 +247,6 @@ function onHostEnter(item, event) {
           <NativeExtensionsPanel
             section-key="mitm"
             :title="t('远程模块', 'Remote Modules')"
-            :filter-fn="isRemote"
             sort-zone="mitm.remote"
             add-row
             remote
@@ -281,7 +276,7 @@ function onHostEnter(item, event) {
                 <UiField
                   :label="
                     client === 'shadowrocket'
-                      ? t('条目名称（选填）', 'Name (optional)')
+                      ? t('条目名称', 'Name')
                       : t('模块名称 / 标签 · tag', 'Module Name / Tag')
                   "
                   :model-value="item.name || meta.parsed.tag"
@@ -352,7 +347,7 @@ function onHostEnter(item, event) {
                   <UiField
                     :label="t('图标地址 · img-url', 'Icon URL')"
                     :model-value="meta.parsed.imgUrl"
-                    :placeholder="t('https://...（可选）', 'https://... (optional)')"
+                    :placeholder="t('https://...', 'https://...')"
                     @update:model-value="
                       updateRemoteField(
                         item,
@@ -403,7 +398,7 @@ function onHostEnter(item, event) {
                   <UiField
                     :label="t('图标地址 · img-url', 'Icon URL')"
                     :model-value="meta.parsed.imgUrl"
-                    :placeholder="t('https://...（可选）', 'https://... (optional)')"
+                    :placeholder="t('https://...', 'https://...')"
                     @update:model-value="
                       updateRemoteField(
                         item,
@@ -419,11 +414,11 @@ function onHostEnter(item, event) {
 
               <UiDisclosure
                 :disclosure-key="`mitm-raw-${item.id}`"
-                :title="t('高级参数与原始 INI 片段', 'Extra Parameters & Raw INI Snippet')"
+                :title="t('附加参数与原始 INI', 'Extra Parameters & Raw INI')"
               >
                 <div class="space-y-3">
                   <UiField
-                    :label="t('额外参数（每行 key=value）', 'Extra Parameters (key=value per line)')"
+                    :label="t('额外参数（每行 key=value）', 'Extra Parameters')"
                     :model-value="(meta.parsed.extraParams || []).join('\n')"
                     area
                     auto-grow
@@ -480,6 +475,7 @@ function onHostEnter(item, event) {
                 :add-index="hostAddPos"
                 :aria-label="t('添加主机名', 'Add hostname')"
                 @add="addHost"
+                @fragment="store.addFilteredNativeExtension('mitm', false, hostAddPos, $event)"
               />
 
               <UiEntryCard
@@ -530,6 +526,12 @@ function onHostEnter(item, event) {
               </UiEntryCard>
             </template>
           </UiEntryList>
+          <NativeExtensionsPanel
+            section-key="mitm"
+            :title="t('本地配置片段', 'Local Snippets')"
+            :remote="false"
+            sort-zone="mitm.local"
+          />
         </div>
 
         <!-- CA Certificate -->
@@ -569,9 +571,9 @@ function onHostEnter(item, event) {
               "
             />
 
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div class="grid grid-cols-1 gap-3">
               <UiField
-                :label="t('PKCS#12 / p12 · Base64（可选）', 'PKCS#12 Certificate (Base64, Optional)')"
+                :label="t('PKCS#12 / p12 · Base64', 'PKCS#12 Certificate (Base64, Optional)')"
                 :model-value="m.p12"
                 area
                 wide

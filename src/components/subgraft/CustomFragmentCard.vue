@@ -66,8 +66,8 @@ const resolvedDeleteLabel = computed(() => props.deleteLabel || t("删除条目"
       </UiButton>
     </template>
 
-    <UiField
-      :label="t('条目名称（选填）', 'Name (optional)')"
+    <UiField inline
+      :label="t('条目名称', 'Name')"
       :model-value="item.name"
       @update:model-value="item.name = $event"
       @typing="store.saveTyping(`${typingPrefix}-n:${item.id}`, { markCustom: true })"

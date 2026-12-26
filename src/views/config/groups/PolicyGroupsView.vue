@@ -65,22 +65,13 @@ const dnsServerOptions = computed(() => getResolverOptions(c.value));
 
 const groupTypeOptions = computed(() => {
   if (isSingbox.value) {
-    return singboxOutboundTypes(locale.value, client.value);
+    return singboxOutboundTypes(locale.value, client.value).map(([type, label]) =>
+      type === "custom" ? [type, label] : [type, groupTypeBadge({ type })],
+    );
   }
-  if (client.value === "quantumultx") {
-    return [
-      ["select", t("static", "Static")],
-      ["url-test", t("url-latency-benchmark", "URL Latency")],
-      ["fallback", t("available", "Fallback")],
-      ["load-balance", t("round-robin", "Round Robin")],
-    ];
-  }
-  return [
-    ["select", t("select", "Select")],
-    ["url-test", t("url-test", "URL Test")],
-    ["fallback", t("fallback", "Fallback")],
-    ["load-balance", t("load-balance", "Load Balance")],
-  ];
+  return ["select", "url-test", "fallback", "load-balance"].map((type) =>
+    [type, groupTypeBadge({ type })],
+  );
 });
 
 const isSingboxGroup = (g) =>
@@ -214,6 +205,15 @@ function groupPreview(g) {
 const groupAddPos = computed(() =>
   store.addPosition("groups", c.value.groups.length, 0),
 );
+
+function addGroupFragment(text) {
+  if (isSingbox.value) {
+    store.addGroup(groupAddPos.value, "custom", text);
+  } else {
+    store.addFilteredNativeExtension("groups", false, groupAddPos.value, text);
+  }
+}
+
 const groupEntries = computed(() =>
   withAddRow(c.value.groups, groupAddPos.value, (g, idx) => g.id ?? idx).map(
     (entry) => {
@@ -383,6 +383,7 @@ function onGroupTypeChange(g, nextType) {
               :add-index="groupAddPos"
               :aria-label="t('添加策略组', 'Add policy group')"
               @add="store.addGroup(groupAddPos)"
+              @fragment="addGroupFragment"
             />
 
             <UiEntryCard
@@ -414,8 +415,7 @@ function onGroupTypeChange(g, nextType) {
                 </UiButton>
               </template>
 
-              <!-- 50/50 split between name/tag and group/outbound type -->
-              <div class="grid grid-cols-1 items-end gap-x-3 gap-y-2.5 sm:grid-cols-2">
+              <div class="grid grid-cols-1 gap-x-3 gap-y-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(20rem,1fr)]">
                 <UiField
                   :label="isSingbox ? t('出站标签 · tag', 'Outbound Tag') : t('策略组名称', 'Group Name')"
                   :model-value="entry.item.name"
@@ -427,7 +427,7 @@ function onGroupTypeChange(g, nextType) {
                   :label="isSingbox ? t('出站类型 · type', 'Outbound Type') : t('组类型', 'Group Type')"
                   :model-value="entry.item.type"
                   :options="groupTypeOptions"
-                  :dropdown="isSingbox"
+                  :dropdown="isSingbox || client === 'quantumultx'"
                   compact
                   @update:model-value="onGroupTypeChange(entry.item, $event)"
                 />
@@ -451,6 +451,7 @@ function onGroupTypeChange(g, nextType) {
         <NativeExtensionsPanel
           section-key="groups"
           :title="isSingbox ? t('策略组与出站', 'Groups & Outbounds') : t('策略组', 'Policy Groups')"
+          :remote="supportsRemote ? false : undefined"
         />
       </div>
     </Transition>

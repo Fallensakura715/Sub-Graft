@@ -62,6 +62,8 @@ export function createSubGraftStore() {
     locale,
     t,
     getHandlers: () => ({
+      revealEntry: (kind, id) => mutations.setExpanded(mutations.entryKey(kind, id), true),
+      setTab: (group, tab) => mutations.setTab(group, tab),
       clearRulePicker: () => repository.clearRulePicker(),
       resetRepo: () => repository.resetRepo(),
       generatePreview: (mode, notify) => preview.generatePreview(mode, notify),

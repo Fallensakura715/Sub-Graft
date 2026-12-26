@@ -1,12 +1,11 @@
 <script setup>
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 import { useSubGraft } from "@/stores";
 import { useI18n } from "@/composables/use-i18n.js";
 import { CLIENTS, isEntryEnabled } from "@/shared/model.js";
-import { isObjectConfig } from "@/shared/section-meta.js";
+import { isObjectConfig, isRemoteFragment } from "@/shared/section-meta.js";
 import { fragmentDisplayName, withAddRow } from "@/utils/format-label.js";
 import { extractIniFragmentMeta } from "@/utils/mitm-entry.js";
-import { readUpload } from "@/utils/backup.js";
 import { getCodeEditorComponent } from "@/utils/preload.js";
 import UiEntryCard from "@/components/ui/UiEntryCard.vue";
 import UiEntryList from "@/components/ui/UiEntryList.vue";
@@ -21,10 +20,10 @@ const CodeEditor = getCodeEditorComponent();
 const props = defineProps({
   sectionKey: { type: String, required: true },
   title: { type: String, required: true },
-  filterFn: { type: Function, default: () => true },
   sortZone: { type: String, default: "" },
   addRow: { type: Boolean, default: false },
-  remote: { type: Boolean, default: false },
+  // Omit for a shared list, or select the local / remote tab explicitly.
+  remote: { type: Boolean, default: undefined },
   addAriaLabel: { type: String, default: "" },
   emptyText: { type: String, default: "" },
   defaultTemplate: { type: String, default: "" },
@@ -37,12 +36,12 @@ const { t, locale, isEn } = useI18n();
 
 const client = computed(() => store.state.project.client);
 const format = computed(() => CLIENTS[client.value].ext);
-const resolvedSortZone = computed(
-  () => props.sortZone || `extensions:${props.sectionKey}`,
-);
-const isFilteredSort = computed(
-  () => Boolean(props.sortZone && props.sortZone !== `extensions:${props.sectionKey}`),
-);
+const isFilteredSort = computed(() => props.remote !== undefined);
+const resolvedSortZone = computed(() => {
+  if (props.sortZone) return props.sortZone;
+  if (!isFilteredSort.value) return `extensions:${props.sectionKey}`;
+  return `extensions-${props.remote ? "remote" : "local"}:${props.sectionKey}`;
+});
 
 function defaultFragmentMeta(item) {
   const raw = String(item?.values || "").trim();
@@ -69,7 +68,7 @@ const entries = computed(() => {
   const all = store.cfg.value.nativeExtensionEntries?.[props.sectionKey] || [];
   const filtered = all
     .map((item, originalIndex) => ({ item, originalIndex }))
-    .filter(({ item }) => props.filterFn(item));
+    .filter(({ item }) => !isFilteredSort.value || isRemoteFragment(item, props.sectionKey) === props.remote);
   const disabledText = t("已停用", "Disabled");
   return filtered.map(({ item, originalIndex }, filteredIndex) => {
     const enabled = isEntryEnabled(
@@ -117,6 +116,15 @@ const displayRows = computed(() =>
     : entries.value.map((row) => ({ isAdd: false, item: row, key: row.item.id })),
 );
 
+// Section snippets can sit far below the add row. Leave existing cards alone on navigation.
+let mounted = false;
+onMounted(() => { mounted = true; });
+const vRevealNew = {
+  mounted(el) {
+    if (mounted && !props.addRow) el.scrollIntoView({ block: "nearest" });
+  },
+};
+
 function addFragment(values = props.defaultTemplate) {
   if (isFilteredSort.value) {
     store.addFilteredNativeExtension(
@@ -128,17 +136,6 @@ function addFragment(values = props.defaultTemplate) {
     );
   } else {
     store.addNativeExtension(props.sectionKey, values, "", addPos.value, props.remote);
-  }
-}
-
-async function importFragment() {
-  const ext = format.value;
-  const accept =
-    props.importAccept ||
-    (ext === "yaml" ? ".yaml,.yml,.txt" : `.${ext},.txt`);
-  const text = await readUpload(accept);
-  if (text !== null) {
-    addFragment(text);
   }
 }
 
@@ -165,14 +162,15 @@ function removeEntry(row) {
         :sort-zone="resolvedSortZone"
         :add-index="addPos"
         :aria-label="addAriaLabel || t('在此添加片段', 'Add snippet here')"
-        show-fragment-menu
+        :import-accept="importAccept"
         @add="addFragment()"
-        @add-custom="addFragment('')"
-        @import-fragment="importFragment"
+        @fragment="addFragment"
       />
 
       <UiEntryCard
         v-else
+        v-reveal-new
+        class="scroll-mb-20 md:scroll-mb-4"
         :kind="`extensions:${sectionKey}`"
         :item-id="row.item.item.id"
         :name="row.item.displayName"
@@ -217,8 +215,8 @@ function removeEntry(row) {
         />
 
         <template v-else>
-          <UiField
-            :label="t('条目名称（选填）', 'Name (optional)')"
+          <UiField inline
+            :label="t('条目名称', 'Name')"
             :model-value="row.item.item.name"
             @update:model-value="row.item.item.name = $event"
             @typing="store.saveTyping(`ext-name:${row.item.item.id}`, { markCustom: true })"

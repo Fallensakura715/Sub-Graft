@@ -78,29 +78,17 @@ const effectiveSecurity = computed(
   () => props.item.security || (isHysteria.value ? "tls" : "none"),
 );
 
-const flowOptions = computed(() => [
-  ["none", t("无", "None")],
-  ["xtls-rprx-vision", "xtls-rprx-vision"],
-]);
+const flowOptions = ["none", "xtls-rprx-vision"];
 
-const xverOptions = computed(() => [
-  ["0", t("禁用", "Off")],
-  ["1", "v1"],
-  ["2", "v2"],
-]);
+const xverOptions = ["0", "1", "2"];
 
-const masqueradeOptions = computed(() => [
-  ["none", t("禁用", "Off")],
-  ["proxy", t("反代 · proxy", "Proxy")],
-  ["file", t("目录 · file", "File")],
-  ["string", t("文本 · string", "String")],
-]);
+const masqueradeOptions = ["none", "proxy", "file", "string"];
 
 const quicCongestionOptions = computed(() => [
   ["default", t("默认", "Default")],
-  ["bbr", "BBR"],
-  ["reno", "Reno"],
-  ["brutal", "Brutal"],
+  "bbr",
+  "reno",
+  "brutal",
 ]);
 
 const tlsMinVersionOptions = computed(() => [
@@ -111,28 +99,10 @@ const tlsMinVersionOptions = computed(() => [
 
 const securityOptions = computed(() => {
   const base = isHysteria.value
-    ? [["tls", "TLS"]]
-    : supportsReality.value
-      ? [
-          ["none", t("无 · none", "None")],
-          ["tls", "TLS"],
-          ["reality", "REALITY"],
-        ]
-      : [
-          ["none", t("无 · none", "None")],
-          ["tls", "TLS"],
-        ];
+    ? ["tls"]
+    : supportsReality.value ? ["none", "tls", "reality"] : ["none", "tls"];
   const current = effectiveSecurity.value;
-  if (!base.some(([v]) => v === current)) {
-    const label =
-      current === "reality"
-        ? "REALITY"
-        : current === "none"
-          ? t("无 · none", "None")
-          : current;
-    return [...base, [current, label]];
-  }
-  return base;
+  return base.includes(current) ? base : [...base, current];
 });
 
 const securityHelp = computed(() => {
@@ -219,7 +189,7 @@ function onTransportChange(val) {
         @typing="store.saveTyping(`xsrv-lis:${itemKey}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField inline wide
         :label="t('端口 · port', 'Port')"
         :model-value="item.port"
         :placeholder="portPlaceholder"
@@ -227,7 +197,7 @@ function onTransportChange(val) {
         @typing="store.saveTyping(`xsrv-port:${itemKey}`, { markCustom: true })"
         @commit="store.endEditGroup()"
       />
-      <UiField
+      <UiField wide
         v-if="item.type === 'vless'"
         :label="t('解密参数 · decryption', 'Decryption')"
         :model-value="item.decryption ?? 'none'"
@@ -357,15 +327,15 @@ function onTransportChange(val) {
               @commit="store.save({ markCustom: true })"
             />
 
-            <UiField
-              :label="t('用户标识 · email（可选）', 'Email / Identifier (Optional)')"
+            <UiField inline
+              :label="t('用户标识 · email', 'Email / Identifier')"
               :model-value="u.email"
               placeholder="user@example.com"
               @update:model-value="u.email = $event"
               @typing="store.saveTyping(`xsrv-u-em:${itemKey}:${u.id ?? idx}`, { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('策略等级 · level', 'Policy Level')"
               :model-value="u.level ?? 0"
               type="number"
@@ -409,8 +379,8 @@ function onTransportChange(val) {
           @update:model-value="item.network = $event"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
-          :label="t('用户标识 · email（可选）', 'Email / Identifier (Optional)')"
+        <UiField inline wide
+          :label="t('用户标识 · email', 'Email / Identifier')"
           :model-value="item.email"
           placeholder="user@example.com"
           @update:model-value="item.email = $event"
@@ -421,7 +391,8 @@ function onTransportChange(val) {
 
       <UiDisclosure
         :disclosure-key="`xray-srv-ssu-${itemKey}`"
-        :title="t('多用户列表 · users（可选）', 'Multi-User List (Optional)')"
+        :default-open="Boolean(item.users?.length)"
+        :title="t('多用户列表 · users', 'Users')"
       >
         <div class="flex items-center justify-between gap-2">
           <p class="text-xs text-muted">
@@ -465,7 +436,7 @@ function onTransportChange(val) {
                 @commit="store.endEditGroup()"
               />
               <UiField
-                :label="t('加密方式 · method（可选）', 'Cipher Method (Optional)')"
+                :label="t('加密方式 · method', 'Cipher Method')"
                 :model-value="u.method || ''"
                 :options="SS_METHODS"
                 dropdown
@@ -474,15 +445,15 @@ function onTransportChange(val) {
                 @update:model-value="u.method = $event"
                 @commit="store.save({ markCustom: true })"
               />
-              <UiField
-                :label="t('用户标识 · email（可选）', 'Email / Identifier (Optional)')"
+              <UiField inline
+                :label="t('用户标识 · email', 'Email / Identifier')"
                 :model-value="u.email"
                 placeholder="user@example.com"
                 @update:model-value="u.email = $event"
                 @typing="store.saveTyping(`xsrv-ssu-em:${itemKey}:${u.id ?? idx}`, { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
-              <UiField
+              <UiField inline
                 :label="t('策略等级 · level', 'Policy Level')"
                 :model-value="u.level ?? 0"
                 type="number"
@@ -500,7 +471,7 @@ function onTransportChange(val) {
     <!-- Hysteria2 QUIC & HTTP/3 masquerade settings -->
     <div v-if="isHysteria" class="space-y-2.5 border-t border-line-subtle pt-3">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <UiField
+        <UiField inline wide
           :label="t('UDP 空闲超时（秒）· udpIdleTimeout', 'UDP Idle Timeout (s)')"
           :model-value="item.udpIdleTimeout ?? 60"
           type="number"
@@ -543,7 +514,7 @@ function onTransportChange(val) {
         />
       </div>
 
-      <UiField
+      <UiField inline
         v-else-if="item.masqueradeType === 'file'"
         :label="t('静态文件目录 · dir', 'Static Directory')"
         :model-value="item.masqueradeDir"
@@ -553,7 +524,7 @@ function onTransportChange(val) {
         @commit="store.endEditGroup()"
       />
 
-      <div v-else-if="item.masqueradeType === 'string'" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div v-else-if="item.masqueradeType === 'string'" class="grid grid-cols-1 gap-3">
         <UiField
           :label="t('响应正文 · content', 'Response Content')"
           :model-value="item.masqueradeContent"
@@ -565,7 +536,7 @@ function onTransportChange(val) {
           @typing="store.saveTyping(`xsrv-hy-str:${itemKey}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           :label="t('HTTP 状态码 · statusCode', 'HTTP Status Code')"
           :model-value="item.masqueradeStatusCode"
           type="number"
@@ -589,7 +560,7 @@ function onTransportChange(val) {
       />
 
       <div class="grid grid-cols-1 gap-3 border-t border-line-subtle pt-2.5 sm:grid-cols-2">
-        <UiField
+        <UiField wide
           :label="t('Salamander 混淆密码 · finalmask.udp', 'Salamander Obfs Password')"
           :model-value="item.salamanderPassword"
           type="password"
@@ -609,7 +580,7 @@ function onTransportChange(val) {
           @update:model-value="item.quicCongestion = $event"
           @commit="store.save({ markCustom: true })"
         />
-        <UiField
+        <UiField inline
           v-if="item.quicCongestion === 'brutal' || item.quicBrutalUp"
           :label="t('Brutal 上行带宽 · brutalUp', 'Brutal Uplink')"
           :model-value="item.quicBrutalUp"
@@ -618,7 +589,7 @@ function onTransportChange(val) {
           @typing="store.saveTyping(`xsrv-hy-up:${itemKey}`, { markCustom: true })"
           @commit="store.endEditGroup()"
         />
-        <UiField
+        <UiField inline
           v-if="item.quicCongestion === 'brutal' || item.quicBrutalDown"
           :label="t('Brutal 下行带宽 · brutalDown', 'Brutal Downlink')"
           :model-value="item.quicBrutalDown"
@@ -704,7 +675,7 @@ function onTransportChange(val) {
                 @commit="store.endEditGroup()"
               />
               <UiField
-                :label="t('预共享密钥 · preSharedKey（可选）', 'Pre-Shared Key (Optional)')"
+                :label="t('预共享密钥 · preSharedKey', 'Pre-Shared Key')"
                 :model-value="peer.preSharedKey"
                 type="password"
                 sensitive
@@ -713,7 +684,7 @@ function onTransportChange(val) {
                 @commit="store.endEditGroup()"
               />
               <UiField
-                :label="t('允许网段 · allowedIPs（每行一个）', 'Allowed IPs (one per line)')"
+                :label="t('允许网段 · allowedIPs', 'Allowed IPs')"
                 :model-value="peer.allowedIPs"
                 area
                 :rows="2"
@@ -723,7 +694,7 @@ function onTransportChange(val) {
                 @typing="store.saveTyping(`xsrv-wgp-ips:${itemKey}:${peer.id ?? idx}`, { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
-              <UiField
+              <UiField inline wide
                 :label="t('保活间隔（秒）· keepAlive', 'Keepalive (s)')"
                 :model-value="peer.keepAlive ?? 0"
                 type="number"
@@ -732,15 +703,15 @@ function onTransportChange(val) {
                 @typing="store.saveTyping(`xsrv-wgp-ka:${itemKey}:${peer.id ?? idx}`, { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
-              <UiField
-                :label="t('对端标识 · email（可选）', 'Email / Identifier (Optional)')"
+              <UiField inline
+                :label="t('对端标识 · email', 'Email / Identifier')"
                 :model-value="peer.email"
                 placeholder="peer@example.com"
                 @update:model-value="peer.email = $event"
                 @typing="store.saveTyping(`xsrv-wgp-em:${itemKey}:${peer.id ?? idx}`, { markCustom: true })"
                 @commit="store.endEditGroup()"
               />
-              <UiField
+              <UiField inline
                 :label="t('策略等级 · level', 'Policy Level')"
                 :model-value="peer.level ?? 0"
                 type="number"
@@ -759,6 +730,7 @@ function onTransportChange(val) {
     <UiDisclosure
       v-if="supportsFallbacks"
       :disclosure-key="`xray-srv-fb-${itemKey}`"
+      :default-open="Boolean(item.fallbacks?.length)"
       :title="t('回落分流 · fallbacks', 'Fallbacks')"
     >
       <div class="flex items-center justify-between gap-2">
@@ -802,23 +774,23 @@ function onTransportChange(val) {
               @commit="store.endEditGroup()"
             />
             <UiField
-              :label="t('SNI 域名 · name（可选）', 'SNI Hostname (Optional)')"
+              :label="t('SNI 域名 · name', 'SNI Hostname')"
               :model-value="fb.name"
               placeholder="example.com"
               @update:model-value="fb.name = $event"
               @typing="store.saveTyping(`xsrv-fb-n:${itemKey}:${fb.id ?? idx}`, { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
-              :label="t('ALPN · alpn（可选）', 'ALPN (Optional)')"
+            <UiField inline
+              :label="t('ALPN · alpn', 'ALPN')"
               :model-value="fb.alpn"
               placeholder="h2"
               @update:model-value="fb.alpn = $event"
               @typing="store.saveTyping(`xsrv-fb-a:${itemKey}:${fb.id ?? idx}`, { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
-              :label="t('路径 · path（可选）', 'Path (Optional)')"
+            <UiField inline
+              :label="t('路径 · path', 'Path')"
               :model-value="fb.path"
               placeholder="/ws"
               @update:model-value="fb.path = $event"
@@ -858,7 +830,7 @@ function onTransportChange(val) {
 
         <!-- XHTTP transport -->
         <div v-if="effectiveTransport === 'xhttp'" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UiField
+          <UiField inline
             :label="t('路径 · path', 'Path')"
             :model-value="item.xhttpPath"
             placeholder="/xhttp"
@@ -866,8 +838,8 @@ function onTransportChange(val) {
             @typing="store.saveTyping(`xsrv-xh-p:${itemKey}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
-            :label="t('主机域名 · host（可选）', 'Host (Optional)')"
+          <UiField inline
+            :label="t('主机域名 · host', 'Host')"
             :model-value="item.xhttpHost"
             placeholder="example.com"
             @update:model-value="item.xhttpHost = $event"
@@ -890,7 +862,7 @@ function onTransportChange(val) {
           v-else-if="effectiveTransport === 'ws' || effectiveTransport === 'httpupgrade'"
           class="grid grid-cols-1 gap-3 sm:grid-cols-2"
         >
-          <UiField
+          <UiField inline
             :label="t('路径 · path', 'Path')"
             :model-value="item.wsPath"
             placeholder="/ws"
@@ -898,8 +870,8 @@ function onTransportChange(val) {
             @typing="store.saveTyping(`xsrv-ws-p:${itemKey}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
-            :label="t('主机域名 · host（可选）', 'Host (Optional)')"
+          <UiField inline
+            :label="t('主机域名 · host', 'Host')"
             :model-value="item.wsHost"
             placeholder="example.com"
             @update:model-value="item.wsHost = $event"
@@ -910,7 +882,7 @@ function onTransportChange(val) {
 
         <!-- gRPC transport -->
         <div v-else-if="effectiveTransport === 'grpc'" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <UiField
+          <UiField inline
             :label="t('服务名 · serviceName', 'Service Name')"
             :model-value="item.grpcServiceName"
             placeholder="grpc"
@@ -918,8 +890,8 @@ function onTransportChange(val) {
             @typing="store.saveTyping(`xsrv-gr-s:${itemKey}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
-            :label="t('Authority · authority（可选）', 'Authority (Optional)')"
+          <UiField inline
+            :label="t('Authority · authority', 'Authority')"
             :model-value="item.grpcAuthority"
             placeholder="example.com"
             @update:model-value="item.grpcAuthority = $event"
@@ -967,7 +939,7 @@ function onTransportChange(val) {
             @typing="store.saveTyping(`xsrv-tls-k:${itemKey}`, { markCustom: true })"
             @commit="store.endEditGroup()"
           />
-          <UiField
+          <UiField inline wide
             :label="t('ALPN · alpn（逗号或换行分隔）', 'ALPN (comma or line separated)')"
             :model-value="item.tlsAlpn"
             :placeholder="isHysteria ? 'h3' : 'h2, http/1.1'"
@@ -986,7 +958,7 @@ function onTransportChange(val) {
             @commit="store.save({ markCustom: true })"
           />
           <UiField
-            :label="t('ECH 服务端密钥 · echServerKeys（可选）', 'ECH Server Keys (Optional)')"
+            :label="t('ECH 服务端密钥 · echServerKeys', 'ECH Server Keys')"
             :model-value="item.tlsEchServerKeys"
             type="password"
             sensitive
@@ -1026,7 +998,7 @@ function onTransportChange(val) {
             @commit="store.endEditGroup()"
           />
           <UiField
-            :label="t('伪装域名 · serverNames（每行一个）', 'Server Names (one per line)')"
+            :label="t('伪装域名 · serverNames', 'Server Names')"
             :model-value="item.realityServerNames"
             area
             :rows="2"
@@ -1036,7 +1008,7 @@ function onTransportChange(val) {
             @commit="store.endEditGroup()"
           />
           <UiField
-            :label="t('Short ID · shortIds（每行一个）', 'Short IDs (one per line)')"
+            :label="t('Short ID · shortIds', 'Short IDs')"
             :model-value="item.realityShortIds"
             area
             :rows="2"
@@ -1061,7 +1033,7 @@ function onTransportChange(val) {
               @update:model-value="item.realityXver = Number($event)"
               @commit="store.save({ markCustom: true })"
             />
-            <UiField
+            <UiField inline
               :label="t('最低客户端版本 · minClientVer', 'Min Client Version')"
               :model-value="item.realityMinClientVer"
               placeholder="1.8.0"
@@ -1069,15 +1041,14 @@ function onTransportChange(val) {
               @typing="store.saveTyping(`xsrv-r-minv:${itemKey}`, { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline
               :label="t('最高客户端版本 · maxClientVer', 'Max Client Version')"
               :model-value="item.realityMaxClientVer"
-              :placeholder="t('可选', 'Optional')"
               @update:model-value="item.realityMaxClientVer = $event"
               @typing="store.saveTyping(`xsrv-r-maxv:${itemKey}`, { markCustom: true })"
               @commit="store.endEditGroup()"
             />
-            <UiField
+            <UiField inline wide
               :label="t('最大时钟偏差（毫秒）· maxTimeDiff', 'Max Time Diff (ms)')"
               :model-value="item.realityMaxTimeDiff"
               type="number"
@@ -1087,7 +1058,7 @@ function onTransportChange(val) {
               @commit="store.endEditGroup()"
             />
             <UiField
-              :label="t('抗量子签名种子 · mldsa65Seed（可选）', 'ML-DSA-65 Seed (Optional)')"
+              :label="t('抗量子签名种子 · mldsa65Seed', 'ML-DSA-65 Seed')"
               :model-value="item.realityMldsa65Seed"
               type="password"
               sensitive
@@ -1111,6 +1082,7 @@ function onTransportChange(val) {
     <UiDisclosure
       v-if="!isWireguard"
       :disclosure-key="`xray-srv-acl-${itemKey}`"
+      :default-open="Boolean(item.allowedSourceIPs || item.blockedSourceIPs)"
       :title="t('访问控制与嗅探 · finalmask / sniffing', 'Access Control & Sniffing')"
     >
       <UiToggleRow
@@ -1120,7 +1092,7 @@ function onTransportChange(val) {
       />
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <UiField
-          :label="t('允许来源 IP · allowedSourceIPs（每行一个）', 'Allowed Source IPs (one per line)')"
+          :label="t('允许来源 IP · allowedSourceIPs', 'Allowed Source IPs')"
           :model-value="item.allowedSourceIPs"
           area
           :rows="2"
@@ -1130,7 +1102,7 @@ function onTransportChange(val) {
           @commit="store.endEditGroup()"
         />
         <UiField
-          :label="t('屏蔽来源 IP · blockedSourceIPs（每行一个）', 'Blocked Source IPs (one per line)')"
+          :label="t('屏蔽来源 IP · blockedSourceIPs', 'Blocked Source IPs')"
           :model-value="item.blockedSourceIPs"
           area
           :rows="2"

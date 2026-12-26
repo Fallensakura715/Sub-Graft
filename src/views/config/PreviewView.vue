@@ -275,7 +275,7 @@ function onDownload() {
               variant="ghost"
               size="xs"
               class="flex-none text-danger hover:bg-danger/10 hover:text-danger"
-              @click="store.jumpToValidationSection(issue.section)"
+              @click="store.jumpToValidationSection(issue.section, issue)"
             >
               <span>{{ t('定位', 'Locate') }}</span>
               <UiIcon name="arrow" :size="12" />

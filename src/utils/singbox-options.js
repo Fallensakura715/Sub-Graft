@@ -36,18 +36,5 @@ export function detourOptions(store) {
   return store.policies({ excludeReject: true }).filter((x) => x !== "DIRECT");
 }
 
-export function networkStrategyOptions(t) {
-  return [
-    ["default", t("default", "Default")],
-    ["fallback", t("fallback", "Fallback")],
-    ["hybrid", t("hybrid", "Hybrid")],
-  ];
-}
-
-export function rejectMethodOptions(t) {
-  return [
-    ["default", t("default", "Default")],
-    ["drop", t("drop", "Drop")],
-    ["reply", t("reply", "Reply")],
-  ];
-}
+export const networkStrategyOptions = ["default", "fallback", "hybrid"];
+export const rejectMethodOptions = ["default", "drop", "reply"];

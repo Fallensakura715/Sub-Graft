@@ -33,7 +33,7 @@ const { t } = useI18n();
       <input v-model="fields.secretAccessKey" type="password" class="subgraft-input" autocomplete="new-password" />
     </label>
     <label class="flex flex-col gap-1 sm:col-span-2">
-      <span class="text-xs font-medium text-ink">{{ t("会话令牌（可选）", "Session Token (Optional)") }}</span>
+      <span class="text-xs font-medium text-ink">{{ t("会话令牌", "Session Token") }}</span>
       <input v-model="fields.sessionToken" type="password" class="subgraft-input" autocomplete="new-password" />
     </label>
   </fieldset>

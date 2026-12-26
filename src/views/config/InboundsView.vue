@@ -37,7 +37,7 @@ const activeInbounds = computed(() =>
     </UiPanel>
 
     <NativeExtensionsPanel
-      v-if="client === 'clash' || client === 'xray' || isSingboxClient(client)"
+      v-if="client === 'xray' || isSingboxClient(client)"
       section-key="inbounds"
       :title="t('入站', 'Inbounds')"
     />
